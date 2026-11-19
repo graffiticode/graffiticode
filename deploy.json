@@ -981,7 +981,6 @@
       ],
       "env": {
         "AUTH_URL": "https://auth.graffiticode.org",
-        "THUMBNAIL_BUCKET": "graffiticode.appspot.com",
         "POLICY_URL": "https://policy-sja7fatcta-uc.a.run.app",
         "BROKER_URL": "https://broker-sja7fatcta-uc.a.run.app",
         "PREFLIGHT_GATEWAYS": "api-run@graffiticode.iam.gserviceaccount.com"
@@ -1011,6 +1010,12 @@
           "service": "broker",
           "milestone": "C5d-refusal"
         }
+      ],
+      "removeEnv": [
+        "THUMBNAIL_BUCKET"
+      ],
+      "forbiddenEnv": [
+        "THUMBNAIL_BUCKET"
       ]
     },
     "l0014r": {
