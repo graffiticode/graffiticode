@@ -316,6 +316,16 @@ async fn start_refuses_before_anything_runs() {
     assert_eq!(code(compiler.start(&model, &json!({}), &Json::Null, no_session).await).as_deref(), Some("bad-session"));
     let forged = Identity { command_session: Some("forged".into()), ..command("s0") };
     assert_eq!(code(compiler.start(&model, &json!({}), &Json::Null, forged).await).as_deref(), Some("bad-session"));
+    // A registered reason carries its public fields (error handling PR 2c); a kernel code
+    // common doesn't register carries none.
+    let forged = Identity { command_session: Some("forged".into()), ..command("s0") };
+    let refused = compiler.start(&model, &json!({}), &Json::Null, forged).await.result.unwrap_err();
+    assert_eq!(
+        (refused[0].reason.as_deref(), refused[0].recovery.as_ref().map(|r| r.action.as_str())),
+        (Some("bad-session"), Some("reauthenticate"))
+    );
+    let unregistered = compiler.start(&no_intents, &json!({}), &Json::Null, command("s0")).await.result.unwrap_err();
+    assert_eq!((&unregistered[0].reason, &unregistered[0].recovery), (&None, &None));
     // Another stage than the one the session binds: this compiler isn't the pinned one.
     let bound_elsewhere = Policy { bind: Some(json!({ "lang": "9999" })), ..policy.clone() };
     let other = Compiler::new(Cmd::new(false)).with_policy(bound_elsewhere).with_revision(revision());

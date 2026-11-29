@@ -364,9 +364,9 @@ export const recoveryFor = (reason: unknown, { operation = null, recordedState =
 // Broker wraps Policy's reason (`authorization-denied:<reason>`); the category
 // is the underlying reason's, so a wrapped `token-expired` is authentication
 // and a wrapped `maintenance` unavailable, not a blanket permission denial.
-const WRAPPERS = ["authorization-denied:"];
+export const REASON_WRAPPERS: readonly string[] = Object.freeze(["authorization-denied:"]);
 export const underlyingReason = (reason: string): string => {
-  for (const prefix of WRAPPERS) {
+  for (const prefix of REASON_WRAPPERS) {
     if (reason.startsWith(prefix)) return underlyingReason(reason.slice(prefix.length));
   }
   return reason;

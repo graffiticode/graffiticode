@@ -18,6 +18,11 @@ use crate::schema::{NoSchemas, ReplaySchemas, SchemaSource};
 use crate::secret::Keyring;
 use crate::value::Value;
 
+/// A refusal the kernel itself answers with: its reason as `code`, and, when common's table
+/// registers that reason, its public `reason` and `recovery` (error handling proposal, PR 2c).
+fn refusal(message: impl Into<String>, code: &str) -> Diagnostic {
+    Diagnostic::new(message).with_code(code).with_public_fields(&crate::public_error::RecoveryContext::default())
+}
 /// Compiles programs of one language. It holds no per-request state, so a language server
 /// builds one and shares it across requests.
 ///
@@ -450,9 +455,7 @@ impl Compiler {
         identity: Identity,
         recorded: Option<Recorded>,
     ) -> Compilation {
-        let refuse = |message: String, code: &str| {
-            Compilation::of(Err(vec![Diagnostic::new(message).with_code(code)]), Mode::Present)
-        };
+        let refuse = |message: String, code: &str| Compilation::of(Err(vec![refusal(message, code)]), Mode::Present);
         if model.lang != self.dialect.lang_id() {
             return refuse(
                 format!("Error: a model from L{} can't be started by L{}", model.lang, self.dialect.lang_id()),
@@ -501,9 +504,7 @@ impl Compiler {
     /// another language, and a model with no intents (a stage without effects isn't replayed:
     /// its recorded output is taken as it is).
     pub async fn materialize(&self, model: &Model, input: &Json, config: &Json, recorded: Recorded) -> Compilation {
-        let refuse = |message: String, code: &str| {
-            Compilation::of(Err(vec![Diagnostic::new(message).with_code(code)]), Mode::Replay)
-        };
+        let refuse = |message: String, code: &str| Compilation::of(Err(vec![refusal(message, code)]), Mode::Replay);
         if !self.dialect.materializes() {
             return refuse(
                 format!("Error: L{} can't rebuild a command from its records.", self.dialect.lang_id()),
@@ -569,10 +570,8 @@ impl Compiler {
         // error: a replay that couldn't answer, or a repair that reached what it wasn't given.
         let refusals = exec.record_refusals();
         if !refusals.is_empty() {
-            let mut errors: Vec<Diagnostic> = refusals
-                .iter()
-                .map(|(reason, message)| Diagnostic::new(format!("Error: {message}")).with_code(reason.clone()))
-                .collect();
+            let mut errors: Vec<Diagnostic> =
+                refusals.iter().map(|(reason, message)| refusal(format!("Error: {message}"), reason)).collect();
             if let Err(reported) = result {
                 let more: Vec<Diagnostic> =
                     reported.into_iter().filter(|d| !errors.iter().any(|e| e.message == d.message)).collect();
@@ -629,7 +628,7 @@ impl Compiler {
         options: &Json,
     ) -> Result<StageManifest, Vec<Diagnostic>> {
         let dialect = &*self.dialect;
-        let refuse = |message: &str, code: &str| Err(vec![Diagnostic::new(message).with_code(code)]);
+        let refuse = |message: &str, code: &str| Err(vec![refusal(message, code)]);
         if dialect.undeclarable_protected() {
             return refuse(
                 "This language's protected behaviour can't be declared in advance, so it can't run in an admitted plan.",

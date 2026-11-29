@@ -45,6 +45,7 @@ pub mod number;
 pub mod policy_client;
 pub mod preflight;
 pub mod protected;
+pub mod public_error;
 pub mod schema;
 pub mod secret;
 pub mod value;
