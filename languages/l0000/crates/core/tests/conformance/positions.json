@@ -1,0 +1,3846 @@
+[
+ {
+  "src": "concat \"a\" 1..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "STR",
+    "elts": [
+     "a"
+    ],
+    "coord": {
+     "from": 7,
+     "to": 10
+    }
+   },
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "1"
+    ]
+   },
+   "6": {
+    "tag": "CONCAT",
+    "elts": [
+     2,
+     3
+    ]
+   },
+   "7": {
+    "tag": "EXPRS",
+    "elts": [
+     6
+    ]
+   },
+   "8": {
+    "tag": "PROG",
+    "elts": [
+     7
+    ]
+   },
+   "root": 8
+  },
+  "errors": [
+   {
+    "message": "Error in CONCAT operation: both arguments must be strings or both must be lists",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "map (<x: mul 2 x>) (get \"items\" (data {}))..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "IDENT",
+    "elts": [
+     "x"
+    ]
+   },
+   "4": {
+    "tag": "NUM",
+    "elts": [
+     "2"
+    ]
+   },
+   "7": {
+    "tag": "LIST",
+    "elts": [
+     2
+    ]
+   },
+   "8": {
+    "tag": "LIST",
+    "elts": []
+   },
+   "9": {
+    "tag": "LIST",
+    "elts": [
+     0
+    ]
+   },
+   "14": {
+    "tag": "STR",
+    "elts": [
+     "items"
+    ],
+    "coord": {
+     "from": 24,
+     "to": 31
+    }
+   },
+   "16": {
+    "tag": "RECORD",
+    "elts": []
+   },
+   "23": {
+    "tag": "DATA",
+    "elts": [
+     16
+    ],
+    "coord": {
+     "from": 33,
+     "to": 37
+    }
+   },
+   "25": {
+    "tag": "PAREN",
+    "elts": [
+     23
+    ]
+   },
+   "26": {
+    "tag": "GET",
+    "elts": [
+     14,
+     25
+    ],
+    "coord": {
+     "from": 20,
+     "to": 23
+    }
+   },
+   "28": {
+    "tag": "PAREN",
+    "elts": [
+     26
+    ]
+   },
+   "31": {
+    "tag": "MUL",
+    "elts": [
+     4,
+     2
+    ]
+   },
+   "32": {
+    "tag": "LAMBDA",
+    "elts": [
+     7,
+     31,
+     8,
+     9
+    ]
+   },
+   "33": {
+    "tag": "PAREN",
+    "elts": [
+     32
+    ]
+   },
+   "34": {
+    "tag": "MAP",
+    "elts": [
+     33,
+     28
+    ],
+    "coord": {
+     "from": 0,
+     "to": 3
+    }
+   },
+   "36": {
+    "tag": "EXPRS",
+    "elts": [
+     34
+    ]
+   },
+   "37": {
+    "tag": "PROG",
+    "elts": [
+     36
+    ]
+   },
+   "root": 37
+  },
+  "errors": [
+   {
+    "message": "map: expected a list, got undefined (a missing key or unbound upstream?)",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "filter (<x: gt x 1>) (get \"items\" (data {}))..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "IDENT",
+    "elts": [
+     "x"
+    ]
+   },
+   "5": {
+    "tag": "NUM",
+    "elts": [
+     "1"
+    ]
+   },
+   "7": {
+    "tag": "LIST",
+    "elts": [
+     2
+    ]
+   },
+   "8": {
+    "tag": "LIST",
+    "elts": []
+   },
+   "9": {
+    "tag": "LIST",
+    "elts": [
+     0
+    ]
+   },
+   "14": {
+    "tag": "STR",
+    "elts": [
+     "items"
+    ],
+    "coord": {
+     "from": 26,
+     "to": 33
+    }
+   },
+   "16": {
+    "tag": "RECORD",
+    "elts": []
+   },
+   "23": {
+    "tag": "DATA",
+    "elts": [
+     16
+    ],
+    "coord": {
+     "from": 35,
+     "to": 39
+    }
+   },
+   "25": {
+    "tag": "PAREN",
+    "elts": [
+     23
+    ]
+   },
+   "26": {
+    "tag": "GET",
+    "elts": [
+     14,
+     25
+    ],
+    "coord": {
+     "from": 22,
+     "to": 25
+    }
+   },
+   "28": {
+    "tag": "PAREN",
+    "elts": [
+     26
+    ]
+   },
+   "31": {
+    "tag": "GT",
+    "elts": [
+     2,
+     5
+    ]
+   },
+   "33": {
+    "tag": "LAMBDA",
+    "elts": [
+     7,
+     31,
+     8,
+     9
+    ]
+   },
+   "34": {
+    "tag": "PAREN",
+    "elts": [
+     33
+    ]
+   },
+   "35": {
+    "tag": "FILTER",
+    "elts": [
+     34,
+     28
+    ],
+    "coord": {
+     "from": 0,
+     "to": 6
+    }
+   },
+   "37": {
+    "tag": "EXPRS",
+    "elts": [
+     35
+    ]
+   },
+   "38": {
+    "tag": "PROG",
+    "elts": [
+     37
+    ]
+   },
+   "root": 38
+  },
+  "errors": [
+   {
+    "message": "filter: expected a list, got undefined (a missing key or unbound upstream?)",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "reduce (<a b: add a b>) 0 (get \"items\" (data {}))..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "IDENT",
+    "elts": [
+     "a"
+    ]
+   },
+   "3": {
+    "tag": "IDENT",
+    "elts": [
+     "b"
+    ]
+   },
+   "8": {
+    "tag": "LIST",
+    "elts": [
+     2,
+     3
+    ]
+   },
+   "9": {
+    "tag": "LIST",
+    "elts": []
+   },
+   "10": {
+    "tag": "LIST",
+    "elts": [
+     0,
+     0
+    ]
+   },
+   "14": {
+    "tag": "NUM",
+    "elts": [
+     "0"
+    ]
+   },
+   "16": {
+    "tag": "STR",
+    "elts": [
+     "items"
+    ],
+    "coord": {
+     "from": 31,
+     "to": 38
+    }
+   },
+   "18": {
+    "tag": "RECORD",
+    "elts": []
+   },
+   "25": {
+    "tag": "DATA",
+    "elts": [
+     18
+    ],
+    "coord": {
+     "from": 40,
+     "to": 44
+    }
+   },
+   "27": {
+    "tag": "PAREN",
+    "elts": [
+     25
+    ]
+   },
+   "28": {
+    "tag": "GET",
+    "elts": [
+     16,
+     27
+    ],
+    "coord": {
+     "from": 27,
+     "to": 30
+    }
+   },
+   "30": {
+    "tag": "PAREN",
+    "elts": [
+     28
+    ]
+   },
+   "33": {
+    "tag": "ADD",
+    "elts": [
+     2,
+     3
+    ]
+   },
+   "34": {
+    "tag": "LAMBDA",
+    "elts": [
+     8,
+     33,
+     9,
+     10
+    ]
+   },
+   "35": {
+    "tag": "PAREN",
+    "elts": [
+     34
+    ]
+   },
+   "36": {
+    "tag": "REDUCE",
+    "elts": [
+     35,
+     14,
+     30
+    ],
+    "coord": {
+     "from": 0,
+     "to": 6
+    }
+   },
+   "38": {
+    "tag": "EXPRS",
+    "elts": [
+     36
+    ]
+   },
+   "39": {
+    "tag": "PROG",
+    "elts": [
+     38
+    ]
+   },
+   "root": 39
+  },
+  "errors": [
+   {
+    "message": "reduce: expected a list, got undefined (a missing key or unbound upstream?)",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "map (<x: x>) 42..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "IDENT",
+    "elts": [
+     "x"
+    ]
+   },
+   "5": {
+    "tag": "LIST",
+    "elts": [
+     2
+    ]
+   },
+   "6": {
+    "tag": "LIST",
+    "elts": []
+   },
+   "7": {
+    "tag": "LIST",
+    "elts": [
+     0
+    ]
+   },
+   "11": {
+    "tag": "NUM",
+    "elts": [
+     "42"
+    ]
+   },
+   "14": {
+    "tag": "LAMBDA",
+    "elts": [
+     5,
+     2,
+     6,
+     7
+    ]
+   },
+   "15": {
+    "tag": "PAREN",
+    "elts": [
+     14
+    ]
+   },
+   "16": {
+    "tag": "MAP",
+    "elts": [
+     15,
+     11
+    ],
+    "coord": {
+     "from": 0,
+     "to": 3
+    }
+   },
+   "18": {
+    "tag": "EXPRS",
+    "elts": [
+     16
+    ]
+   },
+   "19": {
+    "tag": "PROG",
+    "elts": [
+     18
+    ]
+   },
+   "root": 19
+  },
+  "errors": [
+   {
+    "message": "map: expected a list, got a number",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "format-number \"[Red]0\" 1..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "STR",
+    "elts": [
+     "[Red]0"
+    ],
+    "coord": {
+     "from": 14,
+     "to": 22
+    }
+   },
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "1"
+    ]
+   },
+   "5": {
+    "tag": "FORMAT_NUMBER",
+    "elts": [
+     2,
+     3
+    ],
+    "coord": {
+     "from": 0,
+     "to": 13
+    }
+   },
+   "7": {
+    "tag": "EXPRS",
+    "elts": [
+     5
+    ]
+   },
+   "8": {
+    "tag": "PROG",
+    "elts": [
+     7
+    ]
+   },
+   "root": 8
+  },
+  "errors": [
+   {
+    "message": "format-number: […] (colors, conditions and locales) is not supported",
+    "from": 14,
+    "to": 22,
+    "text": "\"[Red]0\""
+   }
+  ]
+ },
+ {
+  "src": "let p = \"0 kg\".. format-number p 1..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "STR",
+    "elts": [
+     "0 kg"
+    ],
+    "coord": {
+     "from": 8,
+     "to": 14
+    }
+   },
+   "5": {
+    "tag": "NUM",
+    "elts": [
+     "1"
+    ]
+   },
+   "7": {
+    "tag": "FORMAT_NUMBER",
+    "elts": [
+     2,
+     5
+    ],
+    "coord": {
+     "from": 17,
+     "to": 30
+    }
+   },
+   "9": {
+    "tag": "EXPRS",
+    "elts": [
+     7
+    ]
+   },
+   "10": {
+    "tag": "PROG",
+    "elts": [
+     9
+    ]
+   },
+   "root": 10
+  },
+  "errors": [
+   {
+    "message": "format-number: 'k': put literal text in double quotes",
+    "from": 8,
+    "to": 14,
+    "text": "\"0 kg\""
+   }
+  ]
+ },
+ {
+  "src": "format-number \"0\" \"12\"..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "STR",
+    "elts": [
+     "0"
+    ],
+    "coord": {
+     "from": 14,
+     "to": 17
+    }
+   },
+   "3": {
+    "tag": "STR",
+    "elts": [
+     "12"
+    ],
+    "coord": {
+     "from": 18,
+     "to": 22
+    }
+   },
+   "5": {
+    "tag": "FORMAT_NUMBER",
+    "elts": [
+     2,
+     3
+    ],
+    "coord": {
+     "from": 0,
+     "to": 13
+    }
+   },
+   "7": {
+    "tag": "EXPRS",
+    "elts": [
+     5
+    ]
+   },
+   "8": {
+    "tag": "PROG",
+    "elts": [
+     7
+    ]
+   },
+   "root": 8
+  },
+  "errors": [
+   {
+    "message": "format-number: expected a number, got \"12\"",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "format-number 0 1..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "NUM",
+    "elts": [
+     "0"
+    ]
+   },
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "1"
+    ]
+   },
+   "5": {
+    "tag": "FORMAT_NUMBER",
+    "elts": [
+     2,
+     3
+    ],
+    "coord": {
+     "from": 0,
+     "to": 13
+    }
+   },
+   "7": {
+    "tag": "EXPRS",
+    "elts": [
+     5
+    ]
+   },
+   "8": {
+    "tag": "PROG",
+    "elts": [
+     7
+    ]
+   },
+   "root": 8
+  },
+  "errors": [
+   {
+    "message": "format-number: the pattern must be a string, got 0",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "add 1e21 1..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "8"
+    ]
+   },
+   "4": {
+    "tag": "NUM",
+    "elts": [
+     "5"
+    ]
+   },
+   "5": {
+    "tag": "STR",
+    "elts": [
+     "Undefined reference 'e21'."
+    ],
+    "coord": {
+     "from": 5,
+     "to": 8
+    }
+   },
+   "6": {
+    "tag": "ERROR",
+    "elts": [
+     5,
+     4,
+     3
+    ],
+    "coord": {
+     "from": 5,
+     "to": 8
+    }
+   },
+   "root": 6
+  },
+  "errors": [
+   {
+    "message": "Undefined reference 'e21'.",
+    "from": 5,
+    "to": 8,
+    "text": "e21"
+   }
+  ]
+ },
+ {
+  "src": "mul 1e200 1e200..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "9"
+    ]
+   },
+   "4": {
+    "tag": "NUM",
+    "elts": [
+     "5"
+    ]
+   },
+   "5": {
+    "tag": "STR",
+    "elts": [
+     "Undefined reference 'e200'."
+    ],
+    "coord": {
+     "from": 5,
+     "to": 9
+    }
+   },
+   "6": {
+    "tag": "ERROR",
+    "elts": [
+     5,
+     4,
+     3
+    ],
+    "coord": {
+     "from": 5,
+     "to": 9
+    }
+   },
+   "root": 6
+  },
+  "errors": [
+   {
+    "message": "Undefined reference 'e200'.",
+    "from": 5,
+    "to": 9,
+    "text": "e200"
+   }
+  ]
+ },
+ {
+  "src": "range 0 1 0..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "NUM",
+    "elts": [
+     "0"
+    ]
+   },
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "1"
+    ]
+   },
+   "5": {
+    "tag": "RANGE",
+    "elts": [
+     2,
+     3,
+     2
+    ],
+    "coord": {
+     "from": 0,
+     "to": 5
+    }
+   },
+   "7": {
+    "tag": "EXPRS",
+    "elts": [
+     5
+    ]
+   },
+   "8": {
+    "tag": "PROG",
+    "elts": [
+     7
+    ]
+   },
+   "root": 8
+  },
+  "errors": [
+   {
+    "message": "Error in RANGE operation: step cannot be zero",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "hd []..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "LIST",
+    "elts": []
+   },
+   "4": {
+    "tag": "HD",
+    "elts": [
+     2
+    ],
+    "coord": {
+     "from": 0,
+     "to": 2
+    }
+   },
+   "6": {
+    "tag": "EXPRS",
+    "elts": [
+     4
+    ]
+   },
+   "7": {
+    "tag": "PROG",
+    "elts": [
+     6
+    ]
+   },
+   "root": 7
+  },
+  "errors": [
+   {
+    "message": "Error in HD operation: empty array has no head",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "tl []..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "LIST",
+    "elts": []
+   },
+   "4": {
+    "tag": "TL",
+    "elts": [
+     2
+    ],
+    "coord": {
+     "from": 0,
+     "to": 2
+    }
+   },
+   "6": {
+    "tag": "EXPRS",
+    "elts": [
+     4
+    ]
+   },
+   "7": {
+    "tag": "PROG",
+    "elts": [
+     6
+    ]
+   },
+   "root": 7
+  },
+  "errors": [
+   {
+    "message": "Error in TL operation: empty array has no tail",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "last []..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "LIST",
+    "elts": []
+   },
+   "4": {
+    "tag": "LAST",
+    "elts": [
+     2
+    ],
+    "coord": {
+     "from": 0,
+     "to": 4
+    }
+   },
+   "6": {
+    "tag": "EXPRS",
+    "elts": [
+     4
+    ]
+   },
+   "7": {
+    "tag": "PROG",
+    "elts": [
+     6
+    ]
+   },
+   "root": 7
+  },
+  "errors": [
+   {
+    "message": "Error in LAST operation: empty array has no last element",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "hd 5..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "NUM",
+    "elts": [
+     "5"
+    ]
+   },
+   "4": {
+    "tag": "HD",
+    "elts": [
+     2
+    ],
+    "coord": {
+     "from": 0,
+     "to": 2
+    }
+   },
+   "6": {
+    "tag": "EXPRS",
+    "elts": [
+     4
+    ]
+   },
+   "7": {
+    "tag": "PROG",
+    "elts": [
+     6
+    ]
+   },
+   "root": 7
+  },
+  "errors": [
+   {
+    "message": "Error in HD operation: expected an array, got number",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "tl 5..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "NUM",
+    "elts": [
+     "5"
+    ]
+   },
+   "4": {
+    "tag": "TL",
+    "elts": [
+     2
+    ],
+    "coord": {
+     "from": 0,
+     "to": 2
+    }
+   },
+   "6": {
+    "tag": "EXPRS",
+    "elts": [
+     4
+    ]
+   },
+   "7": {
+    "tag": "PROG",
+    "elts": [
+     6
+    ]
+   },
+   "root": 7
+  },
+  "errors": [
+   {
+    "message": "Error in TL operation: expected an array, got number",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "cons 1 2..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "NUM",
+    "elts": [
+     "1"
+    ]
+   },
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "2"
+    ]
+   },
+   "5": {
+    "tag": "CONS",
+    "elts": [
+     2,
+     3
+    ],
+    "coord": {
+     "from": 0,
+     "to": 4
+    }
+   },
+   "7": {
+    "tag": "EXPRS",
+    "elts": [
+     5
+    ]
+   },
+   "8": {
+    "tag": "PROG",
+    "elts": [
+     7
+    ]
+   },
+   "root": 8
+  },
+  "errors": [
+   {
+    "message": "Error in CONS operation: expected a list, got number",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "isempty 5..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "NUM",
+    "elts": [
+     "5"
+    ]
+   },
+   "4": {
+    "tag": "ISEMPTY",
+    "elts": [
+     2
+    ],
+    "coord": {
+     "from": 0,
+     "to": 7
+    }
+   },
+   "6": {
+    "tag": "EXPRS",
+    "elts": [
+     4
+    ]
+   },
+   "7": {
+    "tag": "PROG",
+    "elts": [
+     6
+    ]
+   },
+   "root": 7
+  },
+  "errors": [
+   {
+    "message": "Error in ISEMPTY operation: expected a list, got number",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "get \"x\" 5..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "STR",
+    "elts": [
+     "x"
+    ],
+    "coord": {
+     "from": 4,
+     "to": 7
+    }
+   },
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "5"
+    ]
+   },
+   "5": {
+    "tag": "GET",
+    "elts": [
+     2,
+     3
+    ],
+    "coord": {
+     "from": 0,
+     "to": 3
+    }
+   },
+   "7": {
+    "tag": "EXPRS",
+    "elts": [
+     5
+    ]
+   },
+   "8": {
+    "tag": "PROG",
+    "elts": [
+     7
+    ]
+   },
+   "root": 8
+  },
+  "errors": [
+   {
+    "message": "Type Error: expected v1 to be a record or object.",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "set \"x\" 1 5..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "STR",
+    "elts": [
+     "x"
+    ],
+    "coord": {
+     "from": 4,
+     "to": 7
+    }
+   },
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "1"
+    ]
+   },
+   "4": {
+    "tag": "NUM",
+    "elts": [
+     "5"
+    ]
+   },
+   "6": {
+    "tag": "SET",
+    "elts": [
+     2,
+     3,
+     4
+    ],
+    "coord": {
+     "from": 0,
+     "to": 3
+    }
+   },
+   "8": {
+    "tag": "EXPRS",
+    "elts": [
+     6
+    ]
+   },
+   "9": {
+    "tag": "PROG",
+    "elts": [
+     8
+    ]
+   },
+   "root": 9
+  },
+  "errors": [
+   {
+    "message": "Type Error: expected v2 to be a record or object.",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "str 1e21..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "8"
+    ]
+   },
+   "4": {
+    "tag": "NUM",
+    "elts": [
+     "5"
+    ]
+   },
+   "5": {
+    "tag": "STR",
+    "elts": [
+     "Undefined reference 'e21'."
+    ],
+    "coord": {
+     "from": 5,
+     "to": 8
+    }
+   },
+   "6": {
+    "tag": "ERROR",
+    "elts": [
+     5,
+     4,
+     3
+    ],
+    "coord": {
+     "from": 5,
+     "to": 8
+    }
+   },
+   "root": 6
+  },
+  "errors": [
+   {
+    "message": "Undefined reference 'e21'.",
+    "from": 5,
+    "to": 8,
+    "text": "e21"
+   }
+  ]
+ },
+ {
+  "src": "str 1e-7..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "8"
+    ]
+   },
+   "4": {
+    "tag": "NUM",
+    "elts": [
+     "5"
+    ]
+   },
+   "5": {
+    "tag": "STR",
+    "elts": [
+     "Undefined reference 'e-7'."
+    ],
+    "coord": {
+     "from": 5,
+     "to": 8
+    }
+   },
+   "6": {
+    "tag": "ERROR",
+    "elts": [
+     5,
+     4,
+     3
+    ],
+    "coord": {
+     "from": 5,
+     "to": 8
+    }
+   },
+   "root": 6
+  },
+  "errors": [
+   {
+    "message": "Undefined reference 'e-7'.",
+    "from": 5,
+    "to": 8,
+    "text": "e-7"
+   }
+  ]
+ },
+ {
+  "src": "set-var \"v\" 3.. get-var \"v\"..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "9": {
+    "tag": "NUM",
+    "elts": [
+     "29"
+    ]
+   },
+   "10": {
+    "tag": "NUM",
+    "elts": [
+     "16"
+    ]
+   },
+   "11": {
+    "tag": "STR",
+    "elts": [
+     "Text after end of program."
+    ],
+    "coord": {
+     "from": 16,
+     "to": 29
+    }
+   },
+   "12": {
+    "tag": "ERROR",
+    "elts": [
+     11,
+     10,
+     9
+    ],
+    "coord": {
+     "from": 16,
+     "to": 29
+    }
+   },
+   "root": 12
+  },
+  "errors": [
+   {
+    "message": "Text after end of program.",
+    "from": 16,
+    "to": 29,
+    "text": "get-var \"v\".."
+   }
+  ]
+ },
+ {
+  "src": "1.. 2.. 3..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "4": {
+    "tag": "NUM",
+    "elts": [
+     "11"
+    ]
+   },
+   "5": {
+    "tag": "NUM",
+    "elts": [
+     "4"
+    ]
+   },
+   "6": {
+    "tag": "STR",
+    "elts": [
+     "Text after end of program."
+    ],
+    "coord": {
+     "from": 4,
+     "to": 11
+    }
+   },
+   "7": {
+    "tag": "ERROR",
+    "elts": [
+     6,
+     5,
+     4
+    ],
+    "coord": {
+     "from": 4,
+     "to": 11
+    }
+   },
+   "root": 7
+  },
+  "errors": [
+   {
+    "message": "Text after end of program.",
+    "from": 4,
+    "to": 11,
+    "text": "2.. 3.."
+   }
+  ]
+ },
+ {
+  "src": "add 1..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "4": {
+    "tag": "NUM",
+    "elts": [
+     "3"
+    ]
+   },
+   "5": {
+    "tag": "NUM",
+    "elts": [
+     "0"
+    ]
+   },
+   "6": {
+    "tag": "STR",
+    "elts": [
+     "Too few arguments for ADD. Expected 2."
+    ],
+    "coord": {
+     "from": 0,
+     "to": 3
+    }
+   },
+   "7": {
+    "tag": "ERROR",
+    "elts": [
+     6,
+     5,
+     4
+    ],
+    "coord": {
+     "from": 0,
+     "to": 3
+    }
+   },
+   "root": 7
+  },
+  "errors": [
+   {
+    "message": "Too few arguments for ADD. Expected 2.",
+    "from": 0,
+    "to": 3,
+    "text": "add"
+   }
+  ]
+ },
+ {
+  "src": "foo..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "1": {
+    "tag": "NUM",
+    "elts": [
+     "3"
+    ]
+   },
+   "2": {
+    "tag": "NUM",
+    "elts": [
+     "0"
+    ]
+   },
+   "3": {
+    "tag": "STR",
+    "elts": [
+     "Undefined reference 'foo'."
+    ],
+    "coord": {
+     "from": 0,
+     "to": 3
+    }
+   },
+   "4": {
+    "tag": "ERROR",
+    "elts": [
+     3,
+     2,
+     1
+    ],
+    "coord": {
+     "from": 0,
+     "to": 3
+    }
+   },
+   "root": 4
+  },
+  "errors": [
+   {
+    "message": "Undefined reference 'foo'.",
+    "from": 0,
+    "to": 3,
+    "text": "foo"
+   }
+  ]
+ },
+ {
+  "src": "add true 1..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "BOOL",
+    "elts": [
+     true
+    ]
+   },
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "1"
+    ]
+   },
+   "6": {
+    "tag": "ADD",
+    "elts": [
+     2,
+     3
+    ]
+   },
+   "7": {
+    "tag": "EXPRS",
+    "elts": [
+     6
+    ]
+   },
+   "8": {
+    "tag": "PROG",
+    "elts": [
+     7
+    ]
+   },
+   "root": 8
+  },
+  "errors": [
+   {
+    "message": "Error in ADD operation: [DecimalError] Invalid argument: true",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "add \"abc\" 1..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "STR",
+    "elts": [
+     "abc"
+    ],
+    "coord": {
+     "from": 4,
+     "to": 9
+    }
+   },
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "1"
+    ]
+   },
+   "6": {
+    "tag": "ADD",
+    "elts": [
+     2,
+     3
+    ]
+   },
+   "7": {
+    "tag": "EXPRS",
+    "elts": [
+     6
+    ]
+   },
+   "8": {
+    "tag": "PROG",
+    "elts": [
+     7
+    ]
+   },
+   "root": 8
+  },
+  "errors": [
+   {
+    "message": "Error in ADD operation: [DecimalError] Invalid argument: abc",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "add null 1..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "NULL",
+    "elts": []
+   },
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "1"
+    ]
+   },
+   "7": {
+    "tag": "ADD",
+    "elts": [
+     2,
+     3
+    ]
+   },
+   "8": {
+    "tag": "EXPRS",
+    "elts": [
+     7
+    ]
+   },
+   "9": {
+    "tag": "PROG",
+    "elts": [
+     8
+    ]
+   },
+   "root": 9
+  },
+  "errors": [
+   {
+    "message": "Error in ADD operation: [DecimalError] Invalid argument: null",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "sub [] 1..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "LIST",
+    "elts": []
+   },
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "1"
+    ]
+   },
+   "6": {
+    "tag": "SUB",
+    "elts": [
+     2,
+     3
+    ]
+   },
+   "7": {
+    "tag": "EXPRS",
+    "elts": [
+     6
+    ]
+   },
+   "8": {
+    "tag": "PROG",
+    "elts": [
+     7
+    ]
+   },
+   "root": 8
+  },
+  "errors": [
+   {
+    "message": "Error in SUB operation: [DecimalError] Invalid argument: ",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "lt \"a\" 1..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "STR",
+    "elts": [
+     "a"
+    ],
+    "coord": {
+     "from": 3,
+     "to": 6
+    }
+   },
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "1"
+    ]
+   },
+   "5": {
+    "tag": "LT",
+    "elts": [
+     2,
+     3
+    ],
+    "coord": {
+     "from": 0,
+     "to": 2
+    }
+   },
+   "7": {
+    "tag": "EXPRS",
+    "elts": [
+     5
+    ]
+   },
+   "8": {
+    "tag": "PROG",
+    "elts": [
+     7
+    ]
+   },
+   "root": 8
+  },
+  "errors": [
+   {
+    "message": "Error in LT operation: [DecimalError] Invalid argument: a",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "hd (tl [])..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "3": {
+    "tag": "LIST",
+    "elts": []
+   },
+   "7": {
+    "tag": "TL",
+    "elts": [
+     3
+    ],
+    "coord": {
+     "from": 4,
+     "to": 6
+    }
+   },
+   "9": {
+    "tag": "PAREN",
+    "elts": [
+     7
+    ]
+   },
+   "10": {
+    "tag": "HD",
+    "elts": [
+     9
+    ],
+    "coord": {
+     "from": 0,
+     "to": 2
+    }
+   },
+   "12": {
+    "tag": "EXPRS",
+    "elts": [
+     10
+    ]
+   },
+   "13": {
+    "tag": "PROG",
+    "elts": [
+     12
+    ]
+   },
+   "root": 13
+  },
+  "errors": [
+   {
+    "message": "Error in TL operation: empty array has no tail",
+    "from": -1,
+    "to": -1
+   },
+   {
+    "message": "Error in HD operation: empty array has no head",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "map (<x: add x true>) [1 2]..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "IDENT",
+    "elts": [
+     "x"
+    ]
+   },
+   "5": {
+    "tag": "BOOL",
+    "elts": [
+     true
+    ]
+   },
+   "7": {
+    "tag": "LIST",
+    "elts": [
+     2
+    ]
+   },
+   "8": {
+    "tag": "LIST",
+    "elts": []
+   },
+   "9": {
+    "tag": "LIST",
+    "elts": [
+     0
+    ]
+   },
+   "13": {
+    "tag": "NUM",
+    "elts": [
+     "1"
+    ]
+   },
+   "14": {
+    "tag": "NUM",
+    "elts": [
+     "2"
+    ]
+   },
+   "15": {
+    "tag": "LIST",
+    "elts": [
+     13,
+     14
+    ]
+   },
+   "19": {
+    "tag": "ADD",
+    "elts": [
+     2,
+     5
+    ]
+   },
+   "20": {
+    "tag": "LAMBDA",
+    "elts": [
+     7,
+     19,
+     8,
+     9
+    ]
+   },
+   "21": {
+    "tag": "PAREN",
+    "elts": [
+     20
+    ]
+   },
+   "22": {
+    "tag": "MAP",
+    "elts": [
+     21,
+     15
+    ],
+    "coord": {
+     "from": 0,
+     "to": 3
+    }
+   },
+   "24": {
+    "tag": "EXPRS",
+    "elts": [
+     22
+    ]
+   },
+   "25": {
+    "tag": "PROG",
+    "elts": [
+     24
+    ]
+   },
+   "root": 25
+  },
+  "errors": [
+   {
+    "message": "Error in ADD operation: [DecimalError] Invalid argument: true",
+    "from": -1,
+    "to": -1
+   },
+   {
+    "message": "Error in ADD operation: [DecimalError] Invalid argument: true",
+    "from": -1,
+    "to": -1
+   },
+   {
+    "message": "Error in ADD operation: [DecimalError] Invalid argument: true",
+    "from": -1,
+    "to": -1
+   },
+   {
+    "message": "Error in ADD operation: [DecimalError] Invalid argument: true",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "concat 1 \"a\"..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "NUM",
+    "elts": [
+     "1"
+    ]
+   },
+   "3": {
+    "tag": "STR",
+    "elts": [
+     "a"
+    ],
+    "coord": {
+     "from": 9,
+     "to": 12
+    }
+   },
+   "6": {
+    "tag": "CONCAT",
+    "elts": [
+     2,
+     3
+    ]
+   },
+   "7": {
+    "tag": "EXPRS",
+    "elts": [
+     6
+    ]
+   },
+   "8": {
+    "tag": "PROG",
+    "elts": [
+     7
+    ]
+   },
+   "root": 8
+  },
+  "errors": [
+   {
+    "message": "Error in CONCAT operation: both arguments must be strings or both must be lists",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "[(hd []) (hd [])]..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "LIST",
+    "elts": []
+   },
+   "10": {
+    "tag": "HD",
+    "elts": [
+     2
+    ],
+    "coord": {
+     "from": 10,
+     "to": 12
+    }
+   },
+   "12": {
+    "tag": "PAREN",
+    "elts": [
+     10
+    ]
+   },
+   "13": {
+    "tag": "HD",
+    "elts": [
+     2
+    ],
+    "coord": {
+     "from": 2,
+     "to": 4
+    }
+   },
+   "15": {
+    "tag": "PAREN",
+    "elts": [
+     13
+    ]
+   },
+   "16": {
+    "tag": "LIST",
+    "elts": [
+     15,
+     12
+    ]
+   },
+   "17": {
+    "tag": "EXPRS",
+    "elts": [
+     16
+    ]
+   },
+   "18": {
+    "tag": "PROG",
+    "elts": [
+     17
+    ]
+   },
+   "root": 18
+  },
+  "errors": [
+   {
+    "message": "Error in HD operation: empty array has no head",
+    "from": -1,
+    "to": -1
+   },
+   {
+    "message": "Error in HD operation: empty array has no head",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "format-number \"0\" (div 1 0)..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "STR",
+    "elts": [
+     "0"
+    ],
+    "coord": {
+     "from": 14,
+     "to": 17
+    }
+   },
+   "4": {
+    "tag": "NUM",
+    "elts": [
+     "1"
+    ]
+   },
+   "5": {
+    "tag": "NUM",
+    "elts": [
+     "0"
+    ]
+   },
+   "10": {
+    "tag": "DIV",
+    "elts": [
+     4,
+     5
+    ]
+   },
+   "11": {
+    "tag": "PAREN",
+    "elts": [
+     10
+    ]
+   },
+   "12": {
+    "tag": "FORMAT_NUMBER",
+    "elts": [
+     2,
+     11
+    ],
+    "coord": {
+     "from": 0,
+     "to": 13
+    }
+   },
+   "14": {
+    "tag": "EXPRS",
+    "elts": [
+     12
+    ]
+   },
+   "15": {
+    "tag": "PROG",
+    "elts": [
+     14
+    ]
+   },
+   "root": 15
+  },
+  "errors": [
+   {
+    "message": "format-number: cannot format Infinity",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "format-number \"0.00\" \"x\"..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "STR",
+    "elts": [
+     "0.00"
+    ],
+    "coord": {
+     "from": 14,
+     "to": 20
+    }
+   },
+   "3": {
+    "tag": "STR",
+    "elts": [
+     "x"
+    ],
+    "coord": {
+     "from": 21,
+     "to": 24
+    }
+   },
+   "5": {
+    "tag": "FORMAT_NUMBER",
+    "elts": [
+     2,
+     3
+    ],
+    "coord": {
+     "from": 0,
+     "to": 13
+    }
+   },
+   "7": {
+    "tag": "EXPRS",
+    "elts": [
+     5
+    ]
+   },
+   "8": {
+    "tag": "PROG",
+    "elts": [
+     7
+    ]
+   },
+   "root": 8
+  },
+  "errors": [
+   {
+    "message": "format-number: expected a number, got \"x\"",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "format-number \"#,##0.0#;[#,##0.0#]\" 5..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "STR",
+    "elts": [
+     "#,##0.0#;[#,##0.0#]"
+    ],
+    "coord": {
+     "from": 14,
+     "to": 35
+    }
+   },
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "5"
+    ]
+   },
+   "5": {
+    "tag": "FORMAT_NUMBER",
+    "elts": [
+     2,
+     3
+    ],
+    "coord": {
+     "from": 0,
+     "to": 13
+    }
+   },
+   "7": {
+    "tag": "EXPRS",
+    "elts": [
+     5
+    ]
+   },
+   "8": {
+    "tag": "PROG",
+    "elts": [
+     7
+    ]
+   },
+   "root": 8
+  },
+  "errors": [
+   {
+    "message": "format-number: […] (colors, conditions and locales) is not supported",
+    "from": 14,
+    "to": 35,
+    "text": "\"#,##0.0#;[#,##0.0#]\""
+   }
+  ]
+ },
+ {
+  "src": "data use \"0166\"..",
+  "set": "corpus",
+  "data": {
+   "y": "wrong"
+  },
+  "ast": {
+   "3": {
+    "tag": "STR",
+    "elts": [
+     "0166"
+    ],
+    "coord": {
+     "from": 9,
+     "to": 15
+    }
+   },
+   "5": {
+    "tag": "USE",
+    "elts": [
+     3
+    ],
+    "coord": {
+     "from": 5,
+     "to": 8
+    }
+   },
+   "7": {
+    "tag": "DATA",
+    "elts": [
+     5
+    ],
+    "coord": {
+     "from": 0,
+     "to": 4
+    }
+   },
+   "9": {
+    "tag": "EXPRS",
+    "elts": [
+     7
+    ]
+   },
+   "10": {
+    "tag": "PROG",
+    "elts": [
+     9
+    ]
+   },
+   "root": 10
+  },
+  "errors": [
+   {
+    "message": "upstream data does not match L0166: (root) must have required property 'x'",
+    "from": -1,
+    "to": -1
+   }
+  ],
+  "schema": {
+   "$id": "conformance-0166",
+   "title": "L0166",
+   "type": "object",
+   "properties": {
+    "x": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "x"
+   ]
+  }
+ },
+ {
+  "src": "data use \"0166\"..",
+  "set": "corpus",
+  "data": {
+   "x": 1
+  },
+  "ast": {
+   "3": {
+    "tag": "STR",
+    "elts": [
+     "0166"
+    ],
+    "coord": {
+     "from": 9,
+     "to": 15
+    }
+   },
+   "5": {
+    "tag": "USE",
+    "elts": [
+     3
+    ],
+    "coord": {
+     "from": 5,
+     "to": 8
+    }
+   },
+   "7": {
+    "tag": "DATA",
+    "elts": [
+     5
+    ],
+    "coord": {
+     "from": 0,
+     "to": 4
+    }
+   },
+   "9": {
+    "tag": "EXPRS",
+    "elts": [
+     7
+    ]
+   },
+   "10": {
+    "tag": "PROG",
+    "elts": [
+     9
+    ]
+   },
+   "root": 10
+  },
+  "errors": [
+   {
+    "message": "use: failed to load L0166/schema.json: HTTP 404 from https://api.graffiticode.org/L0166/schema.json",
+    "from": -1,
+    "to": -1
+   }
+  ],
+  "schema": null
+ },
+ {
+  "src": "use \"abc\"..",
+  "set": "corpus",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "STR",
+    "elts": [
+     "abc"
+    ],
+    "coord": {
+     "from": 4,
+     "to": 9
+    }
+   },
+   "4": {
+    "tag": "USE",
+    "elts": [
+     2
+    ],
+    "coord": {
+     "from": 0,
+     "to": 3
+    }
+   },
+   "6": {
+    "tag": "EXPRS",
+    "elts": [
+     4
+    ]
+   },
+   "7": {
+    "tag": "PROG",
+    "elts": [
+     6
+    ]
+   },
+   "root": 7
+  },
+  "errors": [
+   {
+    "message": "use: argument must be a language id, got \"abc\"",
+    "from": -1,
+    "to": -1
+   }
+  ],
+  "schema": {
+   "$id": "conformance-0166",
+   "title": "L0166",
+   "type": "object",
+   "properties": {
+    "x": {
+     "type": "number"
+    }
+   },
+   "required": [
+    "x"
+   ]
+  }
+ },
+ {
+  "src": "add 1..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "4": {
+    "tag": "NUM",
+    "elts": [
+     "3"
+    ]
+   },
+   "5": {
+    "tag": "NUM",
+    "elts": [
+     "0"
+    ]
+   },
+   "6": {
+    "tag": "STR",
+    "elts": [
+     "Too few arguments for ADD. Expected 2."
+    ],
+    "coord": {
+     "from": 0,
+     "to": 3
+    }
+   },
+   "7": {
+    "tag": "ERROR",
+    "elts": [
+     6,
+     5,
+     4
+    ],
+    "coord": {
+     "from": 0,
+     "to": 3
+    }
+   },
+   "root": 7
+  },
+  "errors": [
+   {
+    "message": "Too few arguments for ADD. Expected 2.",
+    "from": 0,
+    "to": 3,
+    "text": "add"
+   }
+  ]
+ },
+ {
+  "src": "foo..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "1": {
+    "tag": "NUM",
+    "elts": [
+     "3"
+    ]
+   },
+   "2": {
+    "tag": "NUM",
+    "elts": [
+     "0"
+    ]
+   },
+   "3": {
+    "tag": "STR",
+    "elts": [
+     "Undefined reference 'foo'."
+    ],
+    "coord": {
+     "from": 0,
+     "to": 3
+    }
+   },
+   "4": {
+    "tag": "ERROR",
+    "elts": [
+     3,
+     2,
+     1
+    ],
+    "coord": {
+     "from": 0,
+     "to": 3
+    }
+   },
+   "root": 4
+  },
+  "errors": [
+   {
+    "message": "Undefined reference 'foo'.",
+    "from": 0,
+    "to": 3,
+    "text": "foo"
+   }
+  ]
+ },
+ {
+  "src": "add 1 foo..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "9"
+    ]
+   },
+   "4": {
+    "tag": "NUM",
+    "elts": [
+     "6"
+    ]
+   },
+   "5": {
+    "tag": "STR",
+    "elts": [
+     "Undefined reference 'foo'."
+    ],
+    "coord": {
+     "from": 6,
+     "to": 9
+    }
+   },
+   "6": {
+    "tag": "ERROR",
+    "elts": [
+     5,
+     4,
+     3
+    ],
+    "coord": {
+     "from": 6,
+     "to": 9
+    }
+   },
+   "root": 6
+  },
+  "errors": [
+   {
+    "message": "Undefined reference 'foo'.",
+    "from": 6,
+    "to": 9,
+    "text": "foo"
+   }
+  ]
+ },
+ {
+  "src": "add \"é\" foo..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "11"
+    ]
+   },
+   "4": {
+    "tag": "NUM",
+    "elts": [
+     "8"
+    ]
+   },
+   "5": {
+    "tag": "STR",
+    "elts": [
+     "Undefined reference 'foo'."
+    ],
+    "coord": {
+     "from": 8,
+     "to": 11
+    }
+   },
+   "6": {
+    "tag": "ERROR",
+    "elts": [
+     5,
+     4,
+     3
+    ],
+    "coord": {
+     "from": 8,
+     "to": 11
+    }
+   },
+   "root": 6
+  },
+  "errors": [
+   {
+    "message": "Undefined reference 'foo'.",
+    "from": 8,
+    "to": 11,
+    "text": "foo"
+   }
+  ]
+ },
+ {
+  "src": "add \"中文\" foo..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "12"
+    ]
+   },
+   "4": {
+    "tag": "NUM",
+    "elts": [
+     "9"
+    ]
+   },
+   "5": {
+    "tag": "STR",
+    "elts": [
+     "Undefined reference 'foo'."
+    ],
+    "coord": {
+     "from": 9,
+     "to": 12
+    }
+   },
+   "6": {
+    "tag": "ERROR",
+    "elts": [
+     5,
+     4,
+     3
+    ],
+    "coord": {
+     "from": 9,
+     "to": 12
+    }
+   },
+   "root": 6
+  },
+  "errors": [
+   {
+    "message": "Undefined reference 'foo'.",
+    "from": 9,
+    "to": 12,
+    "text": "foo"
+   }
+  ]
+ },
+ {
+  "src": "add \"ß\" (sub 1)..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "8": {
+    "tag": "NUM",
+    "elts": [
+     "12"
+    ]
+   },
+   "9": {
+    "tag": "NUM",
+    "elts": [
+     "9"
+    ]
+   },
+   "10": {
+    "tag": "STR",
+    "elts": [
+     "Too few arguments for SUB. Expected 2."
+    ],
+    "coord": {
+     "from": 9,
+     "to": 12
+    }
+   },
+   "11": {
+    "tag": "ERROR",
+    "elts": [
+     10,
+     9,
+     8
+    ],
+    "coord": {
+     "from": 9,
+     "to": 12
+    }
+   },
+   "root": 11
+  },
+  "errors": [
+   {
+    "message": "Too few arguments for SUB. Expected 2.",
+    "from": 9,
+    "to": 12,
+    "text": "sub"
+   }
+  ]
+ },
+ {
+  "src": "add \"😀\" foo..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "12"
+    ]
+   },
+   "4": {
+    "tag": "NUM",
+    "elts": [
+     "9"
+    ]
+   },
+   "5": {
+    "tag": "STR",
+    "elts": [
+     "Undefined reference 'foo'."
+    ],
+    "coord": {
+     "from": 9,
+     "to": 12
+    }
+   },
+   "6": {
+    "tag": "ERROR",
+    "elts": [
+     5,
+     4,
+     3
+    ],
+    "coord": {
+     "from": 9,
+     "to": 12
+    }
+   },
+   "root": 6
+  },
+  "errors": [
+   {
+    "message": "Undefined reference 'foo'.",
+    "from": 9,
+    "to": 12,
+    "text": "foo"
+   }
+  ]
+ },
+ {
+  "src": "add \"😀😀\" (sub 1)..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "8": {
+    "tag": "NUM",
+    "elts": [
+     "15"
+    ]
+   },
+   "9": {
+    "tag": "NUM",
+    "elts": [
+     "12"
+    ]
+   },
+   "10": {
+    "tag": "STR",
+    "elts": [
+     "Too few arguments for SUB. Expected 2."
+    ],
+    "coord": {
+     "from": 12,
+     "to": 15
+    }
+   },
+   "11": {
+    "tag": "ERROR",
+    "elts": [
+     10,
+     9,
+     8
+    ],
+    "coord": {
+     "from": 12,
+     "to": 15
+    }
+   },
+   "root": 11
+  },
+  "errors": [
+   {
+    "message": "Too few arguments for SUB. Expected 2.",
+    "from": 12,
+    "to": 15,
+    "text": "sub"
+   }
+  ]
+ },
+ {
+  "src": "concat \"😀\" (add 1)..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "8": {
+    "tag": "NUM",
+    "elts": [
+     "16"
+    ]
+   },
+   "9": {
+    "tag": "NUM",
+    "elts": [
+     "13"
+    ]
+   },
+   "10": {
+    "tag": "STR",
+    "elts": [
+     "Too few arguments for ADD. Expected 2."
+    ],
+    "coord": {
+     "from": 13,
+     "to": 16
+    }
+   },
+   "11": {
+    "tag": "ERROR",
+    "elts": [
+     10,
+     9,
+     8
+    ],
+    "coord": {
+     "from": 13,
+     "to": 16
+    }
+   },
+   "root": 11
+  },
+  "errors": [
+   {
+    "message": "Too few arguments for ADD. Expected 2.",
+    "from": 13,
+    "to": 16,
+    "text": "add"
+   }
+  ]
+ },
+ {
+  "src": "add \"é\" foo..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "12"
+    ]
+   },
+   "4": {
+    "tag": "NUM",
+    "elts": [
+     "9"
+    ]
+   },
+   "5": {
+    "tag": "STR",
+    "elts": [
+     "Undefined reference 'foo'."
+    ],
+    "coord": {
+     "from": 9,
+     "to": 12
+    }
+   },
+   "6": {
+    "tag": "ERROR",
+    "elts": [
+     5,
+     4,
+     3
+    ],
+    "coord": {
+     "from": 9,
+     "to": 12
+    }
+   },
+   "root": 6
+  },
+  "errors": [
+   {
+    "message": "Undefined reference 'foo'.",
+    "from": 9,
+    "to": 12,
+    "text": "foo"
+   }
+  ]
+ },
+ {
+  "src": "add \"ä́\" (sub 1)..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "8": {
+    "tag": "NUM",
+    "elts": [
+     "14"
+    ]
+   },
+   "9": {
+    "tag": "NUM",
+    "elts": [
+     "11"
+    ]
+   },
+   "10": {
+    "tag": "STR",
+    "elts": [
+     "Too few arguments for SUB. Expected 2."
+    ],
+    "coord": {
+     "from": 11,
+     "to": 14
+    }
+   },
+   "11": {
+    "tag": "ERROR",
+    "elts": [
+     10,
+     9,
+     8
+    ],
+    "coord": {
+     "from": 11,
+     "to": 14
+    }
+   },
+   "root": 11
+  },
+  "errors": [
+   {
+    "message": "Too few arguments for SUB. Expected 2.",
+    "from": 11,
+    "to": 14,
+    "text": "sub"
+   }
+  ]
+ },
+ {
+  "src": "add \"👩‍👩‍👧\" foo..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "18"
+    ]
+   },
+   "4": {
+    "tag": "NUM",
+    "elts": [
+     "15"
+    ]
+   },
+   "5": {
+    "tag": "STR",
+    "elts": [
+     "Undefined reference 'foo'."
+    ],
+    "coord": {
+     "from": 15,
+     "to": 18
+    }
+   },
+   "6": {
+    "tag": "ERROR",
+    "elts": [
+     5,
+     4,
+     3
+    ],
+    "coord": {
+     "from": 15,
+     "to": 18
+    }
+   },
+   "root": 6
+  },
+  "errors": [
+   {
+    "message": "Undefined reference 'foo'.",
+    "from": 15,
+    "to": 18,
+    "text": "foo"
+   }
+  ]
+ },
+ {
+  "src": "add \"\\u00e9\" foo..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "16"
+    ]
+   },
+   "4": {
+    "tag": "NUM",
+    "elts": [
+     "13"
+    ]
+   },
+   "5": {
+    "tag": "STR",
+    "elts": [
+     "Undefined reference 'foo'."
+    ],
+    "coord": {
+     "from": 13,
+     "to": 16
+    }
+   },
+   "6": {
+    "tag": "ERROR",
+    "elts": [
+     5,
+     4,
+     3
+    ],
+    "coord": {
+     "from": 13,
+     "to": 16
+    }
+   },
+   "root": 6
+  },
+  "errors": [
+   {
+    "message": "Undefined reference 'foo'.",
+    "from": 13,
+    "to": 16,
+    "text": "foo"
+   }
+  ]
+ },
+ {
+  "src": "add \"x\"\nfoo..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "11"
+    ]
+   },
+   "4": {
+    "tag": "NUM",
+    "elts": [
+     "8"
+    ]
+   },
+   "5": {
+    "tag": "STR",
+    "elts": [
+     "Undefined reference 'foo'."
+    ],
+    "coord": {
+     "from": 8,
+     "to": 11
+    }
+   },
+   "6": {
+    "tag": "ERROR",
+    "elts": [
+     5,
+     4,
+     3
+    ],
+    "coord": {
+     "from": 8,
+     "to": 11
+    }
+   },
+   "root": 6
+  },
+  "errors": [
+   {
+    "message": "Undefined reference 'foo'.",
+    "from": 8,
+    "to": 11,
+    "text": "foo"
+   }
+  ]
+ },
+ {
+  "src": "add \"😀\"\n\nfoo..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "13"
+    ]
+   },
+   "4": {
+    "tag": "NUM",
+    "elts": [
+     "10"
+    ]
+   },
+   "5": {
+    "tag": "STR",
+    "elts": [
+     "Undefined reference 'foo'."
+    ],
+    "coord": {
+     "from": 10,
+     "to": 13
+    }
+   },
+   "6": {
+    "tag": "ERROR",
+    "elts": [
+     5,
+     4,
+     3
+    ],
+    "coord": {
+     "from": 10,
+     "to": 13
+    }
+   },
+   "root": 6
+  },
+  "errors": [
+   {
+    "message": "Undefined reference 'foo'.",
+    "from": 10,
+    "to": 13,
+    "text": "foo"
+   }
+  ]
+ },
+ {
+  "src": "add \"中\"\r\nfoo..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "12"
+    ]
+   },
+   "4": {
+    "tag": "NUM",
+    "elts": [
+     "9"
+    ]
+   },
+   "5": {
+    "tag": "STR",
+    "elts": [
+     "Undefined reference 'foo'."
+    ],
+    "coord": {
+     "from": 9,
+     "to": 12
+    }
+   },
+   "6": {
+    "tag": "ERROR",
+    "elts": [
+     5,
+     4,
+     3
+    ],
+    "coord": {
+     "from": 9,
+     "to": 12
+    }
+   },
+   "root": 6
+  },
+  "errors": [
+   {
+    "message": "Undefined reference 'foo'.",
+    "from": 9,
+    "to": 12,
+    "text": "foo"
+   }
+  ]
+ },
+ {
+  "src": "\"😀\"\nadd 1..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "5": {
+    "tag": "NUM",
+    "elts": [
+     "8"
+    ]
+   },
+   "6": {
+    "tag": "NUM",
+    "elts": [
+     "5"
+    ]
+   },
+   "7": {
+    "tag": "STR",
+    "elts": [
+     "Too few arguments for ADD. Expected 2."
+    ],
+    "coord": {
+     "from": 5,
+     "to": 8
+    }
+   },
+   "8": {
+    "tag": "ERROR",
+    "elts": [
+     7,
+     6,
+     5
+    ],
+    "coord": {
+     "from": 5,
+     "to": 8
+    }
+   },
+   "root": 8
+  },
+  "errors": [
+   {
+    "message": "Too few arguments for ADD. Expected 2.",
+    "from": 5,
+    "to": 8,
+    "text": "add"
+   }
+  ]
+ },
+ {
+  "src": "add\n  \"é\"\n  (sub 1)..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "8": {
+    "tag": "NUM",
+    "elts": [
+     "16"
+    ]
+   },
+   "9": {
+    "tag": "NUM",
+    "elts": [
+     "13"
+    ]
+   },
+   "10": {
+    "tag": "STR",
+    "elts": [
+     "Too few arguments for SUB. Expected 2."
+    ],
+    "coord": {
+     "from": 13,
+     "to": 16
+    }
+   },
+   "11": {
+    "tag": "ERROR",
+    "elts": [
+     10,
+     9,
+     8
+    ],
+    "coord": {
+     "from": 13,
+     "to": 16
+    }
+   },
+   "root": 11
+  },
+  "errors": [
+   {
+    "message": "Too few arguments for SUB. Expected 2.",
+    "from": 13,
+    "to": 16,
+    "text": "sub"
+   }
+  ]
+ },
+ {
+  "src": "[foo bar]..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "1": {
+    "tag": "NUM",
+    "elts": [
+     "4"
+    ]
+   },
+   "2": {
+    "tag": "NUM",
+    "elts": [
+     "1"
+    ]
+   },
+   "3": {
+    "tag": "STR",
+    "elts": [
+     "Undefined reference 'foo'."
+    ],
+    "coord": {
+     "from": 1,
+     "to": 4
+    }
+   },
+   "4": {
+    "tag": "ERROR",
+    "elts": [
+     3,
+     2,
+     1
+    ],
+    "coord": {
+     "from": 1,
+     "to": 4
+    }
+   },
+   "root": 4
+  },
+  "errors": [
+   {
+    "message": "Undefined reference 'foo'.",
+    "from": 1,
+    "to": 4,
+    "text": "foo"
+   }
+  ]
+ },
+ {
+  "src": "[1 foo]..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "NUM",
+    "elts": [
+     "6"
+    ]
+   },
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "3"
+    ]
+   },
+   "4": {
+    "tag": "STR",
+    "elts": [
+     "Undefined reference 'foo'."
+    ],
+    "coord": {
+     "from": 3,
+     "to": 6
+    }
+   },
+   "5": {
+    "tag": "ERROR",
+    "elts": [
+     4,
+     3,
+     2
+    ],
+    "coord": {
+     "from": 3,
+     "to": 6
+    }
+   },
+   "root": 5
+  },
+  "errors": [
+   {
+    "message": "Undefined reference 'foo'.",
+    "from": 3,
+    "to": 6,
+    "text": "foo"
+   }
+  ]
+ },
+ {
+  "src": "[1 foo bar]..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "NUM",
+    "elts": [
+     "7"
+    ]
+   },
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "4"
+    ]
+   },
+   "4": {
+    "tag": "STR",
+    "elts": [
+     "Undefined reference 'foo'."
+    ],
+    "coord": {
+     "from": 4,
+     "to": 7
+    }
+   },
+   "5": {
+    "tag": "ERROR",
+    "elts": [
+     4,
+     3,
+     2
+    ],
+    "coord": {
+     "from": 4,
+     "to": 7
+    }
+   },
+   "root": 5
+  },
+  "errors": [
+   {
+    "message": "Undefined reference 'foo'.",
+    "from": 4,
+    "to": 7,
+    "text": "oo "
+   }
+  ]
+ },
+ {
+  "src": "[\"😀\" foo 1]..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "NUM",
+    "elts": [
+     "10"
+    ]
+   },
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "7"
+    ]
+   },
+   "4": {
+    "tag": "STR",
+    "elts": [
+     "Undefined reference 'foo'."
+    ],
+    "coord": {
+     "from": 7,
+     "to": 10
+    }
+   },
+   "5": {
+    "tag": "ERROR",
+    "elts": [
+     4,
+     3,
+     2
+    ],
+    "coord": {
+     "from": 7,
+     "to": 10
+    }
+   },
+   "root": 5
+  },
+  "errors": [
+   {
+    "message": "Undefined reference 'foo'.",
+    "from": 7,
+    "to": 10,
+    "text": "oo "
+   }
+  ]
+ },
+ {
+  "src": "{a: foo b: 1}..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "NUM",
+    "elts": [
+     "7"
+    ]
+   },
+   "3": {
+    "tag": "NUM",
+    "elts": [
+     "4"
+    ]
+   },
+   "4": {
+    "tag": "STR",
+    "elts": [
+     "Undefined reference 'foo'."
+    ],
+    "coord": {
+     "from": 4,
+     "to": 7
+    }
+   },
+   "5": {
+    "tag": "ERROR",
+    "elts": [
+     4,
+     3,
+     2
+    ],
+    "coord": {
+     "from": 4,
+     "to": 7
+    }
+   },
+   "root": 5
+  },
+  "errors": [
+   {
+    "message": "Undefined reference 'foo'.",
+    "from": 4,
+    "to": 7,
+    "text": "foo"
+   }
+  ]
+ },
+ {
+  "src": "concat \"😀\" (hd [])..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "STR",
+    "elts": [
+     "😀"
+    ],
+    "coord": {
+     "from": 7,
+     "to": 11
+    }
+   },
+   "4": {
+    "tag": "LIST",
+    "elts": []
+   },
+   "8": {
+    "tag": "HD",
+    "elts": [
+     4
+    ],
+    "coord": {
+     "from": 13,
+     "to": 15
+    }
+   },
+   "10": {
+    "tag": "PAREN",
+    "elts": [
+     8
+    ]
+   },
+   "12": {
+    "tag": "CONCAT",
+    "elts": [
+     2,
+     10
+    ]
+   },
+   "13": {
+    "tag": "EXPRS",
+    "elts": [
+     12
+    ]
+   },
+   "14": {
+    "tag": "PROG",
+    "elts": [
+     13
+    ]
+   },
+   "root": 14
+  },
+  "errors": [
+   {
+    "message": "Error in HD operation: empty array has no head",
+    "from": -1,
+    "to": -1
+   },
+   {
+    "message": "Error in CONCAT operation: both arguments must be strings or both must be lists",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ },
+ {
+  "src": "add \"中\"\n(hd [])..",
+  "set": "positions",
+  "data": {},
+  "ast": {
+   "2": {
+    "tag": "STR",
+    "elts": [
+     "中"
+    ],
+    "coord": {
+     "from": 4,
+     "to": 7
+    }
+   },
+   "4": {
+    "tag": "LIST",
+    "elts": []
+   },
+   "8": {
+    "tag": "HD",
+    "elts": [
+     4
+    ],
+    "coord": {
+     "from": 9,
+     "to": 11
+    }
+   },
+   "10": {
+    "tag": "PAREN",
+    "elts": [
+     8
+    ]
+   },
+   "12": {
+    "tag": "ADD",
+    "elts": [
+     2,
+     10
+    ]
+   },
+   "13": {
+    "tag": "EXPRS",
+    "elts": [
+     12
+    ]
+   },
+   "14": {
+    "tag": "PROG",
+    "elts": [
+     13
+    ]
+   },
+   "root": 14
+  },
+  "errors": [
+   {
+    "message": "Error in HD operation: empty array has no head",
+    "from": -1,
+    "to": -1
+   },
+   {
+    "message": "Error in ADD operation: [DecimalError] Invalid argument: 中",
+    "from": -1,
+    "to": -1
+   }
+  ]
+ }
+]
