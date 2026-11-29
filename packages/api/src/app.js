@@ -38,6 +38,7 @@ import { buildLang } from "./lang/index.js";
 import { buildChainAdmission, parseChainAdmission } from "./admission.js";
 import * as routes from "./routes/index.js";
 import { createStorers } from "./storage/index.js";
+import { deadlineMiddleware } from "./deadline.js";
 
 // The C4 assignment store, built on its first call, so an api that never interprets a
 // getOrCreate stage never constructs it.
@@ -195,6 +196,10 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
   // stream callbacks lose (the preview parser does so itself).
   app.use("/preview/sign", routes.previewSignBodyParser);
   app.use(withinRequestContext(express.json({ limit: "50mb" })));
+  // One deadline for the whole request (deadline.js, error handling PR 2e):
+  // every language, preflight and Policy call it makes, their body reads and
+  // their retry waits share what is left of it.
+  app.use(deadlineMiddleware());
   app.use(methodOverride());
   // C5 render grants (render-grant.js): before every route and before user
   // authentication, so a grant reaches only GET /form and GET /data.

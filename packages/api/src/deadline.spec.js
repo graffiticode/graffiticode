@@ -1,0 +1,154 @@
+import http from "node:http";
+import {
+  budgetedFetch, callBudget, deadlineMiddleware, DeadlineExceeded, fitsWait, MIN_ATTEMPT_MS, remainingMs,
+  REQUEST_DEADLINE_MS, runWithDeadline, runWithoutDeadline,
+} from "./deadline.js";
+
+// A response whose body never finishes: the headers and one chunk, then
+// nothing, until the client gives up.
+const startStalling = async ({ status = 200 } = {}) => {
+  const sockets = new Set();
+  let requests = 0;
+  let abandoned = 0;
+  const server = http.createServer((_req, res) => {
+    requests++;
+    res.on("close", () => { abandoned++; });
+    res.writeHead(status, { "Content-Type": "application/json" });
+    res.write("{\"data\":");
+  });
+  server.on("connection", socket => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", () => resolve(undefined)));
+  const { port } = /** @type {import("node:net").AddressInfo} */ (server.address());
+  return {
+    url: `http://127.0.0.1:${port}/`,
+    requests: () => requests,
+    // Responses the client stopped reading (their request was aborted).
+    abandoned: () => abandoned,
+    close: () => new Promise(resolve => {
+      for (const socket of sockets) socket.destroy();
+      server.close(() => resolve(undefined));
+    }),
+  };
+};
+
+describe("a request's deadline", () => {
+  it("leaves work outside a request unbounded, and bounds work inside one", async () => {
+    expect(remainingMs()).toBe(Infinity);
+    await runWithDeadline(1000, async () => {
+      expect(remainingMs()).toBeGreaterThan(900);
+      expect(remainingMs()).toBeLessThanOrEqual(1000);
+      // Across an await, still the same budget.
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(remainingMs()).toBeLessThan(990);
+      // Work that outlives the request has none.
+      await runWithoutDeadline(async () => expect(remainingMs()).toBe(Infinity));
+    });
+  });
+
+  it("never gives a nested call more than the request has left", async () => {
+    await runWithDeadline(200, () => runWithDeadline(10_000, () => {
+      expect(remainingMs()).toBeLessThanOrEqual(200);
+    }));
+    await runWithDeadline(10_000, () => runWithDeadline(200, () => {
+      expect(remainingMs()).toBeLessThanOrEqual(200);
+    }));
+  });
+
+  it("cuts a call's cap to what is left, and sends nothing once it is gone", async () => {
+    expect(callBudget(30_000).ms).toBe(30_000);
+    await runWithDeadline(500, () => {
+      const call = callBudget(30_000);
+      expect(call.ms).toBeLessThanOrEqual(500);
+      call.clear();
+      expect(callBudget(100).ms).toBe(100);
+    });
+    let clock = 0;
+    await runWithDeadline(100, () => {
+      clock = 100;
+      expect(() => callBudget(30_000)).toThrow(DeadlineExceeded);
+      try {
+        callBudget(30_000);
+      } catch (e) {
+        expect(e).toMatchObject({ code: "DEADLINE_EXCEEDED", sent: false });
+      }
+    }, { now: () => clock });
+  });
+
+  it("allows a wait only when it and an attempt after it fit", async () => {
+    expect(fitsWait(60_000)).toBe(true);
+    await runWithDeadline(MIN_ATTEMPT_MS + 500, () => {
+      expect(fitsWait(100)).toBe(true);
+      expect(fitsWait(600)).toBe(false);
+    });
+  });
+
+  it("gives every request REQUEST_DEADLINE_MS from the middleware", async () => {
+    expect(REQUEST_DEADLINE_MS).toBe(280_000);
+    let seen;
+    await new Promise(resolve => deadlineMiddleware()({}, {}, () => {
+      seen = remainingMs();
+      resolve(undefined);
+    }));
+    expect(seen).toBeGreaterThan(REQUEST_DEADLINE_MS - 1000);
+    expect(seen).toBeLessThanOrEqual(REQUEST_DEADLINE_MS);
+  });
+});
+
+describe("budgetedFetch", () => {
+  let server;
+  afterEach(async () => {
+    await server?.close();
+    server = null;
+  });
+
+  it("ends a body that stalls past the request's remaining budget, and abandons the request", async () => {
+    server = await startStalling();
+    const doFetch = budgetedFetch(fetch, { capMs: 30_000 });
+    const started = Date.now();
+    await runWithDeadline(300, async () => {
+      const res = await doFetch(server.url);
+      expect(res.status).toBe(200);
+      await expect(res.json()).rejects.toMatchObject({ constructor: DeadlineExceeded, sent: true });
+    });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(server.abandoned()).toBe(1);
+  });
+
+  it("holds a body to its own cap with no request budget", async () => {
+    server = await startStalling();
+    const res = await budgetedFetch(fetch, { capMs: 200 })(server.url);
+    const started = Date.now();
+    await expect(res.json()).rejects.toBeInstanceOf(DeadlineExceeded);
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it("sends nothing once the budget is gone", async () => {
+    server = await startStalling();
+    let clock = 0;
+    await runWithDeadline(10, async () => {
+      clock = 10;
+      await expect(budgetedFetch(fetch, { capMs: 30_000 })(server.url)).rejects.toMatchObject({ sent: false });
+    }, { now: () => clock });
+    expect(server.requests()).toBe(0);
+  });
+
+  it("reads a whole answer that arrives in time, and passes everything else through", async () => {
+    const quick = http.createServer((_req, res) => {
+      res.writeHead(201, { "Content-Type": "application/json", "X-Test": "1" });
+      res.end("{\"ok\":true}");
+    });
+    await new Promise(resolve => quick.listen(0, "127.0.0.1", () => resolve(undefined)));
+    const { port } = /** @type {import("node:net").AddressInfo} */ (quick.address());
+    try {
+      const res = await runWithDeadline(5_000, () => budgetedFetch(fetch, { capMs: 5_000 })(`http://127.0.0.1:${port}/`));
+      expect([res.status, res.ok, res.headers.get("x-test")]).toEqual([201, true, "1"]);
+      await expect(res.json()).resolves.toEqual({ ok: true });
+    } finally {
+      await new Promise(resolve => quick.close(() => resolve(undefined)));
+    }
+  });
+});

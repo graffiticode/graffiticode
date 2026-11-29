@@ -9,6 +9,7 @@
 
 import { createHash } from "node:crypto";
 import { buildPolicyRequest, PolicyRefused } from "@graffiticode/policy/client";
+import { budgetedFetch, POLICY_CALL_DEADLINE_MS } from "./deadline.js";
 
 // The client and its refusal live in @graffiticode/policy (shared with
 // Broker); re-exported here so api's imports and `instanceof` checks are
@@ -48,7 +49,10 @@ export const buildMetadataIdToken = ({ fetch: doFetch = fetch } = {}) => {
 };
 
 export const buildAllocateInvocation = ({ policyUrl, idToken, fetch: doFetch = fetch }) => {
-  const request = buildPolicyRequest({ policyUrl, idToken, fetch: doFetch });
+  // Held to the Policy call deadline and the request's budget, body included
+  // (deadline.js, PR 2e); one the deadline ends throws as an unreachable
+  // Policy does.
+  const request = buildPolicyRequest({ policyUrl, idToken, fetch: budgetedFetch(doFetch, { capMs: POLICY_CALL_DEADLINE_MS }) });
   return async ({ authToken, connectionId, taskId, options, idempotencyKey = null, admission = false }) => {
     const { ok, status, body } = await request("POST", "/v1/invocations", {
       authToken,

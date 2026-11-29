@@ -27,6 +27,7 @@ import { createLocalJWKSet } from "jose";
 import { verifyToken } from "@graffiticode/policy/tokens";
 import { HttpError } from "./errors/http.js";
 import { writesOutsideCommandControl } from "@graffiticode/common/protected-registry";
+import { budgetedFetch, POLICY_CALL_DEADLINE_MS, runWithoutDeadline } from "./deadline.js";
 
 export const RENDER_GRANT_HEADER = "graffiticode-render-grant";
 
@@ -63,6 +64,10 @@ export const JWKS_REFETCH_MS = 30 * 1000;
 /** @param {{ policyUrl: string, idToken: (audience: string) => Promise<string>, fetch?: any, now?: () => number }} options */
 export const buildPolicyJwks = ({ policyUrl, idToken, fetch: doFetch = fetch, now = () => Date.now() }) => {
   const url = new URL("/v1/jwks", policyUrl).toString();
+  // Held to the Policy call deadline, body included (deadline.js, PR 2e). A
+  // refresh is shared by every request waiting for it, so no one request's
+  // budget ends it (runWithoutDeadline).
+  const jwksFetch = budgetedFetch(doFetch, { capMs: POLICY_CALL_DEADLINE_MS });
   let held = null;
   let fetchedAt = -Infinity;
   // One refresh at a time, shared: every request that arrives while it runs
@@ -70,7 +75,7 @@ export const buildPolicyJwks = ({ policyUrl, idToken, fetch: doFetch = fetch, no
   // the keys it is replacing. Its failure is every waiter's 503.
   let inflight = null;
   const refresh = () => {
-    inflight ??= load().finally(() => {
+    inflight ??= runWithoutDeadline(load).finally(() => {
       inflight = null;
     });
     return inflight;
@@ -81,7 +86,7 @@ export const buildPolicyJwks = ({ policyUrl, idToken, fetch: doFetch = fetch, no
     let body;
     try {
       const token = await idToken(policyUrl);
-      const res = await doFetch(url, { headers: { Authorization: `Bearer ${token}` } });
+      const res = await jwksFetch(url, { headers: { Authorization: `Bearer ${token}` } });
       if (!res.ok) throw new Error(`jwks answered ${res.status}`);
       body = await res.json();
     } catch (e) {

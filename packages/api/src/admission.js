@@ -14,6 +14,7 @@
 
 import { buildPolicyRequest, PolicyRefused } from "@graffiticode/policy/client";
 import { readRefusal } from "./lang/bounded-body.js";
+import { budgetedFetch, callBudget, POLICY_CALL_DEADLINE_MS } from "./deadline.js";
 
 export const normalizeLang = lang => String(lang ?? "").replace(/^L/i, "").padStart(4, "0");
 const languageAudience = lang => `urn:graffiticode:${normalizeLang(lang)}`;
@@ -40,7 +41,9 @@ export class PreflightRefused extends Error {
 const PREFLIGHT_REFUSED_REASON = "preflight-refused";
 
 // A preflight runs nothing, so it needs no more than a read's deadline; it
-// covers the answer's body as well.
+// covers the answer's body as well, and within a request it is cut to what the
+// request has left (deadline.js, PR 2e). A preflight the deadline ends, before
+// or after it was sent, is unreachable, as before: nothing runs.
 export const PREFLIGHT_DEADLINE_MS = 30000;
 
 // `CHAIN_ADMISSION`: off (the default), canary (only the connections named by
@@ -57,7 +60,10 @@ export const parseChainAdmission = (env = process.env) => {
 // `baseUrlFor(lang)`: the language's normal URL (env or config, never a
 // user's override). `idToken(audience)`: this service's Google ID token.
 export const buildChainAdmission = ({ policyUrl, idToken, baseUrlFor, fetch: doFetch = fetch, preflightDeadlineMs = PREFLIGHT_DEADLINE_MS }) => {
-  const request = buildPolicyRequest({ policyUrl, idToken, fetch: doFetch });
+  // Policy's answers, body included, are held to the Policy call deadline and
+  // the request's budget; one the deadline ends throws as an unreachable
+  // Policy does (deadline.js).
+  const request = buildPolicyRequest({ policyUrl, idToken, fetch: budgetedFetch(doFetch, { capMs: POLICY_CALL_DEADLINE_MS }) });
   const policyData = async (path, authToken, body) => {
     const { ok, status, body: json } = await request("POST", path, { authToken, body });
     // Admission refuses with 409 (plan-mismatch, revision-retiring) and 503
@@ -81,8 +87,13 @@ export const buildChainAdmission = ({ policyUrl, idToken, baseUrlFor, fetch: doF
       } catch (e) {
         throw new PreflightUnavailable(`preflight of ${stage} unreachable: no identity token (${e?.name ?? "error"})`);
       }
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), preflightDeadlineMs);
+      let budget;
+      try {
+        budget = callBudget(preflightDeadlineMs);
+      } catch {
+        throw new PreflightUnavailable(`preflight of ${stage} not sent: the request's deadline has passed`);
+      }
+      const { ms, signal, clear } = budget;
       try {
         let res;
         try {
@@ -90,10 +101,10 @@ export const buildChainAdmission = ({ policyUrl, idToken, baseUrlFor, fetch: doF
             method: "POST",
             headers: { "Content-Type": "application/json", "X-Caller-Identity": identity },
             body: JSON.stringify({ stage, lang: normalizeLang(lang), code }),
-            signal: controller.signal,
+            signal,
           });
         } catch (e) {
-          throw new PreflightUnavailable(`preflight of ${stage} unreachable: ${controller.signal.aborted ? `no answer in ${preflightDeadlineMs} ms` : e?.message}`);
+          throw new PreflightUnavailable(`preflight of ${stage} unreachable: ${signal.aborted ? `no answer in ${ms} ms` : e?.message}`);
         }
         if (res.status >= 400 && res.status < 500) {
           let refusal;
@@ -113,7 +124,7 @@ export const buildChainAdmission = ({ policyUrl, idToken, baseUrlFor, fetch: doF
         }
         return json.data;
       } finally {
-        clearTimeout(timer);
+        clear();
       }
     },
   };
