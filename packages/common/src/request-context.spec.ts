@@ -17,4 +17,15 @@ describe("request context", () => {
     expect(ids[0]).not.toBe(ids[1]);
     expect(currentRequestId()).toBeUndefined();
   });
+
+  it("names each response's request in X-Request-Id, the id its records carry", async () => {
+    const headers: Record<string, string> = {};
+    const res = { setHeader: (name: string, value: string) => { headers[name] = value; } };
+    let seen: string | undefined;
+    await new Promise<void>(resolve => requestContextMiddleware({}, res, () => {
+      seen = currentRequestId();
+      resolve();
+    }));
+    expect(headers["X-Request-Id"]).toBe(seen);
+  });
 });

@@ -85,8 +85,10 @@ describe("routes/utils", () => {
       const res = await request(app).get("/");
       expect(res.status).toBe(404);
       expect(res.headers["cache-control"]).toBe("no-store");
-      // `category` (spec FAIL-01, W3) is the one reviewed addition to this body.
-      expect(res.body).toEqual({ status: "error", error: { code: 404, message: "nope", category: "malformed" } });
+      // `category` (spec FAIL-01, W3), and the public fields (error handling
+      // PR 2b), are the reviewed additions to this body; outside a request
+      // there is no requestRef.
+      expect(res.body).toEqual({ status: "error", error: { code: 404, message: "nope", category: "malformed", version: 1, recovery: { action: "none", operation: null } } });
     });
 
     it("keeps the error code separate from the HTTP status", async () => {
@@ -97,7 +99,7 @@ describe("routes/utils", () => {
       });
       const res = await request(app).get("/");
       expect(res.status).toBe(400);
-      expect(res.body).toEqual({ status: "error", error: { code: 4001, message: "bad", category: "malformed" } });
+      expect(res.body).toEqual({ status: "error", error: { code: 4001, message: "bad", category: "malformed", version: 1, recovery: { action: "none", operation: null } } });
     });
 
     it("passes any other error to next()", async () => {
@@ -117,7 +119,10 @@ describe("routes/utils", () => {
 
   it("builds response envelopes", () => {
     expect(createError(1, "m")).toEqual({ code: 1, message: "m" });
-    expect(createErrorResponse({ code: 1 })).toEqual({ status: "error", error: { code: 1 } });
+    // The body's own fields, and the public ones it lacks (PR 2b).
+    expect(createErrorResponse({ code: 1 })).toEqual({ status: "error", error: { code: 1, category: "unavailable", message: "The service couldn't handle the request now.", version: 1, recovery: { action: "none", operation: null } } });
+    expect(createErrorResponse({ code: 403, message: "m", reason: "not-granted", category: "permission" }).error)
+      .toEqual({ code: 403, message: "m", reason: "not-granted", category: "permission", version: 1, recovery: { action: "change-connection", operation: null } });
     // @ts-expect-error TS-MIGRATE: test double or fixture does not match the type checkJs infers for the real dependency
     expect(createCompileSuccessResponse({ id: "i", data: 2, extra: 3 })).toEqual({ status: "success", id: "i", data: 2 });
     // @ts-expect-error TS-MIGRATE: test double or fixture does not match the type checkJs infers for the real dependency

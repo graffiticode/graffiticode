@@ -111,6 +111,18 @@ describe("recoveryFor", () => {
     expect(recoveryFor(undefined).action).toBe("none");
   });
 
+  it("retries a temporary refusal only when nothing else decides", () => {
+    // No rule of its own: the thrower's word that nothing ran.
+    expect(recoveryFor("item-authority-unavailable", { temporary: true }).action).toBe("retry-same-key");
+    expect(recoveryFor("no-such-reason", { temporary: true }).action).toBe("retry-same-key");
+    expect(recoveryFor("item-authority-unavailable").action).toBe("none");
+    // The reason's own rule, and a recorded outcome, still decide first.
+    expect(recoveryFor("compile-refused", { operation: "write", temporary: true }).action).toBe("reconcile");
+    expect(recoveryFor("item-authority-unavailable", { recordedState: "uncertain", temporary: true }).action).toBe("reconcile");
+    // Only `true` counts.
+    expect(recoveryFor("item-authority-unavailable", { temporary: "yes" as unknown as boolean }).action).toBe("none");
+  });
+
   it("decides from a recorded outcome before any reason's rule", () => {
     const write = recordedState => recoveryFor("policy-unavailable", { operation: "write", recordedState }).action;
     expect(write("uncertain")).toBe("reconcile");

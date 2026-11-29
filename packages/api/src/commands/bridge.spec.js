@@ -183,7 +183,8 @@ describe("the bridge", () => {
   it("answers refusals in the envelope, as a legacy compile does", async () => {
     const refused = runner({ allocate: async () => { throw new PolicyRefused("connection-disabled"); } });
     const envelope = await buildCommandBridge({ eligible: async () => "0176", getRunner: () => refused, compileEnvelope })(args);
-    expect(envelope.errors[0]).toMatchObject({ code: "connection-disabled", category: "permission" });
+    // With its public fields (error handling PR 2b).
+    expect(envelope.errors[0]).toMatchObject({ code: "connection-disabled", category: "permission", reason: "connection-disabled", recovery: { action: "change-connection", operation: null } });
     const down = await buildCommandBridge({ eligible: async () => { throw new PreflightUnavailable("unreachable"); }, getRunner: () => runner(), compileEnvelope })(args);
     expect(down.errors[0].code).toBe("preflight-unavailable");
   });

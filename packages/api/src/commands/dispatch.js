@@ -12,11 +12,15 @@
 
 import { createHash } from "node:crypto";
 import { classify } from "@graffiticode/common/failures";
+import { diagnosticFields } from "@graffiticode/common/public-error";
 import { PolicyRefused } from "./policy-commands.js";
 
 export const commandIdFor = (uid, idempotencyKey) => `c:${createHash("sha256").update(JSON.stringify([uid, idempotencyKey])).digest("hex")}`;
 export const statusUrlFor = commandId => `/command/${encodeURIComponent(commandId)}`;
-const failure = (message, code) => ({ message, from: -1, to: -1, code, category: classify(code).category });
+const failure = (message, code) => {
+  const { category } = classify(code);
+  return { message, from: -1, to: -1, code, category, ...diagnosticFields(code, { category }) };
+};
 
 // A compile envelope for a command's key: { data, errors, command } or
 // { errors, command }. The user's own token reads it, so only their command is

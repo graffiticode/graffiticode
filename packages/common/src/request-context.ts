@@ -7,5 +7,13 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 
 const requestContext = new AsyncLocalStorage<{ requestId: string }>();
-export const requestContextMiddleware = (_req: unknown, _res: unknown, next: () => void) => requestContext.run({ requestId: randomUUID() }, next);
+// Each response names its request (X-Request-Id), as its error body's
+// `requestRef` does. An id a caller sends is never taken: the records it
+// correlates are this service's own.
+type HeaderTarget = { setHeader?: (name: string, value: string) => unknown };
+export const requestContextMiddleware = (_req: unknown, res: unknown, next: () => void) => {
+  const requestId = randomUUID();
+  (res as HeaderTarget | null)?.setHeader?.("X-Request-Id", requestId);
+  return requestContext.run({ requestId }, next);
+};
 export const currentRequestId = (): string | undefined => requestContext.getStore()?.requestId;

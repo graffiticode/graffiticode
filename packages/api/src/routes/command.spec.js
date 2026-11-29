@@ -235,8 +235,28 @@ describe("POST /command with COMMAND_SCOPES", () => {
   ])("answers a refused preflight (%j) at its category's status, with its reason", async (refusal, status) => {
     const res = await post(refusingApp(async () => { throw new PreflightRefused("refused", refusal); }), CONNECTIONLESS);
     expect(res.status).toBe(status);
-    expect(res.body.error).toMatchObject({ reason: refusal.reason });
+    // The category read from the answer, never the reason's again (PR 2b
+    // adds it to this body).
+    expect(res.body.error).toMatchObject({ reason: refusal.reason, category: refusal.category });
     expect(runs).toEqual([]);
+  });
+
+  // Error handling PR 2b: a refusal's category, and the public fields beside
+  // its unchanged ones.
+  it("gives each refusal its category and the public fields", async () => {
+    const noUser = express();
+    noUser.use(express.json());
+    noUser.use("/command", buildCommandRouter({ taskStorer: { get: async () => null, create: async () => "t" }, policy, run: async () => { throw new Error("no run"); }, worker: "w1", env: ENV }));
+    const unsigned = await post(noUser, CONNECTIONLESS);
+    expect(unsigned.status).toBe(401);
+    expect(unsigned.body.error).toEqual({ code: 401, message: "command refused", reason: "no-user", category: "authentication", version: 1, recovery: { action: "reauthenticate", operation: null } });
+    // A body-less preflight 400: malformed, as read; its fallback reason has
+    // no recovery of its own.
+    const refused = await post(refusingApp(async () => { throw new PreflightRefused("refused", { reason: "preflight-refused", category: "malformed", status: 400 }); }), CONNECTIONLESS);
+    expect(refused.body.error).toMatchObject({ code: 400, reason: "preflight-refused", category: "malformed", version: 1, recovery: { action: "none", operation: null } });
+    expect(refused.body.error).not.toHaveProperty("retryable");
+    const unavailable = await post(refusingApp(async () => { throw new PreflightUnavailable("s0 unreachable"); }), CONNECTIONLESS);
+    expect(unavailable.body.error).toMatchObject({ code: 503, reason: "preflight-unavailable", category: "unavailable", recovery: { action: "retry-same-key", operation: null } });
   });
 
   it("answers a preflight it couldn't get an identity token for as 503, not a 500", async () => {

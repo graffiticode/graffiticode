@@ -80,10 +80,11 @@ describe("routes/form", () => {
   });
 
   it("should handle missing params", async () => {
-    await request(app)
-      .get("/form")
-      // `category` (spec FAIL-01, W3) is the one reviewed addition to this body.
-      .expect(400, createErrorResponse({ ...createError(400, "Missing or invalid parameters"), category: "malformed" }));
+    const res = await request(app).get("/form").expect(400);
+    // `category` (spec FAIL-01, W3) and the public fields (error handling PR 2b,
+    // requestRef naming this request) are the reviewed additions to this body.
+    expect(res.body).toEqual(createErrorResponse({ ...createError(400, "Missing or invalid parameters"), category: "malformed", requestRef: res.headers["x-request-id"] }));
+    expect(res.headers["x-request-id"]).toMatch(/^[0-9a-f-]{36}$/);
   });
 
   it.skip("should handle bad id param", async () => {

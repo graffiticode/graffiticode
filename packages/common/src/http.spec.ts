@@ -1,7 +1,7 @@
 import express from "express";
 import request from "supertest";
 
-import { buildHttpHandler, createError, createErrorResponse, createSuccessResponse, errorHandler, sendSuccessResponse, translateError } from "./http.js";
+import { buildHttpHandler, createError, createSuccessResponse, errorHandler, sendSuccessResponse, translateError } from "./http.js";
 import { InvalidArgumentError, NotFoundError, UnauthenticatedError, UnauthorizedError, NotImplementedError } from "./errors.js";
 
 describe("http", () => {
@@ -65,10 +65,16 @@ describe("http", () => {
       app.use(buildHttpHandler(handler));
       app.use(errorHandler);
 
-      await request(app)
-        .get("/")
-        // Every error body now names its failure category (failures.js, spec FAIL-01).
-        .expect(400, createErrorResponse({ ...createError(400, ""), category: "malformed" }));
+      const res = await request(app).get("/").expect(400);
+      // Every error body names its failure category (failures.js, spec
+      // FAIL-01). Its existing fields are unchanged; the public ones are added
+      // beside them (public-error.ts, PR 2b), and it is never cached.
+      expect(res.body).toEqual({
+        status: "error",
+        error: { ...createError(400, ""), category: "malformed", version: 1, recovery: { action: "none", operation: null } },
+        data: null,
+      });
+      expect(res.headers["cache-control"]).toBe("no-store");
     });
   });
 });

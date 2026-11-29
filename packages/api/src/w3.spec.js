@@ -61,7 +61,8 @@ describe("structured failures (spec FAIL-01)", () => {
   it("names a refused allocation's reason and category, keeping the message", async () => {
     const id = await taskStorer.create({ task: TASK1 });
     const out = await get(api({ allocateInvocation: rejecting(new InvocationRefused("not-granted")) }), id);
-    expect(out.errors).toEqual([{ message: "Error: permission denied (not-granted)", from: -1, to: -1, code: "not-granted", category: "permission" }]);
+    // `reason` and `recovery` are its public fields (error handling PR 2b).
+    expect(out.errors).toEqual([{ message: "Error: permission denied (not-granted)", from: -1, to: -1, code: "not-granted", category: "permission", reason: "not-granted", recovery: { action: "change-connection", operation: null } }]);
     expect(records).toEqual([expect.objectContaining({ event: "gateway-invocation", outcome: "denied", reason: "not-granted", category: "permission", connectionId: "conn-1" })]);
     expect(records[0].attemptId).toMatch(/^[0-9a-f-]{36}$/);
   });

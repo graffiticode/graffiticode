@@ -20,7 +20,8 @@ describe("a command's key on /compile", () => {
   it("answers the outcome and where to read it otherwise", async () => {
     for (const state of [{ status: "pending" }, { status: "partial" }, { status: "completed", result: { state: "unavailable" } }]) {
       const envelope = await buildCommandEnvelope({ policy: policyWith(state) })({ uid: "u1", idempotencyKey: "k1", authToken: "user-token" });
-      expect(envelope.errors[0]).toMatchObject({ code: "command-protocol" });
+      // Its public fields beside code and category (error handling PR 2b).
+      expect(envelope.errors[0]).toMatchObject({ code: "command-protocol", reason: "command-protocol", recovery: { action: "none", operation: null } });
       expect(envelope.command.outcome).toBe(state.status);
       expect(envelope.data).toBeUndefined();
     }

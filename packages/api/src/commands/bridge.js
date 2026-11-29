@@ -43,6 +43,7 @@
 
 import { PROTECTED_FUNCTIONS, credentialOf, protectedFunctionsForLang, writesOutsideCommandControl } from "@graffiticode/common/protected-registry";
 import { classify } from "@graffiticode/common/failures";
+import { diagnosticFields } from "@graffiticode/common/public-error";
 import { randomUUID } from "node:crypto";
 import { normalizeLang, PreflightRefused, PreflightUnavailable } from "../admission.js";
 import { inputDigest } from "../invocations.js";
@@ -132,7 +133,7 @@ export const runCommand = async ({ policy, run, worker, authToken, connectionId,
 
 const STATUS = { completed: "succeeded", failed: "failed", partial: "partial", uncertain: "uncertain" };
 // `category`, when given, was decided where the failure was read and is kept.
-const failure = (message, code, category = classify(code).category) => ({ message, from: -1, to: -1, code, category });
+const failure = (message, code, category = classify(code).category) => ({ message, from: -1, to: -1, code, category, ...diagnosticFields(code, { category }) });
 
 // Today's compile envelope from a command's records: the head's committed
 // result as `data` (only when there is one), an error for any outcome but

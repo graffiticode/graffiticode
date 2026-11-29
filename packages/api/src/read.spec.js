@@ -144,6 +144,8 @@ describe("the read path", () => {
     await store();
     allocateInvocation.mockRejectedValue(new InvocationRefused("connection-disabled"));
     expect((await read()).errors[0].message).toMatch(/permission denied \(connection-disabled\)/);
+    // Its public fields (error handling PR 2b).
+    expect((await read()).errors[0]).toMatchObject({ code: "connection-disabled", category: "permission", reason: "connection-disabled", recovery: { action: "change-connection", operation: null } });
     expect(compile).not.toHaveBeenCalled();
   });
 

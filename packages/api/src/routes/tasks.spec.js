@@ -83,10 +83,11 @@ describe("routes/tasks", () => {
   });
 
   it("should handle no task ids", async () => {
-    await request(app)
-      .get("/tasks")
-      // `category` (spec FAIL-01, W3) is the one reviewed addition to this body.
-      .expect(400, createErrorResponse({ ...createError(400, "must provide at least one id"), category: "malformed" }));
+    const res = await request(app).get("/tasks").expect(400);
+    // `category` (spec FAIL-01, W3) and the public fields (error handling PR 2b,
+    // requestRef naming this request) are the reviewed additions to this body.
+    expect(res.body).toEqual(createErrorResponse({ ...createError(400, "must provide at least one id"), category: "malformed", requestRef: res.headers["x-request-id"] }));
+    expect(res.headers["x-request-id"]).toMatch(/^[0-9a-f-]{36}$/);
   });
 
   it("should get a task that has been created", async () => {

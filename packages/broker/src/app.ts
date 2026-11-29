@@ -17,7 +17,7 @@ import { Router } from "express";
 import { buildHttpHandler, createHttpApp, sendSuccessResponse, parseTokenFromRequest } from "@graffiticode/common/http";
 import { InvalidArgumentError, UnauthenticatedError, UnauthorizedError } from "@graffiticode/common/errors";
 import { classify } from "@graffiticode/common/failures";
-import { requestContextMiddleware } from "@graffiticode/policy";
+import { withPublicFields } from "@graffiticode/common/public-error";
 import { BrokerRefused } from "./broker.js";
 import { scopeProblems } from "@graffiticode/common/contract";
 
@@ -26,6 +26,12 @@ const CONNECTION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 export const createBrokerApp = ({ broker, secrets, identifyCaller, audit, reconcile = null, readReceipts = null }) => {
   // express's Router is callable; its types reject `new`, which works.
   const router = new (Router as unknown as new () => ReturnType<typeof Router>)();
+  // A refusal's body: its existing fields, unchanged, and the public ones
+  // (common/public-error, PR 2b). A refusal is never cached.
+  const refuse = (res, error) => {
+    res.set("Cache-Control", "no-store");
+    res.status(error.code).json({ status: "error", error: withPublicFields(error, { ...error, status: error.code }), data: null });
+  };
   // Only policy provisions credentials. The response never echoes them.
   const provision = handler => buildHttpHandler(async (req, res) => {
     let caller;
@@ -83,11 +89,7 @@ export const createBrokerApp = ({ broker, secrets, identifyCaller, audit, reconc
         // (Broker itself audits the refusal, an unknown reason as
         // `unclassified-reason`; see broker.js recordedReason.)
         const { category } = classify(err.reason);
-        res.status(err.status).json({
-          status: "error",
-          error: { code: err.status, message: "broker refused", reason: err.reason, category, detail: err.detail },
-          data: null,
-        });
+        refuse(res, { code: err.status, message: "broker refused", reason: err.reason, category, detail: err.detail });
         return;
       }
       throw err;
@@ -126,7 +128,7 @@ export const createBrokerApp = ({ broker, secrets, identifyCaller, audit, reconc
       sendSuccessResponse(res, await reconcile({ ...asked, invocationId, decisionId }));
     } catch (err) {
       if (err instanceof ReconcileRefused) {
-        res.status(err.status).json({ status: "error", error: { code: err.status, message: "reconcile refused", reason: err.reason, category: classify(err.reason).category }, data: null });
+        refuse(res, { code: err.status, message: "reconcile refused", reason: err.reason, category: classify(err.reason).category });
         return;
       }
       throw err;
@@ -161,12 +163,12 @@ export const createBrokerApp = ({ broker, secrets, identifyCaller, audit, reconc
     } catch (err) {
       if (err instanceof ReceiptReadRefused) {
         await audit({ event: "receipts", outcome: "denied", reason: err.reason });
-        res.status(err.status).json({ status: "error", error: { code: err.status, message: "receipt read refused", reason: err.reason, category: classify(err.reason).category }, data: null });
+        refuse(res, { code: err.status, message: "receipt read refused", reason: err.reason, category: classify(err.reason).category });
         return;
       }
       throw err;
     }
   }));
   // Every record written while handling a request names it (policy audit.js).
-  return createHttpApp(app => app.use("/v1", requestContextMiddleware, router));
+  return createHttpApp(app => app.use("/v1", router));
 };

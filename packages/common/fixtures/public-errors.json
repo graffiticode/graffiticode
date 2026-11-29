@@ -522,6 +522,52 @@
         },
         "retryable": false
       }
+    },
+    {
+      "name": "a temporary refusal with no rule of its own may be sent again",
+      "error": {
+        "reason": "item-authority-unavailable",
+        "status": 503
+      },
+      "options": {
+        "temporary": true,
+        "requestRef": "req-t"
+      },
+      "expected": {
+        "version": 1,
+        "reason": "item-authority-unavailable",
+        "category": "unavailable",
+        "message": "The service couldn't handle the request now.",
+        "recovery": {
+          "action": "retry-same-key",
+          "operation": null
+        },
+        "requestRef": "req-t",
+        "retryable": true
+      }
+    },
+    {
+      "name": "temporary never overrides a recorded outcome",
+      "error": {
+        "reason": "item-authority-unavailable"
+      },
+      "options": {
+        "temporary": true,
+        "recordedState": "uncertain",
+        "requestRef": "req-t"
+      },
+      "expected": {
+        "version": 1,
+        "reason": "item-authority-unavailable",
+        "category": "unavailable",
+        "message": "The service couldn't handle the request now.",
+        "recovery": {
+          "action": "reconcile",
+          "operation": null
+        },
+        "requestRef": "req-t",
+        "retryable": false
+      }
     }
   ]
 }

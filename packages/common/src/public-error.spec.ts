@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { toPublicError, PUBLIC_ERROR_VERSION, CATEGORY_MESSAGES } from "./public-error.js";
+import { toPublicError, withPublicFields, diagnosticFields, PUBLIC_ERROR_VERSION, CATEGORY_MESSAGES } from "./public-error.js";
 import { FailureError } from "./failure-error.js";
 import { requestContextMiddleware } from "./request-context.js";
 
@@ -68,5 +68,64 @@ describe("toPublicError", () => {
   it("caps a public message", () => {
     const out = toPublicError(new FailureError("not-granted", { publicMessage: "x".repeat(2000) }));
     expect(out.message).toHaveLength(500);
+  });
+});
+
+describe("withPublicFields", () => {
+  it("keeps every existing field's value and type, adding only what is missing", () => {
+    const body = { code: 403, message: "policy denied", reason: "not-granted", category: "malformed", details: ["kept"] };
+    const out = withPublicFields(body, body, { requestRef: "req-1" });
+    expect(out).toEqual({
+      ...body,
+      version: 1,
+      recovery: { action: "change-connection", operation: null },
+      requestRef: "req-1",
+    });
+    // The body passed in is not changed.
+    expect(body).not.toHaveProperty("version");
+  });
+
+  it("keeps an unregistered reason a body already reports", () => {
+    const body = { code: 403, message: "x", reason: "a-language-reason" };
+    expect(withPublicFields(body, body, { requestRef: "r" })).toMatchObject({ reason: "a-language-reason", category: "unavailable", recovery: { action: "none" } });
+  });
+
+  it("adds a reason, category, allowlisted details and context only when absent", () => {
+    const out = withPublicFields({ code: 429, message: "busy" }, { reason: "rate-limited", details: { retryAfter: 7, secret: "x" }, stage: "s0" }, { requestRef: "r" });
+    expect(out).toEqual({
+      code: 429,
+      message: "busy",
+      version: 1,
+      reason: "rate-limited",
+      category: "unavailable",
+      details: { retryAfter: 7 },
+      context: { stage: "s0" },
+      recovery: { action: "retry-same-key", operation: null },
+      requestRef: "r",
+    });
+  });
+
+  it("adds no reason when none is registered", () => {
+    expect(withPublicFields({ code: 400, message: "m" })).not.toHaveProperty("reason");
+    expect(withPublicFields({ code: 400, message: "m" }, { reason: "a-language-reason" })).not.toHaveProperty("reason");
+  });
+
+  it("never adds retryable, and keeps one that is there", () => {
+    expect(withPublicFields({ code: 429, message: "busy", reason: "rate-limited" })).not.toHaveProperty("retryable");
+    expect(withPublicFields({ code: 503, message: "m", reason: "item-authority-unavailable", retryable: true }, undefined, { temporary: true }))
+      .toMatchObject({ retryable: true, recovery: { action: "retry-same-key" } });
+  });
+});
+
+describe("diagnosticFields", () => {
+  it("gives a registered code as the reason, with its recovery", () => {
+    expect(diagnosticFields("not-granted")).toEqual({ reason: "not-granted", recovery: { action: "change-connection", operation: null } });
+    expect(diagnosticFields("compile-response-lost", { operation: "read" })).toEqual({ reason: "compile-response-lost", recovery: { action: "retry-same-key", operation: "read" } });
+  });
+
+  it("gives null and no action for an unregistered or missing code", () => {
+    for (const code of ["bad_request", undefined, 7, "constructor"]) {
+      expect(diagnosticFields(code)).toEqual({ reason: null, recovery: { action: "none", operation: null } });
+    }
   });
 });

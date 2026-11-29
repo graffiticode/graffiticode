@@ -74,10 +74,10 @@ describe("routes/compile", () => {
   });
 
   it("should return invalid argument for no item", async () => {
-    await request(app)
-      .post("/compile")
-      .send({ item: null })
-      // `category` (spec FAIL-01, W3) is the one reviewed addition to this body.
-      .expect(400, createErrorResponse({ ...createError(400, "item must be a non-null object"), category: "malformed" }));
+    const res = await request(app).post("/compile").send({ item: null }).expect(400);
+    // `category` (spec FAIL-01, W3) and the public fields (error handling PR 2b,
+    // requestRef naming this request) are the reviewed additions to this body.
+    expect(res.body).toEqual(createErrorResponse({ ...createError(400, "item must be a non-null object"), category: "malformed", requestRef: res.headers["x-request-id"] }));
+    expect(res.headers["x-request-id"]).toMatch(/^[0-9a-f-]{36}$/);
   });
 });
