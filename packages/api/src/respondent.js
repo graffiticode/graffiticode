@@ -70,17 +70,23 @@ export const buildCallerContext = ({ verifyIdToken = null, audience = "urn:graff
   };
   return async (req, auth) => {
     const frontend = await frontendOf(req);
-    const uid = typeof auth?.uid === "string" && auth.uid ? auth.uid : null;
-    if (!uid) return Object.freeze({ principal: null, frontend });
-    if (freePlanUid && uid === freePlanUid) {
-      const workspace = frontend ? req.get?.(ATTESTED_WORKSPACE_HEADER) || null : null;
-      const principal = workspace
-        ? { kind: "freePlan", uid, workspace, installation: INSTALLATION }
-        : { kind: "freePlan", uid, installation: INSTALLATION };
-      return Object.freeze({ principal: Object.freeze(principal), frontend });
-    }
-    return Object.freeze({ principal: Object.freeze({ kind: "user", uid, installation: INSTALLATION }), frontend });
+    const workspace = frontend ? req.get?.(ATTESTED_WORKSPACE_HEADER) || null : null;
+    return Object.freeze({ principal: principalOf({ uid: auth?.uid, workspace, freePlanUid }), frontend });
   };
+};
+
+// Decision 3's principal for a verified uid, frozen, or null with none. The shared trial uid
+// is a free-plan principal, with `workspace` only when a verified frontend attested one
+// (otherwise unattested, never a user). Used at both ingresses: the caller context above
+// and the continuation routes (continuations.js).
+export const principalOf = ({ uid, workspace = null, freePlanUid = null }) => {
+  if (typeof uid !== "string" || !uid) return null;
+  if (freePlanUid && uid === freePlanUid) {
+    return Object.freeze(workspace
+      ? { kind: "freePlan", uid, workspace, installation: INSTALLATION }
+      : { kind: "freePlan", uid, installation: INSTALLATION });
+  }
+  return Object.freeze({ kind: "user", uid, installation: INSTALLATION });
 };
 
 // `idToken(audience)` mints the api's own Google ID token. Resolves each session to the
