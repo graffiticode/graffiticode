@@ -28,6 +28,8 @@ import { createApiAudit } from "./audit.js";
 import { buildCallerIdentity } from "./caller-identity.js";
 import { buildAssignmentStore } from "./assignments.js";
 import { buildCallerContext, buildRespondentAuthority, parseRespondentConfig } from "./respondent.js";
+import { buildContinuationStore } from "./continuations.js";
+import { buildContinuationRouter, parseContinuationConfig } from "./routes/continuations.js";
 import { buildSigningLimiter, parseSigningLimitConfig } from "./signing-limit.js";
 import { requestContextMiddleware, runInRequestContext, withinRequestContext } from "@graffiticode/common/request-context";
 import { buildAllocateInvocation, buildMetadataIdToken } from "./invocations.js";
@@ -256,9 +258,28 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
     });
   }
 
-  // Authentication
   // A token that verified is remembered for up to 60 s (common/verified-tokens).
   const validateToken = givenValidateToken ?? cacheVerifications(buildValidateToken({ authUrl }));
+
+  // C4's continuation routes (routes/continuations.js): service callers with their own ID
+  // tokens, before user authentication. Mounted ONLY with CONTINUATION_AUDIENCE and
+  // CONTINUATION_CALLERS; unconfigured (the default) or misconfigured, they don't exist. Even
+  // mounted, nothing is created until the creation barrier is opened, and no route opens it.
+  // PREREQUISITE before any canary continuation: canaryPrincipals, as for the freeze above.
+  const continuationConfig = parseContinuationConfig(process.env);
+  if (continuationConfig?.error) console.log(`ERROR continuation routes not mounted: ${continuationConfig.error}`);
+  if (continuationConfig && !continuationConfig.error) {
+    app.use("/internal/continuations", buildContinuationRouter({
+      store: buildContinuationStore({ canarySessions: respondentConfig.canarySessions }),
+      verifyIdToken: buildGoogleIdTokenVerifier({ OAuth2Client }),
+      audience: continuationConfig.audience,
+      callers: continuationConfig.callers,
+      validateToken,
+      freePlanUid: respondentConfig.freePlanUid,
+    }));
+  }
+
+  // Authentication
   app.use(routes.auth({ validateToken }));
 
   // Routes

@@ -4,9 +4,10 @@
 // docs/c4-continuation-race-review.md §5, as the merged harness in
 // docs/evidence/interpreter-c4-l0182/continuation-harness/ models it).
 //
-// UNWIRED: nothing imports this module yet. interpret.js integration, the continuation
-// routes, the manifest declaration, Firestore rules and indexes, and deployment are later,
-// separately approved slices.
+// Used by the assignment exchange (assignment-exchange.js) and the continuation routes
+// (continuations.js), both inert: no language is declared getOrCreate, and the routes are
+// mounted only when configured. The manifest declaration, Firestore rules and indexes, and
+// deployment are later, separately approved slices.
 //
 //   resolve({ requests, taskId })
 //     -> { namespace, table, created }
@@ -38,6 +39,10 @@
 //   <ns>l0182-cutover/state                      backfill | reconciling | done
 //   <ns>l0182-task-quarantine/<sha256(taskId)>   written by the backfill; blocks the task
 //   <ns>respondent-bindings/<sha256(session)>    option (c)'s binding pointer (read here)
+//   and the continuation records continuations.js writes through `refs` and `indexRef`:
+//   <ns>respondent-binding-history/<sha256(session)>:<n>, <ns>respondent-operations/<sha256(opId)>,
+//   <ns>respondent-operation-settlement/<sha256(opId)>, <ns>l0182-continuation-barrier/state,
+//   and the un-namespaced respondent-operation-index/<sha256(opId)>.
 // where <ns> is "" for production and "canary-" for the canary namespace. Nothing here is
 // ever deleted (§5 retention): a frozen record and a retained model never change.
 
@@ -73,8 +78,8 @@ export const CUTOVER_STATES = ["backfill", "reconciling", "done"];
 
 const sha256 = text => createHash("sha256").update(text, "utf8").digest("hex");
 
-// JSON with sorted keys, for full-principal equality.
-const canonical = value =>
+// JSON with sorted keys, for full-principal equality and request digests.
+export const canonical = value =>
   value === null || typeof value !== "object"
     ? JSON.stringify(value)
     : Array.isArray(value)
@@ -91,7 +96,11 @@ const canonical = value =>
 const PRINCIPAL_FIELDS = { user: ["kind", "uid", "installation"], freePlan: ["kind", "uid", "workspace", "installation"] };
 
 export const validPrincipal = principal => {
-  const fields = principal && PRINCIPAL_FIELDS[principal.kind];
+  // Only the table's own kinds: "constructor" or "__proto__" is no kind, never an inherited one.
+  // A kind that isn't a string (an object whose toString is broken, say) is no kind either.
+  const known = Boolean(principal) && typeof principal === "object" && typeof principal.kind === "string" &&
+    Object.hasOwn(PRINCIPAL_FIELDS, principal.kind);
+  const fields = known ? PRINCIPAL_FIELDS[principal.kind] : null;
   return Boolean(fields) &&
     Object.keys(principal).length === fields.length &&
     fields.every(f => typeof principal[f] === "string" && principal[f].length > 0);
@@ -107,6 +116,8 @@ export const identityKey = (survey, session) => JSON.stringify([survey, session]
 // as a field: Firestore's id rules never become the language's.
 const validSession = session => typeof session === "string" && session.length > 0;
 export const sessionDocId = session => sha256(session);
+// An operation id is the console's string; its documents are keyed by its digest likewise.
+export const operationDocId = opId => sha256(opId);
 
 // A named ref is served only as itself; a survey id only as <id>-<n> (decision 10).
 const isVersionOf = (instance, survey, named) =>
@@ -136,8 +147,16 @@ export const buildAssignmentStore = ({
     cutover: () => col(namespace, "l0182-cutover").doc("state"),
     quarantine: taskId => col(namespace, "l0182-task-quarantine").doc(sha256(taskId)),
     binding: session => col(namespace, "respondent-bindings").doc(sessionDocId(session)),
+    // The continuation protocol's records (continuations.js), in the same namespaces.
+    history: (session, revision) => col(namespace, "respondent-binding-history").doc(`${sessionDocId(session)}:${revision}`),
+    operation: opId => col(namespace, "respondent-operations").doc(operationDocId(opId)),
+    settlement: opId => col(namespace, "respondent-operation-settlement").doc(operationDocId(opId)),
+    settlements: () => col(namespace, "respondent-operation-settlement"),
+    barrier: () => col(namespace, "l0182-continuation-barrier").doc("state"),
   });
   const pinRef = session => db.collection(`${prefix}l0182-session-namespace`).doc(sessionDocId(session));
+  // The operation index (lifecycle §9): un-namespaced and create-only, like the session pin.
+  const indexRef = opId => db.collection(`${prefix}respondent-operation-index`).doc(operationDocId(opId));
 
   // The production cutover starts in `backfill` (decision 10), so a missing state refuses
   // every api write. The canary namespace's is `done` from the start (decision 12).
@@ -431,5 +450,5 @@ export const buildAssignmentStore = ({
     });
   };
 
-  return { resolve, submit, unboundSessions, retained, setCutover, refs, pinRef };
+  return { resolve, submit, unboundSessions, retained, setCutover, refs, pinRef, indexRef };
 };

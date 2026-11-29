@@ -209,6 +209,32 @@ export const REASON_CATEGORIES: Readonly<Record<string, FailureCategory>> = Obje
   ...cat("conflict", ["assignment-stalled", "assignment-depth"]),
   ...cat("unavailable", ["assignment-contended", "assignment-unavailable", "frontend-identity-unavailable"]),
   ...cat("authentication", ["frontend-identity-invalid"]),
+  // C4's continuation operations (packages/api/src/continuations.js, routes/continuations.js;
+  // docs/c4-continuation-race-review.md §5, docs/c4-runtime-lifecycle.md §7 and §9).
+  // The calling service and the respondent: an identity or credential that is missing or
+  // didn't verify; a service not listed, or listed without the route's role; a claim without a
+  // signed-in user or the console's attested workspace; a recovery cancel without its guard, or
+  // of a phase that only rolls forward; a
+  // source that isn't the session's current holder or item.
+  ...cat("authentication", ["continuation-caller-invalid", "respondent-credential-missing", "respondent-credential-invalid"]),
+  ...cat("permission", [
+    "continuation-caller-not-allowed", "continuation-role-not-allowed", "claim-needs-user", "claim-workspace-unattested",
+    "recovery-cancel-unguarded", "recovery-roll-forward-only", "not-current-holder", "not-session-source",
+  ]),
+  // A request that isn't one, or names no operation.
+  ...cat("malformed", ["continuation-request-invalid", "unknown-operation"]),
+  // Recorded state that refuses: the binding moved, the operation is terminal or in another
+  // phase, an acknowledgement that doesn't match, a descriptor already written, a cancel after
+  // activation, a settlement before the end, and a step naming another namespace.
+  ...cat("conflict", [
+    "revision-changed", "operation-terminal", "unexpected-phase", "not-prepared", "not-ready", "ack-mismatch",
+    "history-conflict", "past-point-of-no-return", "not-terminal", "console-not-settled", "namespace-mismatch",
+  ]),
+  // Temporary: the creation barrier closed (or never opened), a recovery decision the phase
+  // outran, and an identity, credential or store that couldn't be checked now.
+  ...cat("unavailable", [
+    "barrier-closed", "phase-advanced", "continuation-caller-unavailable", "respondent-credential-unavailable", "continuation-unavailable",
+  ]),
 ]));
 
 // What a caller may safely do next (error handling proposal, step 2). An
