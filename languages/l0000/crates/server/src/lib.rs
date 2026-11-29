@@ -33,6 +33,7 @@ use axum::{Json, Router};
 /// For a child language's own clients (ISOLATE-01): build them with `egress::client_builder()`.
 pub use graffiticode_l0000::egress;
 use graffiticode_l0000::policy_client::{HttpPolicyClient, MetadataIdTokens};
+use graffiticode_l0000::public_error;
 use graffiticode_l0000::schema::HttpSchemas;
 use graffiticode_l0000::{Compiler, Dialect, Identity, Keyring, Lexicon, Mode, Model, Recorded, RevisionIdentity};
 use serde_json::{Value, json};
@@ -241,12 +242,12 @@ async fn request_identity(
             // The auth service couldn't judge the token: retryable, not a refusal.
             Err(err) if err.unavailable => {
                 tracing::warn!(%uri, error = %err, "token not verified: auth service unavailable");
-                let error = json!({ "status": "error", "error": { "code": 503, "message": err.to_string() } });
+                let error = json!({ "status": "error", "error": refusal_error(503, err.to_string(), "unavailable") });
                 return Err(Box::new((StatusCode::SERVICE_UNAVAILABLE, Json(error)).into_response()));
             }
             Err(err) => {
                 tracing::debug!(%uri, error = %err, "token rejected");
-                let error = json!({ "status": "error", "error": { "code": 401, "message": err.to_string() } });
+                let error = json!({ "status": "error", "error": refusal_error(401, err.to_string(), "bad-token") });
                 return Err(Box::new((StatusCode::UNAUTHORIZED, Json(error)).into_response()));
             }
         },
@@ -420,7 +421,7 @@ async fn preflight(
     body: Result<Json<Value>, JsonRejection>,
 ) -> Response {
     let refused = |status: StatusCode, reason: &str, message: String| {
-        let error = json!({ "code": status.as_u16(), "message": message, "reason": reason });
+        let error = refusal_error(status.as_u16(), message, reason);
         (status, Json(json!({ "status": "error", "error": error, "data": null })))
     };
     let (status, body) = 'answer: {
@@ -459,8 +460,22 @@ fn is_stage(stage: &str) -> bool {
     stage.strip_prefix('s').is_some_and(|n| (1..=3).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// `error` stays the message string callers read today (a versioned change may make it an
+/// object, error handling step 4); its reason and category are siblings beside it.
 fn bad_request(message: &str) -> Response {
-    (StatusCode::BAD_REQUEST, Json(json!({ "error": message }))).into_response()
+    let (category, _) = public_error::classify(Some(BAD_REQUEST_REASON));
+    let body = json!({ "error": message, "reason": BAD_REQUEST_REASON, "category": category });
+    (StatusCode::BAD_REQUEST, Json(body)).into_response()
+}
+
+const BAD_REQUEST_REASON: &str = "bad-request";
+
+/// An error object's fields: its existing `code` and `message`, and its `reason` with that
+/// reason's category (error handling proposal, PR 2c; common's table, so an unregistered
+/// reason is `unavailable`).
+fn refusal_error(code: u16, message: String, reason: &str) -> Value {
+    let (category, _) = public_error::classify(Some(reason));
+    json!({ "code": code, "message": message, "reason": reason, "category": category })
 }
 
 /// `code` and `data` are required; an empty object counts as present.

@@ -983,6 +983,18 @@ mod preflight {
         assert_eq!(code_of(toy(|toy| toy.registry_version = None).0).as_deref(), Some("preflight-unavailable"));
         let undeployed = toy(|_| {}).0.with_revision(RevisionIdentity::default());
         assert_eq!(code_of(undeployed).as_deref(), Some("preflight-unavailable"));
+        // Its public fields (error handling PR 2c): nothing ran, so the same request may be
+        // sent again.
+        let undeployed = toy(|_| {}).0.with_revision(RevisionIdentity::default());
+        let refused = undeployed.preflight(program("save-it 1.."), "s0", &Json::Null).unwrap_err();
+        assert_eq!(
+            serde_json::to_value(&refused[0]).unwrap(),
+            json!({
+                "message": "This compiler revision has no deployed identity, so it can't be pinned.", "from": -1, "to": -1,
+                "code": "preflight-unavailable", "reason": "preflight-unavailable",
+                "recovery": { "action": "retry-same-key", "operation": null },
+            })
+        );
     }
 
     #[test]

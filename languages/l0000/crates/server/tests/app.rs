@@ -337,7 +337,13 @@ async fn code_and_data_are_required() {
     {
         let reply = compile(&server.app, body).await;
         assert_eq!(reply.status, StatusCode::BAD_REQUEST);
-        assert_eq!(reply.json(), json!({ "error": "Missing required parameters: code and data" }));
+        // `error` stays the string it was; its reason and category are siblings (error
+        // handling PR 2c).
+        assert_eq!(
+            reply.json(),
+            json!({ "error": "Missing required parameters: code and data", "reason": "bad-request", "category": "malformed" })
+        );
+        assert!(reply.json()["error"].is_string());
     }
     let not_json = Request::post("/compile").header(header::CONTENT_TYPE, "application/json").body(Body::from("{"));
     assert_eq!(send(&server.app, not_json.unwrap()).await.status, StatusCode::BAD_REQUEST);
@@ -371,7 +377,13 @@ async fn a_token_is_verified_wherever_it_is_sent() {
 async fn a_rejected_token_is_unauthorized() {
     let reply = compile(&server().app, json!({ "code": add_1_2(), "data": {}, "auth": "bad-token" })).await;
     assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
-    assert_eq!(reply.json(), json!({ "status": "error", "error": { "code": 401, "message": "401 - invalid token" } }));
+    // Its reason and category inside the error object, beside its code and message (PR 2c).
+    assert_eq!(
+        reply.json(),
+        json!({ "status": "error", "error": {
+            "code": 401, "message": "401 - invalid token", "reason": "bad-token", "category": "authentication",
+        } })
+    );
 }
 
 #[tokio::test]
@@ -379,6 +391,10 @@ async fn a_token_the_auth_service_couldn_t_judge_is_a_503_not_a_401() {
     let reply = compile(&server().app, json!({ "code": add_1_2(), "data": {}, "auth": "auth-down" })).await;
     assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(reply.json()["error"]["code"], 503);
+    assert_eq!(
+        (&reply.json()["error"]["reason"], &reply.json()["error"]["category"]),
+        (&json!("unavailable"), &json!("unavailable"))
+    );
 }
 
 #[tokio::test]
@@ -621,7 +637,10 @@ async fn preflight_is_for_the_gateway_only() {
             reply.json(),
             json!({
                 "status": "error", "data": null,
-                "error": { "code": status, "message": "preflight is for the gateway only", "reason": reason },
+                "error": {
+                    "code": status, "message": "preflight is for the gateway only", "reason": reason,
+                    "category": if status == 401 { "authentication" } else { "permission" },
+                },
             }),
             "{who}"
         );
@@ -651,7 +670,10 @@ async fn preflight_refuses_a_malformed_request_or_another_languages_program() {
     ] {
         let reply = preflight(&server.app, Some(&gateway), body).await;
         assert_eq!(reply.status, StatusCode::BAD_REQUEST);
-        assert_eq!(reply.json()["error"], json!({ "code": 400, "message": message, "reason": "bad-request" }));
+        assert_eq!(
+            reply.json()["error"],
+            json!({ "code": 400, "message": message, "reason": "bad-request", "category": "malformed" })
+        );
     }
 }
 

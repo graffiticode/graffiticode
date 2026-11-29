@@ -472,7 +472,9 @@ pub(crate) async fn admit_command(
         Err(err) => {
             tracing::warn!(error = %err, "command session refused");
             return vec![
-                Diagnostic::new("This command's session isn't valid for this compiler.").with_code("bad-session"),
+                Diagnostic::new("This command's session isn't valid for this compiler.")
+                    .with_code("bad-session")
+                    .with_public_fields(&crate::public_error::RecoveryContext::default()),
             ];
         }
     };

@@ -42,7 +42,8 @@ export const CATEGORY_MESSAGES: Readonly<Record<FailureCategory, string>> = Obje
   conflict: "The request conflicts with what is already recorded.",
   unavailable: "The service couldn't handle the request now.",
 });
-const MESSAGE_LIMIT = 500;
+// A public message is cut to this many UTF-16 code units.
+export const PUBLIC_MESSAGE_LIMIT = 500;
 
 const isCategory = (value: unknown): value is FailureCategory =>
   typeof value === "string" && (FAILURE_CATEGORIES as readonly string[]).includes(value);
@@ -78,7 +79,7 @@ export const toPublicError = (error: unknown, { operation = null, recordedState 
   const category: FailureCategory = isCategory(err.category)
     ? err.category
     : given ? classify(given).category : statusCode ? categoryForStatus(statusCode) : "unavailable";
-  const publicMessage = typeof err.publicMessage === "string" && err.publicMessage ? err.publicMessage.slice(0, MESSAGE_LIMIT) : null;
+  const publicMessage = typeof err.publicMessage === "string" && err.publicMessage ? err.publicMessage.slice(0, PUBLIC_MESSAGE_LIMIT) : null;
   const message = spec?.message ?? publicMessage ?? CATEGORY_MESSAGES[category];
   const rawDetails = (err.details ?? err.detail) as Record<string, unknown> | undefined;
   let details: Record<string, unknown> | undefined;
