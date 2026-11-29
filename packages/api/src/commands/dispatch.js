@@ -12,11 +12,17 @@
 
 import { createHash } from "node:crypto";
 import { classify } from "@graffiticode/common/failures";
+import { diagnosticFields } from "@graffiticode/common/public-error";
 import { PolicyRefused } from "./policy-commands.js";
 
 export const commandIdFor = (uid, idempotencyKey) => `c:${createHash("sha256").update(JSON.stringify([uid, idempotencyKey])).digest("hex")}`;
 export const statusUrlFor = commandId => `/command/${encodeURIComponent(commandId)}`;
-const failure = (message, code) => ({ message, from: -1, to: -1, code, category: classify(code).category });
+// `recordedState`: the command's status, when it has a record; it decides the
+// recovery before the reason does (common/failures recoveryFor).
+const failure = (message, code, recordedState = null) => {
+  const { category } = classify(code);
+  return { message, from: -1, to: -1, code, category, ...diagnosticFields(code, { category, recordedState }) };
+};
 
 // A compile envelope for a command's key: { data, errors, command } or
 // { errors, command }. The user's own token reads it, so only their command is
@@ -35,7 +41,7 @@ export const buildCommandEnvelope = ({ policy }) => async ({ uid, idempotencyKey
     const { result } = await policy.read({ commandId, what: "result" });
     return { data: JSON.parse(result.text), errors: [], command };
   }
-  return { errors: [failure(`Error: this key belongs to a command (${state.status}); read it at ${command.statusUrl}`, "command-protocol")], command };
+  return { errors: [failure(`Error: this key belongs to a command (${state.status}); read it at ${command.statusUrl}`, "command-protocol", state.status)], command };
 };
 
 // A legacy compile's outcome, as a command's would be (design §5): from the

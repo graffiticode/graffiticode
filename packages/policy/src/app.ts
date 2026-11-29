@@ -72,7 +72,7 @@ import { buildHttpHandler, createHttpApp, sendSuccessResponse, parseTokenFromReq
 import { UnauthenticatedError, UnauthorizedError, UnavailableError } from "@graffiticode/common/errors";
 import { classify } from "@graffiticode/common/failures";
 import { PolicyDenied, PolicyMaintenance, PolicyUnavailable } from "./policy.js";
-import { requestContextMiddleware } from "./audit.js";
+import { withPublicFields } from "@graffiticode/common/public-error";
 
 const ROUTE_ROLES = Object.freeze({
   invocations: ["gateway"],
@@ -169,30 +169,36 @@ export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, p
     if (!classified) await audit({ event: route ?? "policy", outcome: "denied", reason: "unclassified-reason" });
     return category;
   };
+  // A refusal's body: its existing fields, unchanged, and the public ones
+  // (common/public-error, PR 2b). A refusal is never cached.
+  // `temporary`: a PolicyUnavailable, which may be sent again (its existing
+  // `retryable: true` and its recovery agree).
+  const refuse = (res, error, { details = undefined, temporary = false } = {}) => {
+    res.set("Cache-Control", "no-store");
+    res.status(error.code).json({ status: "error", error: withPublicFields(error, { ...error, status: error.code, ...(details ? { details } : {}) }, { temporary }), data: null });
+  };
   const decide = async (res, fn) => {
     try {
       sendSuccessResponse(res, await fn());
     } catch (err) {
       if (err instanceof PolicyMaintenance) {
-        res.status(503).json({ status: "error", error: { code: 503, message: "protected execution is paused", reason: err.reason, category: await categoryOf(err.reason, null) }, data: null });
+        refuse(res, { code: 503, message: "protected execution is paused", reason: err.reason, category: await categoryOf(err.reason, null) });
         return;
       }
       // Busy, not denied (rate-limit.js): 429 with when to try again, never
       // cached.
       // Temporary (C5): retry later, and never a definite refusal.
       if (err instanceof PolicyUnavailable) {
-        res.set("Cache-Control", "no-store");
-        res.status(503).json({ status: "error", error: { code: 503, message: "policy can't decide now", reason: err.reason, category: await categoryOf(err.reason, null), retryable: true }, data: null });
+        refuse(res, { code: 503, message: "policy can't decide now", reason: err.reason, category: await categoryOf(err.reason, null), retryable: true }, { temporary: true });
         return;
       }
       if (err instanceof PolicyDenied && err.retryAfter !== undefined) {
         res.set("Retry-After", String(err.retryAfter));
-        res.set("Cache-Control", "no-store");
-        res.status(429).json({ status: "error", error: { code: 429, message: "policy busy", reason: err.reason, category: await categoryOf(err.reason, null), retryAfter: err.retryAfter }, data: null });
+        refuse(res, { code: 429, message: "policy busy", reason: err.reason, category: await categoryOf(err.reason, null), retryAfter: err.retryAfter }, { details: { retryAfter: err.retryAfter } });
         return;
       }
       if (err instanceof PolicyDenied) {
-        res.status(403).json({ status: "error", error: { code: 403, message: "policy denied", reason: err.reason, category: await categoryOf(err.reason, null), ...(err.detail ? { detail: err.detail } : {}) }, data: null });
+        refuse(res, { code: 403, message: "policy denied", reason: err.reason, category: await categoryOf(err.reason, null), ...(err.detail ? { detail: err.detail } : {}) });
         return;
       }
       throw err;
@@ -436,5 +442,5 @@ export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, p
   }));
 
   // Every record written while handling a request names it (audit.js).
-  return createHttpApp(app => app.use("/v1", requestContextMiddleware, router));
+  return createHttpApp(app => app.use("/v1", router));
 };

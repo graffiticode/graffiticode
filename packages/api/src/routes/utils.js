@@ -1,4 +1,5 @@
 import { categoryForStatus, classify } from "@graffiticode/common/failures";
+import { withPublicFields } from "@graffiticode/common/public-error";
 import { isNonEmptyString } from "../util.js";
 import { HttpError, InvalidArgumentError } from "./../errors/http.js";
 
@@ -47,9 +48,10 @@ const handleError = (err, res, next) => {
       res.set("Retry-After", String(err.retryAfter));
       res.set("Access-Control-Expose-Headers", "Retry-After");
     }
+    const body = { ...createError(err.code, err.message), ...(err.reason ? { reason: err.reason } : {}), category };
     res
       .status(err.statusCode)
-      .json(createErrorResponse({ ...createError(err.code, err.message), ...(err.reason ? { reason: err.reason } : {}), category }));
+      .json(createErrorResponse(body, { ...body, status: err.statusCode, ...(err.retryAfter ? { details: { retryAfter: err.retryAfter } } : {}) }));
   } else {
     next(err);
   }
@@ -84,7 +86,12 @@ export const parseConnectionId = (value, { auth } = {}) => {
 
 export const createError = (code, message) => ({ code, message });
 
-export const createErrorResponse = error => ({ status: "error", error });
+// An error body keeps every field it has, and gains the public ones it lacks
+// (common/public-error, PR 2b): version, recovery, requestRef, retryable and,
+// when absent, reason and category. `from` is what they are decided from: by
+// default the body, read at its `code` as the status.
+export const createErrorResponse = (error, from = { ...error, status: error.code }) =>
+  ({ status: "error", error: withPublicFields(error, from) });
 
 export const createCompileSuccessResponse = ({ id, data }) => ({ status: "success", id, data });
 

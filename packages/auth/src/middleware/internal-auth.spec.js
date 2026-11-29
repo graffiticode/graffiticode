@@ -41,8 +41,11 @@ describe("middleware/internal-auth", () => {
     process.env.INTERNAL_API_KEY = "secret";
     const res = await request(app).get("/internal");
     expect(res.status).toBe(403);
-    // `category` (spec FAIL-01, W3) is the one reviewed addition to this body.
-    expect(res.body).toEqual({ status: "error", error: { code: 403, message: "Invalid internal API key", category: "permission" }, data: null });
+    // `category` (spec FAIL-01, W3) and the public fields (error handling PR
+    // 2b, requestRef naming this request) are the reviewed additions to this
+    // body; it is never cached.
+    expect(res.body).toEqual({ status: "error", error: { code: 403, message: "Invalid internal API key", category: "permission", version: 1, recovery: { action: "none", operation: null }, requestRef: res.headers["x-request-id"] }, data: null });
+    expect(res.headers["cache-control"]).toBe("no-store");
   });
 
   it("rejects a wrong key, compared exactly", async () => {

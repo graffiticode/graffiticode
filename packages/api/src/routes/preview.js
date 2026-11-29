@@ -22,6 +22,7 @@
 // (L0176 answered unsigned), or an error: 400 a malformed activity, 413 too
 // large, 422 L0176's compile errors, 429 the limit, 502 no answer from L0176.
 import { Router, json } from "express";
+import { runInRequestContext } from "@graffiticode/common/request-context";
 import { HttpError, InvalidArgumentError } from "../errors/http.js";
 import { getInterpreterLanguages as readInterpreterLanguages, withoutStageMetadata } from "../interpret.js";
 import { getLanguageGenerations as readLanguageGenerations } from "../generation.js";
@@ -60,12 +61,14 @@ class PayloadTooLarge extends HttpError {
 // body is held to its own cap rather than the general 50mb.
 export const previewSignBodyParser = (() => {
   const parse = json({ limit: PREVIEW_SIGN_LIMIT_BYTES });
-  return (req, res, next) => parse(req, res, err => {
+  // Its refusal is written from the parser's callback: within the request's
+  // context, so it names the request.
+  return (req, res, next) => parse(req, res, err => runInRequestContext(req, () => {
     if (!err) return next();
     setNoStoreCacheHeaders(res);
     const status = err.status === 413 ? 413 : 400;
     res.status(status).json(createErrorResponse({ ...createError(status, status === 413 ? new PayloadTooLarge().message : "body must be JSON"), category: "malformed" }));
-  });
+  }));
 })();
 
 // Shape only: the activity's content is L0176's to check.

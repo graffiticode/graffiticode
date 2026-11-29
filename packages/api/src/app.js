@@ -29,7 +29,7 @@ import { buildCallerIdentity } from "./caller-identity.js";
 import { buildAssignmentStore } from "./assignments.js";
 import { buildCallerContext, buildRespondentAuthority, parseRespondentConfig } from "./respondent.js";
 import { buildSigningLimiter, parseSigningLimitConfig } from "./signing-limit.js";
-import { requestContextMiddleware } from "@graffiticode/policy/audit";
+import { requestContextMiddleware, runInRequestContext, withinRequestContext } from "@graffiticode/common/request-context";
 import { buildAllocateInvocation, buildMetadataIdToken } from "./invocations.js";
 import { buildPublicationClient } from "./publications.js";
 import { buildLang } from "./lang/index.js";
@@ -155,6 +155,10 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
   });
 
   const app = express();
+  // Every response names its request (X-Request-Id), and every audit record
+  // and error body written while handling it: first, so a response that ends
+  // early (a redirect, a CORS preflight, a body a parser rejects) does too.
+  app.use(requestContextMiddleware);
   app.all("*", (req, res, next) => {
     if (req.headers.host.match(/^localhost/) === null) {
       if (req.headers["x-forwarded-proto"] !== "https" && env === "production") {
@@ -185,10 +189,10 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
     next();
   });
   // /preview/sign holds its body to its own, smaller cap (routes/preview.js).
+  // The parsers' continuations re-enter the request's context, which their
+  // stream callbacks lose (the preview parser does so itself).
   app.use("/preview/sign", routes.previewSignBodyParser);
-  app.use(express.json({ limit: "50mb" }));
-  // Every audit record written while handling a request names it.
-  app.use(requestContextMiddleware);
+  app.use(withinRequestContext(express.json({ limit: "50mb" })));
   app.use(methodOverride());
   // C5 render grants (render-grant.js): before every route and before user
   // authentication, so a grant reaches only GET /form and GET /data.
@@ -282,11 +286,11 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
   app.use("/publications", routes.publications({ taskStorer, artifactStorer, publications }));
 
   // Error handling
-  app.use((err, req, res, next) => {
+  app.use((err, req, res, next) => runInRequestContext(req, () => {
     console.error(err);
     res.set("Cache-Control", "no-store");
     res.sendStatus(500);
-  });
+  }));
 
   return app;
 };

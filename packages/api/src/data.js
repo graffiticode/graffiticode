@@ -6,6 +6,7 @@ import { ArtifactConflict } from "./storage/artifacts.js";
 import { bindingFor, hasBindings } from "./storage/lang-override.js";
 import { randomUUID } from "node:crypto";
 import { classify } from "@graffiticode/common/failures";
+import { diagnosticFields } from "@graffiticode/common/public-error";
 import { canonicalDigest } from "@graffiticode/common/canonical";
 import { modelCacheKey } from "./model-cache.js";
 import { decodeChainId } from "@graffiticode/common/chain";
@@ -20,10 +21,11 @@ import {
 } from "./interpret.js";
 
 // A compile error that names why it failed (spec FAIL-01): `message` is the
-// text callers already read; `code` and `category` say which kind of failure.
+// text callers already read; `code` and `category` say which kind of failure;
+// `reason` and `recovery` are its public fields (common/public-error, PR 2b).
 // `category`, when given, was decided where the failure was read (a
 // refusal's, from its status when it named no reason) and is kept as is.
-const failedWith = (message, code, category = classify(code).category) => ({ message, from: -1, to: -1, code, category });
+const failedWith = (message, code, category = classify(code).category) => ({ message, from: -1, to: -1, code, category, ...diagnosticFields(code, { category }) });
 
 const ARTIFACT_WRITE_ATTEMPTS = 3;
 const ARTIFACT_RETRY_MS = 100;

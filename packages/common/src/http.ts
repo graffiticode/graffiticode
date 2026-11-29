@@ -16,6 +16,8 @@ import {
 import { isNonEmptyString } from "./utils.js";
 import { categoryForStatus, isMalformedBody } from "./failures.js";
 import type { FailureCategory } from "./failures.js";
+import { withPublicFields } from "./public-error.js";
+import { requestContextMiddleware, withinRequestContext } from "./request-context.js";
 
 export type ErrorBody = { code: number; message: string; details?: unknown; category?: FailureCategory };
 
@@ -68,9 +70,14 @@ export const translateError = (err: Error & { details?: unknown }): ErrorBody =>
   return createError(500, err.message);
 };
 
+// The body also carries the public fields (PR 2b; public-error.ts), decided
+// from the thrown error's own reason and details where it has them, with the
+// category above. An error body is never cacheable.
 const handleError = (err: Error, res: Response): void => {
   const error = categorized(translateError(err), err);
-  res.status(error.code).json(createErrorResponse(error));
+  const fields = (err && typeof err === "object" ? err : {}) as Record<string, unknown>;
+  res.set("Cache-Control", "no-store");
+  res.status(error.code).json(createErrorResponse(withPublicFields(error, { ...fields, category: error.category, status: error.code })));
 };
 
 // Handlers see the request as `any`: services attach their own fields (req.auth).
@@ -82,11 +89,14 @@ export const buildHttpHandler = (handler: (req: any, res: any, next: NextFunctio
   }
 };
 
+// Within the request's context (re-entered, or begun for an app that didn't
+// mount it), so its body and its X-Request-Id name the request even when the
+// error came from outside it (a body the parser rejected).
 export const errorHandler = (err: Error, req: Request, res: Response, next: NextFunction): void => {
   if (res.headersSent) {
     console.error(err);
   } else {
-    handleError(err, res);
+    requestContextMiddleware(req, res, () => handleError(err, res));
   }
 };
 
@@ -98,8 +108,12 @@ export const createHttpApp = (addRoutesFn: (app: Express) => void): Express => {
   } else {
     app.use(morgan("dev"));
   }
+  // Each request's id (request-context.ts), first, so every response names
+  // it: a CORS preflight's, and a rejected body's. The parser's continuation
+  // re-enters the context its stream callbacks lose.
+  app.use(requestContextMiddleware);
   app.use(cors());
-  app.use(express.json({ limit: "50mb" }));
+  app.use(withinRequestContext(express.json({ limit: "50mb" })));
 
   // Add Routes
   addRoutesFn(app);

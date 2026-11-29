@@ -253,6 +253,33 @@ describe("failure categories over http", () => {
   });
 });
 
+describe("public error fields over http (error handling PR 2b)", () => {
+  it("adds them to a refusal beside its unchanged fields, never cached, naming the request", async () => {
+    app = makeApp("token-expired");
+    const res = await exec(SA.l0176);
+    expect(res.status).toBe(403);
+    expect(res.headers["cache-control"]).toBe("no-store");
+    const { error } = res.body;
+    // The existing fields, as before.
+    expect(error).toMatchObject({ code: 403, message: "broker refused", reason: "authorization-denied:token-expired", category: "authentication" });
+    // The public ones: what may be done next, by the wrapped reason, and the
+    // request it answered.
+    expect(error).toMatchObject({ version: 1, recovery: { action: "reauthenticate", operation: null } });
+    expect(error.requestRef).toBe(res.headers["x-request-id"]);
+    expect(error).not.toHaveProperty("retryable");
+  });
+
+  it("adds them on the generic path too", async () => {
+    const res = await exec(SA.l0176, { identity: `idt|${SA.l0176}|urn:graffiticode:policy` });
+    expect(res.status).toBe(401);
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(res.body.error).toMatchObject({ code: 401, category: "authentication", version: 1, recovery: { action: "none", operation: null } });
+    // No reason was given, so none is added.
+    expect(res.body.error).not.toHaveProperty("reason");
+    expect(res.body.error.requestRef).toBe(res.headers["x-request-id"]);
+  });
+});
+
 describe("credential provisioning", () => {
   const as = (req, email) => req.set("X-Caller-Identity", `idt|${email}|${AUD}`).set("X-Serverless-Authorization", forwarded(email));
 

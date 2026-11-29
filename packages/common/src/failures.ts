@@ -321,13 +321,16 @@ export const RECORDED_STATE_RECOVERY: Readonly<Record<string, RecoveryAction>> =
 // The recovery for a reason in an operation. `operation` is "read" (no
 // effects) or "write"; an unknown operation is taken as a write. A recorded
 // state (RECORDED_STATE_RECOVERY) decides first; an unknown recorded state is
-// read before anything, never retried.
-export const recoveryFor = (reason: unknown, { operation = null, recordedState = null }: { operation?: string | null, recordedState?: string | null } = {}): { action: RecoveryAction, operation: string | null } => {
+// read before anything, never retried. `temporary` says the refusal's thrower
+// established that nothing was decided or run and that it ends (Policy's
+// PolicyUnavailable): the same request may be sent again, unless a recorded
+// state or the reason's own rule says otherwise.
+export const recoveryFor = (reason: unknown, { operation = null, recordedState = null, temporary = false }: { operation?: string | null, recordedState?: string | null, temporary?: boolean } = {}): { action: RecoveryAction, operation: string | null } => {
   if (recordedState !== null && recordedState !== undefined && recordedState !== "failed") {
     return { action: ownEntry(RECORDED_STATE_RECOVERY, recordedState) ?? "read-existing", operation };
   }
   const rule = specOf(reason)?.recovery;
-  if (!rule) return { action: "none", operation };
+  if (!rule) return { action: temporary === true ? "retry-same-key" : "none", operation };
   if (typeof rule === "string") return { action: rule, operation };
   return { action: operation === "read" ? rule.read : rule.write, operation };
 };

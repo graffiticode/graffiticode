@@ -30,6 +30,23 @@ describe("api", () => {
       .set("Access-Control-Request-Method", "POST")
       .expect(204);
     expect(res.headers["access-control-allow-origin"]).toBe("*");
+    // It names its request, though no router saw it (error handling 2b).
+    expect(res.headers["x-request-id"]).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  // Error handling 2b: a response that ends in a body parser names its
+  // request, in the header and in the body's requestRef.
+  it("names the request when the preview parser rejects the body", async () => {
+    const res = await request(app).post("/preview/sign").set("Content-Type", "application/json").send("{ not json").expect(400);
+    expect(res.headers["x-request-id"]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(res.body.error).toMatchObject({ code: 400, category: "malformed", version: 1, requestRef: res.headers["x-request-id"] });
+  });
+
+  it("names the request when the general parser rejects the body", async () => {
+    const res = await request(app).post("/compile").set("Content-Type", "application/json").send("{ not json");
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(res.headers["x-request-id"]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(res.headers["cache-control"]).toBe("no-store");
   });
 
   it("GET / with auth token", async () => {

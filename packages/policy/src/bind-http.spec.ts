@@ -177,7 +177,11 @@ describe("PUT /v1/commands/:id/occurrences/:stage/:occ (an item-scoped bind)", (
     const refused = recordsOf(commandId);
     const retry = await bind(commandId, { args: JSON.stringify(payload), argd });
     expect(retry.status).toBe(403);
-    expect(retry.body.error).toEqual(first.body.error);
+    // The same refusal; each response names its own request.
+    const { requestRef: retryRef, ...retryError } = retry.body.error;
+    const { requestRef: firstRef, ...firstError } = first.body.error;
+    expect(retryError).toEqual(firstError);
+    expect(retryRef).not.toBe(firstRef);
     expect(retry.body.error).toMatchObject({ reason: "binding-mismatch" });
     expect(recordsOf(commandId)).toEqual(refused);
     expect(occurrenceKey(commandId)).toBeUndefined();

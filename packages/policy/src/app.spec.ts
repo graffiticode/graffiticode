@@ -17,7 +17,8 @@ import {
   verifyUserWithRetry,
   authUnreachable,
   PolicyUnavailable,
-  PolicyDenied
+  PolicyDenied,
+  PolicyMaintenance
 } from "./index.js";
 
 const OWNER = "0xowneruid";
@@ -619,6 +620,44 @@ describe("v3 command routes over http", () => {
     const definite = await admit(answering(new PolicyDenied("not-owner")));
     expect(definite.status).toBe(403);
     expect(definite.body.error).not.toHaveProperty("retryable");
+  });
+
+  // Error handling PR 2b: the public fields beside the unchanged ones.
+  it("adds the public fields to each refusal, never cached, naming the request", async () => {
+    const answering = error => createPolicyApp({
+      policy: { admitCommand: async () => { throw error; } },
+      manager: {},
+      identifyCaller: createCallerIdentity({ verifyIdToken, audience: AUD, callers: { [SA.gateway]: { role: "gateway" } } }),
+      verifyUser,
+      publicJwks: { keys: [] },
+      audit: async () => {},
+    });
+    const admit = async error => {
+      const res = await as(request(answering(error)).post("/v1/commands/c:x/admit"), SA.gateway, { user: null }).send({ generation: 1 });
+      expect(res.headers["cache-control"]).toBe("no-store");
+      expect(res.body.error.version).toBe(1);
+      expect(res.body.error.requestRef).toBe(res.headers["x-request-id"]);
+      return res;
+    };
+    const denied = await admit(new PolicyDenied("not-granted", { detail: { stage: "s0" } }));
+    expect(denied.status).toBe(403);
+    expect(denied.body.error).toMatchObject({ code: 403, message: "policy denied", reason: "not-granted", category: "permission", detail: { stage: "s0" }, recovery: { action: "change-connection", operation: null } });
+    expect(denied.body.error).not.toHaveProperty("retryable");
+    // A detail field the reason's spec doesn't allow is not made public.
+    expect(denied.body.error).not.toHaveProperty("details");
+    const busy = await admit(new PolicyDenied("rate-limited", { retryAfter: 9 }));
+    expect([busy.status, busy.headers["retry-after"]]).toEqual([429, "9"]);
+    expect(busy.body.error).toMatchObject({ retryAfter: 9, details: { retryAfter: 9 }, recovery: { action: "retry-same-key" } });
+    // Not added where it wasn't: the gateway reads `retryable: true` as
+    // temporary (api policy-commands.js).
+    expect(busy.body.error).not.toHaveProperty("retryable");
+    const paused = await admit(new PolicyMaintenance());
+    expect(paused.status).toBe(503);
+    expect(paused.body.error).toMatchObject({ reason: "maintenance", recovery: { action: "retry-same-key" } });
+    expect(paused.body.error).not.toHaveProperty("retryable");
+    // Temporary: its existing retryable and its recovery agree.
+    const temporary = await admit(new PolicyUnavailable("item-authority-unavailable"));
+    expect(temporary.body.error).toMatchObject({ retryable: true, recovery: { action: "retry-same-key" } });
   });
 });
 

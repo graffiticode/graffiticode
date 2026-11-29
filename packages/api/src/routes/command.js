@@ -36,7 +36,8 @@ import { InvalidArgumentError } from "../errors/http.js";
 import { buildPostTasks } from "./tasks.js";
 import { buildChainWithData } from "./chain.js";
 import { inputDigest } from "../invocations.js";
-import { classify } from "@graffiticode/common/failures";
+import { categoryForStatus, classify } from "@graffiticode/common/failures";
+import { withPublicFields } from "@graffiticode/common/public-error";
 import { PolicyRefused } from "../commands/policy-commands.js";
 import { normalizeLang, PreflightRefused, PreflightUnavailable } from "../admission.js";
 import { legacyOutcome } from "../commands/dispatch.js";
@@ -80,7 +81,17 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
   const postTasks = buildPostTasks({ taskStorer });
   const withData = buildChainWithData({ postTasks });
   const isEligible = eligible ?? (async tasks => tasks.some(t => commandsEnabled(t.lang, env)));
-  const refused = (res, status, reason, detail = null) => res.status(status).json({ status: "error", error: { code: status, message: "command refused", reason, ...(detail ? { detail } : {}) }, data: null });
+  // Its category (spec FAIL-01): one decided where the refusal was read (a
+  // preflight's), else its reason's, else its status's. The public fields are
+  // added beside the existing ones (common/public-error, PR 2b).
+  const categoryOf = (reason, status) => {
+    const { category, classified } = classify(reason);
+    return classified ? category : categoryForStatus(status);
+  };
+  const refused = (res, status, reason, detail = null, category = categoryOf(reason, status)) => {
+    const error = { code: status, message: "command refused", reason, category, ...(detail ? { detail } : {}) };
+    return res.status(status).json({ status: "error", error: withPublicFields(error, { ...error, status }), data: null });
+  };
 
   router.post("/", buildHttpHandler(async (req, res) => {
     setNoStoreCacheHeaders(res);
@@ -142,7 +153,7 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
         // A compiler refused its preflight: its reason, at the status its
         // category maps to (the category read from its answer, never from the
         // reason again). One it couldn't answer: unavailable, not a 500.
-        if (e instanceof PreflightRefused) return refused(res, STATUS_OF[e.category] ?? 503, e.reason);
+        if (e instanceof PreflightRefused) return refused(res, STATUS_OF[e.category] ?? 503, e.reason, null, e.category);
         if (e instanceof PreflightUnavailable) return refused(res, 503, "preflight-unavailable");
         throw e;
       }

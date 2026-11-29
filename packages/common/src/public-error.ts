@@ -1,6 +1,7 @@
 // The public shape of a failure (error handling proposal, step 2): what a
 // caller may see of any error, whatever produced it. Nothing imports it yet
-// (PR 2a); the translators adopt it additively in PR 2b.
+// (PR 2a); the translators adopt it additively (PR 2b, withPublicFields
+// below).
 //
 //   version      the contract version of this shape
 //   reason       the specific reason, when it is registered; otherwise null
@@ -61,9 +62,13 @@ export type PublicErrorOptions = {
   recordedState?: string | null;
   // Defaults to the current request's id (request-context.ts).
   requestRef?: string;
+  // The thrower established that nothing ran and the refusal ends
+  // (recoveryFor): retry-same-key when no recorded state or reason rule
+  // decides otherwise.
+  temporary?: boolean;
 };
 
-export const toPublicError = (error: unknown, { operation = null, recordedState = null, requestRef = currentRequestId() }: PublicErrorOptions = {}): PublicError => {
+export const toPublicError = (error: unknown, { operation = null, recordedState = null, requestRef = currentRequestId(), temporary = false }: PublicErrorOptions = {}): PublicError => {
   const err = (error && typeof error === "object" ? error : {}) as Record<string, unknown>;
   const given = reasonOf(err);
   const spec = specOf(given);
@@ -86,7 +91,7 @@ export const toPublicError = (error: unknown, { operation = null, recordedState 
     }
   }
   const context = contextOf(err.context ?? err);
-  const recovery = recoveryFor(reason, { operation, recordedState });
+  const recovery = recoveryFor(reason, { operation, recordedState, temporary });
   return {
     version: PUBLIC_ERROR_VERSION,
     reason,
@@ -98,4 +103,34 @@ export const toPublicError = (error: unknown, { operation = null, recordedState 
     ...(requestRef ? { requestRef } : {}),
     retryable: recovery.action === "retry-same-key",
   };
+};
+
+// An existing error body with the public fields it doesn't carry yet (PR 2b).
+// Every field the body already has keeps its value and its type: `message`
+// stays the text callers read today, `details` an existing body's own, and a
+// `reason` it already reports stays even when it is unregistered. Only the
+// fields it lacks are added: version, recovery and requestRef and, when
+// absent, category, details, context and a registered reason (a body with no
+// reason gains none, not a null one). `retryable` is never added:
+// a consumer may read its presence (the api reads Policy's `retryable: true`
+// as temporary), so only a body that has it keeps it; `recovery` is the new
+// field. `error` is what the public fields are decided from; by default the
+// body itself.
+const NEVER_ADDED: readonly string[] = ["retryable"];
+export const withPublicFields = <T extends Record<string, unknown>>(body: T, error: unknown = body, options: PublicErrorOptions = {}): T & Partial<PublicError> => {
+  const out: Record<string, unknown> = { ...body };
+  for (const [field, value] of Object.entries(toPublicError(error, options))) {
+    if (NEVER_ADDED.includes(field) || value === null || value === undefined) continue;
+    if (!Object.prototype.hasOwnProperty.call(out, field)) out[field] = value;
+  }
+  return out as T & Partial<PublicError>;
+};
+
+// A compiler diagnostic's public fields (PR 2b): its reason, when its `code`
+// is registered (otherwise null), and what may be done next. `code` and
+// `category` stay as they are; the diagnostic's category decides nothing here
+// but is passed so the two agree.
+export const diagnosticFields = (code: unknown, { category, ...options }: PublicErrorOptions & { category?: FailureCategory } = {}): Pick<PublicError, "reason" | "recovery"> => {
+  const { reason, recovery } = toPublicError({ reason: code, category }, options);
+  return { reason, recovery };
 };
