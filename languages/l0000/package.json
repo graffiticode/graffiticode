@@ -28,7 +28,7 @@
     "rust:dev": "AUTH_URL=\"http://127.0.0.1:4100\" PORT=50000 cargo run -p l0000r-server",
     "rust:test": "cargo test",
     "rust:lint": "cargo clippy --all-targets -- -D warnings",
-    "rust:fixtures": "npm run -w packages/core build && node crates/core/tests/conformance/generate.mjs"
+    "rust:fixtures": "npm run -w packages/core build && node crates/core/tests/conformance/generate.mjs && node crates/core/tests/conformance/positions.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
