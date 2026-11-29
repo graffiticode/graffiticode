@@ -43,6 +43,10 @@
     "uncertain": "reconcile"
   },
   "specs": {
+    "ack-mismatch": {
+      "category": "conflict",
+      "status": 409
+    },
     "act-id-reused": {
       "category": "conflict",
       "status": 409
@@ -161,6 +165,10 @@
       "status": 401,
       "recovery": "reauthenticate"
     },
+    "barrier-closed": {
+      "category": "unavailable",
+      "status": 503
+    },
     "binding-mismatch": {
       "category": "conflict",
       "status": 409
@@ -190,6 +198,14 @@
       "status": 401
     },
     "canary-fixture-only": {
+      "category": "permission",
+      "status": 403
+    },
+    "claim-needs-user": {
+      "category": "permission",
+      "status": 403
+    },
+    "claim-workspace-unattested": {
       "category": "permission",
       "status": 403
     },
@@ -267,6 +283,34 @@
       "category": "unavailable",
       "status": 503
     },
+    "console-not-settled": {
+      "category": "conflict",
+      "status": 409
+    },
+    "continuation-caller-invalid": {
+      "category": "authentication",
+      "status": 401
+    },
+    "continuation-caller-not-allowed": {
+      "category": "permission",
+      "status": 403
+    },
+    "continuation-caller-unavailable": {
+      "category": "unavailable",
+      "status": 503
+    },
+    "continuation-request-invalid": {
+      "category": "malformed",
+      "status": 400
+    },
+    "continuation-role-not-allowed": {
+      "category": "permission",
+      "status": 403
+    },
+    "continuation-unavailable": {
+      "category": "unavailable",
+      "status": 503
+    },
     "contract-version-unsupported": {
       "category": "conflict",
       "status": 409
@@ -310,6 +354,10 @@
     "grant-not-found": {
       "category": "malformed",
       "status": 400
+    },
+    "history-conflict": {
+      "category": "conflict",
+      "status": 409
     },
     "hold-mismatch": {
       "category": "conflict",
@@ -407,6 +455,10 @@
       "category": "conflict",
       "status": 409
     },
+    "namespace-mismatch": {
+      "category": "conflict",
+      "status": 409
+    },
     "namespace-mixed": {
       "category": "malformed",
       "status": 400
@@ -444,6 +496,10 @@
       "category": "conflict",
       "status": 409
     },
+    "not-current-holder": {
+      "category": "permission",
+      "status": 403
+    },
     "not-eligible": {
       "category": "conflict",
       "status": 409
@@ -469,9 +525,17 @@
       "category": "conflict",
       "status": 409
     },
+    "not-prepared": {
+      "category": "conflict",
+      "status": 409
+    },
     "not-publisher": {
       "category": "permission",
       "status": 403
+    },
+    "not-ready": {
+      "category": "conflict",
+      "status": 409
     },
     "not-recorded": {
       "category": "conflict",
@@ -485,6 +549,10 @@
       "category": "conflict",
       "status": 409
     },
+    "not-session-source": {
+      "category": "permission",
+      "status": 403
+    },
     "not-supported": {
       "category": "malformed",
       "status": 400
@@ -496,6 +564,10 @@
     "not-system-preview": {
       "category": "permission",
       "status": 403
+    },
+    "not-terminal": {
+      "category": "conflict",
+      "status": 409
     },
     "not-view-safe": {
       "category": "permission",
@@ -553,6 +625,10 @@
       "category": "malformed",
       "status": 400
     },
+    "operation-terminal": {
+      "category": "conflict",
+      "status": 409
+    },
     "output-conflict": {
       "category": "conflict",
       "status": 409
@@ -565,9 +641,17 @@
       "category": "permission",
       "status": 403
     },
+    "past-point-of-no-return": {
+      "category": "conflict",
+      "status": 409
+    },
     "payload-rejected": {
       "category": "malformed",
       "status": 400
+    },
+    "phase-advanced": {
+      "category": "unavailable",
+      "status": 503
     },
     "pinned-revision-unavailable": {
       "category": "conflict",
@@ -663,6 +747,14 @@
       "category": "conflict",
       "status": 409
     },
+    "recovery-cancel-unguarded": {
+      "category": "permission",
+      "status": 403
+    },
+    "recovery-roll-forward-only": {
+      "category": "permission",
+      "status": 403
+    },
     "registry-version-changed": {
       "category": "conflict",
       "status": 409
@@ -707,6 +799,18 @@
       "category": "unavailable",
       "status": 503
     },
+    "respondent-credential-invalid": {
+      "category": "authentication",
+      "status": 401
+    },
+    "respondent-credential-missing": {
+      "category": "authentication",
+      "status": 401
+    },
+    "respondent-credential-unavailable": {
+      "category": "unavailable",
+      "status": 503
+    },
     "respondent-unattested": {
       "category": "unavailable",
       "status": 503
@@ -716,6 +820,10 @@
       "status": 403
     },
     "result-conflict": {
+      "category": "conflict",
+      "status": 409
+    },
+    "revision-changed": {
       "category": "conflict",
       "status": 409
     },
@@ -812,7 +920,15 @@
       "category": "unavailable",
       "status": 503
     },
+    "unexpected-phase": {
+      "category": "conflict",
+      "status": 409
+    },
     "unknown-backend": {
+      "category": "malformed",
+      "status": 400
+    },
+    "unknown-operation": {
       "category": "malformed",
       "status": 400
     },

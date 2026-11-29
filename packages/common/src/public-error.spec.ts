@@ -68,6 +68,11 @@ describe("toPublicError", () => {
   it("caps a public message", () => {
     const out = toPublicError(new FailureError("not-granted", { publicMessage: "x".repeat(2000) }));
     expect(out.message).toHaveLength(500);
+    // Never inside a character: a pair the limit would split is dropped whole.
+    const split = toPublicError(new FailureError("not-granted", { publicMessage: `${"x".repeat(499)}\u{1F600}after` }));
+    expect(split.message).toBe("x".repeat(499));
+    const fits = toPublicError(new FailureError("not-granted", { publicMessage: `${"x".repeat(498)}\u{1F600}after` }));
+    expect(fits.message).toBe(`${"x".repeat(498)}\u{1F600}`);
   });
 });
 
