@@ -20,10 +20,18 @@ describe("a command's key on /compile", () => {
   it("answers the outcome and where to read it otherwise", async () => {
     for (const state of [{ status: "pending" }, { status: "partial" }, { status: "completed", result: { state: "unavailable" } }]) {
       const envelope = await buildCommandEnvelope({ policy: policyWith(state) })({ uid: "u1", idempotencyKey: "k1", authToken: "user-token" });
-      // Its public fields beside code and category (error handling PR 2b).
-      expect(envelope.errors[0]).toMatchObject({ code: "command-protocol", reason: "command-protocol", recovery: { action: "none", operation: null } });
+      // Its public fields beside code and category (error handling PR 2b):
+      // the command's recorded status decides what may be done next.
+      expect(envelope.errors[0]).toMatchObject({ code: "command-protocol", reason: "command-protocol", recovery: { action: "read-existing", operation: null } });
       expect(envelope.command.outcome).toBe(state.status);
       expect(envelope.data).toBeUndefined();
+    }
+  });
+
+  it("takes recovery from the command's recorded status", async () => {
+    for (const [status, action] of [["uncertain", "reconcile"], ["partial", "read-existing"], ["pending", "read-existing"], ["failed", "none"]]) {
+      const envelope = await buildCommandEnvelope({ policy: policyWith({ status }) })({ uid: "u1", idempotencyKey: "k1", authToken: "user-token" });
+      expect([status, envelope.errors[0].recovery]).toEqual([status, { action, operation: null }]);
     }
   });
 

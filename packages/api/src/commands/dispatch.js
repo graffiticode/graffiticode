@@ -17,9 +17,11 @@ import { PolicyRefused } from "./policy-commands.js";
 
 export const commandIdFor = (uid, idempotencyKey) => `c:${createHash("sha256").update(JSON.stringify([uid, idempotencyKey])).digest("hex")}`;
 export const statusUrlFor = commandId => `/command/${encodeURIComponent(commandId)}`;
-const failure = (message, code) => {
+// `recordedState`: the command's status, when it has a record; it decides the
+// recovery before the reason does (common/failures recoveryFor).
+const failure = (message, code, recordedState = null) => {
   const { category } = classify(code);
-  return { message, from: -1, to: -1, code, category, ...diagnosticFields(code, { category }) };
+  return { message, from: -1, to: -1, code, category, ...diagnosticFields(code, { category, recordedState }) };
 };
 
 // A compile envelope for a command's key: { data, errors, command } or
@@ -39,7 +41,7 @@ export const buildCommandEnvelope = ({ policy }) => async ({ uid, idempotencyKey
     const { result } = await policy.read({ commandId, what: "result" });
     return { data: JSON.parse(result.text), errors: [], command };
   }
-  return { errors: [failure(`Error: this key belongs to a command (${state.status}); read it at ${command.statusUrl}`, "command-protocol")], command };
+  return { errors: [failure(`Error: this key belongs to a command (${state.status}); read it at ${command.statusUrl}`, "command-protocol", state.status)], command };
 };
 
 // A legacy compile's outcome, as a command's would be (design §5): from the

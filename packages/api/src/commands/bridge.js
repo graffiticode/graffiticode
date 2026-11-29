@@ -133,7 +133,10 @@ export const runCommand = async ({ policy, run, worker, authToken, connectionId,
 
 const STATUS = { completed: "succeeded", failed: "failed", partial: "partial", uncertain: "uncertain" };
 // `category`, when given, was decided where the failure was read and is kept.
-const failure = (message, code, category = classify(code).category) => ({ message, from: -1, to: -1, code, category, ...diagnosticFields(code, { category }) });
+// `recordedState`, when the failure is about a command that has a record, is
+// its status: what it recorded decides the recovery before the reason does
+// (uncertain → reconcile; partial, pending, completed → read-existing).
+const failure = (message, code, category = classify(code).category, recordedState = null) => ({ message, from: -1, to: -1, code, category, ...diagnosticFields(code, { category, recordedState }) });
 
 // Today's compile envelope from a command's records: the head's committed
 // result as `data` (only when there is one), an error for any outcome but
@@ -173,8 +176,8 @@ export const buildCompileEnvelope = ({ policy }) => async ({ state, reused }) =>
   const errors = record.status === "completed"
     ? []
     : refused
-      ? [failure(`Error: permission denied (${refused})`, refused)]
-      : [failure(`Error: the command is ${record.status}, read it at ${statusUrl}`, "command-not-completed")];
+      ? [failure(`Error: permission denied (${refused})`, refused, undefined, record.status)]
+      : [failure(`Error: the command is ${record.status}, read it at ${statusUrl}`, "command-not-completed", undefined, record.status)];
   let data;
   if (record.result?.state === "available") {
     const { result } = await read("result");

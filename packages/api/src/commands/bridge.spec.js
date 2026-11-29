@@ -79,8 +79,20 @@ describe("the compile envelope", () => {
     });
     const envelope = await buildCompileEnvelope({ policy: policyOf(r) })({ state: { commandId: "c:1" }, reused: false });
     expect(envelope.data).toBeUndefined();
-    expect(envelope.errors[0]).toMatchObject({ code: "command-not-completed" });
+    // Its recorded status decides what may be done next (error handling 2b).
+    expect(envelope.errors[0]).toMatchObject({ code: "command-not-completed", recovery: { action: "read-existing", operation: null } });
     expect(envelope.effects.map(e => [e.status, e.reason])).toEqual([["succeeded", undefined], ["failed", "bounds-exceeded"]]);
+  });
+
+  it("takes an incomplete command's recovery from its recorded status", async () => {
+    for (const [status, action] of [["uncertain", "reconcile"], ["partial", "read-existing"], ["pending", "read-existing"]]) {
+      const envelope = await buildCompileEnvelope({ policy: policyOf(records({ state: { status, result: { state: "unavailable" } } })) })({ state: { commandId: "c:1" }, reused: false });
+      expect([status, envelope.errors[0].recovery]).toEqual([status, { action, operation: null }]);
+    }
+    // A refused admission (failed: nothing ran) leaves it to the reason.
+    const refused = records({ state: { status: "failed", result: { state: "none" }, admission: null, admissionRefusal: { reason: "not-granted" } }, occurrences: [], outcomes: [] });
+    const envelope = await buildCompileEnvelope({ policy: policyOf(refused) })({ state: { commandId: "c:1" }, reused: false });
+    expect(envelope.errors[0].recovery).toEqual({ action: "change-connection", operation: null });
   });
 
   it("answers a refused admission with its reason, as a legacy compile's refusal did", async () => {
