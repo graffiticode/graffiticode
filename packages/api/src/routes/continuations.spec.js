@@ -394,7 +394,7 @@ describe("cancellation", () => {
     expect((await opSnap(prefix, "op-s")).data().state).toBe("prepared");
     // Row 5: prepared with the acknowledgement rolls forward.
     expect(ok(await call(app, "activate", { opId: "op-s", namespace: "production" }, { as: RECOVERY })).state).toBe("completed");
-    refusedWith(await call(app, "cancel", { opId: "op-s", namespace: "production", reason: "abandoned", ifPhase: { state: "completed", ackFinalized: true } }, { as: RECOVERY }), 409, "past-point-of-no-return");
+    refusedWith(await call(app, "cancel", { opId: "op-s", namespace: "production", reason: "abandoned", ifPhase: { state: "completed", ackFinalized: true } }, { as: RECOVERY }), 403, "recovery-roll-forward-only");
   });
 });
 
@@ -591,5 +591,74 @@ describe("the request digest", () => {
     expect(requestDigest({ ...base, sourcePrincipal: freePlan("b") })).not.toBe(d);
     expect(requestDigest({ ...base, proof: { kind: "claim", claimId: "d" } })).not.toBe(d);
     expect(requestDigest({ ...base })).toBe(d);
+  });
+});
+
+describe("review regressions (#499 at 8a2037d8)", () => {
+  it("recovery never cancels an acknowledged continuation: it only rolls forward", async () => {
+    const { app, prefix } = setup();
+    await setBarrier(prefix, "open");
+    const reg = ok(await call(app, "register", claimBody("op-f", "s-f"), claimAs("p", "ws-a")));
+    ok(await call(app, "prepare", { opId: "op-f", namespace: "production" }));
+    ok(await call(app, "ack-finalized", { opId: "op-f", namespace: "production", revision: 1, destination: reg.destination, source: "s-f" }));
+    // The runner's observation is accurate, and still refused.
+    refusedWith(await call(app, "cancel", { opId: "op-f", namespace: "production", reason: "abandoned", ifPhase: { state: "prepared", ackFinalized: true } }, { as: RECOVERY }), 403, "recovery-roll-forward-only");
+    for (const state of ["cancelled", "completed", "anything"]) {
+      refusedWith(await call(app, "cancel", { opId: "op-f", namespace: "production", reason: "abandoned", ifPhase: { state, ackFinalized: false } }, { as: RECOVERY }), 403, "recovery-roll-forward-only");
+    }
+    const op = (await opSnap(prefix, "op-f")).data();
+    expect(op.state).toBe("prepared");
+    expect((await binding(prefix, "s-f")).prepared).toEqual({ opId: "op-f", revision: 1 });
+    expect(ok(await call(app, "activate", { opId: "op-f", namespace: "production" }, { as: RECOVERY })).state).toBe("completed");
+  });
+
+  it("the console may still cancel an acknowledged continuation before activation", async () => {
+    const { app, prefix } = setup();
+    await setBarrier(prefix, "open");
+    const reg = ok(await call(app, "register", claimBody("op-g", "s-g"), claimAs("p", "ws-a")));
+    ok(await call(app, "prepare", { opId: "op-g", namespace: "production" }));
+    ok(await call(app, "ack-finalized", { opId: "op-g", namespace: "production", revision: 1, destination: reg.destination, source: "s-g" }));
+    expect(ok(await call(app, "cancel", { opId: "op-g", namespace: "production", reason: "user-declined" })).state).toBe("cancelled");
+  });
+
+  it("a recipient must be a principal ingress can build", async () => {
+    const { app, prefix } = setup();
+    await setBarrier(prefix, "open");
+    await finish(app, ok(await call(app, "register", claimBody("op-1", "s-r"), claimAs("p", "ws-a"))));
+    const dest = (await binding(prefix, "s-r")).active.destination;
+    const transfer = recipient => call(app, "register", transferBody("op-2", "s-r", dest, 1, recipient), { user: "p" });
+    // The shared trial uid as a user, and a free-plan principal with another uid.
+    refusedWith(await transfer(user(TRIAL)), 400, "principal-invalid");
+    refusedWith(await transfer({ kind: "freePlan", uid: "q", workspace: "ws-q", installation: "graffiticode" }), 400, "principal-invalid");
+    refusedWith(await transfer({ ...user("q"), installation: "elsewhere" }), 400, "principal-invalid");
+    // Inherited kind names are no kind.
+    for (const kind of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+      refusedWith(await transfer({ kind, uid: "q", installation: "graffiticode" }), 400, "principal-invalid");
+    }
+    refusedWith(await transfer("q"), 400, "principal-invalid");
+    expect((await db.collection(`${prefix}respondent-operations`).get()).size).toBe(1);
+    // What ingress builds is accepted: a user, or the trial uid's free-plan principal.
+    ok(await transfer(freePlan("ws-z")));
+  });
+
+  it("a long session (600 characters) registers and continues", async () => {
+    const { app, prefix } = setup();
+    await setBarrier(prefix, "open");
+    const S = `s-${"x".repeat(598)}`;
+    expect(S.length).toBe(600);
+    const reg = ok(await call(app, "register", claimBody("op-long", S), claimAs("p", "ws-a")));
+    await finish(app, reg);
+    // An existing binding for it continues by transfer.
+    const next = ok(await call(app, "register", transferBody("op-long-2", S, reg.destination, 1, user("q")), { user: "p" }));
+    await finish(app, next);
+    expect((await binding(prefix, S)).active).toMatchObject({ principal: user("q"), revision: 2 });
+    refusedWith(await call(app, "register", claimBody("op-empty", ""), claimAs("p", "ws-a")), 400, "continuation-request-invalid");
+  });
+
+  it("status needs no namespace: it discovers the recorded one", async () => {
+    const { app, prefix } = setup();
+    await setBarrier(prefix, "open", "canary");
+    ok(await call(app, "register", claimBody("op-n", "canary-s"), claimAs("canary", "canary-ws")));
+    expect(ok(await call(app, "status", { opId: "op-n" }, { as: RECOVERY })).operation.namespace).toBe("canary");
   });
 });

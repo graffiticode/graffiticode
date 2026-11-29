@@ -9,7 +9,11 @@
 // CONTINUATION_CALLERS lists with a role:
 //   console    the console's own service account: every route.
 //   recovery   a recovery runner's: it resumes operations that exist (activate; cancel, only
-//              guarded by its observed phase and with reason "abandoned"; status; discovery).
+//              with reason "abandoned" and guarded by an observed UNACKNOWLEDGED phase,
+//              `registered`, or `prepared` without the finalized acknowledgement, which the
+//              store rechecks in its transaction; status; discovery). A prepared operation
+//              with the acknowledgement only rolls forward (lifecycle §7 row 5): the runner
+//              never discards it. The console may still cancel any operation before C4.
 //              It can't create an operation, prepare one, or send any console acknowledgement
 //              (finalized, settled): those are the console's word about its own store.
 //
@@ -27,7 +31,9 @@
 //             claim token, as it attests a workspace for a submission.
 //   transfer  { kind: "transfer" }, with `recipient` (a full principal) in the body. The source
 //             is the verified uid's principal (free-plan only with an attested workspace); the
-//             recipient is named by that verified holder, and the api checks its shape only.
+//             recipient is named by that verified holder. It must be a principal ingress can
+//             build (principalOf), or activation would publish authority no caller can ever
+//             present: a `user` never with the shared trial uid, a `freePlan` only with it.
 // C0 then checks the source principal against the binding (or, unbound, the source item is the
 // session, and the console proves its owner at C1). A replay must repeat the same credentials'
 // principals and proof, or it is `operation-mismatch`.
@@ -40,6 +46,9 @@ import { ATTESTED_WORKSPACE_HEADER, FRONTEND_IDENTITY_HEADER, INSTALLATION, prin
 import { UnavailableError } from "../errors/http.js";
 
 export const ROLES = ["console", "recovery"];
+
+// The phases a recovery runner may cancel as abandoned (lifecycle §7 row 9).
+const RECOVERY_CANCELLABLE = [{ state: "registered", ackFinalized: false }, { state: "prepared", ackFinalized: false }];
 
 // Which roles may call each route.
 const ALLOWED = {
@@ -120,6 +129,11 @@ export const buildContinuationRouter = ({ store, verifyIdToken, audience, caller
     }
   };
 
+  // A principal ingress could build for some caller (respondent.js principalOf): the shared
+  // trial uid only as free-plan, any other uid only as a user, both in this installation.
+  const constructible = p => validPrincipal(p) && p.installation === INSTALLATION &&
+    (p.kind === "freePlan" ? Boolean(freePlanUid) && p.uid === freePlanUid : p.uid !== freePlanUid);
+
   // C0's principals, from the verified uid, the console's attestation and the proof.
   const principalsFor = (req, uid, body) => {
     const workspace = req.get(ATTESTED_WORKSPACE_HEADER) || null;
@@ -138,7 +152,7 @@ export const buildContinuationRouter = ({ store, verifyIdToken, audience, caller
     const source = principalOf({ uid, workspace, freePlanUid });
     if (!validPrincipal(source)) throw refusal({ reason: "respondent-unattested", message: "a free-plan holder needs the console's attested workspace" });
     const recipient = body.recipient;
-    if (!validPrincipal(recipient) || recipient.installation !== INSTALLATION) throw refusal({ reason: "principal-invalid", message: "recipient must be a full principal" });
+    if (!constructible(recipient)) throw refusal({ reason: "principal-invalid", message: "recipient must be a principal ingress can present" });
     return { sourcePrincipal: source, destPrincipal: recipient, proof: { kind: "transfer" } };
   };
 
@@ -168,6 +182,10 @@ export const buildContinuationRouter = ({ store, verifyIdToken, audience, caller
       // A recovery runner cancels only what it observed, for the reason it may give.
       if (role === "recovery" && (!body.ifPhase || body.reason !== "abandoned")) {
         throw refusal({ reason: "recovery-cancel-unguarded", message: "a recovery cancel carries its observed phase and reason abandoned" });
+      }
+      // Only an unacknowledged phase is abandoned; the store rechecks it in its transaction.
+      if (role === "recovery" && !RECOVERY_CANCELLABLE.some(p => p.state === body.ifPhase.state && p.ackFinalized === body.ifPhase.ackFinalized)) {
+        throw refusal({ reason: "recovery-roll-forward-only", message: "an acknowledged or later phase rolls forward" });
       }
       return store.cancel({ opId: body.opId, namespace: body.namespace, reason: body.reason ?? null, ifPhase: body.ifPhase ?? null });
     },

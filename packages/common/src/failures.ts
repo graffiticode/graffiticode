@@ -213,12 +213,13 @@ export const REASON_CATEGORIES: Readonly<Record<string, FailureCategory>> = Obje
   // docs/c4-continuation-race-review.md §5, docs/c4-runtime-lifecycle.md §7 and §9).
   // The calling service and the respondent: an identity or credential that is missing or
   // didn't verify; a service not listed, or listed without the route's role; a claim without a
-  // signed-in user or the console's attested workspace; a recovery cancel without its guard; a
+  // signed-in user or the console's attested workspace; a recovery cancel without its guard, or
+  // of a phase that only rolls forward; a
   // source that isn't the session's current holder or item.
   ...cat("authentication", ["continuation-caller-invalid", "respondent-credential-missing", "respondent-credential-invalid"]),
   ...cat("permission", [
     "continuation-caller-not-allowed", "continuation-role-not-allowed", "claim-needs-user", "claim-workspace-unattested",
-    "recovery-cancel-unguarded", "not-current-holder", "not-session-source",
+    "recovery-cancel-unguarded", "recovery-roll-forward-only", "not-current-holder", "not-session-source",
   ]),
   // A request that isn't one, or names no operation.
   ...cat("malformed", ["continuation-request-invalid", "unknown-operation"]),

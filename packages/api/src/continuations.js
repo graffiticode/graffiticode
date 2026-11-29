@@ -30,6 +30,10 @@
 //                   the console's matching outcome; writes ONLY the settlement record (§7).
 //   status / unsettled   reads: an operation and its settlement; and a bounded, paginated list of
 //                   unsettled operations created before a time (the runner's discovery).
+//                   `status` is the one namespace-DISCOVERY exception: it takes only the opId and
+//                   answers in the namespace the index records, so a console or runner that lost
+//                   C0's answer learns it there. It writes nothing. Every other step after C0
+//                   must name that namespace.
 //
 // A terminal operation record is never written again (I6): every later step answers from it.
 // Nothing here is ever deleted (§5 retention). Errors are ContinuationError(code, { temporary }).
@@ -99,8 +103,10 @@ const view = (op, namespace) => ({
 
 const checkRegister = r => {
   if (!nonEmpty(r?.opId)) refuse("continuation-request-invalid", { detail: "opId" });
-  if (!nonEmpty(r.session)) refuse("continuation-request-invalid", { detail: "session" });
-  if (!nonEmpty(r.source)) refuse("continuation-request-invalid", { detail: "source" });
+  // Any session the assignment store accepts (a non-empty string, of any length).
+  if (typeof r.session !== "string" || r.session.length === 0) refuse("continuation-request-invalid", { detail: "session" });
+  // The source item: unbound, it IS the session, so the same rule.
+  if (typeof r.source !== "string" || r.source.length === 0) refuse("continuation-request-invalid", { detail: "source" });
   if (!count(r.sourceVersion)) refuse("continuation-request-invalid", { detail: "sourceVersion" });
   if (!count(r.expectedRevision)) refuse("continuation-request-invalid", { detail: "expectedRevision" });
   if (!validPrincipal(r.sourcePrincipal) || !validPrincipal(r.destPrincipal)) refuse("principal-invalid");

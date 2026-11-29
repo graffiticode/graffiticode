@@ -96,7 +96,8 @@ export const canonical = value =>
 const PRINCIPAL_FIELDS = { user: ["kind", "uid", "installation"], freePlan: ["kind", "uid", "workspace", "installation"] };
 
 export const validPrincipal = principal => {
-  const fields = principal && PRINCIPAL_FIELDS[principal.kind];
+  // Only the table's own kinds: "constructor" or "__proto__" is no kind, never an inherited one.
+  const fields = principal && typeof principal === "object" && Object.hasOwn(PRINCIPAL_FIELDS, principal.kind) ? PRINCIPAL_FIELDS[principal.kind] : null;
   return Boolean(fields) &&
     Object.keys(principal).length === fields.length &&
     fields.every(f => typeof principal[f] === "string" && principal[f].length > 0);
