@@ -97,7 +97,10 @@ const PRINCIPAL_FIELDS = { user: ["kind", "uid", "installation"], freePlan: ["ki
 
 export const validPrincipal = principal => {
   // Only the table's own kinds: "constructor" or "__proto__" is no kind, never an inherited one.
-  const fields = principal && typeof principal === "object" && Object.hasOwn(PRINCIPAL_FIELDS, principal.kind) ? PRINCIPAL_FIELDS[principal.kind] : null;
+  // A kind that isn't a string (an object whose toString is broken, say) is no kind either.
+  const known = Boolean(principal) && typeof principal === "object" && typeof principal.kind === "string" &&
+    Object.hasOwn(PRINCIPAL_FIELDS, principal.kind);
+  const fields = known ? PRINCIPAL_FIELDS[principal.kind] : null;
   return Boolean(fields) &&
     Object.keys(principal).length === fields.length &&
     fields.every(f => typeof principal[f] === "string" && principal[f].length > 0);

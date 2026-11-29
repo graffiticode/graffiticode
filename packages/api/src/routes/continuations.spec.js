@@ -636,6 +636,10 @@ describe("review regressions (#499 at 8a2037d8)", () => {
       refusedWith(await transfer({ kind, uid: "q", installation: "graffiticode" }), 400, "principal-invalid");
     }
     refusedWith(await transfer("q"), 400, "principal-invalid");
+    // Non-string kinds: never thrown on, never retryable.
+    for (const kind of [{ toString: null }, { toString: "x" }, ["user"], 1, true, null]) {
+      refusedWith(await transfer({ kind, uid: "q", installation: "graffiticode" }), 400, "principal-invalid");
+    }
     expect((await db.collection(`${prefix}respondent-operations`).get()).size).toBe(1);
     // What ingress builds is accepted: a user, or the trial uid's free-plan principal.
     ok(await transfer(freePlan("ws-z")));
