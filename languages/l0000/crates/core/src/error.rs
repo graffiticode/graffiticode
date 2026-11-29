@@ -15,8 +15,9 @@ use crate::public_error::{self, Recovery, RecoveryContext};
 /// combining mark one of its own, and a line break one per character (`\r\n` is two). A
 /// client mapping them onto UTF-8 or onto characters must convert. `tests/positions.rs` checks
 /// them against the TypeScript kernel, including the two differences it pins: Rust positions a
-/// runtime error at the raising function's name where TypeScript gives `-1`, and the parser
-/// places a list element that is neither first nor last one unit right of where it starts.
+/// runtime error at the raising function's name where TypeScript gives `-1` (kept; TypeScript's
+/// `-1` is legacy), and the parser places a list element that is neither first nor last one
+/// unit right of where it starts (to be fixed in the parser).
 ///
 /// An error may carry structured fields beside its message: a refusal's reason as `code`, its
 /// category, the stage, and the protected function and step that failed. Its public fields

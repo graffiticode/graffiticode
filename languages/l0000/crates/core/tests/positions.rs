@@ -18,8 +18,8 @@
 //! **A parser quirk, shared by both kernels.** A list element that is neither first nor last
 //! is reported one unit right of where it starts (`[1 foo bar]` puts `foo` at 4, not 3; its
 //! `text` is `"oo "`). It comes from the parser, upstream of both kernels, so they agree; the
-//! cases pin it until the parser is fixed, which would change public positions and is a
-//! separate decision.
+//! cases pin it until the parser is fixed (a separate parser PR and release, after which
+//! `positions.json` is regenerated).
 
 use std::sync::Arc;
 
@@ -97,34 +97,71 @@ fn utf16_slice(src: &str, from: i64, to: i64) -> Option<String> {
 /// (an operation refusing its arguments: `hd []`, `map (<x: x>) 42`, `format-number "0" (div
 /// 1 0)`, a failed `use`, …) is positioned by Rust at the name of the function that raised it,
 /// and not at all (`-1`) by TypeScript. It is the difference lang-parity's L0000
-/// `error-presentation` rule already allows, and the Rust behaviour is what production
-/// serves. Changing either side changes public positions: a separate decision.
+/// `error-presentation` rule allows. Owner decision (2026-11-29, #501): Rust's positions are
+/// kept, and TypeScript's `-1` is legacy.
 ///
-/// A mismatch is accepted only when TypeScript reported the same error with no position and
-/// Rust's span is exactly the function's name in the source. Their number is pinned, so a
-/// new one, or one fewer, fails here.
-fn at_the_function_name(src: &str, message: &str, from: i64, to: i64) -> bool {
-    utf16_slice(src, from, to).is_some_and(|name| {
-        !name.is_empty()
-            && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            && message.to_lowercase().contains(&name)
-    })
-}
-const RUNTIME_ERRORS_POSITIONED_ONLY_BY_RUST: usize = 28;
+/// Each one is pinned exactly: the program, the error as Rust words it (`comparable`), and
+/// Rust's span. TypeScript must have reported that error (or, for `Type Error: …`, one of its
+/// own wording) with no position. Any other span for it, shortened, shifted or new, fails, and
+/// so does an entry that is no longer observed.
+const PINNED: &[(&str, &str, i64, i64)] = &[
+    (
+        "map (<x: mul 2 x>) (get \"items\" (data {}))..",
+        "map: expected a list, got undefined (a missing key or unbound upstream?)",
+        0,
+        3,
+    ),
+    (
+        "filter (<x: gt x 1>) (get \"items\" (data {}))..",
+        "filter: expected a list, got undefined (a missing key or unbound upstream?)",
+        0,
+        6,
+    ),
+    (
+        "reduce (<a b: add a b>) 0 (get \"items\" (data {}))..",
+        "reduce: expected a list, got undefined (a missing key or unbound upstream?)",
+        0,
+        6,
+    ),
+    ("map (<x: x>) 42..", "map: expected a list, got a number", 0, 3),
+    ("format-number \"0\" \"12\"..", "format-number: expected a number, got \"12\"", 0, 13),
+    ("format-number 0 1..", "format-number: the pattern must be a string, got 0", 0, 13),
+    ("range 0 1 0..", "Error in RANGE operation:", 0, 5),
+    ("hd []..", "Error in HD operation:", 0, 2),
+    ("tl []..", "Error in TL operation:", 0, 2),
+    ("last []..", "Error in LAST operation:", 0, 4),
+    ("hd 5..", "Error in HD operation:", 0, 2),
+    ("tl 5..", "Error in TL operation:", 0, 2),
+    ("cons 1 2..", "Error in CONS operation:", 0, 4),
+    ("isempty 5..", "Error in ISEMPTY operation:", 0, 7),
+    ("get \"x\" 5..", "get: expected a record or list, got a number", 0, 3),
+    ("set \"x\" 1 5..", "set: expected a record, got a number", 0, 3),
+    ("lt \"a\" 1..", "Error in LT operation:", 0, 2),
+    ("hd (tl [])..", "Error in TL operation:", 4, 6),
+    ("hd (tl [])..", "Error in HD operation:", 0, 2),
+    ("[(hd []) (hd [])]..", "Error in HD operation:", 2, 4),
+    ("[(hd []) (hd [])]..", "Error in HD operation:", 10, 12),
+    ("format-number \"0\" (div 1 0)..", "format-number: cannot format Infinity", 0, 13),
+    ("format-number \"0.00\" \"x\"..", "format-number: expected a number, got \"x\"", 0, 13),
+    ("data use \"0166\"..", "upstream data does not match L0166:", 0, 4),
+    ("data use \"0166\"..", "use: failed to load L0166/schema.json:", 5, 8),
+    ("use \"abc\"..", "use: argument must be a language id, got \"abc\"", 0, 3),
+    ("concat \"😀\" (hd [])..", "Error in HD operation:", 13, 15),
+    ("add \"中\"\n(hd [])..", "Error in HD operation:", 9, 11),
+];
 
-#[tokio::test]
-async fn positions_agree_with_the_typescript_implementation() {
-    let cases: Vec<Case> = serde_json::from_str(include_str!("conformance/positions.json")).unwrap();
-    let non_ascii = cases.iter().filter(|c| c.set == "positions" && !c.src.is_ascii()).count();
-    assert!(
-        cases.len() >= 60 && non_ascii >= 14,
-        "the fixture looks truncated: {} cases, {non_ascii} non-ASCII",
-        cases.len()
-    );
+/// Whether a Rust position is pinned, and so allowed where TypeScript gave none.
+fn pinned(src: &str, message: &str, from: i64, to: i64) -> bool {
+    PINNED.contains(&(src, message, from, to))
+}
+
+/// Compares Rust's errors with TypeScript's for every case: the mismatches, and the pinned
+/// entries observed.
+async fn compare(cases: &[Case]) -> (Vec<String>, Vec<(String, String, i64, i64)>, usize) {
     let mut mismatches = Vec::new();
+    let mut observed = Vec::new();
     let mut positioned = 0;
-    let mut runtime_positioned = 0;
-    for case in &cases {
+    for case in cases {
         let compiler = match &case.schema {
             Some(schema) => Compiler::new(L0000).with_schemas(OneSchema(schema.clone())),
             None => Compiler::new(L0000),
@@ -135,17 +172,17 @@ async fn positions_agree_with_the_typescript_implementation() {
             continue;
         };
         let said: Vec<(&str, i64, i64)> = errors.iter().map(|e| (comparable(&e.message), e.from, e.to)).collect();
-        // Every error TypeScript reported, at the same place.
+        let unpositioned_by_typescript = |message: &str| {
+            case.errors
+                .iter()
+                .any(|e| e.from == -1 && (comparable(&e.message) == message || has_no_counterpart(&e.message)))
+        };
+        // Every error TypeScript reported, at the same place, or at a pinned Rust position.
         for expected in case.errors.iter().filter(|e| !has_no_counterpart(&e.message)) {
             let wanted = (comparable(&expected.message), expected.from, expected.to);
-            let runtime = |(m, f, t): &&(&str, i64, i64)| {
-                expected.from == -1 && *m == wanted.0 && *f >= 0 && at_the_function_name(&case.src, m, *f, *t)
-            };
-            if !said.contains(&wanted) && said.iter().any(|said| runtime(&said)) {
-                runtime_positioned += 1;
-                continue;
-            }
-            if !said.contains(&wanted) {
+            let at_pinned =
+                expected.from == -1 && said.iter().any(|&(m, f, t)| m == wanted.0 && pinned(&case.src, m, f, t));
+            if !said.contains(&wanted) && !at_pinned {
                 let at: Vec<_> = said.iter().filter(|(m, ..)| *m == wanted.0).map(|(_, f, t)| (f, t)).collect();
                 mismatches.push(format!(
                     "{:?}: {:?} expected at {}..{}, Rust at {at:?}",
@@ -158,33 +195,72 @@ async fn positions_agree_with_the_typescript_implementation() {
                 assert_eq!(utf16_slice(&case.src, expected.from, expected.to), expected.text, "{:?}", case.src);
             }
         }
-        // ...and no positioned error TypeScript didn't report.
-        for (message, from, to) in said.iter().filter(|(_, from, _)| *from >= 0) {
-            let known = case.errors.iter().any(|e| {
-                comparable(&e.message) == *message
-                    && ((e.from == *from && e.to == *to)
-                        || (e.from == -1 && at_the_function_name(&case.src, message, *from, *to)))
-            });
-            // TypeScript worded it as one of its own (`Type Error: …`, no counterpart) with no
-            // position: the same class.
-            let reworded = !known
-                && at_the_function_name(&case.src, message, *from, *to)
-                && case.errors.iter().any(|e| e.from == -1 && has_no_counterpart(&e.message));
-            if reworded {
-                runtime_positioned += 1;
+        // ...and no positioned error TypeScript didn't report, unless it is pinned.
+        for &(message, from, to) in said.iter().filter(|(_, from, _)| *from >= 0) {
+            let same = case.errors.iter().any(|e| comparable(&e.message) == message && e.from == from && e.to == to);
+            if same {
+                continue;
             }
-            if !known && !reworded {
-                mismatches
-                    .push(format!("{:?}: Rust positions {message:?} at {from}..{to}; TypeScript doesn't", case.src));
+            if pinned(&case.src, message, from, to) && unpositioned_by_typescript(message) {
+                observed.push((case.src.clone(), message.to_owned(), from, to));
+            } else {
+                mismatches.push(format!(
+                    "({:?}, {message:?}, {from}, {to}): Rust positions it; TypeScript doesn't",
+                    case.src
+                ));
             }
         }
     }
+    (mismatches, observed, positioned)
+}
+
+fn cases() -> Vec<Case> {
+    serde_json::from_str(include_str!("conformance/positions.json")).unwrap()
+}
+
+#[tokio::test]
+async fn positions_agree_with_the_typescript_implementation() {
+    let cases = cases();
+    let non_ascii = cases.iter().filter(|c| c.set == "positions" && !c.src.is_ascii()).count();
+    assert!(
+        cases.len() >= 60 && non_ascii >= 14,
+        "the fixture looks truncated: {} cases, {non_ascii} non-ASCII",
+        cases.len()
+    );
+    let (mismatches, observed, positioned) = compare(&cases).await;
     assert!(mismatches.is_empty(), "{} position mismatches:\n{}", mismatches.len(), mismatches.join("\n"));
     assert!(positioned >= 30, "only {positioned} positioned errors were compared");
-    assert_eq!(
-        runtime_positioned, RUNTIME_ERRORS_POSITIONED_ONLY_BY_RUST,
-        "runtime errors Rust positions at the function name and TypeScript doesn't"
-    );
+    // Every pinned entry is still observed, once.
+    let mut seen: Vec<(&str, &str, i64, i64)> =
+        observed.iter().map(|(s, m, f, t)| (s.as_str(), m.as_str(), *f, *t)).collect();
+    seen.sort();
+    let mut expected = PINNED.to_vec();
+    expected.sort();
+    assert_eq!(seen, expected, "the pinned runtime positions changed");
+    assert_eq!(PINNED.len(), 28);
+    // Each pinned span is exactly a function's name in the source, in UTF-16 units.
+    for (src, message, from, to) in PINNED {
+        let name = utf16_slice(src, *from, *to).unwrap_or_default();
+        assert!(
+            !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'),
+            "{src:?} {message:?}: {from}..{to} is {name:?}"
+        );
+    }
+}
+
+/// The pin is exact: the same error at a shortened or shifted span is a mismatch.
+#[tokio::test]
+async fn a_shortened_or_shifted_runtime_span_is_rejected() {
+    assert!(pinned("hd []..", "Error in HD operation:", 0, 2));
+    for (from, to) in [(0, 1), (1, 2), (1, 3), (0, 3)] {
+        assert!(!pinned("hd []..", "Error in HD operation:", from, to), "{from}..{to}");
+        let mut case = cases().into_iter().find(|c| c.src == "hd []..").unwrap();
+        case.ast["4"]["coord"] = json!({ "from": from, "to": to });
+        let (mismatches, ..) = compare(&[case]).await;
+        assert!(!mismatches.is_empty(), "a span of {from}..{to} for hd was accepted");
+    }
+    // ...and so is a span on another program than the one pinned.
+    assert!(!pinned("tl []..", "Error in HD operation:", 0, 2));
 }
 
 #[test]
