@@ -16,7 +16,7 @@ export const CALLER_IDENTITY_HEADER = "X-Caller-Identity";
 export const CALLER_IDENTITY_LANGS = Object.freeze(["0176"]);
 
 // Within `ms`, and within what the request has left (deadline.js, PR 2e).
-const withTimeout = (promise, ms) => withinBudget(promise, ms);
+const withTimeout = (work, ms) => withinBudget(work, ms);
 
 // `idToken(audience)`: this service's Google ID token, or null when it has
 // none (local runs). Resolves to the headers to add, or null.
@@ -26,7 +26,7 @@ export const buildCallerIdentity = ({ idToken = null, langs = CALLER_IDENTITY_LA
     if (!langs.includes(l)) return null;
     if (!idToken) return null;
     try {
-      const token = await withTimeout(Promise.resolve().then(() => idToken(`urn:graffiticode:${l}`)), timeoutMs);
+      const token = await withTimeout(() => idToken(`urn:graffiticode:${l}`), timeoutMs);
       if (typeof token !== "string" || !token) throw new Error("empty token");
       return { [CALLER_IDENTITY_HEADER]: token };
     } catch (e) {

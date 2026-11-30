@@ -7,6 +7,7 @@ import {
   remainingMs, REQUEST_DEADLINE_MS, runWithDeadline, runWithoutDeadline, withinBudget, withinDeadline,
 } from "./deadline.js";
 import { buildMetadataIdToken } from "./invocations.js";
+import { buildChainAdmission, PreflightUnavailable } from "./admission.js";
 
 // A response whose body never finishes: the headers and one chunk, then
 // nothing, until the client gives up.
@@ -129,6 +130,61 @@ describe("a request's deadline", () => {
     expect(Date.now() - started).toBeLessThan(500);
     await expect(withinBudget(never, 25)).rejects.toBeInstanceOf(DeadlineExceeded);
     await expect(runWithDeadline(1_000, () => withinBudget(Promise.resolve(7)))).resolves.toBe(7);
+  });
+
+  // Review of #502: an expired budget must leave no promise unobserved, or a
+  // token provider's later rejection escapes the request as an unhandled
+  // rejection (Node exits on one without the api's global handler).
+  describe("once the budget is gone, nothing started escapes unhandled", () => {
+    let unhandled;
+    const listener = reason => unhandled.push(reason);
+    beforeEach(() => {
+      unhandled = [];
+      process.on("unhandledRejection", listener);
+    });
+    afterEach(() => process.off("unhandledRejection", listener));
+    const settle = () => new Promise(resolve => setTimeout(resolve, 50));
+    const expired = fn => {
+      let clock = 0;
+      return runWithDeadline(10, () => {
+        clock = 10;
+        return fn();
+      }, { now: () => clock });
+    };
+    const rejectingLater = () => new Promise((_resolve, reject) => setTimeout(() => reject(new Error("token provider failed")), 10));
+
+    it("doesn't start a provider it is given as a function, and observes a promise it is given", async () => {
+      let started = 0;
+      const provider = () => { started++; return rejectingLater(); };
+      await expired(async () => {
+        await expect(withinBudget(provider)).rejects.toMatchObject({ constructor: DeadlineExceeded, sent: false });
+        // A promise already started is observed, though nothing waits for it.
+        await expect(withinBudget(provider())).rejects.toBeInstanceOf(DeadlineExceeded);
+      });
+      expect(started).toBe(1);
+      await settle();
+      expect(unhandled).toEqual([]);
+    });
+
+    it("observes a provider that rejects after a live budget ends the wait", async () => {
+      await expect(runWithDeadline(5, () => withinBudget(() => new Promise((_resolve, reject) => setTimeout(() => reject(new Error("late")), 30))))).rejects.toBeInstanceOf(DeadlineExceeded);
+      await new Promise(resolve => setTimeout(resolve, 60));
+      expect(unhandled).toEqual([]);
+    });
+
+    it("leaves none from a preflight whose metadata token provider fails after the budget is gone", async () => {
+      // The reviewer's case: the preflight's token comes from the metadata
+      // server, whose fetch fails (here, rejects after a moment).
+      const admission = buildChainAdmission({
+        policyUrl: "https://policy.example",
+        idToken: buildMetadataIdToken({ fetch: /** @type {any} */ rejectingLater }),
+        baseUrlFor: async () => "https://serving",
+        fetch: /** @type {any} */ async () => { throw new Error("never sent"); },
+      });
+      await expired(() => expect(admission.preflight({ baseUrl: "https://serving", lang: "0176", stage: "s0", code: {} })).rejects.toBeInstanceOf(PreflightUnavailable));
+      await settle();
+      expect(unhandled).toEqual([]);
+    });
   });
 
   it("holds a Policy call's identity tokens to its limit: a stalled provider ends it", async () => {

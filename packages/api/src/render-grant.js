@@ -91,7 +91,7 @@ export const buildPolicyJwks = ({ policyUrl, idToken, fetch: doFetch = fetch, no
     /** @type {any} */
     let body;
     try {
-      const token = await withinBudget(Promise.resolve().then(() => idToken(policyUrl)));
+      const token = await withinBudget(() => idToken(policyUrl));
       const res = await jwksFetch(url, { headers: { Authorization: `Bearer ${token}` } });
       if (!res.ok) throw new Error(`jwks answered ${res.status}`);
       body = await res.json();

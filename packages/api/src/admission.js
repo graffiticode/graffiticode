@@ -77,7 +77,7 @@ export const buildChainAdmission = ({ policyUrl, idToken, baseUrlFor, fetch: doF
     // No identity token, no preflight: the compiler couldn't be asked.
     let identity;
     try {
-      identity = await withinBudget(Promise.resolve().then(() => idToken(languageAudience(lang))));
+      identity = await withinBudget(() => idToken(languageAudience(lang)));
     } catch (e) {
       throw new PreflightUnavailable(`preflight of ${stage} unreachable: no identity token (${e?.name ?? "error"})`);
     }

@@ -108,12 +108,24 @@ export const budgetedFetch = (doFetch, { capMs }) => async (url, init = {}) => {
   });
 };
 
-// Waits for `promise`, but no longer than the budget allows: past it, throws
-// DeadlineExceeded (not sent) and stops waiting, though the promise may still
+// Waits for `work`, but no longer than the budget allows: past it, throws
+// DeadlineExceeded (not sent) and stops waiting, though the work may still
 // settle for whoever else holds it (a shared refresh, a token provider).
-export const withinBudget = (promise, capMs = Infinity) => {
+// `work` is a promise, or a function that starts one: a function is not called
+// at all once the budget is gone. Every promise that was started stays
+// observed, so one that settles later (a rejection included) never escapes as
+// an unhandled rejection.
+const observe = promise => {
+  promise.catch(() => {});
+  return promise;
+};
+export const withinBudget = (work, capMs = Infinity) => {
   const ms = Math.min(capMs, remainingMs());
-  if (ms <= 0) return Promise.reject(new DeadlineExceeded("the request's deadline has passed", { sent: false }));
+  if (ms <= 0) {
+    if (typeof work !== "function") observe(Promise.resolve(work));
+    return Promise.reject(new DeadlineExceeded("the request's deadline has passed", { sent: false }));
+  }
+  const promise = observe(typeof work === "function" ? Promise.resolve().then(work) : Promise.resolve(work));
   if (!Number.isFinite(ms)) return promise;
   let timer;
   const expired = new Promise((_resolve, reject) => {
@@ -129,7 +141,7 @@ export const runBounded = (capMs, fn) => runWithDeadline(capMs, fn);
 
 // An identity-token provider whose every token is waited for within the
 // current limit. A token not given in time is DeadlineExceeded (not sent).
-export const boundedIdToken = idToken => audience => withinBudget(Promise.resolve().then(() => idToken(audience)));
+export const boundedIdToken = idToken => audience => withinBudget(() => idToken(audience));
 
 // A Policy client (`buildPolicyRequest`) whose every call, the caller's two
 // identity tokens, the request and its body included, is one operation held to
