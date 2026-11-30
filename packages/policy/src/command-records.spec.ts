@@ -552,7 +552,7 @@ describe("stage failures", () => {
     expect(after.stages.s1.lastFailure).toMatchObject({ reason: "unavailable", attempt: 2 });
   });
 
-  it("is the pending command's pendingReason, the latest one, until its stage succeeds", async () => {
+  it("is the pending command's pendingReason, the latest one, until its stage resolves it", async () => {
     admit();
     expect(await summary()).not.toHaveProperty("pendingReason");
     await fail();
@@ -560,9 +560,15 @@ describe("stage failures", () => {
     clock += 1000;
     await fail({ stage: "s0", reason: "unavailable" });
     expect((await summary()).pendingReason).toMatchObject({ stage: "s0", reason: "unavailable" });
-    // s0 succeeds (its answer closed it): s1's earlier failure is reported again,
+    // Closing a stage doesn't resolve its failure: a stage can close and still
+    // report errors (review of #504).
     await write("closeStage", { stage: "s0", occurrences: {} });
+    expect((await summary()).pendingReason).toMatchObject({ stage: "s0" });
+    // s0 answers without errors and records its output: resolved, so s1's
+    // earlier failure is the one reported,
+    await write("installOutput", { stage: "s0", text: "{\"data\":0}" });
     expect((await summary()).pendingReason).toMatchObject({ stage: "s1" });
+    expect(record().stages.s0.lastFailure.resolvedAt).toBe(new Date(clock).toISOString());
     // and once s1 records its output, nothing is: the command is still pending.
     await write("installInput", { stage: "s1", text: "{}" });
     await write("installOutput", { stage: "s1", text: "{\"data\":1}" });
@@ -571,6 +577,18 @@ describe("stage failures", () => {
     expect(now).not.toHaveProperty("pendingReason");
     // The records stay, as history.
     expect(record().stages.s1.lastFailure).toMatchObject({ reason: "compile-response-lost" });
+  });
+
+  it("is on the worker's state read too, as on the summary", async () => {
+    admit();
+    await fail();
+    const state = await policy.commandRead({ caller: GATEWAY, commandId, what: "state" });
+    expect(state.pendingReason).toMatchObject({ stage: "s1", reason: "compile-response-lost", attempt: 1 });
+    await write("markNotReached", { stages: ["s1", "s0"] });
+    await write("finish", { failure: { stage: "s1", reason: "stage-failed", category: "malformed", phase: "start" } });
+    const finished = await policy.commandRead({ caller: GATEWAY, commandId, what: "state" });
+    expect(finished.failure).toMatchObject({ reason: "stage-failed" });
+    expect(finished).not.toHaveProperty("pendingReason");
   });
 
   it("keeps finish's failure only when the command didn't complete, never deciding its status", async () => {

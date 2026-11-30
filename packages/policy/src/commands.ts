@@ -190,16 +190,17 @@ export const takenOverLease = (command, { worker, expectedGeneration, now, lease
 
 // What a caller sees: never the request payload.
 // Error handling 2f: while a command is pending, why it is waiting: the most
-// recent failure recorded on a stage that hasn't since succeeded (ran, or
-// recorded its output). A stage that succeeded keeps its record as history,
-// and it is no longer reported.
-const stageSucceeded = stage => stage?.state === "ran" || typeof stage?.output === "string";
+// recent failure recorded on a stage that hasn't resolved it. A failure is
+// resolved only when that stage later answers without errors and records its
+// output (command-records.ts resolveFailure); a stage that closed and still
+// reported errors hasn't. A resolved failure stays as history and is no
+// longer reported.
 export const pendingReasonOf = command => {
   if (command?.status !== "pending") return null;
   let latest = null;
   for (const [stage, value] of Object.entries(command.stages ?? {}) as [string, any][]) {
     const failure = value?.lastFailure;
-    if (!failure || stageSucceeded(value)) continue;
+    if (!failure || failure.resolvedAt) continue;
     if (!latest || failure.at > latest.at) latest = { stage, ...failure };
   }
   return latest;

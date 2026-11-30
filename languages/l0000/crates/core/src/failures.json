@@ -51,6 +51,10 @@
       "category": "conflict",
       "status": 409
     },
+    "admission-refused": {
+      "category": "permission",
+      "status": 403
+    },
     "admission-stale": {
       "category": "unavailable",
       "status": 503
@@ -858,6 +862,10 @@
     "session-exhausted": {
       "category": "unavailable",
       "status": 503
+    },
+    "session-refused": {
+      "category": "permission",
+      "status": 403
     },
     "signed-content": {
       "category": "conflict",

@@ -40,11 +40,15 @@ const sha256 = text => createHash("sha256").update(text, "utf8").digest("hex");
 
 // Why a stage failed, as this worker records it (error handling proposal, PR
 // 2f): before it leaves a command pending for recovery, and before it fails it.
-// The reason is a registered one the answer carried, or the phase's own; an
-// unregistered code from a language is never recorded (it is the language's
-// text). The category is the one the answer gave, else the reason's.
+// The reason is a registered one the answer (or Policy's refusal) carried, or
+// the phase's own: an unregistered one is never recorded or passed to finish,
+// whoever gave it, so what is recorded is always a reason Policy accepts and
+// the annotation can never decide how the command ends. The category is the
+// one the answer gave, else the reason's.
 const STAGE_FAILED_REASON = "stage-failed";
 const PREFLIGHT_MISMATCH_REASON = "preflight-mismatch";
+const ADMISSION_REFUSED_REASON = "admission-refused";
+const SESSION_REFUSED_REASON = "session-refused";
 const LOST_REASON = "compile-response-lost";
 const REFUSED_REASON = "compile-refused";
 const registered = code => (typeof code === "string" && classify(code).classified ? code : null);
@@ -110,9 +114,13 @@ export const buildCommandWorker = ({
   // have: the record is an annotation, never a step recovery depends on.
   // `ended` is the failure the run ends with, passed to finish.
   let ended = null;
+  // The failure last recorded, as Policy recorded it: a pending answer
+  // carries it as its pendingReason.
+  let noted = null;
   const noteFailure = async ({ stage, reason, category = classify(reason).category, phase }) => {
     try {
-      await owned(() => policy.recordStageFailure({ commandId, generation, stage, reason, category, phase }));
+      const out = await owned(() => policy.recordStageFailure({ commandId, generation, stage, reason, category, phase }));
+      noted = out?.lastFailure ? { stage, ...out.lastFailure } : null;
     } catch (e) {
       if (e instanceof OwnershipLost) throw e;
       log(`WARN command ${commandId}: ${stage}'s failure (${reason}) not recorded (${e?.reason ?? e?.name ?? "error"}); going on`);
@@ -168,7 +176,7 @@ export const buildCommandWorker = ({
     }
     if (e instanceof ResumeLater) {
       log(`WARN command ${commandId}: left pending for recovery, ${e.message}`);
-      return { commandId, status: "pending", resume: true };
+      return { commandId, status: "pending", resume: true, ...(noted ? { pendingReason: noted } : {}) };
     }
     throw e;
   } finally {
@@ -242,7 +250,7 @@ export const buildCommandWorker = ({
       // ran, and the command finishes failed.
       if (e instanceof PolicyRefused) {
         log(`WARN command ${id}: not admitted (${e.reason})`);
-        await failWith({ stage: null, reason: e.reason, phase: "admission" });
+        await failWith({ stage: null, reason: registered(e.reason) ?? ADMISSION_REFUSED_REASON, phase: "admission" });
         return false;
       }
       throw e;
@@ -262,7 +270,7 @@ export const buildCommandWorker = ({
       if (e instanceof OwnershipLost) throw e;
       if (e instanceof PolicyRefused) {
         log(`WARN repair ${id}: not admitted (${e.reason})`);
-        await failWith({ stage: null, reason: e.reason, phase: "admission" });
+        await failWith({ stage: null, reason: registered(e.reason) ?? ADMISSION_REFUSED_REASON, phase: "admission" });
         return false;
       }
       throw e;
@@ -432,7 +440,7 @@ export const buildCommandWorker = ({
         // stop. Revocation never changes what already ran (§7).
         log(`WARN command ${id}: ${stage} can't run (${e.reason})`);
         await step(() => policy.settle({ commandId: id, generation: g }));
-        await failWith({ stage, reason: e.reason, phase: "session" });
+        await failWith({ stage, reason: registered(e.reason) ?? SESSION_REFUSED_REASON, phase: "session" });
         return stop();
       }
       log(`command ${id}: call start ${stage} L${admitted.lang} at ${admitted.tagUrl}${recorded ? " (repair, with its recorded occurrences)" : ""}`);

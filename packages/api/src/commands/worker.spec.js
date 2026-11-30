@@ -3,6 +3,8 @@
 // receipts (claim once, replay after) and asks Policy before each step, and a
 // kernel-like language that binds each occurrence before it mints. The
 // provider counts its writes: no test may see a write repeated.
+import express from "express";
+import request from "supertest";
 import { generateKeyPair, exportJWK } from "jose";
 import { decodeChainId, encodeChainId } from "@graffiticode/common/chain";
 import { canonicalDigest } from "@graffiticode/common/canonical";
@@ -32,6 +34,7 @@ import { buildSweep } from "./sweep.js";
 import { buildCommandBridge, buildCompileEnvelope } from "./bridge.js";
 import { PolicyRefused } from "./policy-commands.js";
 import { buildMemoryArtifactStorer } from "../storage/artifacts.js";
+import { buildCommandRouter } from "../routes/command.js";
 
 const OWNER = "0xowner";
 const GATEWAY = { role: "gateway" };
@@ -313,7 +316,13 @@ describe("failure reasons", () => {
     const { commandId, generation } = await allocate();
     let down = true;
     const flaky = { ...language, interpret: async args => (down ? { errors: [{ message: "lost" }], responseLost: true } : language.interpret(args)) };
-    expect(await workerWith("w1", flaky)({ commandId, generation })).toEqual({ commandId, status: "pending", resume: true });
+    // The pending answer carries the reason it recorded (review of #504).
+    expect(await workerWith("w1", flaky)({ commandId, generation })).toEqual({
+      commandId,
+      status: "pending",
+      resume: true,
+      pendingReason: { stage: "s1", reason: "compile-response-lost", category: "unavailable", phase: "interpret", attempt: 1, generation, at: expect.any(String) },
+    });
     expect((await summaryOf(commandId)).pendingReason).toMatchObject({ stage: "s1", reason: "compile-response-lost", category: "unavailable", phase: "interpret", attempt: 1, generation });
     // Recovery fails again: the same record, its attempt counted.
     const second = await takeOver(commandId, generation, "w2");
@@ -363,6 +372,54 @@ describe("failure reasons", () => {
     const third = await allocate("k3");
     const refused = { recordStageFailure: async () => { throw new PolicyRefused("bad-request"); } };
     await expect(workerWith("w1", down, refused)({ commandId: third.commandId, generation: third.generation })).rejects.toBeInstanceOf(PreflightUnavailable);
+  });
+
+  // Review of #504: a refusal reason Policy gives that isn't registered (or
+  // isn't even one Policy would accept back) is never recorded or passed to
+  // finish as it is: the command still ends as it did before 2f.
+  it("falls back to the phase's registered reason for an unregistered admission or session refusal, and still fails the command", async () => {
+    for (const reason of ["x".repeat(153), "some-policy-reason"]) {
+      const first = await allocate(`adm-${reason.length}`);
+      const refusingAdmission = { admit: async () => { throw new PolicyRefused(reason); } };
+      expect((await workerWith("w1", language, refusingAdmission)({ commandId: first.commandId, generation: first.generation })).status).toBe("failed");
+      expect((await summaryOf(first.commandId)).failure).toMatchObject({ stage: null, reason: "admission-refused", category: "permission", phase: "admission" });
+      const second = await allocate(`ses-${reason.length}`);
+      const refusingSession = { session: async () => { throw new PolicyRefused(reason); } };
+      expect((await workerWith("w1", language, refusingSession)({ commandId: second.commandId, generation: second.generation })).status).toBe("failed");
+      expect((await summaryOf(second.commandId)).failure).toMatchObject({ stage: "s0", reason: "session-refused", category: "permission", phase: "session" });
+    }
+  });
+
+  it("keeps a stage's failure reported when it closed with errors and finish couldn't be reached", async () => {
+    const { commandId, generation } = await allocate();
+    // s0 runs its save and closes, but answers with errors; then Policy's finish is down.
+    const closingWithErrors = {
+      ...language,
+      start: async args => ({ ...(await language.start(args)), errors: [{ message: "x", from: -1, to: -1 }] }),
+    };
+    const finishDown = { finish: async () => { throw new Error("policy unreachable"); } };
+    await expect(workerWith("w1", closingWithErrors, finishDown)({ commandId, generation })).rejects.toThrow("policy unreachable");
+    const summary = await summaryOf(commandId);
+    expect(summary.status).toBe("pending");
+    expect(summary.pendingReason).toMatchObject({ stage: "s0", reason: "stage-failed", phase: "start" });
+  });
+
+  it("answers POST /command with the failure, and the pending reason, from the real worker", async () => {
+    const appWith = lang => {
+      const app = express();
+      app.use(express.json());
+      app.use((/** @type {any} */ req, _res, next) => { req.auth = { context: { uid: OWNER } }; next(); });
+      app.use("/command", buildCommandRouter({ taskStorer: { get: taskStorer.get, create: async () => "unused" }, policy: client(), run: workerWith("w1", lang), worker: "w1", env: { COMMANDS_L0176: "on" } }));
+      return app;
+    };
+    const post = (lang, key) => request(appWith(lang)).post("/command").set({ authorization: "Bearer t" }).send({ id: CHAIN, connectionId: "conn-1", idempotencyKey: key });
+    const refusing = { ...language, preflight: async () => { throw new PreflightRefused("refused", { reason: "not-granted", category: "permission", status: 403 }); } };
+    const failed = await post(refusing, "post-failed");
+    expect(failed.status).toBe(200);
+    expect(failed.body.data).toMatchObject({ outcome: "failed", failure: { reason: "not-granted", category: "permission", stage: "s0", phase: "preflight", recovery: { action: "change-connection" } } });
+    const lost = { ...language, interpret: async () => ({ errors: [{ message: "lost" }], responseLost: true }) };
+    const pending = await post(lost, "post-pending");
+    expect(pending.body.data).toMatchObject({ outcome: "pending", pendingReason: { reason: "compile-response-lost", stage: "s1", phase: "interpret", attempt: 1, recovery: { action: "read-existing" } } });
   });
 
   it("never records an unregistered code from a language: the phase's own reason instead", async () => {

@@ -187,6 +187,9 @@ export const REASON_CATEGORIES: Readonly<Record<string, FailureCategory>> = Obje
   // no model), and a preflight whose manifest isn't the stored task's.
   ...cat("malformed", ["stage-failed"]),
   ...cat("conflict", ["preflight-mismatch"]),
+  // ...and, when Policy's own reason for refusing a command's admission or a
+  // stage's session isn't registered, the refusal itself.
+  ...cat("permission", ["admission-refused", "session-refused"]),
   // C4 assignments (packages/api/src/assignments.js; docs/c4-l0182-assignment-plan.md
   // decisions 3, 7, 10 and 12; docs/c4-runtime-lifecycle.md §9). Why a response is a read
   // for a session: the caller isn't its respondent, or its authority is unknown or ambiguous;

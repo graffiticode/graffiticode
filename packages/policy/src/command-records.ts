@@ -230,6 +230,12 @@ export const createCommandRecords = ({ backend, now = () => Date.now() }) => {
     scopes: 1,
     ...(command.owner?.scopes === 1 ? {} : { owner: { ...command.owner, leaseExpiresAt: now() } }),
   });
+  // Error handling 2f: a stage's output is recorded only once it has answered
+  // without errors, so recording it resolves the stage's last failure. Closing
+  // a stage doesn't: a stage can close and still report errors.
+  const resolveFailure = stage => (stage.lastFailure && !stage.lastFailure.resolvedAt
+    ? { ...stage, lastFailure: { ...stage.lastFailure, resolvedAt: new Date(now()).toISOString() } }
+    : stage);
   const stageOf = (command, stage) => command.stages?.[stage] ?? { state: "pending", expansion: "open", pinnedInput: null };
   const admittedIntents = (command, stage) => command.admission?.stages?.[stage]?.intents ?? null;
   const at = () => new Date(now()).toISOString();
@@ -357,7 +363,7 @@ export const createCommandRecords = ({ backend, now = () => Date.now() }) => {
       const problem = payloadProblem(text);
       if (problem === "input-too-large") {
         if (stageOf(command, stage).output === undefined) {
-          touch(tx, command, { stages: { ...command.stages, [stage]: { ...stageOf(command, stage), output: "too-large" } } });
+          touch(tx, command, { stages: { ...command.stages, [stage]: resolveFailure({ ...stageOf(command, stage), output: "too-large" }) } });
           if (original) recordCanonical(tx, original, stage, { output: { digest: "too-large", commandId } });
         }
         return { stage, tooLarge: true };
@@ -369,7 +375,7 @@ export const createCommandRecords = ({ backend, now = () => Date.now() }) => {
         if (installed.digest !== digest) throw new CommandRefused("output-conflict");
         return { stage, digest };
       }
-      touch(tx, command, { stages: { ...command.stages, [stage]: { ...stageOf(command, stage), output: digest } } });
+      touch(tx, command, { stages: { ...command.stages, [stage]: resolveFailure({ ...stageOf(command, stage), output: digest }) } });
       if (original) recordCanonical(tx, original, stage, { output: { digest, commandId } });
       return { stage, digest };
     }),
