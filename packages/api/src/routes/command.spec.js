@@ -131,6 +131,63 @@ describe("GET /command/:id", () => {
     expect(res.body.data).toEqual({ commandId: "c:1", outcome: "failed", result: "none", statusUrl: "/command/c%3A1", reason: "not-granted" });
   });
 
+  // Error handling PR 2f: why it failed, and why it waits, in the public
+  // shape, with recovery from its recorded status.
+  it("says why a finished command didn't complete, with only allowlisted fields", async () => {
+    policy.get = async ({ commandId }) => ({
+      commandId,
+      status: "uncertain",
+      result: { state: "unavailable" },
+      failure: { stage: "s0", reason: "compile-response-lost", category: "unavailable", phase: "start", generation: 2, at: "2026-11-30T00:00:00Z", message: "SENTINEL upstream" },
+    });
+    const res = await request(build({})).get("/command/c%3A1").set({ authorization: "Bearer t" });
+    expect(res.body.data.failure).toEqual({
+      version: 1,
+      reason: "compile-response-lost",
+      category: "unavailable",
+      message: "The service couldn't handle the request now.",
+      // Uncertain: reconciled from receipts, never sent again.
+      recovery: { action: "reconcile", operation: "write" },
+      stage: "s0",
+      phase: "start",
+      at: "2026-11-30T00:00:00Z",
+    });
+    expect(JSON.stringify(res.body)).not.toContain("SENTINEL");
+    expect(res.body.data).not.toHaveProperty("pendingReason");
+  });
+
+  it("says why a pending command waits, and to read it again", async () => {
+    policy.get = async ({ commandId }) => ({
+      commandId,
+      status: "pending",
+      result: { state: "none" },
+      pendingReason: { stage: "s1", reason: "preflight-unavailable", category: "unavailable", phase: "preflight", attempt: 3, generation: 4, at: "2026-11-30T00:00:00Z" },
+    });
+    const res = await request(build({})).get("/command/c%3A1").set({ authorization: "Bearer t" });
+    expect(res.body.data.pendingReason).toEqual({
+      version: 1,
+      reason: "preflight-unavailable",
+      category: "unavailable",
+      message: "The service couldn't handle the request now.",
+      recovery: { action: "read-existing", operation: "write" },
+      stage: "s1",
+      phase: "preflight",
+      attempt: 3,
+      at: "2026-11-30T00:00:00Z",
+    });
+    expect(res.body.data).not.toHaveProperty("failure");
+  });
+
+  it("reports an unregistered recorded reason as null, and neither field for an older record", async () => {
+    policy.get = async ({ commandId }) => ({ commandId, status: "failed", result: { state: "none" }, failure: { stage: null, reason: "some-policy-reason", category: "permission", phase: "admission" } });
+    const failed = await request(build({})).get("/command/c%3A1").set({ authorization: "Bearer t" });
+    expect(failed.body.data.failure).toMatchObject({ reason: null, category: "permission", phase: "admission", recovery: { action: "none" } });
+    expect(failed.body.data.failure).not.toHaveProperty("stage");
+    policy.get = async ({ commandId }) => ({ commandId, status: "pending", result: { state: "none" } });
+    const older = await request(build({})).get("/command/c%3A1").set({ authorization: "Bearer t" });
+    expect(older.body.data).toEqual({ commandId: "c:1", outcome: "pending", result: "none", statusUrl: "/command/c%3A1" });
+  });
+
   it("answers 404 for another user's or an unknown command", async () => {
     const res = await request(build({})).get("/command/c%3A9").set({ authorization: "Bearer t" });
     expect(res.status).toBe(404);

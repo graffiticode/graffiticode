@@ -504,7 +504,7 @@ export const createPolicy = ({
   // token. Each is fenced in the records (a live lease and exactly the
   // current generation); a refusal changes nothing. `fn` names the records'
   // operation; `args` are its arguments beside commandId and generation.
-  const COMMAND_WRITES = new Set(["installModel", "installInput", "installOutput", "observation", "bindOccurrence", "closeStage", "markNotReached", "recordLost", "finish", "published"]);
+  const COMMAND_WRITES = new Set(["installModel", "installInput", "installOutput", "observation", "bindOccurrence", "closeStage", "markNotReached", "recordLost", "recordStageFailure", "finish", "published"]);
   const commandWrite = async ({ caller, commandId, generation, fn, args = {} }) => {
     const record = { event: "command-write", callerRole: caller?.role };
     if (!commands || !commandRecords) return deny("unavailable", record);

@@ -27,7 +27,8 @@ import { decodeChainId } from "@graffiticode/common/chain";
 import { canonicalDigest } from "@graffiticode/common/canonical";
 import { commandArtifactRegistryVersion } from "@graffiticode/common/protected-registry";
 import { PolicyRefused } from "./policy-commands.js";
-import { PreflightRefused } from "../admission.js";
+import { PreflightRefused, PreflightUnavailable } from "../admission.js";
+import { classify, FAILURE_CATEGORIES } from "@graffiticode/common/failures";
 import { loggableReason } from "../lang/bounded-body.js";
 import { readOriginal, recordedFor, materializeFromRecords } from "./records.js";
 import { ARTIFACT_RESULT_FORM } from "../read.js";
@@ -36,6 +37,25 @@ export const LEASE_RENEW_MS = 20_000;
 // C5d (decision 7): a command an operator holds is lost to its worker too.
 const LOST_OWNERSHIP = new Set(["stale-generation", "lease-expired", "command-finished", "command-held"]);
 const sha256 = text => createHash("sha256").update(text, "utf8").digest("hex");
+
+// Why a stage failed, as this worker records it (error handling proposal, PR
+// 2f): before it leaves a command pending for recovery, and before it fails it.
+// The reason is a registered one the answer carried, or the phase's own; an
+// unregistered code from a language is never recorded (it is the language's
+// text). The category is the one the answer gave, else the reason's.
+const STAGE_FAILED_REASON = "stage-failed";
+const PREFLIGHT_MISMATCH_REASON = "preflight-mismatch";
+const LOST_REASON = "compile-response-lost";
+const REFUSED_REASON = "compile-refused";
+const registered = code => (typeof code === "string" && classify(code).classified ? code : null);
+const failureOf = (answer, fallback) => {
+  const first = Array.isArray(answer?.errors) ? answer.errors.find(e => e && typeof e === "object") : null;
+  const reason = registered(first?.code) ?? fallback;
+  const category = FAILURE_CATEGORIES.includes(first?.category) ? first.category : classify(reason).category;
+  return { reason, category };
+};
+// A lost or refused answer's failure.
+const unanswered = answer => (answer?.refused ? failureOf(answer, REFUSED_REASON) : { reason: LOST_REASON, category: classify(LOST_REASON).category });
 
 // A stage's answer was lost and the stage can be asked again (it has no
 // effects, or its runtime expansion is still open and its bound occurrences
@@ -83,6 +103,27 @@ export const buildCommandWorker = ({
       throw e;
     }
   };
+  // Error handling 2f. `noteFailure` records a stage's failure, fenced by this
+  // owner's generation, before the command is left pending or failed. Losing
+  // ownership stops the run, as any owner write's refusal does; any other
+  // failure to record it is logged and the run goes on exactly as it would
+  // have: the record is an annotation, never a step recovery depends on.
+  // `ended` is the failure the run ends with, passed to finish.
+  let ended = null;
+  const noteFailure = async ({ stage, reason, category = classify(reason).category, phase }) => {
+    try {
+      await owned(() => policy.recordStageFailure({ commandId, generation, stage, reason, category, phase }));
+    } catch (e) {
+      if (e instanceof OwnershipLost) throw e;
+      log(`WARN command ${commandId}: ${stage}'s failure (${reason}) not recorded (${e?.reason ?? e?.name ?? "error"}); going on`);
+    }
+  };
+  // A definite failure: recorded on its stage (when it has one), and the one
+  // the run ends with.
+  const failWith = async failure => {
+    if (failure.stage) await noteFailure(failure);
+    ended = { stage: failure.stage ?? null, reason: failure.reason, category: failure.category ?? classify(failure.reason).category, phase: failure.phase };
+  };
   // The lease is renewed on its own timer: a stage may run for minutes.
   // C5d's drive fault `stop-renewal` (faults.js): for a targeted command at
   // generation 1, no renewal at all, so its lease expires while this run's
@@ -106,13 +147,13 @@ export const buildCommandWorker = ({
       if (state.phase !== "admitted") {
         const admitted = repair ? await admitRepair({ ids, owned }) : await initialize({ state, ids, owned });
         if (!admitted) {
-          state = await owned(() => policy.finish({ ...ids }));
+          state = await owned(() => policy.finish({ ...ids, ...(ended ? { failure: ended } : {}) }));
           return state;
         }
         state = await owned(() => policy.read({ commandId, what: "state" }));
       }
       const result = repair ? await runRepair({ state, ids, owned }) : await runStages({ state, ids, owned });
-      await owned(() => policy.finish({ ...ids, result }));
+      await owned(() => policy.finish({ ...ids, result, ...(ended ? { failure: ended } : {}) }));
       state = await owned(() => policy.read({ commandId, what: "state" }));
     }
     if (state.publication?.state === "due") {
@@ -151,15 +192,20 @@ export const buildCommandWorker = ({
         const out = await language.model({ lang: task.lang, code: task.code, baseUrl });
         // No answer: try again later (the command stays pending, and recovery
         // continues it). A compile error is the program's: nothing runs.
-        if (out?.responseLost) throw new Error(`command ${id}: ${stage}'s model got no answer`);
+        if (out?.responseLost) {
+          await noteFailure({ stage, reason: LOST_REASON, phase: "model" });
+          throw new Error(`command ${id}: ${stage}'s model got no answer`);
+        }
         // The compiler refused (a 4xx, before running anything): a definite
         // answer, so nothing runs and it isn't asked again.
         if (out?.refused) {
           log(`WARN command ${id}: ${stage}'s model was refused (${loggableReason(out.errors?.[0]?.code) ?? out.errors?.[0]?.status ?? "refused"}); nothing runs`);
+          await failWith({ stage, ...failureOf(out, REFUSED_REASON), phase: "model" });
           return false;
         }
         if (!out?.model || failed(out)) {
           log(`WARN command ${id}: ${stage} has no model; nothing runs`);
+          await failWith({ stage, ...failureOf(out, STAGE_FAILED_REASON), phase: "model" });
           return false;
         }
         await step(() => policy.installModel({ commandId: id, generation: g, stage, text: JSON.stringify(out.model), revision: out.revision ?? null }));
@@ -171,13 +217,18 @@ export const buildCommandWorker = ({
         // A refusal is the compiler's definite answer: nothing runs. One it
         // couldn't give (PreflightUnavailable) leaves the command pending, as
         // before, for recovery to ask again.
-        if (!(e instanceof PreflightRefused)) throw e;
+        if (!(e instanceof PreflightRefused)) {
+          if (e instanceof PreflightUnavailable) await noteFailure({ stage, reason: "preflight-unavailable", phase: "preflight" });
+          throw e;
+        }
         log(`WARN command ${id}: ${stage}'s preflight was refused (${loggableReason(e.reason)}, ${e.category}); nothing runs`);
+        await failWith({ stage, reason: registered(e.reason) ?? "preflight-refused", category: e.category, phase: "preflight" });
         return false;
       }
       const manifest = out?.manifest;
       if (!manifest || manifest.stage !== stage || manifest.sourceDigest !== canonicalDigest(task.code)) {
         log(`WARN command ${id}: ${stage} preflight didn't match the stored task; nothing runs`);
+        await failWith({ stage, reason: PREFLIGHT_MISMATCH_REASON, phase: "preflight" });
         return false;
       }
       manifests.push(manifest);
@@ -191,6 +242,7 @@ export const buildCommandWorker = ({
       // ran, and the command finishes failed.
       if (e instanceof PolicyRefused) {
         log(`WARN command ${id}: not admitted (${e.reason})`);
+        await failWith({ stage: null, reason: e.reason, phase: "admission" });
         return false;
       }
       throw e;
@@ -210,6 +262,7 @@ export const buildCommandWorker = ({
       if (e instanceof OwnershipLost) throw e;
       if (e instanceof PolicyRefused) {
         log(`WARN repair ${id}: not admitted (${e.reason})`);
+        await failWith({ stage: null, reason: e.reason, phase: "admission" });
         return false;
       }
       throw e;
@@ -354,8 +407,14 @@ export const buildCommandWorker = ({
         const answer = await language.interpret({ lang: admitted.lang, model, input, mode: "evaluate", baseUrl: admitted.tagUrl });
         // A stage with no effects is safe to ask again: a lost answer leaves
         // the command pending for recovery, never failed.
-        if (lostOrRefused(answer)) throw new ResumeLater(`${stage} got no answer`);
-        if (failed(answer)) return stop();
+        if (lostOrRefused(answer)) {
+          await noteFailure({ stage, ...unanswered(answer), phase: "interpret" });
+          throw new ResumeLater(`${stage} got no answer`);
+        }
+        if (failed(answer)) {
+          await failWith({ stage, ...failureOf(answer, STAGE_FAILED_REASON), phase: "interpret" });
+          return stop();
+        }
         input = envelopeOf(answer);
         await recordOutput(stage, position);
         continue;
@@ -373,6 +432,7 @@ export const buildCommandWorker = ({
         // stop. Revocation never changes what already ran (§7).
         log(`WARN command ${id}: ${stage} can't run (${e.reason})`);
         await step(() => policy.settle({ commandId: id, generation: g }));
+        await failWith({ stage, reason: e.reason, phase: "session" });
         return stop();
       }
       log(`command ${id}: call start ${stage} L${admitted.lang} at ${admitted.tagUrl}${recorded ? " (repair, with its recorded occurrences)" : ""}`);
@@ -397,8 +457,12 @@ export const buildCommandWorker = ({
         // Recovery re-runs start on the pinned input; the occurrences already
         // bound present their recorded ids and the Broker replays them with no
         // provider call, and the expansion continues and closes.
-        if (admitted.intents.some(i => i.runtime)) throw new ResumeLater(`${stage}'s answer was lost with its expansion open`);
+        if (admitted.intents.some(i => i.runtime)) {
+          await noteFailure({ stage, ...unanswered(answer), phase: "start" });
+          throw new ResumeLater(`${stage}'s answer was lost with its expansion open`);
+        }
         await step(() => policy.lost({ commandId: id, generation: g, stage }));
+        await failWith({ stage, ...unanswered(answer), phase: "start" });
         return stop();
       }
       // C5: the stage stopped for something temporary (a capture's reservation,
@@ -407,11 +471,15 @@ export const buildCommandWorker = ({
       // expansions still open.
       if (answer?.resume) {
         await step(() => policy.settle({ commandId: id, generation: g }));
+        await noteFailure({ stage, reason: registered(answer.resume.reason) ?? "unavailable", phase: "start" });
         throw new ResumeLater(`${stage} stopped for something temporary (${typeof answer.resume.reason === "string" ? answer.resume.reason : "unavailable"})`);
       }
       if (answer?.occurrences) await step(() => policy.closeStage({ commandId: id, generation: g, stage, occurrences: answer.occurrences }));
       await step(() => policy.settle({ commandId: id, generation: g }));
-      if (failed(answer)) return stop();
+      if (failed(answer)) {
+        await failWith({ stage, ...failureOf(answer, STAGE_FAILED_REASON), phase: "start" });
+        return stop();
+      }
       input = envelopeOf(answer);
       await recordOutput(stage, position);
     }

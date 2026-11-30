@@ -19,7 +19,8 @@
 //   POST /v1/commands/:id/not-reached     { stages }
 //   POST /v1/commands/:id/settle          outcomes from Broker's receipts
 //   POST /v1/commands/:id/lost            { stage }   a lost stage response
-//   POST /v1/commands/:id/finish          { result? } the terminal status, aggregated here
+//   POST /v1/commands/:id/stages/:stage/failure  { reason, category, phase }  why it failed (2f)
+//   POST /v1/commands/:id/finish          { result?, failure? } the terminal status, aggregated here
 //   POST /v1/commands/:id/published       the publication delivered
 //   POST /v1/commands/:id/transition      extension point (Track E2); no intent in B5
 //   POST /v1/commands/:id/admit   { generation, taskIds, stages }  the first admission, under the stored principal
@@ -261,7 +262,9 @@ export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, p
   router.post("/commands/:id/stages/:stage/close", write("closeStage", req => ({ stage: req.params.stage, occurrences: body(req).occurrences })));
   router.post("/commands/:id/not-reached", write("markNotReached", req => ({ stages: Array.isArray(body(req).stages) ? body(req).stages : [] })));
   router.post("/commands/:id/lost", write("recordLost", req => ({ stage: body(req).stage })));
-  router.post("/commands/:id/finish", write("finish", req => ({ result: body(req).result ?? null })));
+  // Error handling 2f: a stage's failure, and the run's on finish.
+  router.post("/commands/:id/stages/:stage/failure", write("recordStageFailure", req => ({ stage: req.params.stage, reason: body(req).reason, category: body(req).category, phase: body(req).phase })));
+  router.post("/commands/:id/finish", write("finish", req => ({ result: body(req).result ?? null, failure: body(req).failure ?? null })));
   router.post("/commands/:id/published", write("published"));
   router.post("/commands/:id/settle", buildHttpHandler(async (req, res) => {
     const caller = await authorize("commands")(req);

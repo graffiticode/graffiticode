@@ -46,6 +46,7 @@ import { CommandRefused, MAX_PAYLOAD_BYTES, ownerRefusal } from "./commands.js";
 import { protectedFunctionsForLang, credentialOf } from "@graffiticode/common/protected-registry";
 import { canonicalDigest } from "@graffiticode/common/canonical";
 import { aggregateStatus, outcomeFromReceipt } from "./command-outcomes.js";
+import { FAILURE_CATEGORIES } from "@graffiticode/common/failures";
 
 export const sha256 = text => createHash("sha256").update(text, "utf8").digest("hex");
 const STAGE_RE = /^s\d{1,3}$/;
@@ -77,6 +78,20 @@ const requireStage = stage => {
   if (typeof stage !== "string" || !STAGE_RE.test(stage)) throw new CommandRefused("bad-request");
 };
 const docKey = (stage, occurrenceId) => `${stage}:${occurrenceId}`;
+
+// Why a stage failed, as the worker saw it (error handling proposal, PR 2f):
+// its reason (a registered-style token, or a wrapped one such as
+// `authorization-denied:not-granted`), its category, and the phase it failed
+// in. Only these fields, checked: never a message or an upstream body.
+export const FAILURE_PHASES = Object.freeze(["model", "preflight", "admission", "session", "interpret", "start"]);
+const FAILURE_REASON_RE = /^[a-z0-9]+(?:[-:][a-z0-9]+)*$/;
+const failureOf = value => {
+  const { stage = null, reason, category, phase } = value ?? {};
+  if (stage !== null) requireStage(stage);
+  if (typeof reason !== "string" || reason.length > 128 || !FAILURE_REASON_RE.test(reason)) throw new CommandRefused("bad-request");
+  if (!(FAILURE_CATEGORIES as readonly string[]).includes(category) || !FAILURE_PHASES.includes(phase)) throw new CommandRefused("bad-request");
+  return { stage, reason, category, phase };
+};
 // The stage below `stage` in the chain: its upstream, which runs before it
 // (`s0` is the head; `s<n+1>` feeds `s<n>`).
 const stageBelow = stage => `s${Number(stage.slice(1)) + 1}`;
@@ -640,6 +655,23 @@ export const createCommandRecords = ({ backend, now = () => Date.now() }) => {
       return { recorded: pending.map(p => p.outcome) };
     }),
 
+    // Error handling 2f: a stage's latest failure, before the worker leaves
+    // the command pending for recovery or fails it. Fenced by the generation,
+    // like every owner write, so a stale owner's is refused (and it learns it
+    // lost the command). An annotation only: status, phase, results and
+    // outcomes are never touched. Each new failure of the stage replaces the
+    // last and counts the attempt; the record stays after the stage succeeds,
+    // and the summary hides it then (commands.ts pendingReasonOf).
+    recordStageFailure: ({ commandId, generation, stage, reason, category, phase }) => owned(commandId, generation, async (tx, command) => {
+      if (command.status !== "pending") throw new CommandRefused("command-finished");
+      requireStage(stage);
+      const failure = failureOf({ stage, reason, category, phase });
+      const current = stageOf(command, stage);
+      const lastFailure = { reason: failure.reason, category: failure.category, phase: failure.phase, attempt: (current.lastFailure?.attempt ?? 0) + 1, generation, at: new Date(now()).toISOString() };
+      touch(tx, command, { stages: { ...command.stages, [stage]: { ...current, lastFailure } } });
+      return { stage, lastFailure };
+    }),
+
     // §7: a definite Policy refusal, recorded `failed` — only when the caller
     // (Policy itself) has shown no attempt wrote or can still write.
     recordRefusal: ({ commandId, generation, stage, occurrenceId, reason }) => owned(commandId, generation, async tx => {
@@ -654,9 +686,13 @@ export const createCommandRecords = ({ backend, now = () => Date.now() }) => {
     // §6 step 5: the terminal status, aggregated here from the recorded
     // outcomes (never taken from the worker), and the result when available.
     // Create-once: a finished command never finishes again.
-    finish: ({ commandId, generation, result = null }) => owned(commandId, generation, async (tx, command) => {
+    // `failure` (error handling 2f): why the run ended, as the worker saw it.
+    // Kept only when the command didn't complete; it never decides the status,
+    // which comes from the outcomes as before.
+    finish: ({ commandId, generation, result = null, failure = null }) => owned(commandId, generation, async (tx, command) => {
       if (command.status !== "pending") throw new CommandRefused("command-finished");
       if (result !== null) requirePayload(result);
+      const ended = failure === null ? null : failureOf(failure);
       const occurrences = await tx.list(["commands", commandId, "occurrences"]);
       const outcomes = new Map<string, { outcome: string }>((await tx.list(["commands", commandId, "outcomes"])).map(o => [docKey(o.stage, o.occurrenceId), o]));
       // A refused bind is a failed operation: nothing was written for it, and
@@ -732,6 +768,7 @@ export const createCommandRecords = ({ backend, now = () => Date.now() }) => {
       return touch(tx, command, {
         status,
         counts,
+        ...(ended && status !== "completed" ? { failure: { ...ended, generation, at: new Date(now()).toISOString() } } : {}),
         result: { state: available ? "available" : "unavailable", digest },
         publication: publish ? { state: "due", resultDigest: digest, ...(artifact ? { artifact } : {}) } : { state: "none", resultDigest: null },
       });

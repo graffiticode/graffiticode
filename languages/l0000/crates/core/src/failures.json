@@ -678,6 +678,10 @@
       "category": "conflict",
       "status": 409
     },
+    "preflight-mismatch": {
+      "category": "conflict",
+      "status": 409
+    },
     "preflight-refused": {
       "category": "permission",
       "status": 403
@@ -862,6 +866,10 @@
     "stage-closed": {
       "category": "conflict",
       "status": 409
+    },
+    "stage-failed": {
+      "category": "malformed",
+      "status": 400
     },
     "stage-not-pinnable": {
       "category": "permission",

@@ -71,7 +71,11 @@ export const buildPolicyCommands = ({ policyUrl, idToken, fetch: doFetch = fetch
     notReached: ({ commandId, generation, stages }) => call("POST", `${at(commandId)}/not-reached`, { body: { generation, stages } }),
     settle: ({ commandId, generation }) => call("POST", `${at(commandId)}/settle`, { body: { generation } }),
     lost: ({ commandId, generation, stage }) => call("POST", `${at(commandId)}/lost`, { body: { generation, stage } }),
-    finish: ({ commandId, generation, result = null }) => call("POST", `${at(commandId)}/finish`, { body: { generation, result } }),
+    // Error handling 2f: why a stage failed (fenced, an annotation only), and
+    // why the run ended, on finish.
+    recordStageFailure: ({ commandId, generation, stage, reason, category, phase }) =>
+      call("POST", `${at(commandId)}/stages/${encodeURIComponent(stage)}/failure`, { body: { generation, reason, category, phase } }),
+    finish: ({ commandId, generation, result = null, failure = null }) => call("POST", `${at(commandId)}/finish`, { body: { generation, result, ...(failure ? { failure } : {}) } }),
     published: ({ commandId, generation }) => call("POST", `${at(commandId)}/published`, { body: { generation } }),
   };
 };
