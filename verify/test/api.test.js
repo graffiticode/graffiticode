@@ -13,10 +13,17 @@ const INVOCATION = "Bearer fake-google-id-token";
 
 // A candidate that answers only with the invocation header when it is
 // private, and an auth service that must never see it.
-const service = ({ private: isPrivate }) => {
+// `anonymous`: the 404 an anonymous caller gets for a private task, as
+// { body, headers }; by default the api's (error handling 2b).
+const anonymousRef = "4f1f3c2e-0000-4000-8000-000000000001";
+const ANONYMOUS_404 = {
+  body: { status: "error", error: { code: 404, message: "", category: "malformed", version: 1, recovery: { action: "none", operation: null }, requestRef: anonymousRef } },
+  headers: { "X-Request-Id": anonymousRef },
+};
+const service = ({ private: isPrivate, anonymous = ANONYMOUS_404 }) => {
   const calls = [];
   let value;
-  const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const json = (status, body, extra = {}) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...extra } });
   const fetch = async (url, init) => {
     const u = new URL(url);
     const headers = new Headers(init.headers);
@@ -36,7 +43,7 @@ const service = ({ private: isPrivate }) => {
     }
     if (u.pathname === "/data") {
       if (u.searchParams.get("id") === "not-an-id") return json(400, { error: { code: 4001, message: "failed to decode firestore id not-an-id: x" } });
-      if (!user) return json(404, { status: "error", error: { code: 404, message: "", category: "malformed" } });
+      if (!user) return json(404, anonymous.body, anonymous.headers);
       return json(200, { status: "success", data: { data: value, errors: [] } });
     }
     if (u.pathname === "/compile") return json(200, { status: "success", id: "task-1+input", data: { data: value, errors: [] } });
@@ -80,4 +87,26 @@ test("an Authorization in the CLI's headers never becomes the anonymous probe's 
   await verify({ candidateUrl: base, headers: { "X-Serverless-Authorization": INVOCATION, Authorization: "Bearer not-a-user" }, config: { env: { AUTH_URL: AUTH } }, cloud: async () => "k", fetch, log: () => {} });
   const candidate = calls.filter(c => c.origin === base.origin);
   assert.ok(candidate.every(c => c.user === null || c.user === "fake.user.jwt"));
+});
+
+// Error handling 2b: the anonymous 404 is pinned exactly, its public fields
+// included, and still says nothing of the task's existence.
+test("refuses an anonymous 404 that isn't exactly the contract", async () => {
+  const error = ANONYMOUS_404.body.error;
+  const variants = {
+    "the pre-2b body": { body: { status: "error", error: { code: 404, message: "", category: "malformed" } }, headers: ANONYMOUS_404.headers },
+    "a reason": { body: { status: "error", error: { ...error, reason: "not-granted" } }, headers: ANONYMOUS_404.headers },
+    "a permission category": { body: { status: "error", error: { ...error, category: "permission" } }, headers: ANONYMOUS_404.headers },
+    "a requestRef that isn't the X-Request-Id": { body: ANONYMOUS_404.body, headers: { "X-Request-Id": "another" } },
+    "no X-Request-Id": { body: ANONYMOUS_404.body, headers: {} },
+    "an extra top-level field": { body: { ...ANONYMOUS_404.body, data: null }, headers: ANONYMOUS_404.headers },
+  };
+  for (const [name, anonymous] of Object.entries(variants)) {
+    const { fetch } = service({ private: false, anonymous });
+    await assert.rejects(
+      verify({ candidateUrl: base, headers: {}, config: { env: { AUTH_URL: AUTH } }, cloud: async () => "k", fetch, log: () => {} }),
+      /GET \/data \(anonymous, private task\)/,
+      name,
+    );
+  }
 });

@@ -42,7 +42,7 @@ export const request = async ({ fetch, base, path, method = "GET", headers = {},
     }
     let json = null;
     try { json = JSON.parse(text); } catch { /* not JSON */ }
-    return { status: response.status, json, text, attempts: attempt + 1 };
+    return { status: response.status, headers: Object.fromEntries(response.headers), json, text, attempts: attempt + 1 };
   }
 };
 
