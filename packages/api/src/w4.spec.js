@@ -10,6 +10,7 @@ import { buildDataApi } from "./data.js";
 import { createApiAudit } from "./audit.js";
 import { InvocationRefused } from "./invocations.js";
 import { buildChainAdmission, parseChainAdmission, PreflightRefused, PreflightUnavailable } from "./admission.js";
+import { runWithDeadline } from "./deadline.js";
 import { buildValidateOutput } from "./lang/validate-output.js";
 import { buildMemoryArtifactStorer } from "./storage/artifacts.js";
 import { createStorers } from "./storage/index.js";
@@ -467,6 +468,76 @@ describe("the admission client (HTTP)", () => {
       },
     });
     await expect(preflightOf(stalled)).rejects.toBeInstanceOf(PreflightUnavailable);
+  });
+
+  // Error handling PR 2e: the request's deadline holds preflight and
+  // admission's Policy calls, bodies included, and they fail as an unreachable
+  // service does: nothing runs.
+  const stalledBody = status => /** @type {any} */ async (_url, init) => {
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("{\"data\":"));
+        init.signal.addEventListener("abort", () => controller.error(new Error("aborted")));
+      },
+    });
+    return new Response(body, { status });
+  };
+
+  it("reports a preflight whose answer stalls past the request's budget as preflight-unavailable, before its own deadline", async () => {
+    const stalled = buildChainAdmission({ policyUrl: "https://policy.example", idToken: async () => "id", baseUrlFor: async () => "https://serving", fetch: stalledBody(200) });
+    const started = Date.now();
+    await expect(runWithDeadline(200, () => preflightOf(stalled))).rejects.toBeInstanceOf(PreflightUnavailable);
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it("holds a preflight's identity token to its limit: a stalled provider is preflight-unavailable, nothing sent", async () => {
+    let fetches = 0;
+    const tokenless = buildChainAdmission({
+      policyUrl: "https://policy.example",
+      idToken: () => new Promise(() => {}),
+      baseUrlFor: async () => "https://serving",
+      fetch: /** @type {any} */ async () => { fetches++; return reply(200, {}); },
+    });
+    const started = Date.now();
+    await expect(runWithDeadline(25, () => preflightOf(tokenless))).rejects.toBeInstanceOf(PreflightUnavailable);
+    expect(Date.now() - started).toBeLessThan(500);
+    // ...and with no request budget, to the preflight's own deadline.
+    const capped = buildChainAdmission({
+      policyUrl: "https://policy.example",
+      idToken: () => new Promise(() => {}),
+      baseUrlFor: async () => "https://serving",
+      preflightDeadlineMs: 25,
+      fetch: /** @type {any} */ async () => { fetches++; return reply(200, {}); },
+    });
+    await expect(preflightOf(capped)).rejects.toBeInstanceOf(PreflightUnavailable);
+    expect(fetches).toBe(0);
+  });
+
+  it("sends no preflight once the request's budget is gone", async () => {
+    let fetches = 0;
+    const counted = buildChainAdmission({
+      policyUrl: "https://policy.example",
+      idToken: async () => "id",
+      baseUrlFor: async () => "https://serving",
+      fetch: /** @type {any} */ async () => { fetches++; return reply(200, {}); },
+    });
+    let clock = 0;
+    await expect(runWithDeadline(10, () => {
+      clock = 10;
+      return preflightOf(counted);
+    }, { now: () => clock })).rejects.toBeInstanceOf(PreflightUnavailable);
+    expect(fetches).toBe(0);
+  });
+
+  it("ends a Policy answer that stalls past the budget as a failed Policy call, never a refusal", async () => {
+    const stalled = buildChainAdmission({ policyUrl: "https://policy.example", idToken: async () => "id", baseUrlFor: async () => "https://serving", fetch: stalledBody(200) });
+    const started = Date.now();
+    const out = runWithDeadline(200, () => stalled.admit({ authToken: "t", invocationToken: "i", taskIds: [], stages: [] }));
+    // Policy's client reads a body it couldn't finish as none, so this is the
+    // failure a garbled or unreachable Policy answer gives, not a refusal.
+    await expect(out).rejects.toThrow(/policy \/v1\/admissions failed \(200\)/);
+    await expect(out).rejects.not.toBeInstanceOf(InvocationRefused);
+    expect(Date.now() - started).toBeLessThan(2_000);
   });
 
   it("turns any policy answer that names a reason into a refusal (403, 409, 503)", async () => {

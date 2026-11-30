@@ -15,6 +15,7 @@
 // was before C5.
 
 import { buildPolicyRequest, PolicyRefused } from "@graffiticode/policy/client";
+import { budgetedPolicyRequest } from "../deadline.js";
 
 export { PolicyRefused };
 
@@ -27,7 +28,10 @@ export class PolicyUnavailable extends Error {
 }
 
 export const buildPolicyCommands = ({ policyUrl, idToken, fetch: doFetch = fetch, scopes = false }) => {
-  const request = buildPolicyRequest({ policyUrl, idToken, fetch: doFetch });
+  // Each call, its identity tokens and body included, is held to the Policy
+  // call deadline and the request's budget (deadline.js, PR 2e); one the
+  // deadline ends throws as an unreachable Policy does.
+  const request = budgetedPolicyRequest(buildPolicyRequest, { policyUrl, idToken, fetch: doFetch });
   const call = async (method, path, { body = undefined, authToken = null } = {}) => {
     const { ok, status, body: json } = await request(method, path, { body, authToken });
     if (!ok && json?.error?.retryable === true && typeof json.error.reason === "string") throw new PolicyUnavailable(json.error.reason);

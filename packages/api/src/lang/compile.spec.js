@@ -1,7 +1,8 @@
 import { jest } from "@jest/globals";
 import http from "node:http";
-import { buildCompile } from "./compile.js";
+import { buildCompile, retryAfterMs } from "./compile.js";
 import { REFUSAL_BODY_LIMIT } from "./bounded-body.js";
+import { runWithDeadline } from "../deadline.js";
 
 // A real language service on a local port, so the client's fetch, its
 // deadline and its bounded body read run exactly as in production.
@@ -258,6 +259,147 @@ describe("compile", () => {
     it("is not sent again after any other 5xx", async () => {
       server = await startServer((_req, res) => json(res, 500, {}));
       const out = await client()("L0184", { model: {} }, { path: "/interpret", retryReset: true });
+      expect(out.responseLost).toBe(true);
+      expect(server.requests).toHaveLength(1);
+    });
+  });
+
+  // Error handling PR 2e: one deadline for the request. The call's cap is cut
+  // to what the request has left; its body read and its retry waits share it.
+  describe("the request's deadline", () => {
+    // Headers and the start of a body, then nothing.
+    const stall = status => (_req, res) => {
+      res.writeHead(status, { "Content-Type": "application/json" });
+      res.write("{\"data\":");
+    };
+
+    it("ends an answer whose body stalls past the request's budget: lost, before the call's own cap", async () => {
+      server = await startServer(stall(200));
+      const started = Date.now();
+      const out = await runWithDeadline(300, () => client({ deadlines: { read: 30_000, other: 30_000 } })("L0000", { code: {} }));
+      expect(Date.now() - started).toBeLessThan(2_000);
+      expect(out.responseLost).toBe(true);
+      expect(server.requests).toHaveLength(1);
+    });
+
+    it("ends a refusal whose body stalls past the budget: lost, as a refusal with no complete body is", async () => {
+      server = await startServer(stall(403));
+      const out = await runWithDeadline(300, () => client({ deadlines: { read: 30_000, other: 30_000 } })("L0000", { code: {} }));
+      expect(out).toMatchObject({ responseLost: true });
+      expect(out.refused).toBeUndefined();
+    });
+
+    it("sends nothing once the budget is gone, and reports it as a lost answer naming the deadline", async () => {
+      server = await startServer((_req, res) => json(res, 200, { data: 1, errors: [] }));
+      let clock = 0;
+      const out = await runWithDeadline(10, () => {
+        clock = 10;
+        return client()("L0000", { code: {} });
+      }, { now: () => clock });
+      expect(server.requests).toHaveLength(0);
+      // Lost, as an abandoned call is: data.js keeps its uncertain-effect rule.
+      expect(out).toMatchObject({ responseLost: true, errors: [{ code: "deadline-exceeded", from: -1, to: -1 }] });
+    });
+
+    it("doesn't wait for a retry the remaining budget can't hold (Retry-After)", async () => {
+      server = await startServer((_req, res) => {
+        res.writeHead(503, { "Content-Type": "application/json", "Retry-After": "3" });
+        res.end("{}");
+      });
+      const started = Date.now();
+      const out = await runWithDeadline(2_000, () => client()("L0184", { model: {} }, { path: "/interpret", retryReset: true }));
+      expect(Date.now() - started).toBeLessThan(1_000);
+      expect(out.responseLost).toBe(true);
+      expect(server.requests).toHaveLength(1);
+      expect(lines.some(line => line.includes("no time left in the request's deadline"))).toBe(true);
+    });
+
+    it("doesn't wait for a backoff the remaining budget can't hold", async () => {
+      server = await startServer(req => req.socket.destroy());
+      const started = Date.now();
+      const out = await runWithDeadline(1_500, () => client({ delays: [5_000, 5_000] })("L0184", { model: {} }, { path: "/interpret", retryReset: true }));
+      expect(Date.now() - started).toBeLessThan(1_000);
+      expect(out.responseLost).toBe(true);
+      expect(server.requests).toHaveLength(1);
+    });
+
+    it("waits for a Retry-After that fits, and sends it again", async () => {
+      server = await startServer((_req, res, n) => {
+        if (n > 1) return json(res, 200, { data: 5, errors: [] });
+        res.writeHead(503, { "Content-Type": "application/json", "Retry-After": "1" });
+        res.end("{}");
+      });
+      const started = Date.now();
+      const out = await runWithDeadline(10_000, () => client()("L0184", { model: {} }, { path: "/interpret", retryReset: true }));
+      expect(out).toEqual({ data: 5, errors: [] });
+      expect(Date.now() - started).toBeGreaterThanOrEqual(950);
+      expect(server.requests).toHaveLength(2);
+    });
+
+    it("reads Retry-After as seconds or as any of the three HTTP-date forms (RFC 9110 §10.2.3)", () => {
+      const now = Date.parse("Sun, 06 Nov 1994 08:49:07 GMT");
+      expect(retryAfterMs("30", now)).toBe(30_000);
+      expect(retryAfterMs("Sun, 06 Nov 1994 08:49:37 GMT", now)).toBe(30_000);
+      expect(retryAfterMs("Sunday, 06-Nov-94 08:49:37 GMT", now)).toBe(30_000);
+      expect(retryAfterMs("Sun Nov  6 08:49:37 1994", now)).toBe(30_000);
+      // A date already past is no wait; anything else is no Retry-After.
+      expect(retryAfterMs("Sun, 06 Nov 1994 08:48:00 GMT", now)).toBe(0);
+      for (const bad of ["soon", "-5", "1.5", "1994-11-06T08:49:37Z", "", undefined]) expect(retryAfterMs(bad, now)).toBeNull();
+    });
+
+    it("never waits for an HTTP-date Retry-After past its limit", async () => {
+      server = await startServer((_req, res) => {
+        res.writeHead(503, { "Content-Type": "application/json", "Retry-After": new Date(Date.now() + 30_000).toUTCString() });
+        res.end("{}");
+      });
+      const started = Date.now();
+      const out = await client()("L0184", { model: {} }, { path: "/interpret", retryReset: true });
+      expect(out.responseLost).toBe(true);
+      expect(server.requests).toHaveLength(1);
+      expect(Date.now() - started).toBeLessThan(1_000);
+    });
+
+    it("doesn't wait for an HTTP-date Retry-After the remaining budget can't hold", async () => {
+      server = await startServer((_req, res) => {
+        res.writeHead(503, { "Content-Type": "application/json", "Retry-After": new Date(Date.now() + 4_000).toUTCString() });
+        res.end("{}");
+      });
+      const out = await runWithDeadline(2_000, () => client()("L0184", { model: {} }, { path: "/interpret", retryReset: true }));
+      expect(out.responseLost).toBe(true);
+      expect(server.requests).toHaveLength(1);
+    });
+
+    it("waits for an HTTP-date Retry-After that fits, and sends it again", async () => {
+      server = await startServer((_req, res, n) => {
+        if (n > 1) return json(res, 200, { data: 8, errors: [] });
+        res.writeHead(503, { "Content-Type": "application/json", "Retry-After": new Date(Date.now() + 2_000).toUTCString() });
+        res.end("{}");
+      });
+      const out = await runWithDeadline(10_000, () => client()("L0184", { model: {} }, { path: "/interpret", retryReset: true }));
+      expect(out).toEqual({ data: 8, errors: [] });
+      expect(server.requests).toHaveLength(2);
+    });
+
+    it("never waits for a Retry-After past its limit, budget or not", async () => {
+      server = await startServer((_req, res) => {
+        res.writeHead(503, { "Content-Type": "application/json", "Retry-After": "30" });
+        res.end("{}");
+      });
+      const out = await client()("L0184", { model: {} }, { path: "/interpret", retryReset: true });
+      expect(out.responseLost).toBe(true);
+      expect(server.requests).toHaveLength(1);
+    });
+
+    it("spreads its backoff with jitter: half the delay fixed, half random", async () => {
+      server = await startServer((req, res, n) => (n === 1 ? req.socket.destroy() : json(res, 200, { data: 6, errors: [] })));
+      const out = await client({ delays: [200, 200], random: () => 0 })("L0184", { model: {} }, { path: "/interpret", retryReset: true });
+      expect(out).toEqual({ data: 6, errors: [] });
+      expect(lines.some(line => line.includes("sending it again in 100 ms"))).toBe(true);
+    });
+
+    it("never sends a call that may act again, whatever the budget", async () => {
+      server = await startServer(req => req.socket.destroy());
+      const out = await runWithDeadline(60_000, () => client()("L0176", { code: {} }));
       expect(out.responseLost).toBe(true);
       expect(server.requests).toHaveLength(1);
     });

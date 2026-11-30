@@ -6,10 +6,11 @@ import { startAuthApp } from "@graffiticode/auth/testing";
 import { createLocalSigner, issueToken } from "@graffiticode/policy";
 import request from "supertest";
 import { createApp } from "./app.js";
+import { runWithDeadline } from "./deadline.js";
 import { clearFirestore } from "./testing/firestore.js";
 import { TASK1, DATA1, TASK2, DATA2 } from "./testing/fixture.js";
 import { startLangApp } from "./testing/lang.js";
-import { buildPolicyJwks, buildRenderGrantVerifier, JWKS_REFETCH_MS, JWKS_TTL_MS, loggableHeaders, RENDER_GRANT_HEADER, requireReadOnlyChain } from "./render-grant.js";
+import { buildPolicyJwks, buildRenderGrantVerifier, KeysUnavailable, JWKS_REFETCH_MS, JWKS_TTL_MS, loggableHeaders, RENDER_GRANT_HEADER, requireReadOnlyChain } from "./render-grant.js";
 
 const OWNER = "1";
 const OTHER = "2";
@@ -253,6 +254,28 @@ describe("render grants", () => {
   // The owner's second review of #408: a key rotation seen by two requests at
   // once. The first starts the refresh; the second waits for it rather than
   // deciding on the keys being replaced; a failed refresh is both's 503.
+  // Error handling PR 2e: a refresh is shared, but each request waits for it
+  // only as long as its own budget allows; past that, its keys are
+  // unavailable (a 503), and the refresh goes on for the others.
+  it("bounds each request's wait for a shared refresh by that request's budget", async () => {
+    /** @type {(token: string) => void} */
+    let release = () => {};
+    const slowToken = new Promise(resolve => { release = resolve; });
+    const keyFn = buildPolicyJwks({
+      policyUrl: "https://policy.example",
+      idToken: () => slowToken,
+      fetch: async () => ({ ok: true, status: 200, json: async () => jwks }),
+    });
+    const header = { alg: "ES256", kid: "k1" };
+    const started = Date.now();
+    await expect(runWithDeadline(25, () => keyFn(header, ""))).rejects.toBeInstanceOf(KeysUnavailable);
+    expect(Date.now() - started).toBeLessThan(500);
+    // Another request, with time, still gets the keys from the same refresh.
+    const patient = keyFn(header, "");
+    release("id-for-policy");
+    await expect(patient).resolves.toBeDefined();
+  });
+
   it("shares one refresh between concurrent requests, and its failure", async () => {
     const POLICY = "https://policy.example";
     const rotated = await generateKeyPair("ES256", { extractable: true });

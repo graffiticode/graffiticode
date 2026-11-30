@@ -9,6 +9,7 @@
 
 import { createHash } from "node:crypto";
 import { buildPolicyRequest, PolicyRefused } from "@graffiticode/policy/client";
+import { budgetedFetch, budgetedPolicyRequest } from "./deadline.js";
 
 // The client and its refusal live in @graffiticode/policy (shared with
 // Broker); re-exported here so api's imports and `instanceof` checks are
@@ -31,7 +32,12 @@ export const inputDigest = options => createHash("sha256").update(canonical(opti
 const METADATA_IDENTITY =
   "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity";
 
-export const buildMetadataIdToken = ({ fetch: doFetch = fetch } = {}) => {
+// A token request, body included, never takes longer than METADATA_DEADLINE_MS,
+// nor longer than what the operation waiting for it has left (deadline.js).
+export const METADATA_DEADLINE_MS = 10_000;
+
+export const buildMetadataIdToken = ({ fetch: plainFetch = fetch } = {}) => {
+  const doFetch = budgetedFetch(plainFetch, { capMs: METADATA_DEADLINE_MS });
   const cache = new Map();
   return async audience => {
     const hit = cache.get(audience);
@@ -48,7 +54,10 @@ export const buildMetadataIdToken = ({ fetch: doFetch = fetch } = {}) => {
 };
 
 export const buildAllocateInvocation = ({ policyUrl, idToken, fetch: doFetch = fetch }) => {
-  const request = buildPolicyRequest({ policyUrl, idToken, fetch: doFetch });
+  // Each call, its identity tokens and body included, is held to the Policy
+  // call deadline and the request's budget (deadline.js, PR 2e); one the
+  // deadline ends throws as an unreachable Policy does.
+  const request = budgetedPolicyRequest(buildPolicyRequest, { policyUrl, idToken, fetch: doFetch });
   return async ({ authToken, connectionId, taskId, options, idempotencyKey = null, admission = false }) => {
     const { ok, status, body } = await request("POST", "/v1/invocations", {
       authToken,

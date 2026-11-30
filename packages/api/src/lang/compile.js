@@ -1,3 +1,4 @@
+import { callBudget, DEADLINE_EXCEEDED, fitsWait } from "../deadline.js";
 import { loggableReason, readRefusal } from "./bounded-body.js";
 
 // `baseUrl`, when given, is a pinned revision's URL (chain admission, W4): it
@@ -19,6 +20,28 @@ import { loggableReason, readRefusal } from "./bounded-body.js";
 export const RESET_CODES = new Set(["ECONNRESET", "EPIPE", "UND_ERR_SOCKET"]);
 export const RESET_RETRY_DELAYS_MS = Object.freeze([50, 250]);
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+// A wait before a retry (error handling proposal, PR 2e): the backoff delay
+// with jitter (half fixed, half random, so retries from many requests spread
+// out), or longer when a 503 says when to come back (Retry-After, in seconds;
+// one longer than MAX_RETRY_AFTER_MS isn't waited for). The wait is taken only
+// when it and an attempt after it fit in the request's remaining budget
+// (deadline.js); otherwise the failure stands as it is.
+export const MAX_RETRY_AFTER_MS = 5_000;
+const jittered = (ms, random) => ms / 2 + random() * (ms / 2);
+// Retry-After is either whole seconds or an HTTP-date (RFC 9110 §10.2.3);
+// either way, how long from `now` to wait (a date already past is no wait).
+// Anything else is ignored.
+export const retryAfterMs = (header, now = Date.now()) => {
+  if (typeof header !== "string") return null;
+  const value = header.trim();
+  if (/^\d+$/.test(value)) return Number(value) * 1000;
+  // The three forms a recipient accepts: IMF-fixdate and the obsolete RFC 850
+  // form, both ending GMT, and asctime, which names no zone but is GMT.
+  const asctime = /^[A-Za-z]{3} [A-Za-z]{3} [ \d]\d \d\d:\d\d:\d\d \d{4}$/.test(value);
+  if (!asctime && !(/^[A-Za-z]{3}/.test(value) && / GMT$/.test(value))) return null;
+  const at = Date.parse(asctime ? `${value} GMT` : value);
+  return Number.isNaN(at) ? null : Math.max(0, at - now);
+};
 // Every call to a language service has a deadline: a request on a half-open
 // pooled socket gets no reset and would otherwise wait until Cloud Run ends
 // the api's request at 300 s (the B5 drive, 2026-11-05: a batch of POST
@@ -59,20 +82,21 @@ const refusalEnvelope = ({ status, reason, category, message }) => ({
 const logFailure = (log, fields) => log(`ERROR language call ${JSON.stringify(fields)}`);
 
 // @ts-expect-error TS-MIGRATE: checkJs infers a destructured parameter's type from its default; optional fields read as missing
-export const buildCompile = ({ getBaseUrlForLanguage, fetch: doFetch = fetch, delays = RESET_RETRY_DELAYS_MS, deadlines = CALL_DEADLINES_MS, log = console.log }) => async (lang, req, { uid, baseUrl: pinned = null, headers = null, path = "/compile", retryReset = false } = {}) => {
+export const buildCompile = ({ getBaseUrlForLanguage, fetch: doFetch = fetch, delays = RESET_RETRY_DELAYS_MS, deadlines = CALL_DEADLINES_MS, log = console.log, random = Math.random }) => async (lang, req, { uid, baseUrl: pinned = null, headers = null, path = "/compile", retryReset = false } = {}) => {
   const baseUrl = pinned ?? await getBaseUrlForLanguage(lang, { uid });
-  const deadline = retryReset ? deadlines.read : deadlines.other;
+  const cap = retryReset ? deadlines.read : deadlines.other;
   const what = `${path} to ${lang}`;
   const send = async () => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), deadline);
+    // The call's cap, cut to the request's remaining budget; none left, and it
+    // isn't sent (DeadlineExceeded, below).
+    const { ms: deadline, signal, clear } = callBudget(cap);
     try {
       const res = await doFetch(`${baseUrl}${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json", ...(headers ?? {}) },
         body: JSON.stringify(req),
         redirect: "manual",
-        signal: controller.signal,
+        signal,
       });
       if (ANSWERED.has(res.status)) return await res.json();
       if (isRefusal(res.status)) {
@@ -80,9 +104,9 @@ export const buildCompile = ({ getBaseUrlForLanguage, fetch: doFetch = fetch, de
         throw Object.assign(new Error(`${what} refused (${res.status})`), { statusCode: res.status, refusal });
       }
       await res.body?.cancel().catch(() => {});
-      throw Object.assign(new Error(`${what} answered ${res.status}`), { statusCode: res.status });
+      throw Object.assign(new Error(`${what} answered ${res.status}`), { statusCode: res.status, retryAfterMs: retryAfterMs(res.headers?.get?.("retry-after")) });
     } catch (e) {
-      if (controller.signal.aborted) {
+      if (signal.aborted) {
         throw Object.assign(new Error(`${what} gave no answer in ${deadline} ms`), { code: LANG_TIMEOUT });
       }
       // fetch reports a socket failure as a TypeError whose cause names it.
@@ -91,7 +115,7 @@ export const buildCompile = ({ getBaseUrlForLanguage, fetch: doFetch = fetch, de
       }
       throw e;
     } finally {
-      clearTimeout(timer);
+      clear();
     }
   };
   let attempt = 0;
@@ -103,8 +127,16 @@ export const buildCompile = ({ getBaseUrlForLanguage, fetch: doFetch = fetch, de
         if (x?.code === LANG_TIMEOUT) log(`WARN ${x.message}`);
         const retryable = RESET_CODES.has(x?.code) || x?.code === LANG_TIMEOUT || x?.statusCode === 503;
         if (!retryReset || !retryable || attempt >= delays.length) throw x;
-        log(`WARN ${what} ${x?.code ? `reset (${x.code})` : `answered ${x.statusCode}`}; sending it again in ${delays[attempt]} ms`);
-        await pause(delays[attempt]);
+        // A Retry-After past MAX_RETRY_AFTER_MS isn't waited for.
+        if (x?.retryAfterMs > MAX_RETRY_AFTER_MS) throw x;
+        const wait = Math.max(jittered(delays[attempt], random), x?.retryAfterMs ?? 0);
+        // The wait, and an attempt after it, must fit in the request's budget.
+        if (!fitsWait(wait)) {
+          log(`WARN ${what}: no time left in the request's deadline to send it again after ${Math.round(wait)} ms`);
+          throw x;
+        }
+        log(`WARN ${what} ${x?.code ? `reset (${x.code})` : `answered ${x.statusCode}`}; sending it again in ${Math.round(wait)} ms`);
+        await pause(wait);
       }
     }
   } catch (x) {
@@ -119,7 +151,11 @@ export const buildCompile = ({ getBaseUrlForLanguage, fetch: doFetch = fetch, de
     });
     if (refusal) return refusalEnvelope(refusal);
     // No usable answer: the compiler may have acted before it was lost. The
-    // gateway decides what that means for the stage (data.js).
-    return { errors: [{ message: `Language server error: ${x?.message ?? "no answer"}`, from: -1, to: -1 }], responseLost: true };
+    // gateway decides what that means for the stage (data.js). The request's
+    // deadline ending the call is the same: a lost answer, even before it was
+    // sent, so no stage is ever taken as having done nothing because time ran
+    // out (its diagnostic names the reason, deadline-exceeded).
+    const deadline = x?.code === DEADLINE_EXCEEDED ? { code: "deadline-exceeded" } : {};
+    return { errors: [{ message: `Language server error: ${x?.message ?? "no answer"}`, from: -1, to: -1, ...deadline }], responseLost: true };
   }
 };
