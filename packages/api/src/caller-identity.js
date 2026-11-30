@@ -10,17 +10,13 @@
 // stalls, the compile goes without it (L0176 then treats it as a direct
 // caller and answers unsigned), and it's logged; no compile is ever blocked.
 import { normalizeLang } from "./admission.js";
+import { withinBudget } from "./deadline.js";
 
 export const CALLER_IDENTITY_HEADER = "X-Caller-Identity";
 export const CALLER_IDENTITY_LANGS = Object.freeze(["0176"]);
 
-const withTimeout = (promise, ms) => {
-  let timer;
-  const timeout = new Promise((_resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(`no token within ${ms} ms`)), ms);
-  });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
-};
+// Within `ms`, and within what the request has left (deadline.js, PR 2e).
+const withTimeout = (promise, ms) => withinBudget(promise, ms);
 
 // `idToken(audience)`: this service's Google ID token, or null when it has
 // none (local runs). Resolves to the headers to add, or null.

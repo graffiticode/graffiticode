@@ -41,8 +41,9 @@ const budgets = new AsyncLocalStorage();
 
 // Runs `fn` with a budget of `ms` from now. A budget already running is kept
 // when it ends sooner: a request's calls never get more than it has.
-export const runWithDeadline = (ms, fn, { now = Date.now } = {}) => {
+export const runWithDeadline = (ms, fn, { now = undefined } = {}) => {
   const outer = budgets.getStore();
+  now ??= outer?.now ?? Date.now;
   const at = Math.min(now() + ms, outer?.at ?? Infinity);
   return budgets.run({ at, now }, fn);
 };
@@ -107,6 +108,54 @@ export const budgetedFetch = (doFetch, { capMs }) => async (url, init = {}) => {
   });
 };
 
-// Express middleware: every request gets REQUEST_DEADLINE_MS from when it
-// reaches this point (after the body parsers, which are bounded by size).
-export const deadlineMiddleware = ({ ms = REQUEST_DEADLINE_MS } = {}) => (_req, _res, next) => runWithDeadline(ms, next);
+// Waits for `promise`, but no longer than the budget allows: past it, throws
+// DeadlineExceeded (not sent) and stops waiting, though the promise may still
+// settle for whoever else holds it (a shared refresh, a token provider).
+export const withinBudget = (promise, capMs = Infinity) => {
+  const ms = Math.min(capMs, remainingMs());
+  if (ms <= 0) return Promise.reject(new DeadlineExceeded("the request's deadline has passed", { sent: false }));
+  if (!Number.isFinite(ms)) return promise;
+  let timer;
+  const expired = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => reject(new DeadlineExceeded(`no answer within ${ms} ms`, { sent: false })), ms);
+  });
+  return Promise.race([promise, expired]).finally(() => clearTimeout(timer));
+};
+
+// An operation of several steps (an identity token, then a call and its body)
+// held to one limit: `capMs`, cut to what the request has left. Everything it
+// waits for inside reads that limit (callBudget, withinBudget).
+export const runBounded = (capMs, fn) => runWithDeadline(capMs, fn);
+
+// An identity-token provider whose every token is waited for within the
+// current limit. A token not given in time is DeadlineExceeded (not sent).
+export const boundedIdToken = idToken => audience => withinBudget(Promise.resolve().then(() => idToken(audience)));
+
+// A Policy client (`buildPolicyRequest`) whose every call, the caller's two
+// identity tokens, the request and its body included, is one operation held to
+// POLICY_CALL_DEADLINE_MS and the request's budget.
+export const budgetedPolicyRequest = (buildPolicyRequest, { policyUrl, idToken, fetch: doFetch }) => {
+  const request = buildPolicyRequest({ policyUrl, idToken: boundedIdToken(idToken), fetch: budgetedFetch(doFetch, { capMs: Infinity }) });
+  return (...args) => runBounded(POLICY_CALL_DEADLINE_MS, () => request(...args));
+};
+
+// The request's budget, kept with the request: set once, when it arrives, and
+// found again by middleware whose continuation runs outside it (a body
+// parser's stream callbacks).
+const requestBudgets = new WeakMap();
+
+// Express middleware, mounted first: every request gets REQUEST_DEADLINE_MS
+// from when it arrives, so uploading and parsing its body spend it too.
+export const deadlineMiddleware = ({ ms = REQUEST_DEADLINE_MS, now = Date.now } = {}) => (req, _res, next) => {
+  const budget = { at: now() + ms, now };
+  if (req && typeof req === "object") requestBudgets.set(req, budget);
+  return budgets.run(budget, next);
+};
+
+// A middleware whose continuation, and any error it passes on, runs within
+// the request's budget (the one deadlineMiddleware set). A body parser calls
+// next from its stream callbacks, where the budget is lost.
+export const withinDeadline = middleware => (req, res, next) => middleware(req, res, err => {
+  const budget = req && typeof req === "object" ? requestBudgets.get(req) : undefined;
+  return budget ? budgets.run(budget, () => next(err)) : next(err);
+});

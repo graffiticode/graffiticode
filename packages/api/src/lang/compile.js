@@ -28,9 +28,19 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 // (deadline.js); otherwise the failure stands as it is.
 export const MAX_RETRY_AFTER_MS = 5_000;
 const jittered = (ms, random) => ms / 2 + random() * (ms / 2);
-const retryAfterMs = header => {
-  if (typeof header !== "string" || !/^\d+$/.test(header.trim())) return null;
-  return Number(header.trim()) * 1000;
+// Retry-After is either whole seconds or an HTTP-date (RFC 9110 §10.2.3);
+// either way, how long from `now` to wait (a date already past is no wait).
+// Anything else is ignored.
+export const retryAfterMs = (header, now = Date.now()) => {
+  if (typeof header !== "string") return null;
+  const value = header.trim();
+  if (/^\d+$/.test(value)) return Number(value) * 1000;
+  // The three forms a recipient accepts: IMF-fixdate and the obsolete RFC 850
+  // form, both ending GMT, and asctime, which names no zone but is GMT.
+  const asctime = /^[A-Za-z]{3} [A-Za-z]{3} [ \d]\d \d\d:\d\d:\d\d \d{4}$/.test(value);
+  if (!asctime && !(/^[A-Za-z]{3}/.test(value) && / GMT$/.test(value))) return null;
+  const at = Date.parse(asctime ? `${value} GMT` : value);
+  return Number.isNaN(at) ? null : Math.max(0, at - now);
 };
 // Every call to a language service has a deadline: a request on a half-open
 // pooled socket gets no reset and would otherwise wait until Cloud Run ends

@@ -1,8 +1,12 @@
 import http from "node:http";
+import express from "express";
+import request from "supertest";
+import { buildPolicyRequest } from "@graffiticode/policy/client";
 import {
-  budgetedFetch, callBudget, deadlineMiddleware, DeadlineExceeded, fitsWait, MIN_ATTEMPT_MS, remainingMs,
-  REQUEST_DEADLINE_MS, runWithDeadline, runWithoutDeadline,
+  budgetedFetch, budgetedPolicyRequest, callBudget, deadlineMiddleware, DeadlineExceeded, fitsWait, MIN_ATTEMPT_MS,
+  remainingMs, REQUEST_DEADLINE_MS, runWithDeadline, runWithoutDeadline, withinBudget, withinDeadline,
 } from "./deadline.js";
+import { buildMetadataIdToken } from "./invocations.js";
 
 // A response whose body never finishes: the headers and one chunk, then
 // nothing, until the client gives up.
@@ -83,6 +87,77 @@ describe("a request's deadline", () => {
       expect(fitsWait(100)).toBe(true);
       expect(fitsWait(600)).toBe(false);
     });
+  });
+
+  it("starts a request's budget when it arrives: parsing its body spends it, and the parser keeps it", async () => {
+    // A body parser that takes 100 ms and continues from outside the
+    // request's context, as a socket's stream callback does: its
+    // continuation is run by a pump started before any request.
+    const waiting = [];
+    const pump = setInterval(() => {
+      const due = waiting.filter(([at]) => Date.now() >= at);
+      for (const entry of due) {
+        waiting.splice(waiting.indexOf(entry), 1);
+        entry[1]();
+      }
+    }, 5);
+    try {
+      const slowParser = (_req, _res, next) => { waiting.push([Date.now() + 100, next]); };
+      const app = express();
+      app.use(deadlineMiddleware({ ms: 300 }));
+      app.use(withinDeadline(slowParser));
+      app.get("/", (_req, res) => res.json({ left: remainingMs() }));
+      const { body } = await request(app).get("/").expect(200);
+      expect(body.left).toBeGreaterThan(0);
+      expect(body.left).toBeLessThanOrEqual(200);
+      // Without withinDeadline the parser's continuation has no budget at
+      // all (remainingMs is Infinity, which JSON writes as null).
+      const lost = express();
+      lost.use(deadlineMiddleware({ ms: 300 }));
+      lost.use(slowParser);
+      lost.get("/", (_req, res) => res.json({ left: remainingMs() }));
+      expect((await request(lost).get("/")).body.left).toBe(null);
+    } finally {
+      clearInterval(pump);
+    }
+  });
+
+  it("waits for a promise only as long as the budget allows, and not at all once it's gone", async () => {
+    const never = new Promise(() => {});
+    const started = Date.now();
+    await expect(runWithDeadline(25, () => withinBudget(never))).rejects.toMatchObject({ constructor: DeadlineExceeded, sent: false });
+    expect(Date.now() - started).toBeLessThan(500);
+    await expect(withinBudget(never, 25)).rejects.toBeInstanceOf(DeadlineExceeded);
+    await expect(runWithDeadline(1_000, () => withinBudget(Promise.resolve(7)))).resolves.toBe(7);
+  });
+
+  it("holds a Policy call's identity tokens to its limit: a stalled provider ends it", async () => {
+    let fetched = 0;
+    const call = budgetedPolicyRequest(buildPolicyRequest, {
+      policyUrl: "https://policy.example",
+      idToken: () => new Promise(() => {}),
+      fetch: async () => { fetched++; return new Response("{}"); },
+    });
+    const started = Date.now();
+    await expect(runWithDeadline(25, () => call("GET", "/v1/x"))).rejects.toBeInstanceOf(DeadlineExceeded);
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(fetched).toBe(0);
+  });
+
+  it("holds the metadata server's token, body included, to the operation's limit", async () => {
+    const stalledBody = /** @type {any} */ async (_url, init) => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("eyJ"));
+        init.signal.addEventListener("abort", () => controller.error(new Error("aborted")));
+      },
+    }), { status: 200 });
+    const idToken = buildMetadataIdToken({ fetch: stalledBody });
+    const started = Date.now();
+    await expect(runWithDeadline(25, () => idToken("aud"))).rejects.toBeInstanceOf(DeadlineExceeded);
+    expect(Date.now() - started).toBeLessThan(500);
+    // A metadata server that never answers at all, likewise.
+    const silent = buildMetadataIdToken({ fetch: /** @type {any} */ (_url, init) => new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => reject(new Error("aborted")))) });
+    await expect(runWithDeadline(25, () => silent("aud"))).rejects.toBeInstanceOf(DeadlineExceeded);
   });
 
   it("gives every request REQUEST_DEADLINE_MS from the middleware", async () => {

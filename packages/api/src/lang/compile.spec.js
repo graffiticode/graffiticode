@@ -1,6 +1,6 @@
 import { jest } from "@jest/globals";
 import http from "node:http";
-import { buildCompile } from "./compile.js";
+import { buildCompile, retryAfterMs } from "./compile.js";
 import { REFUSAL_BODY_LIMIT } from "./bounded-body.js";
 import { runWithDeadline } from "../deadline.js";
 
@@ -333,6 +333,50 @@ describe("compile", () => {
       const out = await runWithDeadline(10_000, () => client()("L0184", { model: {} }, { path: "/interpret", retryReset: true }));
       expect(out).toEqual({ data: 5, errors: [] });
       expect(Date.now() - started).toBeGreaterThanOrEqual(950);
+      expect(server.requests).toHaveLength(2);
+    });
+
+    it("reads Retry-After as seconds or as any of the three HTTP-date forms (RFC 9110 §10.2.3)", () => {
+      const now = Date.parse("Sun, 06 Nov 1994 08:49:07 GMT");
+      expect(retryAfterMs("30", now)).toBe(30_000);
+      expect(retryAfterMs("Sun, 06 Nov 1994 08:49:37 GMT", now)).toBe(30_000);
+      expect(retryAfterMs("Sunday, 06-Nov-94 08:49:37 GMT", now)).toBe(30_000);
+      expect(retryAfterMs("Sun Nov  6 08:49:37 1994", now)).toBe(30_000);
+      // A date already past is no wait; anything else is no Retry-After.
+      expect(retryAfterMs("Sun, 06 Nov 1994 08:48:00 GMT", now)).toBe(0);
+      for (const bad of ["soon", "-5", "1.5", "1994-11-06T08:49:37Z", "", undefined]) expect(retryAfterMs(bad, now)).toBeNull();
+    });
+
+    it("never waits for an HTTP-date Retry-After past its limit", async () => {
+      server = await startServer((_req, res) => {
+        res.writeHead(503, { "Content-Type": "application/json", "Retry-After": new Date(Date.now() + 30_000).toUTCString() });
+        res.end("{}");
+      });
+      const started = Date.now();
+      const out = await client()("L0184", { model: {} }, { path: "/interpret", retryReset: true });
+      expect(out.responseLost).toBe(true);
+      expect(server.requests).toHaveLength(1);
+      expect(Date.now() - started).toBeLessThan(1_000);
+    });
+
+    it("doesn't wait for an HTTP-date Retry-After the remaining budget can't hold", async () => {
+      server = await startServer((_req, res) => {
+        res.writeHead(503, { "Content-Type": "application/json", "Retry-After": new Date(Date.now() + 4_000).toUTCString() });
+        res.end("{}");
+      });
+      const out = await runWithDeadline(2_000, () => client()("L0184", { model: {} }, { path: "/interpret", retryReset: true }));
+      expect(out.responseLost).toBe(true);
+      expect(server.requests).toHaveLength(1);
+    });
+
+    it("waits for an HTTP-date Retry-After that fits, and sends it again", async () => {
+      server = await startServer((_req, res, n) => {
+        if (n > 1) return json(res, 200, { data: 8, errors: [] });
+        res.writeHead(503, { "Content-Type": "application/json", "Retry-After": new Date(Date.now() + 2_000).toUTCString() });
+        res.end("{}");
+      });
+      const out = await runWithDeadline(10_000, () => client()("L0184", { model: {} }, { path: "/interpret", retryReset: true }));
+      expect(out).toEqual({ data: 8, errors: [] });
       expect(server.requests).toHaveLength(2);
     });
 

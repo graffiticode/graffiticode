@@ -490,6 +490,29 @@ describe("the admission client (HTTP)", () => {
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 
+  it("holds a preflight's identity token to its limit: a stalled provider is preflight-unavailable, nothing sent", async () => {
+    let fetches = 0;
+    const tokenless = buildChainAdmission({
+      policyUrl: "https://policy.example",
+      idToken: () => new Promise(() => {}),
+      baseUrlFor: async () => "https://serving",
+      fetch: /** @type {any} */ async () => { fetches++; return reply(200, {}); },
+    });
+    const started = Date.now();
+    await expect(runWithDeadline(25, () => preflightOf(tokenless))).rejects.toBeInstanceOf(PreflightUnavailable);
+    expect(Date.now() - started).toBeLessThan(500);
+    // ...and with no request budget, to the preflight's own deadline.
+    const capped = buildChainAdmission({
+      policyUrl: "https://policy.example",
+      idToken: () => new Promise(() => {}),
+      baseUrlFor: async () => "https://serving",
+      preflightDeadlineMs: 25,
+      fetch: /** @type {any} */ async () => { fetches++; return reply(200, {}); },
+    });
+    await expect(preflightOf(capped)).rejects.toBeInstanceOf(PreflightUnavailable);
+    expect(fetches).toBe(0);
+  });
+
   it("sends no preflight once the request's budget is gone", async () => {
     let fetches = 0;
     const counted = buildChainAdmission({
@@ -502,7 +525,7 @@ describe("the admission client (HTTP)", () => {
     await expect(runWithDeadline(10, () => {
       clock = 10;
       return preflightOf(counted);
-    }, { now: () => clock })).rejects.toThrow(/not sent: the request's deadline has passed/);
+    }, { now: () => clock })).rejects.toBeInstanceOf(PreflightUnavailable);
     expect(fetches).toBe(0);
   });
 

@@ -38,7 +38,7 @@ import { buildLang } from "./lang/index.js";
 import { buildChainAdmission, parseChainAdmission } from "./admission.js";
 import * as routes from "./routes/index.js";
 import { createStorers } from "./storage/index.js";
-import { deadlineMiddleware } from "./deadline.js";
+import { deadlineMiddleware, withinDeadline } from "./deadline.js";
 
 // The C4 assignment store, built on its first call, so an api that never interprets a
 // getOrCreate stage never constructs it.
@@ -162,6 +162,11 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
   // and error body written while handling it: first, so a response that ends
   // early (a redirect, a CORS preflight, a body a parser rejects) does too.
   app.use(requestContextMiddleware);
+  // One deadline for the whole request (deadline.js, error handling PR 2e),
+  // from when it arrives: uploading and parsing its body spend it too, and
+  // every language, preflight and Policy call it makes, their identity tokens,
+  // body reads and retry waits share what is left.
+  app.use(deadlineMiddleware());
   app.all("*", (req, res, next) => {
     if (req.headers.host.match(/^localhost/) === null) {
       if (req.headers["x-forwarded-proto"] !== "https" && env === "production") {
@@ -194,12 +199,8 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
   // /preview/sign holds its body to its own, smaller cap (routes/preview.js).
   // The parsers' continuations re-enter the request's context, which their
   // stream callbacks lose (the preview parser does so itself).
-  app.use("/preview/sign", routes.previewSignBodyParser);
-  app.use(withinRequestContext(express.json({ limit: "50mb" })));
-  // One deadline for the whole request (deadline.js, error handling PR 2e):
-  // every language, preflight and Policy call it makes, their body reads and
-  // their retry waits share what is left of it.
-  app.use(deadlineMiddleware());
+  app.use("/preview/sign", withinDeadline(routes.previewSignBodyParser));
+  app.use(withinRequestContext(withinDeadline(express.json({ limit: "50mb" }))));
   app.use(methodOverride());
   // C5 render grants (render-grant.js): before every route and before user
   // authentication, so a grant reaches only GET /form and GET /data.
