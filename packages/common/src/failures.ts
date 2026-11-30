@@ -380,6 +380,15 @@ export const underlyingReason = (reason: string): string => {
   return reason;
 };
 
+// A reason a record may hold (error handling proposal, PR 2f): a token of
+// lowercase words joined by hyphens, optionally wrapped (`a:b`), at most
+// RECORDED_REASON_MAX characters. Policy refuses any other, so a writer checks
+// first (worker.js) and never sends one Policy would refuse.
+export const RECORDED_REASON_MAX = 128;
+const RECORDED_REASON_RE = /^[a-z0-9]+(?:[-:][a-z0-9]+)*$/;
+export const isRecordableReason = (reason: unknown): reason is string =>
+  typeof reason === "string" && reason.length <= RECORDED_REASON_MAX && RECORDED_REASON_RE.test(reason);
+
 // The category of a reason. An unknown reason is `unavailable`, never a
 // permission denial that would hide an outage, and `classified: false` asks
 // the caller to report it (without echoing the value, which may be untrusted).

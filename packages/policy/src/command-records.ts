@@ -46,7 +46,7 @@ import { CommandRefused, MAX_PAYLOAD_BYTES, ownerRefusal } from "./commands.js";
 import { protectedFunctionsForLang, credentialOf } from "@graffiticode/common/protected-registry";
 import { canonicalDigest } from "@graffiticode/common/canonical";
 import { aggregateStatus, outcomeFromReceipt } from "./command-outcomes.js";
-import { FAILURE_CATEGORIES } from "@graffiticode/common/failures";
+import { FAILURE_CATEGORIES, isRecordableReason } from "@graffiticode/common/failures";
 
 export const sha256 = text => createHash("sha256").update(text, "utf8").digest("hex");
 const STAGE_RE = /^s\d{1,3}$/;
@@ -84,11 +84,10 @@ const docKey = (stage, occurrenceId) => `${stage}:${occurrenceId}`;
 // `authorization-denied:not-granted`), its category, and the phase it failed
 // in. Only these fields, checked: never a message or an upstream body.
 export const FAILURE_PHASES = Object.freeze(["model", "preflight", "admission", "session", "interpret", "start"]);
-const FAILURE_REASON_RE = /^[a-z0-9]+(?:[-:][a-z0-9]+)*$/;
 const failureOf = value => {
   const { stage = null, reason, category, phase } = value ?? {};
   if (stage !== null) requireStage(stage);
-  if (typeof reason !== "string" || reason.length > 128 || !FAILURE_REASON_RE.test(reason)) throw new CommandRefused("bad-request");
+  if (!isRecordableReason(reason)) throw new CommandRefused("bad-request");
   if (!(FAILURE_CATEGORIES as readonly string[]).includes(category) || !FAILURE_PHASES.includes(phase)) throw new CommandRefused("bad-request");
   return { stage, reason, category, phase };
 };

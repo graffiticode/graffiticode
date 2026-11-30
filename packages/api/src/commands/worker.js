@@ -28,7 +28,7 @@ import { canonicalDigest } from "@graffiticode/common/canonical";
 import { commandArtifactRegistryVersion } from "@graffiticode/common/protected-registry";
 import { PolicyRefused } from "./policy-commands.js";
 import { PreflightRefused, PreflightUnavailable } from "../admission.js";
-import { classify, FAILURE_CATEGORIES } from "@graffiticode/common/failures";
+import { classify, FAILURE_CATEGORIES, isRecordableReason, underlyingReason } from "@graffiticode/common/failures";
 import { loggableReason } from "../lang/bounded-body.js";
 import { readOriginal, recordedFor, materializeFromRecords } from "./records.js";
 import { ARTIFACT_RESULT_FORM } from "../read.js";
@@ -51,7 +51,16 @@ const ADMISSION_REFUSED_REASON = "admission-refused";
 const SESSION_REFUSED_REASON = "session-refused";
 const LOST_REASON = "compile-response-lost";
 const REFUSED_REASON = "compile-refused";
-const registered = code => (typeof code === "string" && classify(code).classified ? code : null);
+// A reason that is registered *and* one Policy can store (isRecordableReason:
+// its token shape and length). A registered reason too long to store (Broker's
+// wrapping nested deep) is recorded as the reason it wraps; one that still
+// can't be stored is none, and the phase's own reason is used instead.
+const registered = code => {
+  if (typeof code !== "string" || !classify(code).classified) return null;
+  if (isRecordableReason(code)) return code;
+  const inner = underlyingReason(code);
+  return isRecordableReason(inner) && classify(inner).classified ? inner : null;
+};
 const failureOf = (answer, fallback) => {
   const first = Array.isArray(answer?.errors) ? answer.errors.find(e => e && typeof e === "object") : null;
   const reason = registered(first?.code) ?? fallback;

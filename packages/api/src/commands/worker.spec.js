@@ -378,7 +378,7 @@ describe("failure reasons", () => {
   // isn't even one Policy would accept back) is never recorded or passed to
   // finish as it is: the command still ends as it did before 2f.
   it("falls back to the phase's registered reason for an unregistered admission or session refusal, and still fails the command", async () => {
-    for (const reason of ["x".repeat(153), "some-policy-reason"]) {
+    for (const reason of ["x".repeat(153), "some-policy-reason", "Has Spaces"]) {
       const first = await allocate(`adm-${reason.length}`);
       const refusingAdmission = { admit: async () => { throw new PolicyRefused(reason); } };
       expect((await workerWith("w1", language, refusingAdmission)({ commandId: first.commandId, generation: first.generation })).status).toBe("failed");
@@ -388,6 +388,20 @@ describe("failure reasons", () => {
       expect((await workerWith("w1", language, refusingSession)({ commandId: second.commandId, generation: second.generation })).status).toBe("failed");
       expect((await summaryOf(second.commandId)).failure).toMatchObject({ stage: "s0", reason: "session-refused", category: "permission", phase: "session" });
     }
+  });
+
+  it("records an overlong recognized reason as the reason it wraps, and still fails the command (review of #504)", async () => {
+    const wrapped = `${"authorization-denied:".repeat(7)}not-granted`;
+    expect(wrapped.length).toBeGreaterThan(128);
+    const { commandId, generation } = await allocate("wrapped");
+    const refusingSession = { session: async () => { throw new PolicyRefused(wrapped); } };
+    expect((await workerWith("w1", language, refusingSession)({ commandId, generation })).status).toBe("failed");
+    expect((await summaryOf(commandId)).failure).toMatchObject({ stage: "s0", reason: "not-granted", category: "permission", phase: "session" });
+    // A wrapped reason that fits is kept as it is.
+    const fits = await allocate("wrapped-fits");
+    const refusingAdmission = { admit: async () => { throw new PolicyRefused("authorization-denied:token-expired"); } };
+    expect((await workerWith("w1", language, refusingAdmission)({ commandId: fits.commandId, generation: fits.generation })).status).toBe("failed");
+    expect((await summaryOf(fits.commandId)).failure).toMatchObject({ reason: "authorization-denied:token-expired", category: "authentication" });
   });
 
   it("keeps a stage's failure reported when it closed with errors and finish couldn't be reached", async () => {
