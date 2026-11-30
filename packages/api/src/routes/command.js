@@ -37,7 +37,7 @@ import { buildPostTasks } from "./tasks.js";
 import { buildChainWithData } from "./chain.js";
 import { inputDigest } from "../invocations.js";
 import { categoryForStatus, classify } from "@graffiticode/common/failures";
-import { withPublicFields } from "@graffiticode/common/public-error";
+import { toPublicError, withPublicFields } from "@graffiticode/common/public-error";
 import { PolicyRefused } from "../commands/policy-commands.js";
 import { normalizeLang, PreflightRefused, PreflightUnavailable } from "../admission.js";
 import { legacyOutcome } from "../commands/dispatch.js";
@@ -61,13 +61,45 @@ const STATUS_OF = { authentication: 401, permission: 403, malformed: 400, confli
 // `reason`: why Policy refused the command's admission, when it did (a
 // permission not granted, a revision retired, ...); the command failed with
 // nothing run.
-const answer = state => ({
-  commandId: state.commandId,
-  outcome: state.status,
-  result: state.result?.state ?? "none",
-  statusUrl: `/command/${encodeURIComponent(state.commandId)}`,
-  ...(state.admissionRefusal?.reason ? { reason: state.admissionRefusal.reason } : {}),
-});
+// Error handling 2f: `failure`, why a finished command didn't complete, and
+// `pendingReason`, why a pending one is waiting (its latest stage failure,
+// hidden once that stage succeeds; Policy's commands.ts). Each is the public
+// shape (common/public-error), with the stage and phase it failed in: only
+// allowlisted fields, a registered reason, and the recovery the command's
+// recorded status decides (a pending command is read again; an uncertain one
+// is reconciled). Older records have neither.
+const publicFailure = (failure, recordedState) => {
+  if (!failure || typeof failure !== "object") return null;
+  const { recovery, reason, category, message, version } = toPublicError(
+    { reason: failure.reason, category: failure.category },
+    { operation: "write", recordedState, requestRef: "" },
+  );
+  return {
+    version,
+    reason,
+    category,
+    message,
+    recovery,
+    ...(typeof failure.stage === "string" ? { stage: failure.stage } : {}),
+    ...(typeof failure.phase === "string" ? { phase: failure.phase } : {}),
+    ...(Number.isInteger(failure.attempt) ? { attempt: failure.attempt } : {}),
+    ...(typeof failure.at === "string" ? { at: failure.at } : {}),
+  };
+};
+
+const answer = state => {
+  const failure = state.status !== "pending" ? publicFailure(state.failure, state.status) : null;
+  const pendingReason = state.status === "pending" ? publicFailure(state.pendingReason, "pending") : null;
+  return {
+    commandId: state.commandId,
+    outcome: state.status,
+    result: state.result?.state ?? "none",
+    statusUrl: `/command/${encodeURIComponent(state.commandId)}`,
+    ...(state.admissionRefusal?.reason ? { reason: state.admissionRefusal.reason } : {}),
+    ...(failure ? { failure } : {}),
+    ...(pendingReason ? { pendingReason } : {}),
+  };
+};
 
 // `policy`: commands/policy-commands.js. `run`: commands/worker.js's run.
 // `worker`: this instance's name in leases.

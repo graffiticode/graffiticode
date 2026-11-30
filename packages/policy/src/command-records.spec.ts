@@ -508,3 +508,121 @@ describe("settling a staging refusal's receipt (C5d)", () => {
     expect((await settle()).recorded).toBe(0);
   });
 });
+
+// Error handling proposal, PR 2f: a stage's failure, recorded by its owner
+// before the command is left pending or failed. Fenced like every owner
+// write, an annotation only, and projected on the summary while it explains
+// why the command waits.
+describe("stage failures", () => {
+  const fail = (args = {}, generation = 1) => write("recordStageFailure", { stage: "s1", reason: "compile-response-lost", category: "unavailable", phase: "start", ...args }, generation);
+  const summary = () => policy.getCommand({ caller: GATEWAY, commandId });
+  const record = () => commandStore.commands.get(commandId);
+
+  it("is fenced: a stale owner's, a lapsed lease's and a finished command's are refused, changing nothing", async () => {
+    admit();
+    const before = snapshot();
+    await denied(fail({}, 2), "stale-generation");
+    clock += COMMAND_LEASE_MS + 1;
+    await denied(fail(), "lease-expired");
+    await policy.leaseCommand({ caller: GATEWAY, commandId, worker: "api-2", generation: 1, takeOver: true });
+    await denied(fail({}, 1), "stale-generation");
+    expect(JSON.parse(snapshot())[1]).toEqual(JSON.parse(before)[1]);
+    expect(record().stages?.s1?.lastFailure).toBeUndefined();
+  });
+
+  it("checks every field, and never stores anything but them", async () => {
+    admit();
+    for (const bad of [{ reason: "Has Spaces" }, { reason: "x".repeat(129) }, { reason: 7 }, { category: "nonsense" }, { phase: "elsewhere" }, { stage: "first" }]) {
+      await denied(fail(bad), "bad-request");
+    }
+    const out = await fail({ message: "upstream body SENTINEL", detail: { secret: 1 } });
+    expect(out.lastFailure).toEqual({ reason: "compile-response-lost", category: "unavailable", phase: "start", attempt: 1, generation: 1, at: new Date(clock).toISOString() });
+    expect(JSON.stringify(record())).not.toContain("SENTINEL");
+  });
+
+  it("changes no status, phase, result or outcome, and counts each attempt", async () => {
+    admit();
+    const before = record();
+    await fail();
+    clock += 1000;
+    await fail({ reason: "unavailable" });
+    const after = record();
+    expect([after.status, after.phase, after.result]).toEqual([before.status, before.phase, before.result]);
+    expect([...backend.docs.keys()].filter(k => k.includes("outcomes"))).toEqual([]);
+    expect(after.stages.s1.lastFailure).toMatchObject({ reason: "unavailable", attempt: 2 });
+  });
+
+  it("is the pending command's pendingReason, the latest one, until its stage resolves it", async () => {
+    admit();
+    expect(await summary()).not.toHaveProperty("pendingReason");
+    await fail();
+    expect((await summary()).pendingReason).toMatchObject({ stage: "s1", reason: "compile-response-lost", phase: "start", attempt: 1 });
+    clock += 1000;
+    await fail({ stage: "s0", reason: "unavailable" });
+    expect((await summary()).pendingReason).toMatchObject({ stage: "s0", reason: "unavailable" });
+    // Closing a stage doesn't resolve its failure: a stage can close and still
+    // report errors (review of #504).
+    await write("closeStage", { stage: "s0", occurrences: {} });
+    expect((await summary()).pendingReason).toMatchObject({ stage: "s0" });
+    // s0 answers without errors and records its output: resolved, so s1's
+    // earlier failure is the one reported,
+    await write("installOutput", { stage: "s0", text: "{\"data\":0}" });
+    expect((await summary()).pendingReason).toMatchObject({ stage: "s1" });
+    expect(record().stages.s0.lastFailure.resolvedAt).toBe(new Date(clock).toISOString());
+    // and once s1 records its output, nothing is: the command is still pending.
+    await write("installInput", { stage: "s1", text: "{}" });
+    await write("installOutput", { stage: "s1", text: "{\"data\":1}" });
+    const now = await summary();
+    expect(now.status).toBe("pending");
+    expect(now).not.toHaveProperty("pendingReason");
+    // The records stay, as history.
+    expect(record().stages.s1.lastFailure).toMatchObject({ reason: "compile-response-lost" });
+  });
+
+  it("is on the worker's state read too, as on the summary", async () => {
+    admit();
+    await fail();
+    const state = await policy.commandRead({ caller: GATEWAY, commandId, what: "state" });
+    expect(state.pendingReason).toMatchObject({ stage: "s1", reason: "compile-response-lost", attempt: 1 });
+    await write("markNotReached", { stages: ["s1", "s0"] });
+    await write("finish", { failure: { stage: "s1", reason: "stage-failed", category: "malformed", phase: "start" } });
+    const finished = await policy.commandRead({ caller: GATEWAY, commandId, what: "state" });
+    expect(finished.failure).toMatchObject({ reason: "stage-failed" });
+    expect(finished).not.toHaveProperty("pendingReason");
+  });
+
+  it("keeps finish's failure only when the command didn't complete, never deciding its status", async () => {
+    admit();
+    await fail();
+    // Nothing bound and every stage not reached: the outcomes decide `failed`.
+    await write("markNotReached", { stages: ["s1", "s0"] });
+    const failure = { stage: "s1", reason: "stage-failed", category: "malformed", phase: "start" };
+    const finished = await write("finish", { failure });
+    expect(finished.status).toBe("failed");
+    expect(finished.failure).toEqual({ ...failure, generation: 1, at: new Date(clock).toISOString() });
+    // Finished: no pending reason, and no more failures recorded.
+    expect(await summary()).not.toHaveProperty("pendingReason");
+    await denied(fail(), "command-finished");
+    await denied(write("finish", { failure: { ...failure, reason: "Not A Reason" } }), "command-finished");
+  });
+
+  it("drops finish's failure when the command completes: the outcomes decide", async () => {
+    admit();
+    await write("installInput", { stage: "s1", text: "{}" });
+    await bindStatic();
+    receipt("s1", "SAVE:1.0", "succeeded");
+    await settle();
+    await write("closeStage", { stage: "s1", occurrences: { save: ["SAVE:1.0"] } });
+    await write("closeStage", { stage: "s0", occurrences: {} });
+    const finished = await write("finish", { result: "{\"ok\":1}", failure: { stage: "s1", reason: "stage-failed", category: "malformed", phase: "start" } });
+    expect(finished.status).toBe("completed");
+    expect(finished).not.toHaveProperty("failure");
+    expect(record()).not.toHaveProperty("failure");
+  });
+
+  it("refuses a malformed failure on finish", async () => {
+    admit();
+    await write("markNotReached", { stages: ["s1", "s0"] });
+    await denied(write("finish", { failure: { stage: "s1", reason: "stage-failed", category: "malformed", phase: "nowhere" } }), "bad-request");
+  });
+});

@@ -3,6 +3,8 @@
 // receipts (claim once, replay after) and asks Policy before each step, and a
 // kernel-like language that binds each occurrence before it mints. The
 // provider counts its writes: no test may see a write repeated.
+import express from "express";
+import request from "supertest";
 import { generateKeyPair, exportJWK } from "jose";
 import { decodeChainId, encodeChainId } from "@graffiticode/common/chain";
 import { canonicalDigest } from "@graffiticode/common/canonical";
@@ -32,6 +34,7 @@ import { buildSweep } from "./sweep.js";
 import { buildCommandBridge, buildCompileEnvelope } from "./bridge.js";
 import { PolicyRefused } from "./policy-commands.js";
 import { buildMemoryArtifactStorer } from "../storage/artifacts.js";
+import { buildCommandRouter } from "../routes/command.js";
 
 const OWNER = "0xowner";
 const GATEWAY = { role: "gateway" };
@@ -85,6 +88,7 @@ const client = () => {
     notReached: write("markNotReached"),
     settle: as(({ commandId, generation }) => policy.settleCommand({ caller: GATEWAY, commandId, generation })),
     lost: write("recordLost"),
+    recordStageFailure: write("recordStageFailure"),
     finish: write("finish"),
     published: write("published"),
   };
@@ -268,6 +272,177 @@ describe("a refusal before admission", () => {
     // Recovery asks again, and the command runs.
     const taken = await takeOver(commandId, generation, "w2");
     expect((await workerAs("w2")({ commandId, generation: taken.generation })).status).toBe("completed");
+  });
+});
+
+// Error handling proposal, PR 2f: why a stage failed, recorded (fenced by the
+// owner's generation) before the command is left pending or failed, and
+// projected as the command's failure or pendingReason. An annotation only:
+// the status and outcomes are decided as before.
+describe("failure reasons", () => {
+  const summaryOf = commandId => policy.getCommand({ caller: GATEWAY, commandId });
+  /** @type {(name: string, lang?: any, overrides?: object, lines?: string[] | null) => (ids: { commandId: string, generation: number }) => Promise<any>} */
+  const workerWith = (name, lang = language, overrides = {}, lines = null) => buildCommandWorker({
+    policy: { ...client(), ...overrides },
+    taskStorer,
+    language: lang,
+    artifactStorer: artifacts,
+    worker: name,
+    setInterval: () => null,
+    clearInterval: () => {},
+    log: line => lines?.push(String(line)),
+  });
+
+  it("records a refused model as the command's failure, and fails it as before", async () => {
+    const { commandId, generation } = await allocate();
+    const refusing = { ...language, model: async () => ({ errors: [{ message: "refused", from: -1, to: -1, code: "not-granted", category: "permission", status: 403 }], refused: true }) };
+    expect((await workerWith("w1", refusing)({ commandId, generation })).status).toBe("failed");
+    const summary = await summaryOf(commandId);
+    // Initialization asks each stage in turn, from s0.
+    expect(summary.failure).toMatchObject({ stage: "s0", reason: "not-granted", category: "permission", phase: "model", generation });
+    expect(summary).not.toHaveProperty("pendingReason");
+    expect(provider).toHaveLength(0);
+  });
+
+  it("records a stage's own errors on finish, with the status still from its outcomes", async () => {
+    const { commandId, generation } = await allocate();
+    const failing = { ...language, interpret: async () => ({ errors: [{ message: "Undefined reference 'foo'.", from: 0, to: 3 }] }) };
+    const state = await workerWith("w1", failing)({ commandId, generation });
+    expect(state.status).toBe("failed");
+    expect((await summaryOf(commandId)).failure).toMatchObject({ stage: "s1", reason: "stage-failed", category: "malformed", phase: "interpret" });
+  });
+
+  it("records why a pending command waits, counts its attempts, and stops reporting it once it succeeds", async () => {
+    const { commandId, generation } = await allocate();
+    let down = true;
+    const flaky = { ...language, interpret: async args => (down ? { errors: [{ message: "lost" }], responseLost: true } : language.interpret(args)) };
+    // The pending answer carries the reason it recorded (review of #504).
+    expect(await workerWith("w1", flaky)({ commandId, generation })).toEqual({
+      commandId,
+      status: "pending",
+      resume: true,
+      pendingReason: { stage: "s1", reason: "compile-response-lost", category: "unavailable", phase: "interpret", attempt: 1, generation, at: expect.any(String) },
+    });
+    expect((await summaryOf(commandId)).pendingReason).toMatchObject({ stage: "s1", reason: "compile-response-lost", category: "unavailable", phase: "interpret", attempt: 1, generation });
+    // Recovery fails again: the same record, its attempt counted.
+    const second = await takeOver(commandId, generation, "w2");
+    await workerWith("w2", flaky)({ commandId, generation: second.generation });
+    expect((await summaryOf(commandId)).pendingReason).toMatchObject({ stage: "s1", attempt: 2, generation: second.generation });
+    expect((await summaryOf(commandId)).status).toBe("pending");
+    // Then it succeeds: completed, with no failure and no pending reason.
+    down = false;
+    const third = await takeOver(commandId, second.generation, "w3");
+    expect((await workerWith("w3", flaky)({ commandId, generation: third.generation })).status).toBe("completed");
+    const done = await summaryOf(commandId);
+    expect(done).not.toHaveProperty("pendingReason");
+    expect(done).not.toHaveProperty("failure");
+  });
+
+  it("records a preflight that couldn't be answered, and leaves the command pending as before", async () => {
+    const { commandId, generation } = await allocate();
+    const down = { ...language, preflight: async () => { throw new PreflightUnavailable("s1 unreachable"); } };
+    await expect(workerWith("w1", down)({ commandId, generation })).rejects.toBeInstanceOf(PreflightUnavailable);
+    expect((await summaryOf(commandId))).toMatchObject({ status: "pending", pendingReason: { stage: "s0", reason: "preflight-unavailable", phase: "preflight" } });
+  });
+
+  it("refuses a stale owner's record, and the stale owner stops as one that lost the command", async () => {
+    const { commandId, generation } = await allocate();
+    // While w1's preflight is out, w2 takes the command over.
+    const overtaken = { ...language, preflight: async () => { await takeOver(commandId, generation, "w2"); throw new PreflightUnavailable("s1 unreachable"); } };
+    expect(await workerWith("w1", overtaken)({ commandId, generation })).toEqual({ commandId, status: "pending", lost: "stale-generation" });
+    // Nothing of w1's was recorded.
+    expect(await summaryOf(commandId)).not.toHaveProperty("pendingReason");
+  });
+
+  it("goes on exactly as before when the record can't be written for any other reason", async () => {
+    const lines = [];
+    const broken = { recordStageFailure: async () => { throw new Error("policy unreachable"); } };
+    // Pending: still left pending, with the same error.
+    const first = await allocate();
+    const down = { ...language, preflight: async () => { throw new PreflightUnavailable("s1 unreachable"); } };
+    await expect(workerWith("w1", down, broken, lines)({ commandId: first.commandId, generation: first.generation })).rejects.toBeInstanceOf(PreflightUnavailable);
+    expect((await summaryOf(first.commandId)).status).toBe("pending");
+    // Definite: still failed, its failure still on finish.
+    const second = await allocate("k2");
+    const refusing = { ...language, preflight: async () => { throw new PreflightRefused("refused", { reason: "not-granted", category: "permission", status: 403 }); } };
+    expect((await workerWith("w1", refusing, broken, lines)({ commandId: second.commandId, generation: second.generation })).status).toBe("failed");
+    expect((await summaryOf(second.commandId)).failure).toMatchObject({ reason: "not-granted", phase: "preflight" });
+    expect(lines.filter(line => line.includes("not recorded"))).toHaveLength(2);
+    // A refusal of the record that isn't ownership is the same: logged, and the run goes on.
+    const third = await allocate("k3");
+    const refused = { recordStageFailure: async () => { throw new PolicyRefused("bad-request"); } };
+    await expect(workerWith("w1", down, refused)({ commandId: third.commandId, generation: third.generation })).rejects.toBeInstanceOf(PreflightUnavailable);
+  });
+
+  // Review of #504: a refusal reason Policy gives that isn't registered (or
+  // isn't even one Policy would accept back) is never recorded or passed to
+  // finish as it is: the command still ends as it did before 2f.
+  it("falls back to the phase's registered reason for an unregistered admission or session refusal, and still fails the command", async () => {
+    for (const reason of ["x".repeat(153), "some-policy-reason", "Has Spaces"]) {
+      const first = await allocate(`adm-${reason.length}`);
+      const refusingAdmission = { admit: async () => { throw new PolicyRefused(reason); } };
+      expect((await workerWith("w1", language, refusingAdmission)({ commandId: first.commandId, generation: first.generation })).status).toBe("failed");
+      expect((await summaryOf(first.commandId)).failure).toMatchObject({ stage: null, reason: "admission-refused", category: "permission", phase: "admission" });
+      const second = await allocate(`ses-${reason.length}`);
+      const refusingSession = { session: async () => { throw new PolicyRefused(reason); } };
+      expect((await workerWith("w1", language, refusingSession)({ commandId: second.commandId, generation: second.generation })).status).toBe("failed");
+      expect((await summaryOf(second.commandId)).failure).toMatchObject({ stage: "s0", reason: "session-refused", category: "permission", phase: "session" });
+    }
+  });
+
+  it("records an overlong recognized reason as the reason it wraps, and still fails the command (review of #504)", async () => {
+    const wrapped = `${"authorization-denied:".repeat(7)}not-granted`;
+    expect(wrapped.length).toBeGreaterThan(128);
+    const { commandId, generation } = await allocate("wrapped");
+    const refusingSession = { session: async () => { throw new PolicyRefused(wrapped); } };
+    expect((await workerWith("w1", language, refusingSession)({ commandId, generation })).status).toBe("failed");
+    expect((await summaryOf(commandId)).failure).toMatchObject({ stage: "s0", reason: "not-granted", category: "permission", phase: "session" });
+    // A wrapped reason that fits is kept as it is.
+    const fits = await allocate("wrapped-fits");
+    const refusingAdmission = { admit: async () => { throw new PolicyRefused("authorization-denied:token-expired"); } };
+    expect((await workerWith("w1", language, refusingAdmission)({ commandId: fits.commandId, generation: fits.generation })).status).toBe("failed");
+    expect((await summaryOf(fits.commandId)).failure).toMatchObject({ reason: "authorization-denied:token-expired", category: "authentication" });
+  });
+
+  it("keeps a stage's failure reported when it closed with errors and finish couldn't be reached", async () => {
+    const { commandId, generation } = await allocate();
+    // s0 runs its save and closes, but answers with errors; then Policy's finish is down.
+    const closingWithErrors = {
+      ...language,
+      start: async args => ({ ...(await language.start(args)), errors: [{ message: "x", from: -1, to: -1 }] }),
+    };
+    const finishDown = { finish: async () => { throw new Error("policy unreachable"); } };
+    await expect(workerWith("w1", closingWithErrors, finishDown)({ commandId, generation })).rejects.toThrow("policy unreachable");
+    const summary = await summaryOf(commandId);
+    expect(summary.status).toBe("pending");
+    expect(summary.pendingReason).toMatchObject({ stage: "s0", reason: "stage-failed", phase: "start" });
+  });
+
+  it("answers POST /command with the failure, and the pending reason, from the real worker", async () => {
+    const appWith = lang => {
+      const app = express();
+      app.use(express.json());
+      app.use((/** @type {any} */ req, _res, next) => { req.auth = { context: { uid: OWNER } }; next(); });
+      app.use("/command", buildCommandRouter({ taskStorer: { get: taskStorer.get, create: async () => "unused" }, policy: client(), run: workerWith("w1", lang), worker: "w1", env: { COMMANDS_L0176: "on" } }));
+      return app;
+    };
+    const post = (lang, key) => request(appWith(lang)).post("/command").set({ authorization: "Bearer t" }).send({ id: CHAIN, connectionId: "conn-1", idempotencyKey: key });
+    const refusing = { ...language, preflight: async () => { throw new PreflightRefused("refused", { reason: "not-granted", category: "permission", status: 403 }); } };
+    const failed = await post(refusing, "post-failed");
+    expect(failed.status).toBe(200);
+    expect(failed.body.data).toMatchObject({ outcome: "failed", failure: { reason: "not-granted", category: "permission", stage: "s0", phase: "preflight", recovery: { action: "change-connection" } } });
+    const lost = { ...language, interpret: async () => ({ errors: [{ message: "lost" }], responseLost: true }) };
+    const pending = await post(lost, "post-pending");
+    expect(pending.body.data).toMatchObject({ outcome: "pending", pendingReason: { reason: "compile-response-lost", stage: "s1", phase: "interpret", attempt: 1, recovery: { action: "read-existing" } } });
+  });
+
+  it("never records an unregistered code from a language: the phase's own reason instead", async () => {
+    const { commandId, generation } = await allocate();
+    const leaking = { ...language, interpret: async () => ({ errors: [{ message: "x", from: -1, to: -1, code: "SENTINEL-leak-2f", category: "nonsense" }] }) };
+    await workerWith("w1", leaking)({ commandId, generation });
+    const summary = await summaryOf(commandId);
+    expect(summary.failure).toMatchObject({ reason: "stage-failed", category: "malformed" });
+    expect(JSON.stringify(summary)).not.toContain("SENTINEL");
   });
 });
 

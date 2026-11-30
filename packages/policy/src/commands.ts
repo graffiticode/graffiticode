@@ -189,6 +189,23 @@ export const takenOverLease = (command, { worker, expectedGeneration, now, lease
 };
 
 // What a caller sees: never the request payload.
+// Error handling 2f: while a command is pending, why it is waiting: the most
+// recent failure recorded on a stage that hasn't resolved it. A failure is
+// resolved only when that stage later answers without errors and records its
+// output (command-records.ts resolveFailure); a stage that closed and still
+// reported errors hasn't. A resolved failure stays as history and is no
+// longer reported.
+export const pendingReasonOf = command => {
+  if (command?.status !== "pending") return null;
+  let latest = null;
+  for (const [stage, value] of Object.entries(command.stages ?? {}) as [string, any][]) {
+    const failure = value?.lastFailure;
+    if (!failure || failure.resolvedAt) continue;
+    if (!latest || failure.at > latest.at) latest = { stage, ...failure };
+  }
+  return latest;
+};
+
 export const commandSummary = command => command && ({
   commandId: command.commandId,
   invocationId: command.invocationId,
@@ -205,6 +222,10 @@ export const commandSummary = command => command && ({
   publication: command.publication,
   // Why admission was refused, when it was (C6): { reason, at }.
   ...(command.admissionRefusal ? { admissionRefusal: command.admissionRefusal } : {}),
+  // Error handling 2f: why a finished command didn't complete, and why a
+  // pending one is waiting. Older records have neither.
+  ...(command.failure ? { failure: command.failure } : {}),
+  ...(pendingReasonOf(command) ? { pendingReason: pendingReasonOf(command) } : {}),
   // C5d (decision 7): held by an operator. Older readers ignore it.
   ...(command.hold ? { held: true } : {}),
   generation: command.owner.generation,

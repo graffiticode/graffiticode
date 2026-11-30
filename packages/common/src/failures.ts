@@ -182,6 +182,14 @@ export const REASON_CATEGORIES: Readonly<Record<string, FailureCategory>> = Obje
   // category read from its answer (its status's), and that is never replaced
   // by this one.
   ...cat("permission", ["preflight-refused"]),
+  // Why a command's stage failed, as its worker records it (error handling
+  // proposal, PR 2f): a stage answered with errors of its program's (or gave
+  // no model), and a preflight whose manifest isn't the stored task's.
+  ...cat("malformed", ["stage-failed"]),
+  ...cat("conflict", ["preflight-mismatch"]),
+  // ...and, when Policy's own reason for refusing a command's admission or a
+  // stage's session isn't registered, the refusal itself.
+  ...cat("permission", ["admission-refused", "session-refused"]),
   // C4 assignments (packages/api/src/assignments.js; docs/c4-l0182-assignment-plan.md
   // decisions 3, 7, 10 and 12; docs/c4-runtime-lifecycle.md §9). Why a response is a read
   // for a session: the caller isn't its respondent, or its authority is unknown or ambiguous;
@@ -371,6 +379,15 @@ export const underlyingReason = (reason: string): string => {
   }
   return reason;
 };
+
+// A reason a record may hold (error handling proposal, PR 2f): a token of
+// lowercase words joined by hyphens, optionally wrapped (`a:b`), at most
+// RECORDED_REASON_MAX characters. Policy refuses any other, so a writer checks
+// first (worker.js) and never sends one Policy would refuse.
+export const RECORDED_REASON_MAX = 128;
+const RECORDED_REASON_RE = /^[a-z0-9]+(?:[-:][a-z0-9]+)*$/;
+export const isRecordableReason = (reason: unknown): reason is string =>
+  typeof reason === "string" && reason.length <= RECORDED_REASON_MAX && RECORDED_REASON_RE.test(reason);
 
 // The category of a reason. An unknown reason is `unavailable`, never a
 // permission denial that would hide an outage, and `classified: false` asks

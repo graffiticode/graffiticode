@@ -1,4 +1,4 @@
-import { FAILURE_CATEGORIES, REASON_CATEGORIES, classify, underlyingReason, categoryForStatus, isMalformedBody, FAILURE_SPECS, SPEC_EXTRA_REASONS, RECOVERY_ACTIONS, STATUS_FOR_CATEGORY, DETAIL_KINDS, recoveryFor, specOf, canonicalReason } from "./failures.js";
+import { FAILURE_CATEGORIES, isRecordableReason, RECORDED_REASON_MAX, REASON_CATEGORIES, classify, underlyingReason, categoryForStatus, isMalformedBody, FAILURE_SPECS, SPEC_EXTRA_REASONS, RECOVERY_ACTIONS, STATUS_FOR_CATEGORY, DETAIL_KINDS, recoveryFor, specOf, canonicalReason } from "./failures.js";
 
 describe("failure categories", () => {
   it("are the five FAIL-01 distinguishes", () => {
@@ -148,5 +148,16 @@ describe("recoveryFor", () => {
   it("names the operation it decided for", () => {
     expect(recoveryFor("not-granted", { operation: "write" })).toEqual({ action: "change-connection", operation: "write" });
     expect(recoveryFor("not-granted")).toEqual({ action: "change-connection", operation: null });
+  });
+});
+
+describe("isRecordableReason", () => {
+  it("accepts a token, wrapped or not, up to the limit, and nothing else", () => {
+    expect(isRecordableReason("not-granted")).toBe(true);
+    expect(isRecordableReason("authorization-denied:not-granted")).toBe(true);
+    expect(isRecordableReason("a".repeat(RECORDED_REASON_MAX))).toBe(true);
+    // Recognized by classify, but too long for a record.
+    expect(isRecordableReason(`${"authorization-denied:".repeat(7)}not-granted`)).toBe(false);
+    for (const bad of ["a".repeat(RECORDED_REASON_MAX + 1), "Has Spaces", "x_y", "", "-a", "a:", 7, null]) expect(isRecordableReason(bad)).toBe(false);
   });
 });

@@ -63,7 +63,7 @@ import { decodeChainId } from "@graffiticode/common/chain";
 import { issueToken, verifyToken } from "./tokens.js";
 import { grantIdFor, isExpired } from "./grants.js";
 import { InvocationConflict, AdmissionRefused, ProtocolMismatch } from "./invocations.js";
-import { CommandRefused, COMMAND_ID_RE, WORKER_RE, commandIdFor, commandSummary, ownerRefusal, requestProblem } from "./commands.js";
+import { CommandRefused, COMMAND_ID_RE, WORKER_RE, commandIdFor, commandSummary, ownerRefusal, pendingReasonOf, requestProblem } from "./commands.js";
 import { RUNTIME_PREFIX, runtimeOccurrenceId, repairGate, canonicalStages } from "./command-records.js";
 import { newPublicationId } from "./publications.js";
 import { MAINTENANCE, admission } from "./maintenance.js";
@@ -504,7 +504,7 @@ export const createPolicy = ({
   // token. Each is fenced in the records (a live lease and exactly the
   // current generation); a refusal changes nothing. `fn` names the records'
   // operation; `args` are its arguments beside commandId and generation.
-  const COMMAND_WRITES = new Set(["installModel", "installInput", "installOutput", "observation", "bindOccurrence", "closeStage", "markNotReached", "recordLost", "finish", "published"]);
+  const COMMAND_WRITES = new Set(["installModel", "installInput", "installOutput", "observation", "bindOccurrence", "closeStage", "markNotReached", "recordLost", "recordStageFailure", "finish", "published"]);
   const commandWrite = async ({ caller, commandId, generation, fn, args = {} }) => {
     const record = { event: "command-write", callerRole: caller?.role };
     if (!commands || !commandRecords) return deny("unavailable", record);
@@ -570,7 +570,10 @@ export const createPolicy = ({
       const { commandId: id, uid, invocationId, seq, lang, taskId, connectionId, phase, admission, stages, status, result, publication, counts, admissionRefusal, repairOf, selection, canonical } = command;
       // An original's canonical snapshot (B6): its repairs' stage inputs and
       // outputs, each naming the repair that recorded it.
-      return { commandId: id, kind: command.kind ?? "command", ...(repairOf ? { repairOf, selection } : {}), ...(canonical ? { canonical } : {}), uid, invocationId, seq, lang, taskId, connectionId, phase, admission, stages, status, result, publication, counts, ...(admissionRefusal ? { admissionRefusal } : {}), generation: command.owner.generation, leaseExpiresAt: command.owner.leaseExpiresAt, ownerUid: connection?.ownerUid ?? null };
+      // Error handling 2f: why it failed or waits, as the summary has them, so
+      // the worker's answer (POST /command, the bridge) carries them too.
+      const pendingReason = pendingReasonOf(command);
+      return { commandId: id, kind: command.kind ?? "command", ...(repairOf ? { repairOf, selection } : {}), ...(canonical ? { canonical } : {}), uid, invocationId, seq, lang, taskId, connectionId, phase, admission, stages, status, result, publication, counts, ...(admissionRefusal ? { admissionRefusal } : {}), ...(command.failure ? { failure: command.failure } : {}), ...(pendingReason ? { pendingReason } : {}), generation: command.owner.generation, leaseExpiresAt: command.owner.leaseExpiresAt, ownerUid: connection?.ownerUid ?? null };
     }
     if (what === "request") return { text: await commands.getRequest(commandId) };
     if (what === "models") return { models: await commandRecords.getModels(commandId) };
