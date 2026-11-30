@@ -44,11 +44,16 @@ export default async ctx => {
 
   // Access control: the same private task is invisible to anonymous callers,
   // and the 404 is never cacheable (see setNoStoreCacheHeaders). The body is
-  // pinned exactly, category included: a "permission" category here would
-  // tell an anonymous caller the private task exists.
+  // pinned exactly, category included: a "permission" category, or any
+  // reason, here would tell an anonymous caller the private task exists. Its
+  // public fields (error handling 2b) are pinned too: version, no recovery,
+  // and a requestRef naming this response's X-Request-Id.
   const anonymous = await request({ fetch, base, path: `/data?id=${encodeURIComponent(id)}`, headers: invoke });
-  check(anonymous.status === 404 && same(anonymous.json, { status: "error", error: { code: 404, message: "", category: "malformed" } }),
-    `GET /data (anonymous, private task): expected 404 {code:404,message:"",category:"malformed"}, got ${anonymous.status} ${anonymous.text.slice(0, 200)}`);
+  const { requestRef, ...anonymousError } = anonymous.json?.error ?? {};
+  check(anonymous.status === 404 && anonymous.json?.status === "error" && Object.keys(anonymous.json).length === 2 &&
+    same(anonymousError, { code: 404, message: "", category: "malformed", version: 1, recovery: { action: "none", operation: null } }) &&
+    typeof requestRef === "string" && requestRef === anonymous.headers?.["x-request-id"],
+  `GET /data (anonymous, private task): expected 404 {code:404,message:"",category:"malformed",version:1,recovery:{action:"none",operation:null},requestRef:<X-Request-Id>}, got ${anonymous.status} ${anonymous.text.slice(0, 200)}`);
   log("  GET /data: 404 for an anonymous caller on a private task");
 
   // POST /compile builds a pipeline (task + data task) and compiles it.
