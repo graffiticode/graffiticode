@@ -13,8 +13,8 @@ semantic differentials — and the response rates the items, opting out where a 
 adding a comment where the survey asks for one. The survey itself is NOT written in the program.
 Its options or items, its scales, its title, its instructions and its bounds come from the back
 end, which the compiler reads when the program compiles, so whoever takes a survey has not seen it
-beforehand and cannot edit it. A survey may hold several versions, and taking it draws one of them
-at random; the version drawn is recorded in the compiled record. L0182 describes no flow at all:
+beforehand and cannot edit it. A survey may hold several versions, and each respondent is given one
+of them, the same one every time; the version given is recorded in the compiled record. L0182 describes no flow at all:
 no screens, no steps, no navigation, no submission, and nothing that aggregates across
 respondents. The code is the interface — a person edits the program in the console's editor, an
 agent edits it through `update_item`, and both produce the identical record, which the renderer

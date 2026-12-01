@@ -1,0 +1,45 @@
+{
+  "about": "Every published L0182 survey version and the SHA-256 of its file's bytes (docs/c4-identity-alternative.md I2). A published version is never edited or removed, and a survey id's set of versions never changes: a revised survey is published under a new id, added here as a new entry. crates/core/tests/published.rs fails on any difference from packages/core/data.",
+  "surveys": {
+    "app-usability": {
+      "app-usability-1": "c4a66459aacaf25285929eda1bb5c2388297639f644ec29ed4d9b0e27a2ea666"
+    },
+    "city-budget": {
+      "city-budget-1": "ac8057db7f9f9276e8e6bb66257b14070adc80e6b854753b04fced92531d0697"
+    },
+    "civic-priorities": {
+      "civic-priorities-1": "beab6b08101f391ff38c7242a247afd54b93968736303ae1f670716c56e70ff5",
+      "civic-priorities-2": "6220ebdd75fe2ada6e754274169421c5420ccaa47f2e9c3863a88e0ee437efd8",
+      "civic-priorities-3": "b207f4003971e599cad1ed7d6501c040324cab7e51f670b80e48dcdcf3f07cf8",
+      "civic-priorities-4": "3a8e219f10a723f6704d4308c6657e85c074dbe437fc0a6cb8ffd6217ca858bc",
+      "civic-priorities-5": "6953b76bdcc87d0f4fa9f319c77ea95b0482bdb2fc0a3669ae42398e7025fc87",
+      "civic-priorities-6": "3e2b131fe1b0c22f159f50a8276ed4f1cbe8a3d74388a2a6a6cab7b5bed135de",
+      "civic-priorities-7": "5a5d71124adb55ca559a5032ddd74421afb5a13bfa05a8fc75a6f9ae92dc591c",
+      "civic-priorities-8": "b4b9dc23aac1846a7529e4fc3b8a48f26523bf2fafeca4cc11348c765c3ab27f",
+      "civic-priorities-9": "ef87c2bed7f610bff33408592a87519287db32c27df8e664d61a52f53ac23b87",
+      "civic-priorities-10": "6e1e6f729b62e1ee84638c93ad4f11537fc5cfe517b2da9bcb55881abb345ffc",
+      "civic-priorities-11": "975ee65ed10df8c9deb8ee83d1fbdee948bd710fa1623b19267ca0dacb0ac587",
+      "civic-priorities-12": "c409f312b924ccdfa3d36f12aea24fada254e12fd3d2982314eda84e5d9fbfe1"
+    },
+    "course-feedback": {
+      "course-feedback-1": "1569defc79a4e95449db5c012b270604b740e88dc06e7e298b9415374b787656"
+    },
+    "customer-satisfaction": {
+      "customer-satisfaction-1": "a67d801ce3fa238f8faec6f119378da2662b20a7dabe2f0ee91751c9add9f197"
+    },
+    "product-features": {
+      "product-features-1": "33a70a137a527741a02718e3c104d9deb350f2eb97be21c70462a153cc9a1098"
+    },
+    "school": {
+      "school-1": "b879e00f11cc74f329bd32fc581d5264b0f297440fbc6e91c5abf27e28324431"
+    },
+    "team-retro": {
+      "team-retro-1": "4715345c769d1d82aeea99daef3e0ecc0817fa722831ee4d4c65c2962f577d9f"
+    },
+    "workplace-pulse": {
+      "workplace-pulse-1": "1d785edb80622224f3a0ba409df34575daca3a2ab008d895857363671febe8bd",
+      "workplace-pulse-2": "52d316a06b63cbb1a4325b1c2b02229745e76328211734876f48697d9cdb90ee",
+      "workplace-pulse-3": "8d070d68ef2b940a4ffca35943ee7cd7d2a8b57976feb2a36d0f5d3db4b628fd"
+    }
+  }
+}

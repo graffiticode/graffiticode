@@ -8,12 +8,17 @@
 //! A case with a `fixture` was compiled against that survey data, served the way the suite's
 //! `setSource` fixtures serve it; the rest against the installed surveys, with no draws taken
 //! and every draw taking the first untaken version. Every case must produce the same JSON text
-//! here (field order included), or fail with the same errors. Regenerate with
+//! here (field order included), or fail with the same errors, except where it draws: the Rust
+//! takes the pure draw (`draw.rs`, `docs/c4-identity-alternative.md` I1) and the TypeScript the
+//! per-process one, so a case naming a multi-version survey by its id is checked for outcome
+//! and drawn version only ([`draws`]), and their number is pinned. Regenerate with
 //! `npm run rust:fixtures`.
 
 use graffiticode_l0000::{Compiler, Identity};
 use graffiticode_l0182::L0182;
-use graffiticode_l0182::source::{Files, Fixture};
+use graffiticode_l0182::backfill::extract;
+use graffiticode_l0182::js::Js;
+use graffiticode_l0182::source::{Files, Fixture, SurveySource};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -46,7 +51,7 @@ fn cases() -> Vec<Case> {
 fn dialect(case: &Case) -> L0182 {
     match &case.fixture {
         Some(served) => L0182::with_source(Fixture(served.data.clone())),
-        None => L0182::with_source(Files::installed(|_| 0)),
+        None => L0182::with_source(Files::installed()),
     }
 }
 
@@ -62,6 +67,25 @@ async fn compile(case: &Case) -> Result<Option<String>, Vec<String>> {
 /// Where this implementation deliberately differs from the TypeScript one.
 fn diverges(case: &Case) -> bool {
     unresolved_public_value(case) || decimal(case)
+}
+
+/// The cases that draw: compiled against the installed surveys, with an occurrence naming a
+/// survey with several versions by its id (with or without a session). The TypeScript drew the
+/// first untaken version; the Rust takes the pure draw. Pinned by count in
+/// `draws_differ_only_in_the_version`.
+fn draws(case: &Case) -> bool {
+    if case.fixture.is_some() {
+        return false;
+    }
+    let report = extract(&case.ast, None, false);
+    let several = |survey: &str| {
+        let id = Js::Str(survey.to_owned());
+        let files = Files::installed();
+        !files.named(&id) && files.candidates(&id).map(|c| c.len() > 1).unwrap_or(false)
+    };
+    ["identities", "sessionless", "unresolved"]
+        .iter()
+        .any(|kind| report[*kind].as_array().into_iter().flatten().any(|o| o["survey"].as_str().is_some_and(several)))
 }
 
 /// `get-val-public` with no value to fold in: the kernel's checker refuses the program, where
@@ -116,7 +140,7 @@ async fn agrees_with_the_typescript_implementation() {
     let cases = cases();
     assert!(cases.len() >= 3000, "the fixture looks truncated: {} cases", cases.len());
     let mut failures = Vec::new();
-    for case in cases.iter().filter(|case| !diverges(case)) {
+    for case in cases.iter().filter(|case| !diverges(case) && !draws(case)) {
         let actual = compile(case).await;
         let label: String = case.src.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(240).collect();
         let label = match &case.fixture {
@@ -147,4 +171,47 @@ async fn agrees_with_the_typescript_implementation() {
     let total = failures.len();
     failures.truncate(8);
     assert!(failures.is_empty(), "{total} of {} cases disagree:\n\n{}", cases.len(), failures.join("\n\n"));
+}
+
+/// The cases that draw (see [`draws`]) agree with the TypeScript on everything but the version:
+/// both compile or both refuse, and every survey served is a version of the survey it names.
+#[tokio::test]
+async fn draws_differ_only_in_the_version() {
+    let cases = cases();
+    let drawing: Vec<&Case> = cases.iter().filter(|case| !diverges(case) && draws(case)).collect();
+    // A new drawing case needs a look: the TypeScript can't say which version it should get.
+    assert_eq!(drawing.len(), 22, "the cases that draw changed");
+    for case in drawing {
+        let actual = compile(case).await;
+        match (&case.expect.errors, &actual) {
+            (None, Ok(Some(text))) => {
+                let value: Json = serde_json::from_str(text).unwrap();
+                let mut surveys = vec![];
+                collect_surveys(&value, &mut surveys);
+                assert!(!surveys.is_empty(), "{}: no survey served", case.src);
+                for survey in surveys {
+                    let (id, instance) = (survey["id"].as_str().unwrap(), survey["instance"].as_str().unwrap());
+                    // A named version is served as itself; a survey id as one of its versions.
+                    let n = instance.strip_prefix(id).and_then(|rest| rest.strip_prefix('-'));
+                    let version = n.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+                    assert!(instance == id || version, "{}: {instance} for {id}", case.src);
+                }
+            }
+            (Some(_), Err(_)) => {}
+            _ => panic!("{}: the TypeScript gave {:?}, the Rust {actual:?}", case.src, case.expect.errors),
+        }
+    }
+}
+
+fn collect_surveys<'a>(value: &'a Json, out: &mut Vec<&'a Json>) {
+    match value {
+        Json::Object(map) => {
+            if let Some(survey) = map.get("survey").filter(|s| s.get("instance").is_some()) {
+                out.push(survey);
+            }
+            map.values().for_each(|v| collect_surveys(v, out));
+        }
+        Json::Array(items) => items.iter().for_each(|v| collect_surveys(v, out)),
+        _ => {}
+    }
 }

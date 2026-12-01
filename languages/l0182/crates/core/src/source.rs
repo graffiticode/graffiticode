@@ -6,17 +6,18 @@
 //! reads the survey here. A survey is one JSON file per version, `<id>-<n>.json` in
 //! `packages/core/data/`, embedded in the crate at build time (see `build.rs`).
 //!
-//! An id naming a survey (`civic-priorities`) DRAWS one of its versions at random, without
-//! replacement: a drawn version is marked taken until every version has been taken, then the
-//! marks clear. An id naming a version (`civic-priorities-7`) loads it outright, with no draw and
-//! no mark. A session that has drawn before gets the same version back, so a response checks
-//! against the options its taker saw. That memory is per server process, as in the TypeScript.
+//! An id naming a survey (`civic-priorities`) is served one of its versions, chosen by a pure
+//! function of the identity ([`draw`](crate::draw), `docs/c4-identity-alternative.md` I1): the
+//! same version for a session on every instance, after every restart and for every revision.
+//! An id naming a version (`civic-priorities-7`) loads it outright. There is no memory: the
+//! per-process draw this replaced lost its sessions on every restart and between instances.
+//!
+//! A published version is never edited or removed, and a survey id's versions never change
+//! (I2): `packages/core/published-surveys.json` records every file's digest, and a test
+//! fails on any difference.
 //!
 //! [`SurveySource`] is the seam (`setSource` in the TypeScript): the dialect holds one, and
 //! nothing else in the language changes if a survey stops coming from a file.
-
-use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
 
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
@@ -56,18 +57,13 @@ pub fn digest_of(text: &str) -> String {
     hex::encode(Sha256::digest(text.as_bytes()))
 }
 
-/// Finds the survey a program names. `id` is the program's `id` as written; `session` the
-/// trimmed, non-empty `session-id`, if any.
+/// Finds the survey a program names. `id` is the program's `id` as written.
 pub trait SurveySource: Send + Sync {
-    /// The legacy load, used by `/compile`: it draws (or holds) a version itself.
-    fn load(&self, id: &Js, session: Option<&str>) -> Result<Loaded, String>;
-
-    /// Every version `id` could be assigned, used by `/interpret` (C4): one for an id naming an
-    /// installed version, every version in version order for a survey id, or none. Refuses an
-    /// id that is not an id, with `load`'s message.
+    /// Every version `id` could be served: one for an id naming an installed version, every
+    /// version in version order for a survey id, or none. Refuses an id that is not an id.
     fn candidates(&self, id: &Js) -> Result<Vec<Candidate>, String>;
 
-    /// `load`'s message for an id with no version, given when nothing can be served for it.
+    /// The message for an id with no version, given when nothing can be served for it.
     fn missing(&self, id: &Js) -> String;
 
     /// Whether `id` names one version (`civic-priorities-7`) rather than a survey with versions
@@ -80,25 +76,15 @@ mod embedded {
     include!(concat!(env!("OUT_DIR"), "/surveys.rs"));
 }
 
-/// Which version each survey has handed out, and which sessions hold which version.
-#[derive(Default)]
-struct Draws {
-    taken: HashMap<String, HashSet<String>>,
-    drawn: HashMap<String, (String, String)>,
-}
-
-/// The file source: the installed surveys, drawn from at random.
+/// The file source: the installed surveys.
 pub struct Files {
     /// Each file's name without `.json`, and its text.
     files: Vec<(String, &'static str)>,
-    draws: Mutex<Draws>,
-    /// Picks an index below the given length: `Math.floor(Math.random() * length)`.
-    pick: fn(usize) -> usize,
 }
 
 impl Default for Files {
     fn default() -> Self {
-        Files::installed(|len| fastrand::usize(..len))
+        Files::installed()
     }
 }
 
@@ -115,18 +101,18 @@ fn version_of(name: &str) -> Option<(&str, &str)> {
 }
 
 impl Files {
-    /// The surveys installed in `packages/core/data`, drawn from with `pick`.
-    pub fn installed(pick: fn(usize) -> usize) -> Files {
+    /// The surveys installed in `packages/core/data`.
+    pub fn installed() -> Files {
         let files = embedded::FILES
             .iter()
             .filter_map(|(name, text)| name.strip_suffix(".json").map(|name| (name.to_owned(), *text)))
             .collect();
-        Files { files, draws: Mutex::default(), pick }
+        Files { files }
     }
 
-    fn read(&self, instance: &str) -> Result<Option<Js>, String> {
-        let Some((_, text)) = self.files.iter().find(|(name, _)| name == instance) else { return Ok(None) };
-        parse(instance, text).map(Some)
+    /// Every installed file, as `(name without .json, text)`, for the published-surveys check.
+    pub fn files(&self) -> impl Iterator<Item = (&str, &'static str)> {
+        self.files.iter().map(|(name, text)| (name.as_str(), *text))
     }
 
     fn text(&self, instance: &str) -> Option<&'static str> {
@@ -159,19 +145,6 @@ impl Files {
         ids.sort();
         ids.dedup();
         ids
-    }
-
-    /// Draws an untaken version, refilling when every one has been taken.
-    fn draw(&self, draws: &mut Draws, id: &str, instances: &[String]) -> String {
-        let marks = draws.taken.entry(id.to_owned()).or_default();
-        let mut untaken: Vec<&String> = instances.iter().filter(|i| !marks.contains(*i)).collect();
-        if untaken.is_empty() {
-            marks.clear();
-            untaken = instances.iter().collect();
-        }
-        let chosen = untaken[(self.pick)(untaken.len()).min(untaken.len() - 1)].clone();
-        marks.insert(chosen.clone());
-        chosen
     }
 }
 
@@ -232,50 +205,13 @@ impl SurveySource for Files {
         self.no_survey(id)
     }
 
-    /// As `load` reads an id: named when it ends in `-<n>` and that file is installed. When it
+    /// Named when it ends in `-<n>` and that file is installed. When it
     /// isn't, named still, unless versions of it (`<id>-<m>`) are installed: a named version
     /// stays named once its file is removed. No installed survey id ends in `-<n>` (a test pins
     /// that), so the two readings never compete.
     fn named(&self, id: &Js) -> bool {
         let text = js_string(id);
         version_of(&text).is_some() && (self.text(&text).is_some() || self.instances_of(&text).is_empty())
-    }
-
-    fn load(&self, id: &Js, session: Option<&str>) -> Result<Loaded, String> {
-        let text = js_string(id);
-        if !is_id(&text) {
-            return Err(not_an_id(id));
-        }
-
-        // An id naming a version loads it outright: no draw, and no mark.
-        if version_of(&text).is_some()
-            && let Some(data) = self.read(&text)?
-        {
-            return Ok(Loaded { instance: id.clone(), data });
-        }
-
-        let instances = self.instances_of(&text);
-        if instances.is_empty() {
-            return Err(self.no_survey(id));
-        }
-
-        let instance = {
-            let mut draws = self.draws.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            let held =
-                session.and_then(|s| draws.drawn.get(s)).filter(|(held, _)| matches!(id, Js::Str(id) if id == held));
-            match held {
-                Some((_, instance)) => instance.clone(),
-                None => {
-                    let instance = self.draw(&mut draws, &text, &instances);
-                    if let (Some(session), Js::Str(id)) = (session, id) {
-                        draws.drawn.insert(session.to_owned(), (id.clone(), instance.clone()));
-                    }
-                    instance
-                }
-            }
-        };
-        let data = self.read(&instance)?.unwrap_or(Js::Undefined);
-        Ok(Loaded { instance: Js::Str(instance), data })
     }
 }
 
@@ -284,10 +220,6 @@ impl SurveySource for Files {
 pub struct Fixture(pub Json);
 
 impl SurveySource for Fixture {
-    fn load(&self, id: &Js, _session: Option<&str>) -> Result<Loaded, String> {
-        Ok(Loaded { instance: Js::Str(format!("{}-1", js_string(id))), data: Js::from_json(&self.0) })
-    }
-
     fn candidates(&self, id: &Js) -> Result<Vec<Candidate>, String> {
         Ok(vec![Candidate { instance: format!("{}-1", js_string(id)), text: self.0.to_string() }])
     }
@@ -310,10 +242,6 @@ mod tests {
         Js::Str(s.to_owned())
     }
 
-    fn instance(loaded: Result<Loaded, String>) -> String {
-        js_string(&loaded.unwrap().instance)
-    }
-
     #[test]
     fn the_surveys_are_embedded() {
         let files = Files::default();
@@ -328,38 +256,13 @@ mod tests {
     }
 
     #[test]
-    fn a_draw_takes_every_version_before_any_twice() {
+    fn a_named_version_is_its_only_candidate() {
         let files = Files::default();
-        let versions = files.instances_of("civic-priorities").len();
-        let mut seen = HashSet::new();
-        for _ in 0..versions {
-            seen.insert(instance(files.load(&str("civic-priorities"), None)));
-        }
-        assert_eq!(seen.len(), versions);
-        // The marks cleared: the next cycle starts over.
-        assert!(seen.contains(&instance(files.load(&str("civic-priorities"), None))));
-    }
-
-    #[test]
-    fn a_named_version_neither_draws_nor_marks() {
-        let files = Files::installed(|_| 0);
-        assert_eq!(instance(files.load(&str("civic-priorities-7"), None)), "civic-priorities-7");
-        assert_eq!(instance(files.load(&str("civic-priorities"), None)), "civic-priorities-1");
-        assert_eq!(instance(files.load(&str("civic-priorities"), None)), "civic-priorities-2");
-    }
-
-    #[test]
-    fn a_session_keeps_its_version() {
-        let files = Files::installed(|len| len - 1);
-        let first = instance(files.load(&str("civic-priorities"), Some("s")));
-        assert_eq!(first, "civic-priorities-12");
-        for _ in 0..3 {
-            assert_eq!(instance(files.load(&str("civic-priorities"), Some("s"))), first);
-        }
-        // Another session draws afresh, and so does the same session taking another survey.
-        assert_eq!(instance(files.load(&str("civic-priorities"), Some("t"))), "civic-priorities-11");
-        assert_eq!(instance(files.load(&str("workplace-pulse"), Some("s"))), "workplace-pulse-3");
-        assert_eq!(instance(files.load(&str("civic-priorities"), Some("s"))), "civic-priorities-10");
+        let named = files.candidates(&str("civic-priorities-7")).unwrap();
+        assert_eq!(named.len(), 1);
+        assert_eq!(named[0].instance, "civic-priorities-7");
+        assert_eq!(files.candidates(&str("civic-priorities")).unwrap().len(), 12);
+        assert!(files.candidates(&str("civic-priorities-99")).unwrap().is_empty());
     }
 
     #[test]
@@ -378,10 +281,10 @@ mod tests {
     fn an_id_that_is_not_an_id_is_refused_before_any_lookup() {
         let files = Files::default();
         for bad in ["../spec/spec", "/etc/passwd", "civic-priorities/../..", "-leading", "Civic", ""] {
-            let error = files.load(&str(bad), None).err().unwrap();
+            let error = files.candidates(&str(bad)).err().unwrap();
             assert!(error.contains("is not a survey id"), "{bad}: {error}");
         }
-        let error = files.load(&str("no-such-survey"), None).err().unwrap();
+        let error = files.missing(&str("no-such-survey"));
         assert!(error.contains("there is no survey with id \"no-such-survey\""));
         assert!(error.contains("civic-priorities"));
     }

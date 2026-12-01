@@ -11,7 +11,7 @@ use graffiticode_l0000::{Ast, Compilation, Compiler, Identity, Mode, json_text};
 use graffiticode_l0182::L0182;
 use graffiticode_l0182::assigned::{key, program_digest};
 use graffiticode_l0182::js::Js;
-use graffiticode_l0182::source::{Candidate, Files, Loaded, SurveySource, digest_of};
+use graffiticode_l0182::source::{Candidate, Files, SurveySource, digest_of};
 use serde_json::{Value as Json, json};
 
 mod common;
@@ -26,7 +26,7 @@ async fn interpret_with(source: impl SurveySource + 'static, code: &Json, input:
 }
 
 async fn interpret(code: &Json, table: &Json) -> Compilation {
-    interpret_with(Files::installed(|_| 0), code, json!({}), table).await
+    interpret_with(Files::installed(), code, json!({}), table).await
 }
 
 fn requests(compiled: &Compilation) -> &[Json] {
@@ -48,7 +48,7 @@ fn errors(compiled: &Compilation) -> Vec<(Option<String>, String)> {
 }
 
 fn file(instance: &str) -> String {
-    Files::installed(|_| 0)
+    Files::installed()
         .candidates(&Js::Str(instance.to_owned()))
         .unwrap()
         .into_iter()
@@ -90,9 +90,6 @@ async fn exchange(code: &Json) -> (Compilation, Vec<Vec<String>>) {
 struct Without(Files, &'static [&'static str]);
 
 impl SurveySource for Without {
-    fn load(&self, id: &Js, session: Option<&str>) -> Result<Loaded, String> {
-        self.0.load(id, session)
-    }
     fn candidates(&self, id: &Js) -> Result<Vec<Candidate>, String> {
         Ok(self.0.candidates(id)?.into_iter().filter(|c| !self.1.contains(&c.instance.as_str())).collect())
     }
@@ -186,7 +183,7 @@ async fn zero_candidates_still_ask_and_absent_gives_todays_message() {
         let compiled = interpret(&code, &json!({})).await;
         assert_eq!(requests(&compiled)[0]["candidates"], json!([]));
         let absent = interpret(&code, &json!({ key(id, "s-1"): { "absent": true } })).await;
-        let today = Compiler::new(L0182::with_source(Files::installed(|_| 0)))
+        let today = Compiler::new(L0182::with_source(Files::installed()))
             .compile(&code, &json!({}), &json!({}), Identity::default())
             .await;
         let today: Vec<String> = today.result.unwrap_err().into_iter().map(|e| e.message).collect();
@@ -217,13 +214,13 @@ async fn retained_content_renders_and_validates_once_the_version_is_removed() {
         let table = json!({ key(id, "s-1"): entry("civic-priorities-3") });
         let original = value(&interpret(&code, &table).await);
         assert!(original.get("response").is_some(), "{original}");
-        let gone = Without(Files::installed(|_| 0), &["civic-priorities-3"]);
+        let gone = Without(Files::installed(), &["civic-priorities-3"]);
         // Without retained content the frozen version can't be served.
         let missing = interpret_with(gone, &code, json!({}), &table).await;
         assert_eq!(errors(&missing)[0].0.as_deref(), Some("assignment-content-missing"));
         let mut retained = table.clone();
         retained[key(id, "s-1")]["content"] = json!(file("civic-priorities-3"));
-        let gone = Without(Files::installed(|_| 0), &["civic-priorities-3"]);
+        let gone = Without(Files::installed(), &["civic-priorities-3"]);
         let served = value(&interpret_with(gone, &code, json!({}), &retained).await);
         assert_eq!(json_text(&served), json_text(&original), "{id}");
     }
@@ -369,7 +366,7 @@ async fn a_session_from_the_input_asks_for_the_runtime_identity() {
     let session = p.form("GET", &[name, data]);
     let s = p.survey("civic-priorities", Some(session), &[]);
     let code = p.program(&[s]);
-    let compiled = interpret_with(Files::installed(|_| 0), &code, json!({ "s": "from-input" }), &json!({})).await;
+    let compiled = interpret_with(Files::installed(), &code, json!({ "s": "from-input" }), &json!({})).await;
     assert_eq!(keys(&compiled), [key("civic-priorities", "from-input")]);
 }
 
@@ -477,13 +474,14 @@ async fn a_dependency_chain_takes_one_call_per_link_with_progress_on_each() {
 }
 
 #[tokio::test]
-async fn compile_is_unchanged_it_draws_and_never_asks() {
+async fn compile_takes_the_pure_draw_and_never_asks() {
     let mut p = Prog::default();
     let s = p.session("civic-priorities", "s-1");
     let code = p.program(&[s]);
-    let compiled = Compiler::new(L0182::with_source(Files::installed(|_| 0)))
+    let compiled = Compiler::new(L0182::with_source(Files::installed()))
         .compile(&code, &json!({}), &json!({}), Identity::default())
         .await;
     assert!(compiled.needs_assignment.is_none());
-    assert_eq!(compiled.result.unwrap().to_json().unwrap()["survey"]["instance"], json!("civic-priorities-1"));
+    // sha256("civic-priorities\ns-1") picks index 8 of the name-sorted versions (dialect.rs pins it).
+    assert_eq!(compiled.result.unwrap().to_json().unwrap()["survey"]["instance"], json!("civic-priorities-6"));
 }

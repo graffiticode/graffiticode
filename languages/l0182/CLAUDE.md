@@ -237,7 +237,8 @@ resolves identically from `dist/`, from `src/` under vitest, and inside the Dock
 - **A survey id names a SET of files.** `civic-priorities-1.json` … `civic-priorities-12.json` are
   versions of one survey, and `id "civic-priorities"` draws one of them **without replacement**: a
   drawn version is marked taken until every version has been taken, at which point the marks
-  clear and the cycle restarts. `id "civic-priorities-7"` names a version outright — no draw, no
+  clear and the cycle restarts. (The TypeScript only. Production's Rust takes a pure draw by
+  session instead; see "What the Rust must get exactly right".) `id "civic-priorities-7"` names a version outright — no draw, no
   mark — and that is what pins an answer to the version it answers.
 - **`<id>-<n>` is the whole naming rule**, so `civic` cannot match `civic-priorities-3`, and an
   id is validated against `[a-z0-9][a-z0-9-]*` **before** any disk access: nothing resembling a
@@ -540,9 +541,9 @@ Aggregating across responses — a group ranking, an average rating, an NPS scor
 live result. Authoring a survey: the options, items, scales, wording and bounds belong to `data/`
 and no word writes them. Reading a survey
 from anywhere but the filesystem, or authenticating to one — `setSource` is where that would go.
-A durable session→version memory in production: the language side is built (`/interpret`
-resolves from the api's assignment table, "The assignment exchange" below), and the api side,
-its store and its activation are not. Sampling within a survey: a version is
+A durable session→version memory: none is needed. The Rust compile serves a session the same
+version every time by a pure function (`draw.rs`), and C4's assignment store was dropped
+(`docs/c4-identity-alternative.md`). Sampling within a survey: a version is
 served whole and in order. An interactive survey-taking flow. Mixing the two styles in one survey — a file is one style.
 Other questionnaire items — demographics, fixed free-text questions, branching logic. Reverse-coded
 items or any scoring of a scale. Ranking or rating objects other than a line of text. Any analysis of the responses collected. Enforced one-response-per-person.
@@ -610,12 +611,21 @@ them is on the compile path. The compile calls no library worth keeping in JavaS
 
 ### What the Rust must get exactly right
 
-- **The draw.** `source.rs`'s `Files` holds the same per-process memory as `source.ts`: which
-  versions each survey id has handed out (drawn without replacement, the marks clearing once all
-  are taken) and which version each session holds. A named version (`civic-priorities-7`) neither
-  draws nor marks; an empty session is no session; an id is validated before any lookup. The
-  memory belongs to the dialect instance, so one server process has one, as in TypeScript. The
-  random pick is `fastrand`; `Files::installed(pick)` takes a deterministic one for tests.
+- **The draw — deliberately NOT the TypeScript's.** The Rust `/compile` takes a pure draw
+  (`src/draw.rs`, `docs/c4-identity-alternative.md` I1), with no memory: a survey id with a
+  session is served `candidates[sha256("<ref>\n<session>") mod n]`, the candidates sorted by
+  instance name; without a session, the stateless pick over the program's digest, the ref and the
+  occurrence's ordinal (`assigned::pick`). A named version (`civic-priorities-7`) is served as
+  itself; an empty session is no session; an id is validated before any lookup. The
+  TypeScript's per-process draw without replacement (`source.ts`) is kept only as the retired
+  reference: the conformance test checks the 22 cases that draw for outcome and version shape
+  only, and pins their number (`tests/conformance.rs`, `draws`). `tests/dialect.rs` pins
+  `session_pick` against values computed outside Rust; changing it re-draws every unanswered
+  respondent and needs an owner decision.
+- **Published surveys are immutable** (I2). `packages/core/published-surveys.json` lists every
+  published version with the SHA-256 of its file, and `tests/published.rs` fails on an edited,
+  removed or unlisted file. A revised survey is a new id; an existing id never gains, loses or
+  changes a version.
 - **Messages are a product surface.** Every message is the TypeScript's, byte for byte,
   including where a value is shown (`showValue`), quoted (`JSON.stringify`) or interpolated
   (`String()`), and JavaScript's own `TypeError` text where a response written as a record
@@ -662,8 +672,13 @@ The deliberate differences, each pinned by its own test:
 
 ### The assignment exchange (`/interpret`, C4 slice 2)
 
-`/compile` is unchanged: it has no assignment table, so `survey` keeps the legacy draw in
-`source.rs`. `/interpret` always has a table (empty when the api passes none), and `survey`
+> **Retired path (owner decision, 2026-12-01).** C4 is dropped: L0182 is never interpreted, and
+> `/compile` takes the pure draw (`draw.rs`). This section describes merged code that no
+> production path calls; it is removed with the rest of the C4 code after the `l0182r` release
+> (`docs/c4-identity-alternative.md` §5). Its stateless `pick` and the backfill extractor are
+> kept: the compile uses the first, and the read-only report the second.
+
+`/compile` has no assignment table and takes the pure draw (`draw.rs`). `/interpret` always has a table (empty when the api passes none), and `survey`
 resolves from it in `assigned.rs`, never drawing (`docs/c4-l0182-assignment-plan.md` decisions
 1, 2 and 7; the policies selected in `docs/c4-runtime-lifecycle.md` §10). Nothing calls it yet:
 L0182 isn't in the interpreter manifest, and the api side is a later, separately approved slice.
