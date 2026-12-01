@@ -65,7 +65,7 @@ Several pieces of the interpreter pass exist today under other names. This desig
 - **L0013** `snap` renders in headless Chrome and uploads a PNG to GCS during compile. The object path is fixed per item (`thumbnails/{item}.png`, `languages/l0013/packages/core/src/snap.ts:319`) and is overwritten on every snap. The content hash is only a cache-busting query parameter on the returned URL (`:486`). So repeated captures can produce different bytes, and an older capture can overwrite a newer one.
 - **Other nondeterminism**, with no external effect:
   - L0176 stamps dynamic-content tables with a timestamp reference (`"graffiticode-" + new Date().toISOString()…`, `languages/l0176/packages/core/src/items.ts:64`).
-  - L0182 draws survey versions at random and records the draws in process-local state during compile (`languages/l0182/packages/core/src/source.ts:123`).
+  - L0182 draws survey versions at random and records the draws in process-local state during compile (`languages/l0182/packages/core/src/source.ts:123`). *(Resolved 2026-12-01 without the interpreter: the Rust compile takes a pure draw by session, [c4-identity-alternative.md](c4-identity-alternative.md).)*
   - L0176's `init <activity>` operator signs during compile, separately from `signForRender`.
 
   Removing the effects above does not make these compilers deterministic.
@@ -733,7 +733,7 @@ Three cursors answer different questions and are never interchanged:
   - identity or not;
   - the least restrictive `cache` class;
   - producer → interpreter pairs;
-  - L0182's get-or-create.
+  - L0182's get-or-create *(withdrawn 2026-12-01: L0182 isn't interpreted, [c4-identity-alternative.md](c4-identity-alternative.md))*.
 - Adding or changing a declaration therefore touches no token, receipt, admission or artifact check. The manifest is reviewed like the registry.
 - Per-language activation is API env: `INTERPRETER_LNNNN` for reads and `COMMANDS_LNNNN` for effects, each always paired with a new `COMPILE_GENERATION_LNNNN`.
 - `REGISTRY_VERSION` changes only when protected functions themselves change. A bump is an expand/contract rollout across Policy, Broker, compilers and API, and each admitted plan keeps the version it was admitted under (plan P1b).
@@ -807,7 +807,7 @@ For a value model, `get` returns its value (identity) and unsupported operations
   - The command's outcome is persisted in its command record.
   - A `completed` save replaces the **artifact** that connection and publication views read (§8). Any other outcome leaves the current artifact in place.
 - **L0176 dynamic-content reference:** derive the reference from the content (for example a digest of the table), not from the clock (the TypeScript compiler uses the clock today, `items.ts:64`).
-- **L0182 version draws:** a draw is per respondent, not per program. The model lists the versions; it doesn't choose one. Assigning a version is the one declared exception to a read-only `get`: an **idempotent get-or-create**.
+- **L0182 version draws** *(superseded, 2026-12-01: L0182 stays compile-only with a pure draw by session and immutable published surveys; [c4-identity-alternative.md](c4-identity-alternative.md). The bullets below are kept as the record.)* A draw is per respondent, not per program. The model lists the versions; it doesn't choose one. Assigning a version is the one declared exception to a read-only `get`: an **idempotent get-or-create**.
   - **Declared, not implicit.** The interpreter manifest names get-or-create for L0182 explicitly. No other language's `get` may write state.
   - **Atomic.** The assignment is created only if absent, in one transaction, keyed by `(survey item id, respondent)`. Concurrent first reads converge on one assignment, and later reads return it. It is stored durably, not in process-local maps, so restarts don't change it.
   - **Stable across revisions.** The key uses the item id, not the task id. A revision keeps the respondent's assignment as long as the assigned version still exists. If a revision removes that version, the respondent is reassigned only if they have submitted no answers.
@@ -879,7 +879,7 @@ Phases 1–3 are done when tests show:
    - Every model and stage result, including value models and intermediate stages, is plain JSON.
    - For every task in each language's test corpus, the new *interpreted result* equals today's evaluated compile output, plain JSON as the TypeScript `Renderer` produces it. The compiled model itself is not compared; it is meant to differ.
    - The identity, cache-hit and fresh read paths return the same result envelope, with `cache`, `expiresAt` and refresh metadata.
-7. **L0182 assignment.**
+7. **L0182 assignment** *(withdrawn 2026-12-01: L0182 stays compile-only, [c4-identity-alternative.md](c4-identity-alternative.md); its pure draw is pinned by `languages/l0182` tests instead)*.
    - Concurrent first reads produce one assignment.
    - Restarts don't change it.
    - A revision that keeps the version keeps the assignment.
@@ -922,7 +922,7 @@ Questions that block Phases 1–3:
 4. Which refreshes may a `get` do beyond signing through view-safe functions in stage `read`? For example, what limits apply to L0185's fetches (rate, size, egress)?
 5. How do per-viewer signed resources work when one item is viewed through several connections?
 6. Where is the command record stored (§5), and how are `partial` and `uncertain` outcomes reconciled against the provider?
-7. Where does an L0182 respondent's assignment state live, who may read it, and what identifies a respondent who isn't signed in?
+7. Where does an L0182 respondent's assignment state live, who may read it, and what identifies a respondent who isn't signed in? *(Answered 2026-12-01: nowhere. The version is a pure function of the survey and the session folded into the program; [c4-identity-alternative.md](c4-identity-alternative.md).)*
 8. How is a stage's input canonicalized for its digest, so equal inputs produce equal cache keys?
 9. What is the lease length for a `pending` command, and who is the recovery owner when no retry arrives?
 10. How does the API call the stages of a chain: one `/interpret` request per stage, or a batched call for consecutive stages in the same language? What latency budget applies?
@@ -988,7 +988,7 @@ Open questions for durable executions (plan Track E; see also the L0188 doc's "D
 - *(Proposed)* **Aggregate command outcomes across all broker operations.** `failed` means no write anywhere in the command, and uncertainty is never dropped. Ownership changes are fenced by generation, and pinned inputs are installed once.
 - *(Proposed)* **Cut over with a new interpreter generation**, in both URLs and store keys, following L0158's compile generation. The shared View carries the generation, legacy entries are rejected, and the CDN is purged at rollout.
 - *(Proposed)* **`shared` is not public.** Cache-Control visibility follows the request (public only for anonymous reads), independently of the cache class.
-- *(Proposed)* **L0182's assignment is the one declared get-or-create exception to a read-only `get`.** It is atomic, durable, stable across revisions, and frozen on submission.
+- *(Withdrawn 2026-12-01, [c4-identity-alternative.md](c4-identity-alternative.md))* **L0182's assignment is the one declared get-or-create exception to a read-only `get`.** It is atomic, durable, stable across revisions, and frozen on submission.
 - *(Proposed)* **Keep artifact and publication reads.** `get` interprets the selected artifact under the existing authority. A missing artifact never triggers an implicit run.
 - *(Proposed)* **Constrain refresh.** Refresh before initialization or while idle, under the original authority, without losing user input.
 - *(Proposed)* **Run `get` as policy stage `read`** with view-safe functions only, and send every `start`/`dispatch` effect through the broker under a policy invocation.

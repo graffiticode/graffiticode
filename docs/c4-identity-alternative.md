@@ -1,6 +1,6 @@
 # C4 alternative: L0182 stays compile-only, with a pure draw
 
-**Status:** proposal, an alternative to [c4-l0182-assignment-plan.md](c4-l0182-assignment-plan.md). Docs only. Nothing here is decided, and nothing already merged is changed by this document.
+**Status:** **accepted (owner, 2026-12-01): all five decisions in §7.** It supersedes [c4-l0182-assignment-plan.md](c4-l0182-assignment-plan.md), [c4-runtime-lifecycle.md](c4-runtime-lifecycle.md) and [c4-continuation-race-review.md](c4-continuation-race-review.md). The language change (§6.1) is #507. Its release, and each retirement PR, are separate approvals.
 
 Adopting it:
 - drops C4 (interpreter plan Track C item 4). L0182 is never upgraded to the interpreter and stays on the api's legacy `/compile` adapter permanently, as the out-of-repo languages do;
@@ -101,7 +101,7 @@ Kept: the respondent-session field and folding (#142's core half), the stateless
 4. **Plan amendments:** interpreter plan Track C item 4 replaced by "L0182 stays on the legacy adapter, with a pure draw"; the interpreter design's §12 L0182 bullets marked superseded; the C4 plan and lifecycle doc marked superseded by this document.
 5. **Retirement** of the merged C4 code (§5), one PR per repo, after step 3 is live.
 
-## 7. Decisions for the owner
+## 7. Decisions (accepted by the owner, 2026-12-01)
 
 1. Drop C4: L0182 stays compile-only on the legacy adapter permanently.
 2. Balancing: uniform by hash, not exact. Reverses the 2026-11-27 selection for C4 decision 5 (lifecycle §10.2).
