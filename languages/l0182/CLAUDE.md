@@ -741,6 +741,27 @@ reports:
 
 It never draws, evaluates a survey, or reads a store. `tests/backfill.rs` covers it on fixtures.
 
+**The compatibility report** (`compat::report`, CLI `l0182-compat`) is the pre-release report
+for the pure draw (`docs/c4-identity-alternative.md` §6.2). It reads records from stdin, one
+`{ task, program, output?, errors? }` per line, written by
+`packages/api/tools/l0182-compat-records.js`. That reader is read-only: it never uses the compile
+store's counting `get`, and refuses a real project without `--production-read-approved`.
+
+For every identity, the report sets the versions saved compiles demonstrate beside the I1 pick
+(`draw::session_pick` over the installed candidates, sorted by name). It separates answered
+identities from shown-but-unanswered ones. Each identity gets a status:
+- `unchanged`;
+- `differs`: one saved version, and the pick is another;
+- `conflict`: saved versions disagree. All of them are listed and none is chosen;
+- `no-evidence`;
+- `named`;
+- `not-installed`.
+
+`missing` lists unavailable evidence even beside a status. Sessions and task ids are redacted by
+default; `--raw` keeps them, and survey content is never included. It is pure, and
+`tests/compat.rs` covers it on synthetic fixtures, with the pick checked against
+`tests/dialect.rs`'s Python-pinned vectors.
+
 ### Deploying the Rust server
 
 `deploy.json` has an `l0182r` entry (own service, `l0182r-run@graffiticode.iam.gserviceaccount.com`,
