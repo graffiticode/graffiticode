@@ -678,8 +678,7 @@ The deliberate differences, each pinned by its own test:
 > (`docs/c4-identity-alternative.md` §5). Its stateless `pick` and the backfill extractor are
 > kept: the compile uses the first, and the read-only report the second.
 
-`/compile` is unchanged: it has no assignment table, so `survey` keeps the legacy draw in
-`source.rs`. `/interpret` always has a table (empty when the api passes none), and `survey`
+`/compile` has no assignment table and takes the pure draw (`draw.rs`). `/interpret` always has a table (empty when the api passes none), and `survey`
 resolves from it in `assigned.rs`, never drawing (`docs/c4-l0182-assignment-plan.md` decisions
 1, 2 and 7; the policies selected in `docs/c4-runtime-lifecycle.md` §10). Nothing calls it yet:
 L0182 isn't in the interpreter manifest, and the api side is a later, separately approved slice.
