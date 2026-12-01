@@ -437,8 +437,7 @@ Activation is API env, like the switch: `INTERPRETER_LNNNN=on` (and, for C5 and 
      - **Rollback:** `npm run rollback -- api --env production --release rmw2pdfj3-4c4eff`.
      - **C2 is done.** All ten languages that read their input are interpreted.
 3. **C3 L0185:** fetching moves into `interpret`, results are `shared`, and fetched reads are recorded for commands.
-4. **C4 L0182:** the durable get-or-create assignment (atomic, stable across revisions, frozen on submission), plus keeping the survey model that answers were given against.
-   - Planned in [c4-l0182-assignment-plan.md](c4-l0182-assignment-plan.md) (draft, 2026-11-25; its open decisions await the owner). The continuation protocol (c) is accepted, with emulator evidence merged (#487); runtime and lifecycle choices were selected on 2026-11-27 ([c4-runtime-lifecycle.md](c4-runtime-lifecycle.md) §10), with emulator evidence in the same harness.
+4. **C4 L0182: dropped (owner, 2026-12-01).** L0182 is never upgraded to the interpreter: it stays on the legacy `/compile` adapter permanently, like the out-of-repo languages, with a pure draw by session and immutable published surveys ([c4-identity-alternative.md](c4-identity-alternative.md); language change #507). Its earlier plan, the durable get-or-create assignment frozen on submission ([c4-l0182-assignment-plan.md](c4-l0182-assignment-plan.md), [c4-runtime-lifecycle.md](c4-runtime-lifecycle.md), [c4-continuation-race-review.md](c4-continuation-race-review.md)), is superseded, and its merged, inactive code is retired after the `l0182r` release.
 5. **C5 L0013 snapshots become brokered commands** (plan: `docs/c5-l0013-commands-plan.md`). Today `l0013r` uploads directly with its own service account, `l0013r-run` (`languages/l0013/crates/capture/src/storage.rs:88`, `predefinedAcl=publicRead`); the TypeScript `l0013` service was retired at A7. There is no Policy invocation, broker receipt or fencing, so nothing exists to adopt or replay. C5 builds that path first:
    - **C5a Authorization without a provider connection: scopes per intent, within the chain's one invocation.**
      - Policy's allocation requires a connection today (`allocateInvocation`, `packages/policy/src/policy.ts:232`), and the broker normally loads credentials from that connection. Snapshot callers have neither.
@@ -607,7 +606,7 @@ The proposed brief [network-egress-authorization-design-brief.md](network-egress
   - Track E's durable runs re-authorize each new request on resumption (E3);
   - replayed observations (B5, B6) make no request.
 - **Leaves Track C's gates as they are:**
-  - C4 (L0182) makes no public fetch, and documents its platform calls separately;
+  - C4 is dropped ([c4-identity-alternative.md](c4-identity-alternative.md)): L0182 stays compile-only and makes no fetch or platform call;
   - C5d keeps its own release gates and stays held, and its Broker-mediated, item-scoped snapshot capability never acquires a public-domain opt-in;
   - C7 stays last within Track C.
 - **Keeps this plan's compatibility invariant:** the open-class languages (L0185, and the legacy L0137 and L0170) are inventoried, and every affected chain is named and migrated, before any enforcement refuses one.

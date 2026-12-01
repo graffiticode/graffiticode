@@ -1,5 +1,7 @@
 # C4: runtime and lifecycle decisions
 
+> **Superseded (owner decision, 2026-12-01).** C4 is dropped: L0182 stays compile-only on the legacy adapter, with a pure draw and immutable published surveys. See [c4-identity-alternative.md](c4-identity-alternative.md). This document is kept as the record of the work and the decisions it replaced; nothing in it is to be implemented.
+
 **Status:** policies **selected** (owner, 2026-11-27). The owner selected the primary proposal of each of §2–§9; §10 records the selections. The withdrawal alternative (§6) and every other alternative are **not selected**. Selection approves the policies only, not their production implementation. The emulator harness covers the selected settlement, namespace pin and index, ordered recovery, and retained-descriptor behavior (`docs/evidence/interpreter-c4-l0182/continuation-harness/`, `lifecycle.harness.mjs`). Merged 2026-11-27 as a draft (#488), first written as a proposal (2026-11-26). This document approves no implementation, migration, backfill, reset or release. The ten verified eval-only reset candidates from slice 0 get **no automatic reset** under any proposal here. C5d and its legacy command remain held.
 
 **Sources:**

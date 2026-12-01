@@ -1,5 +1,7 @@
 # C4: continuation and submission race, protocol review
 
+> **Superseded (owner decision, 2026-12-01).** C4 is dropped: L0182 stays compile-only on the legacy adapter, with a pure draw and immutable published surveys. See [c4-identity-alternative.md](c4-identity-alternative.md). This document is kept as the record of the work and the decisions it replaced; nothing in it is to be implemented.
+
 **Status:** review, docs only, revised after the owner's third review (2026-11-25). **Outcome:** the owner accepted option **(c)** with publication at **ready** and direct API-store authority reads (2026-11-25); the emulator harness is merged (#487). The §8 items that remain for (c) are proposed in [c4-runtime-lifecycle.md](c4-runtime-lifecycle.md). As written, the review below selects **no** option. It works through the three options that `docs/c4-l0182-assignment-plan.md` decision 7 leaves open, so that the owner can choose one, and it lists the decisions that remain. Nothing here is implemented or approved.
 
 **What the first review changed:**
