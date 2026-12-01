@@ -55,7 +55,7 @@ const decoded = data => {
 // (`@…`), or heading a composition (`+…`). An encoded id never holds `@` or `+`.
 const isOf = (docId, encoded) => docId === encoded || docId.startsWith(`${encoded}@`) || docId.startsWith(`${encoded}+`);
 
-export async function* compatRecords({ db = admin.firestore(), pageSize = 200 } = {}) {
+export async function * compatRecords({ db = admin.firestore(), pageSize = 200 } = {}) {
   const store = readOnly(db);
   for (const lang of L0182) {
     let after = null;
