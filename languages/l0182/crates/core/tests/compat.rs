@@ -136,6 +136,8 @@ fn unresolved_evidence_is_missing_never_a_version() {
     assert_eq!(row["status"], "no-evidence");
     assert_eq!(row["missing"], json!({ "instance-not-a-version": 1 }));
     assert_eq!(row["saved"], json!({ "answered": [], "shown": [] }));
+    // What it showed is kept as an observation, never as a version saved for it.
+    assert_eq!(row["observed"], json!(["workplace-pulse-1"]));
 }
 
 #[test]
@@ -180,4 +182,82 @@ fn the_cli_reads_records_and_writes_the_report() {
     assert_eq!(redacted["summary"]["byStatus"], json!({ "differs": 1, "no-evidence": 1 }));
     assert!(!redacted.to_string().contains("s-2"));
     assert_eq!(run(&["--raw"])["identities"][0]["session"], "s-2");
+}
+
+// --- review regressions (1d52c973) -------------------------------------------------------
+
+#[test]
+fn a_named_version_that_is_not_installed_is_not_installed() {
+    let files = Files::installed();
+    // `-1` reads as a named version; no file of it, and no version of its base, is installed.
+    assert_eq!(pick(&files, "you-can-choose-1", "s-1"), Err("not-installed"));
+    let r = report(vec![record("task-1", "you-can-choose-1", "s-1", true, Some("you-can-choose-1"))], true);
+    assert_eq!(r["identities"][0]["status"], "not-installed");
+    assert_eq!(r["identities"][0]["pick"], Json::Null);
+    // An installed named version is still named.
+    assert_eq!(pick(&files, "civic-priorities-7", "s-1"), Err("named"));
+}
+
+#[test]
+fn conflicting_observations_are_kept_and_make_the_conflict_explicit() {
+    let files = Files::installed();
+    let p = pick(&files, "civic-priorities", "s-7").unwrap();
+    // One task's saved output shows two versions for its one occurrence (unresolved:
+    // conflicting instances); another task's shows the pick cleanly.
+    let both = json!([
+        shown("civic-priorities", "s-7", "civic-priorities-1", true),
+        shown("civic-priorities", "s-7", "civic-priorities-2", true)
+    ]);
+    let records = vec![
+        Record {
+            task: "task-1".into(),
+            program: program("civic-priorities", "s-7", true),
+            output: Some(both),
+            errors: false,
+        },
+        record("task-2", "civic-priorities", "s-7", true, Some(&p)),
+    ];
+    let r = report(records, true);
+    let row = &r["identities"][0];
+    assert_eq!(row["status"], "conflict");
+    // The clean record is the only demonstrated version; the others are observations, kept.
+    assert_eq!(row["saved"], json!({ "answered": [p], "shown": [] }));
+    assert_eq!(row["observed"], json!(["civic-priorities-1", "civic-priorities-2"]));
+    assert_eq!(row["missing"], json!({ "conflicting-instances": 1 }));
+    // On its own, the unresolved task is still a conflict: two versions seen, none demonstrated.
+    let alone = report(
+        vec![Record {
+            task: "task-1".into(),
+            program: program("civic-priorities", "s-7", true),
+            output: Some(json!([
+                shown("civic-priorities", "s-7", "civic-priorities-1", true),
+                shown("civic-priorities", "s-7", "civic-priorities-2", true)
+            ])),
+            errors: false,
+        }],
+        true,
+    );
+    assert_eq!(alone["identities"][0]["status"], "conflict");
+    assert_eq!(alone["identities"][0]["saved"], json!({ "answered": [], "shown": [] }));
+}
+
+#[test]
+fn an_observation_that_agrees_with_the_saved_version_is_no_conflict() {
+    let files = Files::installed();
+    let p = pick(&files, "civic-priorities", "s-8").unwrap();
+    // Two records of one version for one occurrence: unresolved (ambiguous), but the same version.
+    let twice = json!([shown("civic-priorities", "s-8", &p, true), shown("civic-priorities", "s-8", &p, true)]);
+    let records = vec![
+        Record {
+            task: "task-1".into(),
+            program: program("civic-priorities", "s-8", true),
+            output: Some(twice),
+            errors: false,
+        },
+        record("task-2", "civic-priorities", "s-8", true, Some(&p)),
+    ];
+    let row = report(records, true)["identities"][0].clone();
+    assert_eq!(row["status"], "unchanged");
+    assert_eq!(row["observed"], json!([p]));
+    assert_eq!(row["missing"], json!({ "ambiguous-match": 1 }));
 }

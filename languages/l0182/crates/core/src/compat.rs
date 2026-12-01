@@ -13,12 +13,16 @@
 //!   - `unchanged`: every version saved for it is the pick;
 //!   - `differs`: one version is saved for it, and the pick is another (the documented fix is to
 //!     name the saved version, after review);
-//!   - `conflict`: saved compiles show different versions for it. The report lists them and
-//!     doesn't choose an "original";
+//!   - `conflict`: different versions were shown for it, whether in records that demonstrate a
+//!     version or in records the extractor couldn't attribute uniquely (`observed`). The report
+//!     lists them all and doesn't choose an "original";
 //!   - `no-evidence`: no saved compile demonstrates a version for it (never compiled, or every
 //!     compile unresolved: see `missing`);
 //!   - `named`: the program names a version, which is served as itself, before and after;
-//!   - `not-installed`: no installed candidates for the id.
+//!   - `not-installed`: no installed candidates for the id, including a named version whose file
+//!     was removed.
+//! - **observed** lists the versions unresolved records showed for an identity (an ambiguous
+//!   match, conflicting instances): kept, never counted as demonstrated.
 //! - **missing** lists, per identity, the evidence that was unavailable (a task with no saved
 //!   compile, an extractor `unresolved` reason), even beside a status, so a `differs` resting on
 //!   partial evidence is visible as such.
@@ -63,12 +67,14 @@ impl Record {
 /// What I1 serves an identity: the instance, or why it has no pick.
 pub fn pick(source: &dyn SurveySource, survey: &str, session: &str) -> Result<String, &'static str> {
     let id = Js::Str(survey.to_owned());
-    if source.named(&id) {
-        return Err("named");
-    }
+    // Availability first: a named version whose file was removed is still "named" to the
+    // source, but `/compile` can't serve it.
     let mut candidates = source.candidates(&id).map_err(|_| "not-installed")?;
     if candidates.is_empty() {
         return Err("not-installed");
+    }
+    if source.named(&id) {
+        return Err("named");
     }
     candidates.sort_by(|a, b| a.instance.cmp(&b.instance));
     Ok(candidates[session_pick(survey, session, candidates.len())].instance.clone())
@@ -84,6 +90,9 @@ struct Identity {
     tasks: BTreeSet<String>,
     answered: BTreeSet<String>,
     shown: BTreeSet<String>,
+    // Versions records showed for it where the extractor couldn't attribute them uniquely
+    // (an unresolved identity's `shown`): never a demonstrated version, but never dropped.
+    observed: BTreeSet<String>,
     missing: BTreeMap<String, usize>,
 }
 
@@ -130,7 +139,13 @@ pub fn report_with(source: &dyn SurveySource, records: impl IntoIterator<Item = 
                 } else {
                     "no-saved-compile".to_owned()
                 };
-                *identities.get_mut(&k).expect("entered").missing.entry(reason).or_default() += 1;
+                let i = identities.get_mut(&k).expect("entered");
+                *i.missing.entry(reason).or_default() += 1;
+                for shown in e["shown"].as_array().into_iter().flatten() {
+                    if let Some(instance) = shown.as_str() {
+                        i.observed.insert(instance.to_owned());
+                    }
+                }
             }
         }
         for q in found["quarantine"].as_array().into_iter().flatten() {
@@ -148,11 +163,15 @@ pub fn report_with(source: &dyn SurveySource, records: impl IntoIterator<Item = 
         .iter()
         .map(|((survey, session), i)| {
             let saved: BTreeSet<&String> = i.answered.iter().chain(i.shown.iter()).collect();
+            // Every version anything showed for it, demonstrated or only observed.
+            let seen: BTreeSet<&String> = saved.iter().copied().chain(i.observed.iter()).collect();
             let picked = pick(source, survey, session);
             let status = match &picked {
                 Err(why) => *why,
+                // Different versions were shown for it, wherever they were recorded: explicit,
+                // and no "original" is chosen among them.
+                Ok(_) if seen.len() > 1 => "conflict",
                 Ok(_) if saved.is_empty() => "no-evidence",
-                Ok(_) if saved.len() > 1 => "conflict",
                 Ok(p) if saved.iter().all(|s| *s == p) => "unchanged",
                 Ok(_) => "differs",
             };
@@ -168,6 +187,7 @@ pub fn report_with(source: &dyn SurveySource, records: impl IntoIterator<Item = 
                 "status": status,
                 "pick": picked.ok(),
                 "saved": { "answered": i.answered, "shown": i.shown },
+                "observed": i.observed,
                 "tasks": i.tasks.iter().map(|t| id(t)).collect::<Vec<_>>(),
                 "missing": i.missing,
             })

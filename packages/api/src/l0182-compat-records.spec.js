@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { admin } from "./storage/firebase.js";
 import { encodeId } from "./storage/tasks.js";
 import { clearFirestore } from "./testing/firestore.js";
-import { compatRecords, readOnly } from "./l0182-compat-records.js";
+import { compatRecords, headTask, readOnly } from "./l0182-compat-records.js";
 
 const db = () => admin.firestore();
 const program = session => ({ root: 1, 1: { tag: "PROG", elts: [2] }, 2: { tag: "STR", elts: [session] } });
@@ -34,7 +34,7 @@ const state = async () => {
   return out;
 };
 
-const all = async opts => {
+const all = async (opts = {}) => {
   const out = [];
   for await (const r of compatRecords({ db: db(), ...opts })) out.push(r);
   return out;
@@ -75,6 +75,45 @@ describe("l0182-compat-records", () => {
     expect(await state()).toStrictEqual(before);
   });
 
+  // Review of 1d52c973: compile ids as the store actually writes them, not only one task's id.
+  it("finds compiles under compound ids: several tasks encoded together, compositions, generations", async () => {
+    await seed();
+    const saved = { count: 5, lastCompile: "2026-11-02T00:00:00.000Z" };
+    // The survey task with its input task, encoded together, under a language generation.
+    const compound = `${encodeId({ taskIds: ["task-b", "task-in"] })}@L0182=rust-1`;
+    // A composition, under a requested generation and a language generation.
+    const composed = `${encodeId({ taskIds: ["task-c"] })}+${encodeId({ taskIds: ["task-up"] })}@g7@L0182=rust-1`;
+    // Another language at the head, with an L0182 task as its input: not this report's.
+    const notHead = `${encodeId({ taskIds: ["task-o", "task-a"] })}@L0175=rust-1`;
+    await db().doc(`compiles/${compound}`).set({ ...saved, data: shown("civic-priorities-2") });
+    await db().doc(`compiles/${composed}`).set({ ...saved, data: shown("civic-priorities-4") });
+    await db().doc(`compiles/${notHead}`).set({ ...saved, data: "{}" });
+    await db().doc("compiles/not~an~encoded~id").set({ ...saved, data: "{}" });
+    const before = await state();
+    const stats = {};
+    const records = await all({ stats });
+    const byCompile = Object.fromEntries(records.filter(r => r.compile).map(r => [r.compile, r]));
+    expect(byCompile[compound]).toMatchObject({ task: "task-b", program: program("s-2") });
+    expect(byCompile[compound].output.survey.instance).toBe("civic-priorities-2");
+    expect(byCompile[composed]).toMatchObject({ task: "task-c", program: program("s-3") });
+    expect(byCompile[notHead]).toBeUndefined();
+    // task-b and task-c now have saved compiles: no "no compile" record for either.
+    expect(records.filter(r => r.compile === undefined).map(r => r.task)).toStrictEqual([]);
+    expect(stats).toMatchObject({ tasks: 3, compilesUndecodable: 1, compilesWithL0182NotHead: 1 });
+    expect(await state()).toStrictEqual(before);
+  });
+
+  it("decodes a compile id's head task", () => {
+    const two = encodeId({ taskIds: ["t-1", "t-2"] });
+    expect(headTask(two)).toBe("t-1");
+    expect(headTask(`${two}@L0182=rust-1`)).toBe("t-1");
+    expect(headTask(`${two}@g1@L0182=rust-1`)).toBe("t-1");
+    expect(headTask(`${encodeId({ taskIds: ["t-3"] })}+${two}`)).toBe("t-3");
+    expect(headTask(`${encodeId({ taskIds: ["t-3"] })} ${two}`)).toBe("t-3");
+    expect(headTask("not~an~encoded~id")).toBeNull();
+    expect(headTask(encodeId({ taskIds: [] }))).toBeNull();
+  });
+
   it("the facade has no way to write", async () => {
     await seed();
     const store = readOnly(db());
@@ -97,6 +136,5 @@ describe("l0182-compat-records", () => {
       .split("\n").filter(line => !line.trim().startsWith("//")).join("\n");
     expect(code).not.toMatch(/storage\/compile\.js/);
     expect(code).not.toMatch(/buildCompileStorer|compileStorer/);
-    expect(code).toMatch(/from "\.\/storage\/tasks\.js"/);
   });
 });

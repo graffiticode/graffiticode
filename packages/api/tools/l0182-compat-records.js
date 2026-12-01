@@ -12,9 +12,8 @@ if (!process.env.FIRESTORE_EMULATOR_HOST && !process.argv.includes("--production
   console.error("l0182-compat-records: not the emulator; reading a real project needs --production-read-approved");
   process.exit(2);
 }
-let n = 0;
-for await (const record of compatRecords()) {
+const stats = {};
+for await (const record of compatRecords({ stats })) {
   process.stdout.write(`${JSON.stringify(record)}\n`);
-  n += 1;
 }
-console.error(`l0182-compat-records: ${n} records`);
+console.error(`l0182-compat-records: ${JSON.stringify(stats)}`);

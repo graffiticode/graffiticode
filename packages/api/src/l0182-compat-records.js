@@ -1,8 +1,8 @@
 // The record reader for L0182's pre-release compatibility report (docs/c4-identity-alternative.md
 // §6.2; the report itself is languages/l0182's `l0182-compat`, which computes the pick with the
-// language's own draw). It lists every stored L0182 task and each compile the store saved for
-// it, as `{ task, compile?, program, output, errors }` records, one per (task, saved compile),
-// or one with `output: null` for a task with no saved compile.
+// language's own draw). It lists every stored L0182 task and each compile the store saved with
+// it at the head of the chain, as `{ task, compile?, program, output, errors }` records, one per
+// (task, saved compile), or one with `output: null` for a task with no saved compile.
 //
 // READ-ONLY, by construction:
 // - it reads the `tasks` and `compiles` collections directly, through readOnly(), a facade that
@@ -13,7 +13,6 @@
 //   imported here, and no route (which would compile, store or count) is called.
 
 import { admin } from "./storage/firebase.js";
-import { encodeId } from "./storage/tasks.js";
 
 const L0182 = ["0182", "L0182"];
 
@@ -51,36 +50,82 @@ const decoded = data => {
   }
 };
 
-// Whether a compile doc id is this task's: the task's encoded id alone, under a generation
-// (`@…`), or heading a composition (`+…`). An encoded id never holds `@` or `+`.
-const isOf = (docId, encoded) => docId === encoded || docId.startsWith(`${encoded}@`) || docId.startsWith(`${encoded}+`);
+// The task at the head of a compile doc's id, or null when the id can't be decoded. A compile's
+// id is the encoded task id (storage/tasks.js encodeId: base64url of `{"taskIds":[…]}`, which
+// can name several tasks at once), joined by `+` or a space for a composition, then any
+// generation suffixes (`@<generation>`, `@L<lang>=<generation>`; base64url never holds `@`, `+`
+// or a space). A chain compiles right to left, so its output is its head's: the first task of
+// the first part.
+export const headTask = docId => {
+  const first = String(docId).split("@")[0].split(/[ +]/)[0];
+  try {
+    const taskIds = JSON.parse(Buffer.from(first, "base64url").toString("utf8"))?.taskIds;
+    return Array.isArray(taskIds) && typeof taskIds[0] === "string" && taskIds[0] ? taskIds[0] : null;
+  } catch {
+    return null;
+  }
+};
 
-export async function * compatRecords({ db = admin.firestore(), pageSize = 200 } = {}) {
+// Every task named anywhere in a compile doc's id (for counting chains an L0182 task is in
+// without heading them).
+const tasksIn = docId => String(docId).split("@")[0].split(/[ +]/).flatMap(part => {
+  try {
+    const taskIds = JSON.parse(Buffer.from(part, "base64url").toString("utf8"))?.taskIds;
+    return Array.isArray(taskIds) ? taskIds.filter(t => typeof t === "string") : [];
+  } catch {
+    return [];
+  }
+});
+
+// Records for every L0182 task: one per compile saved with it at the head (whatever the id's
+// encoding: one task or several, a composition, generation suffixes), and one with `output: null`
+// for a task with none. A compile id can't be found from its task's id by prefix (several task
+// ids encode together), so the compiles are scanned, read-only, and each id decoded. `stats`
+// counts what was read and passed over.
+export async function * compatRecords({ db = admin.firestore(), pageSize = 200, stats = /** @type {Record<string, number>} */ ({}) } = {}) {
   const store = readOnly(db);
+  // Counted here, and kept in `stats` as they change, for the caller to read.
+  const counts = Object.assign(stats, { tasks: 0, compilesRead: 0, compilesUndecodable: 0, compilesWithL0182NotHead: 0, records: 0 });
+  const programs = new Map();
   for (const lang of L0182) {
-    let after = null;
-    for (;;) {
-      let q = store.collection("tasks").where("lang", "==", lang).orderBy(documentId()).limit(pageSize);
-      if (after) q = q.startAfter(after);
-      const page = await q.get();
-      for (const task of page) {
-        const program = task.data().code ?? null;
-        const encoded = encodeId({ taskIds: [task.id] });
-        const compiles = (await store.collection("compiles")
-          .where(documentId(), ">=", encoded)
-          .where(documentId(), "<", `${encoded}`)
-          .get()).filter(c => isOf(c.id, encoded));
-        if (compiles.length === 0) {
-          yield { task: task.id, program, output: null, errors: false };
-          continue;
-        }
-        for (const compile of compiles) {
-          const output = decoded(compile.data().data);
-          yield { task: task.id, compile: compile.id, program, output, errors: Array.isArray(output?.errors) && output.errors.length > 0 };
-        }
-      }
-      if (page.length < pageSize) break;
-      after = page[page.length - 1].id;
+    for await (const task of pages(store.collection("tasks").where("lang", "==", lang), pageSize)) {
+      programs.set(task.id, task.data().code ?? null);
     }
+  }
+  counts.tasks = programs.size;
+  const compiled = new Set();
+  for await (const compile of pages(store.collection("compiles"), pageSize)) {
+    counts.compilesRead += 1;
+    const head = headTask(compile.id);
+    if (head === null) {
+      counts.compilesUndecodable += 1;
+      continue;
+    }
+    if (!programs.has(head)) {
+      if (tasksIn(compile.id).some(t => programs.has(t))) counts.compilesWithL0182NotHead += 1;
+      continue;
+    }
+    compiled.add(head);
+    const output = decoded(compile.data().data);
+    counts.records += 1;
+    yield { task: head, compile: compile.id, program: programs.get(head), output, errors: Array.isArray(output?.errors) && output.errors.length > 0 };
+  }
+  for (const [task, program] of programs) {
+    if (compiled.has(task)) continue;
+    counts.records += 1;
+    yield { task, program, output: null, errors: false };
+  }
+}
+
+// A query's documents, page by page in document-id order.
+async function * pages(query, pageSize) {
+  let after = null;
+  for (;;) {
+    let q = query.orderBy(documentId()).limit(pageSize);
+    if (after) q = q.startAfter(after);
+    const page = await q.get();
+    yield * page;
+    if (page.length < pageSize) return;
+    after = page[page.length - 1].id;
   }
 }
