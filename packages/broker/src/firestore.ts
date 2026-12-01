@@ -12,6 +12,29 @@ const isAlreadyExists = err => err?.code === ALREADY_EXISTS || /ALREADY_EXISTS/.
 // Operation ids contain "/", which Firestore document ids cannot.
 const docId = id => createHash("sha256").update(id).digest("hex");
 
+// A transaction the server closed under the client (#503). The SDK's
+// runTransaction retries production's "transaction has expired" but not the
+// emulator's "Transaction is invalid or closed", which it gives when a
+// transactional read the transport resent after a transient error (load,
+// lock timeouts) arrives after the transaction was closed. Nothing was
+// committed: the commit is a transaction's last call, and is refused the same
+// way. So the whole transaction runs again, as the SDK does for the expired
+// case; every transaction here re-reads and decides again when it reruns.
+const INVALID_ARGUMENT = 3;
+const CLOSED_TRANSACTION = /transaction is invalid or closed|transaction has expired/i;
+export const isClosedTransaction = err => err?.code === INVALID_ARGUMENT && CLOSED_TRANSACTION.test(String(err?.message));
+export const CLOSED_TRANSACTION_ATTEMPTS = 5;
+export const runTransaction = async (db, update) => {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await db.runTransaction(update);
+    } catch (err) {
+      if (attempt >= CLOSED_TRANSACTION_ATTEMPTS || !isClosedTransaction(err)) throw err;
+      await new Promise(resolve => setTimeout(resolve, 25 * attempt + Math.floor(Math.random() * 25)));
+    }
+  }
+};
+
 const createOnce = async (ref, data) => {
   try {
     await ref.create(data);
@@ -63,8 +86,8 @@ export const createFirestoreReceiptStore = db => {
     // commit's create precondition fail, nothing written; it is then read.
     async claimRefused(operationId, binding, { pld = undefined, evidence = undefined } = {}, outcome) {
       try {
-        return await db.runTransaction(async tx => {
-          const [claimed, existing] = await Promise.all([tx.get(claimRef(operationId)), tx.get(outcomeRef(operationId))]);
+        return await runTransaction(db, async tx => {
+          const [claimed, existing] = await tx.getAll(claimRef(operationId), outcomeRef(operationId));
           if (claimed.exists) return { created: false, claim: claimed.data() };
           if (existing.exists) throw new Error("outcome already recorded");
           const at = new Date().toISOString();
@@ -111,8 +134,8 @@ export const createFirestoreReceiptStore = db => {
     // exclude each other and an outcome is fenced to its run.
     async startRun(operationId, run) {
       checkRun(run);
-      return db.runTransaction(async tx => {
-        const [state, outcome] = await Promise.all([tx.get(runRef(operationId)), tx.get(outcomeRef(operationId))]);
+      return runTransaction(db, async tx => {
+        const [state, outcome] = await tx.getAll(runRef(operationId), outcomeRef(operationId));
         const current = currentRun(state.exists ? state.data() : null);
         if (outcome.exists || current.state !== "aborted" || current.run !== run - 1) return false;
         tx.set(runRef(operationId), { run, state: "open", at: new Date().toISOString() });
@@ -122,8 +145,8 @@ export const createFirestoreReceiptStore = db => {
     // C5d: startRun's condition, and the run and its outcome together.
     async refuseRun(operationId, run, outcome) {
       checkRun(run);
-      return db.runTransaction(async tx => {
-        const [state, existing] = await Promise.all([tx.get(runRef(operationId)), tx.get(outcomeRef(operationId))]);
+      return runTransaction(db, async tx => {
+        const [state, existing] = await tx.getAll(runRef(operationId), outcomeRef(operationId));
         const current = currentRun(state.exists ? state.data() : null);
         if (existing.exists || current.state !== "aborted" || current.run !== run - 1) return false;
         const at = new Date().toISOString();
@@ -134,8 +157,8 @@ export const createFirestoreReceiptStore = db => {
     },
     async abortRun(operationId, run, { reason }) {
       checkRun(run);
-      await db.runTransaction(async tx => {
-        const [state, outcome] = await Promise.all([tx.get(runRef(operationId)), tx.get(outcomeRef(operationId))]);
+      await runTransaction(db, async tx => {
+        const [state, outcome] = await tx.getAll(runRef(operationId), outcomeRef(operationId));
         const current = currentRun(state.exists ? state.data() : null);
         if (outcome.exists || current.state !== "open" || current.run !== run) throw new RunFenced(`run ${run} can't be aborted`);
         tx.set(runRef(operationId), { run, state: "aborted", reason, at: new Date().toISOString() });
@@ -161,8 +184,8 @@ export const createFirestoreReceiptStore = db => {
         return;
       }
       // Fenced to its run (C5): only while that run is the open one.
-      await db.runTransaction(async tx => {
-        const [state, existing] = await Promise.all([tx.get(runRef(operationId)), tx.get(outcomeRef(operationId))]);
+      await runTransaction(db, async tx => {
+        const [state, existing] = await tx.getAll(runRef(operationId), outcomeRef(operationId));
         // The fence first: a run that was aborted or superseded is told so,
         // even when its successor has already recorded the outcome.
         const current = currentRun(state.exists ? state.data() : null);
@@ -243,7 +266,7 @@ export const createFirestoreSecretStore = (db, { box }) => {
     },
     // Grants attach to the connection, not to the secret, so they survive.
     async rotate(connectionId, credential) {
-      await db.runTransaction(async tx => {
+      await runTransaction(db, async tx => {
         const snap = await tx.get(ref(connectionId));
         checkRotation(snap.exists ? snap.data() : null, credential);
         tx.set(ref(connectionId), seal(connectionId, credential));
