@@ -1,6 +1,6 @@
 # C4 alternative: identity-only interpretation for L0182
 
-**Status:** proposal, an alternative to [c4-l0182-assignment-plan.md](c4-l0182-assignment-plan.md). Docs only. Nothing here is decided, and nothing already merged is changed by this document. If it is accepted, the C4 plan, the interpreter design (§12, "L0182 version draws") and the interpreter plan (Track C item 4) are amended to match, and the merged C4 code is retired in its own PRs.
+**Status:** proposal, an alternative to [c4-l0182-assignment-plan.md](c4-l0182-assignment-plan.md). Docs only. Nothing here is decided, and nothing already merged is changed by this document. Adopting it reverses two of the owner's 2026-11-27 selections (balancing and content changes, [c4-runtime-lifecycle.md](c4-runtime-lifecycle.md) §10.2 and §10.3) and replaces the accepted continuation protocol (c) with no protocol at all. If it is accepted, the C4 plan, the interpreter design (§12, "L0182 version draws") and the interpreter plan (Track C item 4) are amended to match, and the merged C4 code is retired in its own PRs.
 
 ## 1. The observation
 
@@ -48,8 +48,8 @@ Nothing. A response is code in an immutable task, interpreted against an immutab
 
 ## 3. Trade-offs
 
-1. **Balancing is statistical, not exact.** Today's draw-without-replacement spreads takers evenly across versions (within one process). A hash spreads them uniformly at random. Only two installed surveys have more than one version, `civic-priorities` (12) and `workplace-pulse` (3), about 29 identities in the slice 0 inventory (`docs/evidence/interpreter-c4-l0182/slice0-inventory.md`, decisions 5 and 6). The design (§12) allows a stateless draw "only if balancing across versions isn't required". C4 decision 5 is still open; this proposal asks for it to be decided as "uniform, not exact".
-2. **No revising a survey in place.** Under I2 a changed survey is a new id. Programs that name the old id keep the old versions. Today removal already breaks programs: the uninstalled `you-can-choose` accounts for 57 identities that fail now (slice 0, §3).
+1. **Balancing is statistical, not exact.** Today's draw-without-replacement spreads takers evenly across versions (within one process). A hash spreads them uniformly at random. Only two installed surveys have more than one version, `civic-priorities` (12) and `workplace-pulse` (3), about 29 identities in the slice 0 inventory (`docs/evidence/interpreter-c4-l0182/slice0-inventory.md`, decisions 5 and 6). The design (§12) allows a stateless draw "only if balancing across versions isn't required". **This reverses a selection:** on 2026-11-27 the owner selected durable draws without replacement ([c4-runtime-lifecycle.md](c4-runtime-lifecycle.md) §10.2). Adopting this proposal means re-deciding C4 decision 5 as "uniform, not exact".
+2. **No revising a survey in place.** Under I2 a changed survey is a new id. **This also reverses a selection:** §10.3 of the lifecycle doc lets a survey's content change through a reviewed release, with unfrozen records following the new digest and frozen ones keeping the old content. Programs that name the old id keep the old versions. Today removal already breaks programs: the uninstalled `you-can-choose` accounts for 57 identities that fail now (slice 0, §3).
 3. **Historical answers are not reproduced exactly.** An answered program with a bare id was checked against whatever its process drew. The hash may pick a different version, as a restart may today; slice 0 already shows 7 multi-version identities with conflicting answered versions from that loss (finding 6). History is not rewritten. If an answered program then fails to validate against its new draw, the fix is the documented escape hatch: name the version. The C4 backfill extractor (merged, `crates/core/src/backfill.rs`) can list the affected tasks and the version each one's saved output shows, so an owner decision can be made per identity, as the current plan already requires for any fresh draw.
 4. **The answer isn't pinned to a submitter.** The current plan records who submitted and under which authority. This proposal records nothing beyond the task itself. Who answered is whoever owns the item that holds the program, as for every other language.
 
@@ -90,7 +90,7 @@ The console's `RESPONDENT_SESSIONS` flag can be turned on independently, before 
 ## 7. Decisions for the owner
 
 1. Adopt identity-only interpretation for C4 instead of the durable assignment.
-2. Balancing: uniform by hash, not exact (C4 decision 5).
-3. Published survey versions immutable; a revised survey is a new id (I2).
+2. Balancing: uniform by hash, not exact. Reverses the 2026-11-27 selection for C4 decision 5 (lifecycle §10.2).
+3. Published survey versions immutable; a revised survey is a new id (I2). Reverses the 2026-11-27 selection for C4 decision 6 (lifecycle §10.3).
 4. Historical answered identities: handled per identity from the §6.2 report; no bulk change.
 5. Retire the merged C4 code listed in §4 after the upgrade is live.
