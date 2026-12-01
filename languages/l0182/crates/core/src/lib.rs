@@ -19,6 +19,7 @@
 pub mod assigned;
 pub mod attributes;
 pub mod backfill;
+pub mod compat;
 pub mod draw;
 pub mod js;
 pub mod ranked;
