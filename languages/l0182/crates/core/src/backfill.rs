@@ -39,7 +39,7 @@ use crate::source::{Files, SurveySource};
 
 /// The installed surveys, for telling a named ref from a survey id (read from the embedded
 /// files, nothing else).
-static INSTALLED: LazyLock<Files> = LazyLock::new(|| Files::installed(|_| 0));
+static INSTALLED: LazyLock<Files> = LazyLock::new(Files::installed);
 
 /// One `survey` occurrence in the program, as far as its literals say.
 #[derive(Debug)]

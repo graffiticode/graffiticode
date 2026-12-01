@@ -154,8 +154,9 @@ fn from_entry(
     }
 }
 
-/// The stateless pick for a sessionless occurrence (selected policy, §2).
-fn sessionless(
+/// The stateless pick for a sessionless occurrence (selected policy, §2), shared by `/compile`
+/// (`draw.rs`).
+pub(crate) fn sessionless(
     cx: &mut Evaluator<'_>,
     source: &dyn SurveySource,
     asked: &Asked,

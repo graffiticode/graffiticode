@@ -19,6 +19,7 @@
 pub mod assigned;
 pub mod attributes;
 pub mod backfill;
+pub mod draw;
 pub mod js;
 pub mod ranked;
 pub mod rating;
@@ -51,8 +52,7 @@ pub fn lexicon() -> &'static Lexicon {
 }
 
 /// The dialect, holding the source it reads surveys from. The default reads the installed
-/// surveys and draws versions at random; `with_source` is the seam the TypeScript calls
-/// `setSource`.
+/// surveys; `with_source` is the seam the TypeScript calls `setSource`.
 #[derive(Clone)]
 pub struct L0182 {
     source: Arc<dyn SurveySource>,
@@ -108,20 +108,21 @@ impl Dialect for L0182 {
                 Ok(asked) => asked,
                 Err(message) => return Some(refuse(cx, message)),
             };
-            // `/compile` has no table and keeps the legacy draw; `/interpret` always has one
-            // (empty when the api passed none) and resolves from it, never drawing.
-            let loaded = match cx.assignments() {
-                None => self.source.load(&asked.id, asked.session.as_deref()),
-                Some(table) => match assigned::resolve(cx, &*self.source, &asked, table) {
-                    assigned::Resolved::Loaded(loaded) => Ok(loaded),
-                    assigned::Resolved::Pending(pending) => return Some(pending),
-                    assigned::Resolved::Refused(diagnostic) => {
-                        cx.report_diagnostic(diagnostic);
-                        return Some(empty());
-                    }
-                },
+            // `/compile` has no table and takes the pure draw (`draw.rs`); `/interpret` always
+            // has one (empty when the api passed none) and resolves from it.
+            let resolved = match cx.assignments() {
+                None => draw::resolve(cx, &*self.source, &asked),
+                Some(table) => assigned::resolve(cx, &*self.source, &asked, table),
             };
-            let built = loaded.and_then(|loaded| survey::build_survey(&asked, &loaded));
+            let loaded = match resolved {
+                assigned::Resolved::Loaded(loaded) => loaded,
+                assigned::Resolved::Pending(pending) => return Some(pending),
+                assigned::Resolved::Refused(diagnostic) => {
+                    cx.report_diagnostic(diagnostic);
+                    return Some(empty());
+                }
+            };
+            let built = survey::build_survey(&asked, &loaded);
             return Some(match built {
                 Ok(compiled) => compiled.to_value(),
                 Err(message) => refuse(cx, message),

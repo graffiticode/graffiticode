@@ -19,8 +19,8 @@ mod common;
 use common::Prog;
 
 /// What today's compile saves for `code`.
-async fn saved(code: &Json, pick: fn(usize) -> usize) -> Json {
-    Compiler::new(L0182::with_source(Files::installed(pick)))
+async fn saved(code: &Json) -> Json {
+    Compiler::new(L0182::with_source(Files::installed()))
         .compile(code, &json!({}), &json!({}), Identity::default())
         .await
         .result
@@ -44,7 +44,7 @@ async fn an_answered_session_demonstrates_its_version_and_response() {
     let mut p = Prog::default();
     let s = answered(&mut p, "civic-priorities-3", "s-1");
     let code = p.program(&[s]);
-    let output = saved(&code, |_| 0).await;
+    let output = saved(&code).await;
     let report = extract(&code, Some(&output), false);
     assert_eq!(
         report["identities"],
@@ -64,9 +64,12 @@ async fn a_bare_id_is_confirmed_by_its_instance() {
     let mut p = Prog::default();
     let a = p.session("civic-priorities", "a");
     let code = p.program(&[a]);
-    let output = saved(&code, |_| 0).await;
+    let output = saved(&code).await;
     let report = extract(&code, Some(&output), false);
-    assert_eq!(report["identities"][0]["instance"], json!("civic-priorities-1"));
+    // Whatever version the compile served is the one confirmed.
+    let shown = output["survey"]["instance"].clone();
+    assert!(shown.as_str().unwrap().starts_with("civic-priorities-"));
+    assert_eq!(report["identities"][0]["instance"], shown);
     assert_eq!(report["identities"][0]["response"], json!(false));
 
     // The bare/named distinction: a survey id is never shown as itself, and a version of
@@ -85,7 +88,7 @@ async fn a_named_version_is_confirmed_only_by_itself() {
     let mut p = Prog::default();
     let s = p.session("civic-priorities-3", "a");
     let code = p.program(&[s]);
-    let output = saved(&code, |_| 0).await;
+    let output = saved(&code).await;
     assert_eq!(extract(&code, Some(&output), false)["identities"][0]["instance"], json!("civic-priorities-3"));
     let mut wrong = output;
     wrong["survey"]["instance"] = json!("civic-priorities-3-1");
@@ -102,7 +105,7 @@ async fn an_ambiguous_match_stays_unresolved_even_when_the_records_agree() {
     let b = p.session("civic-priorities", "a");
     let list = p.form("LIST", &[a, b]);
     let code = p.program(&[list]);
-    let output = saved(&code, |_| 0).await;
+    let output = saved(&code).await;
     assert_eq!(output[0]["survey"]["instance"], output[1]["survey"]["instance"]);
     let report = extract(&code, Some(&output), false);
     assert_eq!(report["identities"], json!([]));
@@ -130,7 +133,7 @@ async fn a_survey_the_saved_output_dropped_is_unresolved() {
     let a = p.session("civic-priorities", "a");
     let b = p.session("workplace-pulse", "b");
     let code = p.program(&[a, b]);
-    let output = saved(&code, |_| 0).await;
+    let output = saved(&code).await;
     let report = extract(&code, Some(&output), false);
     assert_eq!(report["identities"].as_array().unwrap().len(), 1);
     assert_eq!(report["identities"][0]["survey"], json!("workplace-pulse"));
@@ -182,9 +185,10 @@ async fn sessionless_occurrences_are_listed_for_review_only() {
     let mut p = Prog::default();
     let s = p.survey("civic-priorities", None, &[]);
     let code = p.program(&[s]);
-    let output = saved(&code, |_| 0).await;
+    let output = saved(&code).await;
     let report = extract(&code, Some(&output), false);
-    assert_eq!(report["sessionless"], json!([{ "survey": "civic-priorities", "shown": ["civic-priorities-1"] }]));
+    let shown = output["survey"]["instance"].clone();
+    assert_eq!(report["sessionless"], json!([{ "survey": "civic-priorities", "shown": [shown] }]));
     assert_eq!(report["identities"], json!([]));
     assert_eq!(report["unresolved"], json!([]));
     assert_eq!(report["quarantine"], json!([]));
@@ -215,7 +219,7 @@ async fn the_cli_reads_stdin_and_writes_the_report() {
     let mut p = Prog::default();
     let s = answered(&mut p, "civic-priorities-3", "s-1");
     let code = p.program(&[s]);
-    let output = saved(&code, |_| 0).await;
+    let output = saved(&code).await;
     let mut child =
         Command::new(env!("CARGO_BIN_EXE_l0182-extract")).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     let input = json!({ "program": code, "output": output, "errors": false });
