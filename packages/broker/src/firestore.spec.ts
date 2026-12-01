@@ -361,6 +361,7 @@ run("the staging refusal's transaction in Firestore (C5d)", () => {
       const wrote = () => { if (++writes === after) throw new Error("process died inside the transaction"); };
       const wrapped = {
         get: (...args) => tx.get(...args),
+        getAll: (...args) => tx.getAll(...args),
         create: (ref, data) => { tx.create(ref, data); wrote(); return wrapped; },
         set: (ref, data, opts) => { tx.set(ref, data, opts); wrote(); return wrapped; },
         update: (...args) => { tx.update(...args); wrote(); return wrapped; },
@@ -475,6 +476,53 @@ run("the staging refusal's transaction in Firestore (C5d)", () => {
       expect(both.filter(Boolean)).toHaveLength(1);
     }
   }, 30_000);
+
+  // #503: what CI saw. Under load a transactional read the transport resent
+  // reaches a transaction the emulator has closed, and it answers
+  // INVALID_ARGUMENT "Transaction is invalid or closed", which the SDK doesn't
+  // retry. Each transition's first attempt here fails that way, after its
+  // reads, while the racer runs: the race still has exactly one winner, and
+  // no error reaches the caller.
+  it("a transaction closed under the race is run again: still exactly one winner (#503)", async () => {
+    const closing = () => {
+      let first = true;
+      return new Proxy(db, {
+        get(target, prop) {
+          if (prop !== "runTransaction") return Reflect.get(target, prop);
+          return (update) => target.runTransaction(async tx => {
+            const value = await update(tx);
+            if (first) {
+              first = false;
+              throw Object.assign(new Error("3 INVALID_ARGUMENT: Transaction is invalid or closed."), { code: 3 });
+            }
+            return value;
+          });
+        },
+      });
+    };
+    const receipts = createFirestoreReceiptStore(db);
+    const reopened = async () => {
+      const op = newOp();
+      await receipts.claim(op, BINDING);
+      await receipts.abortRun(op, 0, { reason: "authorization-unavailable" });
+      return op;
+    };
+    for (let i = 0; i < 3; i++) {
+      const op = await reopened();
+      const [started, refused] = await Promise.all([
+        createFirestoreReceiptStore(closing()).startRun(op, 1),
+        createFirestoreReceiptStore(closing()).refuseRun(op, 1, stagingRefusalOutcome()),
+      ]);
+      expect([started, refused].filter(Boolean)).toHaveLength(1);
+      expect(Boolean(await receipts.getOutcome(op))).toBe(refused);
+      const again = await reopened();
+      const both = await Promise.all([
+        createFirestoreReceiptStore(closing()).refuseRun(again, 1, stagingRefusalOutcome()),
+        createFirestoreReceiptStore(closing()).refuseRun(again, 1, stagingRefusalOutcome()),
+      ]);
+      expect(both.filter(Boolean)).toHaveLength(1);
+    }
+  }, 60_000);
 
   // The whole Broker over Firestore: two requests that both find staging
   // missing record one refusal, and both answer.
