@@ -1,110 +1,98 @@
-# C4 alternative: L0182 stays compile-only, with a pure draw
+# C4: L0182 pure draw and ordinary identity interpretation
 
-**Status:** **accepted (owner, 2026-12-01): all five decisions in §7.** It supersedes [c4-l0182-assignment-plan.md](c4-l0182-assignment-plan.md), [c4-runtime-lifecycle.md](c4-runtime-lifecycle.md) and [c4-continuation-race-review.md](c4-continuation-race-review.md). The language change (§6.1) is #507. Its release, and each retirement PR, are separate approvals.
+**Status:** owner correction, 2026-12-01: L0182 uses the same ordinary identity-interpreter path as C1 languages. This replaces #506's permanent compile-only choice. The pure draw, immutable published survey sets and retirement of the stateful assignment/continuation design remain accepted. #507 implements the pure draw and #508 the read-only compatibility report; neither merge approves a release or production read. The identity-interpreter code and manifest declaration are prepared separately from activation.
 
-Adopting it:
-- drops C4 (interpreter plan Track C item 4). L0182 is never upgraded to the interpreter and stays on the api's legacy `/compile` adapter permanently, as the out-of-repo languages do;
-- reverses two of the owner's 2026-11-27 selections: balancing and content changes ([c4-runtime-lifecycle.md](c4-runtime-lifecycle.md) §10.2 and §10.3);
-- replaces the accepted continuation protocol (c) with no protocol;
-- retires the merged, inactive C4 code (§5), in its own PRs.
+This document supersedes the stateful design in [c4-l0182-assignment-plan.md](c4-l0182-assignment-plan.md), [c4-runtime-lifecycle.md](c4-runtime-lifecycle.md) and [c4-continuation-race-review.md](c4-continuation-race-review.md). None of its assignment, freeze, respondent-authority or continuation machinery is required for ordinary interpretation.
 
-## 1. Where L0182 is today
+## 1. Where L0182 starts
 
-- **It is compile-only in production.** The api routes L0182 to `l0182r` through the legacy adapter (`COMPILE_GENERATION_L0182=rust-1`; there is no `INTERPRETER_L0182`). The serving `l0182r` revision predates the C4 language code (#491), so nothing in production depends on C4.
-- **Survey content is static.** A survey is one JSON file per version, `<id>-<n>.json` in `languages/l0182/packages/core/data/`, built into the image (`crates/core/src/source.rs`). It changes only through a language release.
-- **A response is code.** Answers enter a program only when its code is updated (`update_item`, the console chat, the editor). Compiling or rendering a program never adds or changes an answer.
-- **The one piece of runtime state is the draw:** which version of a multi-version survey a session got. It is a process-local map (`source.rs:165`, `draws: Mutex<Draws>`), lost on every restart and not shared between instances (`l0182r` scales to 20).
+Production still routes L0182 to l0182r through the legacy adapter, under `COMPILE_GENERATION_L0182=rust-1`. The serving revision predates the pure-draw change. No interpreter activation or new generation is approved here.
 
-**The bug C4 set out to fix is that draw.** An answer is a code update, so it makes a new task, and that task's compile may run on another instance or after a restart and draw a different version. The answer is then checked against options its respondent never saw. Slice 0 found 7 multi-version identities with answered outputs showing different versions (`docs/evidence/interpreter-c4-l0182/slice0-inventory.md`, finding 6).
+- Survey content is compiled into the binary from `languages/l0182/packages/core/data/<id>-<n>.json`.
+- A response is code. Revising an answer makes a new immutable task; a read adds no answer.
+- The old compiler drew a version in process-local memory. Restarts and other instances could choose another version for the same response. Slice 0 found seven multi-version identities whose answered outputs showed different versions.
+- The pure draw fixes that runtime state. It also makes an ordinary input-independent survey program eligible for a complete value model, interpreted by identity.
 
-Fixing it needs the draw to be the same every time for a session. That needs a function, not a store, and not the interpreter.
+## 2. Language and interpreter contract
 
-## 2. The proposal
+### I1. The draw is a pure function
 
-### I1. The compile draw is a pure function of the identity
+For a bare survey reference with a non-empty session:
 
-In `/compile`, for a survey occurrence with a session:
+`index = u64_be(SHA-256(UTF-8 "<survey ref>\n<session>")[0..8]) mod n`
 
-```
-version = candidates[ sha256(survey ref + "\n" + session) mod n ]
-```
+Candidates are sorted lexicographically by instance name before selecting the index. The session is normalized by the existing language rules. The same survey reference and session produce the same version across instances, restarts and program revisions.
 
-over the survey id's candidate files sorted by instance name.
+Named versions load the exact named file. Sessionless occurrences retain the stateless pick from #507: the program digest, survey reference and per-reference occurrence ordinal select a candidate. Changing a sessionless program can change its pick; it has no durable respondent identity.
 
-- Same answer on every instance, after every restart, and for every revision of the item (the session is the item's, folded into each program).
-- The process-local draw map is removed.
-- **Sessionless occurrences** use the stateless pick already merged in `languages/l0182/crates/core/src/assigned.rs:193` (`sha256(program digest, ref, ordinal) mod n`), moved to the compile path.
-- **Named versions** (`id "civic-priorities-7"`) load that file, as today.
+### I2. Published survey sets are immutable
 
-### I2. A published survey version is immutable
+Published files are never edited or removed, and a published survey id never gains or loses a candidate. Revised content or a revised candidate set needs a new survey id.
 
-- A published `<id>-<n>.json` is never edited or removed, and a survey id's set of versions never changes after publication. A new or revised set of versions is published under a new survey id.
-- Enforced by a checked-in manifest of every published file's digest, and a test that fails on any change, removal, or addition to an existing id.
-- So the content a response was answered against always exists, at its name, and I1's result for an identity never changes.
+`published-surveys.json` records file digests. The Rust test catches a file edit, removal or unlisted addition. Changes to the manifest are a review boundary: existing ids, candidate membership and digests must be preserved; adding a file and updating the same id's manifest entry together does not make that change valid.
 
-### I3. Respondent identity stays in the program (console)
+### I3. Sessions belong to programs, not a submission store
 
-The console's respondent-session foundation (graffiticode-app `docs/respondent-sessions-proposal.md` §4.2) is kept: each L0182 item has a server-owned `respondentSession`, folded into every program it produces, so revisions and claims keep their session and a new respondent (Copy, Share) gets a fresh one. That is what makes I1's input stable. Nothing else in that proposal is needed (§5). `RESPONDENT_SESSIONS` can be turned on independently of this change.
+The console keeps its server-owned `respondentSession`, demonstrated from the canonical task. Revisions and claims retain the response's demonstrated session; Copy and Share reconstruct a fresh unanswered response with the new item's session. Existing ambiguous, historical-copy and sessionless cases require explicit handling, never an invented identity. The console transition is graffiticode-app#160.
 
-### What a submission becomes
+A holder is not necessarily the person who answered. A claim changes the holder and preserves the response; it does not establish authorship or create a submission event.
 
-Nothing. A response is code in an immutable task, compiled against an immutable survey version chosen by a pure function. There is nothing to freeze, so no submission event, no submitter to authorize, and nothing for a claim to race.
+### I4. Ordinary identity interpretation
 
-## 3. Trade-offs
+- Like C1 languages, an input-independent program compiles to a complete `kind: value` model. It already contains the selected survey version and validated response.
+- `POST /interpret` returns that value unchanged in both `evaluate` and `present`. It performs no survey lookup, draw, assignment creation or freeze.
+- A program that explicitly reads upstream input stays a `kind: plan` model. The standard kernel evaluates it against that input, using the same pure draw as `/compile`, with no assignment table or exchange.
+- The manifest declares L0182 with immutable caps in both modes, no producer/interpreter pair and no `getOrCreate`. The API uses its ordinary model and stage caches.
+- Declaration is inert until a separately approved `INTERPRETER_L0182=on` and a new compile generation are deployed. No environment or deployment configuration changes here.
 
-1. **Balancing is statistical, not exact.** Today's draw-without-replacement spreads takers evenly across versions, within one process. A hash spreads them uniformly at random. Only two installed surveys have more than one version, `civic-priorities` (12) and `workplace-pulse` (3), about 29 identities in slice 0 (decisions 5 and 6). The design (`graffiticode-interpreter-design.md` §12) allows a stateless draw "only if balancing across versions isn't required". **This reverses the 2026-11-27 selection** of durable draws without replacement (lifecycle §10.2).
-2. **No revising a survey in place.** A changed survey is a new id; programs that name the old id keep the old versions. **This reverses the 2026-11-27 selection** that lets content change through a reviewed release (lifecycle §10.3). Removing a survey already breaks its programs today: the uninstalled `you-can-choose` accounts for 57 identities that fail now (slice 0, §3).
-3. **Historical answers are not rewritten, and not re-drawn.** The api stores successful legacy compiles per task (`packages/api/src/data.js`, `compileStorer`; L0182 doesn't opt out). `COMPILE_GENERATION_L0182` stays at `rust-1`, so a task already compiled keeps the result it was served; only tasks compiled after the release use I1. Bumping the generation would re-draw history, which this proposal does not do. A respondent's next revision of an existing answer does use I1, and may get a different version than the one their earlier answer was checked against, exactly as a restart can today. The C4 backfill extractor (merged, `crates/core/src/backfill.rs`) lists those identities before the release (§6.2), for an owner decision per identity; the documented fix for any one of them is to name its version.
-4. **No interpreter benefits for L0182:** no models, no stage cache. At L0182's volume this is negligible. L0182 joins the languages the legacy adapter serves permanently.
-5. **No submitter record.** The current plan records who submitted and under which authority. This records nothing beyond the task. Who answered is whoever owns the item that holds the program, as for every other language.
+## 3. Historical compatibility and trade-offs
 
-## 4. Effect on the MCP surface
+1. Balancing is statistical by hash, not an exact draw cycle. This retains the reversal of the 2026-11-27 balancing choice.
+2. A changed published survey needs a new id. This retains the reversal of in-place content changes.
+3. During the pure-draw language release, keeping `rust-1` preserves ordinary successful legacy cache hits. It does not protect revisions, refreshes or cache misses from using the new draw.
+4. Interpreter activation bypasses the legacy compile cache and requires a new generation. It therefore re-evaluates historical tasks too. The compatibility report and owner decisions must precede activation; keeping `rust-1` during the earlier language release is not an activation safeguard.
+5. The report covers answered identities and those shown a version but not yet answered. It lists saved versions, the pure pick, conflicting observations, unavailable versions and missing evidence, without selecting an original where the evidence conflicts. Naming a demonstrated original version is one possible owner-reviewed resolution. There is no automatic reset, backfill write or bulk rewrite.
+6. No submitter attribution is added. Current ownership does not prove who wrote a historical answer.
 
-- Reads stay pure: `render_item` and `get_item` compile a program and write nothing, so `readOnlyHint: true` is exactly true for L0182.
-- `update_item` stays additive for every language: it writes a new task and version and nothing else. No survey side effect needs disclosing.
-- No new tool is needed for surveys; the server instructions keep "record your response with `update_item`".
+## 4. Parity and the TypeScript reference
 
-## 5. What it removes
+TypeScript remains the legacy compile/evaluate reference. It does not gain the Rust model/interpreter architecture. Captured TypeScript results remain the independent conformance baseline; expected results are never regenerated from Rust and called parity.
 
-Never created:
-- `l0182-assignments`, `l0182-survey-models`, `l0182-draw-cycles`, `l0182-cutover`, `l0182-continuation-barrier`, `l0182-task-quarantine`, `l0182-resolutions`, `l0182-session-namespace`, and their canary counterparts;
-- `respondent-bindings`, `respondent-binding-history`, `respondent-operations`, `respondent-operation-settlement`, `respondent-operation-index`, and their canary counterparts;
-- the console's `continuation-ops` records.
+For L0182, the pure-draw differences are explicit in the compile conformance gate. The interpreter gate compares ordinary interpretation with the Rust compile over the full corpus, both modes and several inputs. It covers identity value models, the input-dependent plan path and matching errors. Dedicated tests prove that interpreting a value does not consult the survey source and that neither path requests assignments.
 
-Not needed:
-- L0182's `/interpret`, the assignment exchange, and its entry in the interpreter manifest (getOrCreate, `private` caps);
-- respondent authority (`/api/internal/respondent-authority`), frontend attestation, the submission principal check;
-- the continuation protocol (c) and its race review; claim and transfer are plain copies that keep the folded session, which is exactly "continuing the same response keeps the session";
-- the C4 migration (cutover, backfill-as-write, quarantine, audited resolution), beyond the one-time read-only report in §6.2.
+## 5. What is kept and what is retired
 
-Merged and inactive today, retired in separate PRs:
-- **graffiticode:**
-  - L0182's assignment path (#491: `assigned.rs`'s table branch, keeping `pick` and the extractor);
-  - the api assignment store (#493, #494);
-  - API integration (#496) and continuation routes (#499);
-  - the race and lifecycle harness code (#487, #489);
-  - `0182`'s entry in `packages/common/src/interpreter-manifest.ts`.
-  - The generic kernel exchange (#484) stays only if another language needs it.
-- **graffiticode-app:**
-  - continuation console C1/C3/C5 (#143), destination hiding (#144), recovery runner (#145), claim orchestration (#149);
-  - copy reconstruction (#152), unless Copy and Share keep it for fresh sessions;
-  - the respondent-authority route and service identity (#142's route half);
-  - the open transfer orchestration PR (#155).
+Kept:
+- the pure draw, stateless picker, published data and digest manifest;
+- the standard Rust model/interpreter contract and L0182's manifest declaration;
+- the pure evidence extractor and read-only report tooling;
+- console session folding and write checks (#142's core), fresh Copy/Share (#152/#157) and the ordinary claim transition (#160);
+- TypeScript and its fixtures as the independent parity reference.
 
-Kept: the respondent-session field and folding (#142's core half), the stateless pick (now in `/compile`), and the backfill extractor as a read-only report.
+Retired through separately reviewed cleanup:
+- the stateful assignment store, draw cycles, retained-model store, cutover barrier, quarantine and audited resolution writers;
+- the API assignment exchange (#493/#494/#496) and continuation routes (#499);
+- the console respondent-authority route (#142's route half), C1/C3/C5 console continuation steps (#143), pending-destination hiding (#144), runner (#145), claim orchestration (#149), transfer orchestration/comments (#155/#156), and the explicit continuation actions/mutations/fetchers (#158);
+- the stateful race and lifecycle harnesses (#487/#489) and generic assignment-only kernel support once its consumers have been checked.
 
-## 6. Rollout
+L0182's ordinary interpreter and manifest entry are kept. Pure helpers still used by the compiler or report must survive cleanup. The broader API/frontend retirement remains separate from this identity-interpreter change, and no production collection or grant is created by it.
 
-1. **Language change:** I1 and I2 in `l0182r`'s `/compile` (the draw map removed, the digest manifest and its test added). Conformance tests pin the pick for fixed identities, sessionless programs and named versions.
-2. **Report:** before the release, run the backfill extractor read-only over answered multi-version identities and list those whose saved version differs from I1's (§3.3). Owner decision per identity; no bulk change.
-3. **Release `l0182r`** through the deploy CLI, with the live parity gate against the serving revision. The only expected differences are multi-version surveys with a session, whose draws stop varying by process; each is listed in the release evidence. No api release: `COMPILE_GENERATION_L0182` stays `rust-1`. Rollback is the previous `l0182r` revision.
-4. **Plan amendments:** interpreter plan Track C item 4 replaced by "L0182 stays on the legacy adapter, with a pure draw"; the interpreter design's §12 L0182 bullets marked superseded; the C4 plan and lifecycle doc marked superseded by this document.
-5. **Retirement** of the merged C4 code (§5), one PR per repo, after step 3 is live.
+## 6. Rollout and approval boundaries
 
-## 7. Decisions (accepted by the owner, 2026-12-01)
+1. Merge the language/manifest/identity tests and the corrected documents as code only. Deployment settings stay unchanged and the interpreter flag stays off.
+2. Review and merge bounded report tooling. Approve its identity/IAM, count and full production-read steps separately. Keep scan-completeness statistics with the private report; excluded non-head chains and undecodable ids remain explicit gaps.
+3. Review differences and gaps for both answered and shown-but-unanswered identities. Make per-identity decisions before release or activation; no bulk change is implied.
+4. Separately approve the l0182r release. With the API interpreter flag off and `rust-1` unchanged, legacy `/compile` takes the pure draw. Run the live parity gate with the intended draw differences named, including sessionless cases.
+5. Separately approve an API release carrying the declaration with the flag off, the standard interpreted gate, and a staged activation with `INTERPRETER_L0182=on` paired with a new generation such as `interp-1`. Canary identity behavior, plan inputs, both modes, cache hits/misses, API entry points and representative historical resolutions before promotion.
+6. Rollback uses the standard interpreter procedure: turn the flag off by value in a forward release with a fresh generation, or use a compatible release receipt. The compatibility review must cover the resulting cache misses; rollback does not recover an old random draw. No continuation floors, binding protocol or assignment cutover is introduced.
+7. Retire inactive stateful C4 code in separately reviewed PRs after the language release, checking consumers before removing shared helpers. Keep ordinary interpretation and parity coverage.
 
-1. Drop C4: L0182 stays compile-only on the legacy adapter permanently.
-2. Balancing: uniform by hash, not exact. Reverses the 2026-11-27 selection for C4 decision 5 (lifecycle §10.2).
-3. Published survey versions immutable; a revised survey is a new id. Reverses the 2026-11-27 selection for C4 decision 6 (lifecycle §10.3).
-4. Historical answered identities: handled per identity from the §6.2 report; no bulk change, no generation bump.
-5. Retire the merged C4 code listed in §5 after the `l0182r` release.
+Releases, production access, migrations, resets and all C5d holds remain unchanged.
+
+## 7. Decisions
+
+- Owner correction, 2026-12-01: L0182 receives ordinary C1-style identity interpretation; permanent compile-only routing from #506 is superseded.
+- The pure draw and immutable published candidate sets remain selected.
+- The stateful assignment/freeze/continuation design remains retired.
+- Historical cases remain owner-reviewed per identity, with no automatic resets or backfill writes.
+- Each release, activation, production read and broader retirement keeps its separate approval boundary.

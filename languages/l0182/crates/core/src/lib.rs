@@ -32,7 +32,7 @@ pub mod survey;
 use std::sync::{Arc, LazyLock};
 
 use async_trait::async_trait;
-use graffiticode_l0000::{Diagnostic, Dialect, Evaluator, Lexicon, NodeId, Op, Value};
+use graffiticode_l0000::{Ast, Diagnostic, Dialect, Evaluator, Lexicon, NodeId, Op, Value};
 
 use crate::attributes::{VOCAB, check_value};
 use crate::js::{Js, Obj};
@@ -92,14 +92,21 @@ impl Dialect for L0182 {
         "0182"
     }
 
+    /// Published survey data and the draw are immutable functions of the program. As with
+    /// the C1 languages, evaluate input-independent programs once into a value model; an
+    /// explicit read of upstream input stays a plan evaluated by the ordinary kernel.
+    fn input_independent(&self, ast: &Ast) -> bool {
+        !ast.reads_input()
+    }
+
     async fn eval(&self, cx: &mut Evaluator<'_>, id: NodeId, op: &Op, elts: &[NodeId]) -> Option<Value> {
         let tag = op.tag();
         if tag != "SURVEY" && tag != "RESPONSE" && !VOCAB.attributes.contains_key(tag) {
             return None;
         }
         let arg = cx.eval_arg(id, elts, 0).await;
-        // C4: a word that receives a pending value is suspended, never computed on. Only an
-        // interpretation with an assignment table can produce one (`assigned.rs`).
+        // Preserve the shared kernel's suspension rule for a pending argument. L0182 itself
+        // never creates an assignment request.
         if arg.contains_pending() {
             return Some(cx.suspend(&[]));
         }
@@ -109,12 +116,9 @@ impl Dialect for L0182 {
                 Ok(asked) => asked,
                 Err(message) => return Some(refuse(cx, message)),
             };
-            // `/compile` has no table and takes the pure draw (`draw.rs`); `/interpret` always
-            // has one (empty when the api passed none) and resolves from it.
-            let resolved = match cx.assignments() {
-                None => draw::resolve(cx, &*self.source, &asked),
-                Some(table) => assigned::resolve(cx, &*self.source, &asked, table),
-            };
+            // Compile and plan interpretation use the same pure draw. L0182 has no assignment
+            // exchange: value models are already complete and interpreted by identity.
+            let resolved = draw::resolve(cx, &*self.source, &asked);
             let loaded = match resolved {
                 assigned::Resolved::Loaded(loaded) => loaded,
                 assigned::Resolved::Pending(pending) => return Some(pending),

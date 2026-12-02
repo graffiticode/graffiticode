@@ -649,15 +649,14 @@ and opt-out; every attribute word with 25 kinds of value, alone and inside each 
 160 fixture surveys (the suite's, and data breaking each rule in `ranked.ts`, `rating.ts` and
 `scales.ts`) taken bare and answered; and hand-written cases (bad ids, draws across several
 expressions, sessions, record-literal responses, degenerate programs). A case with a `fixture` is
-served that data as the suite serves one (`Fixture` in `source.rs`); the rest use the installed
-surveys with no draws taken and `Math.random()` always 0 (in Rust, `Files::installed(|_| 0)`).
+served that data as the suite serves one (`Fixture` in `source.rs`); the rest record the installed TypeScript surveys with no draws taken and `Math.random()` always 0.
+Rust uses the pure draw, with those intended differences checked separately.
 
 3,606 cases. Every reachable error message in the TypeScript appears at least once; the only ones
 that do not ("no options", "not readable JSON", "No surveys are installed") cannot happen with
 the installed data. `tests/conformance.rs` requires the same JSON text, field order included, or
-the same errors, for all but the three cases below. `tests/dialect.rs` covers what one compile
-cannot: a session keeping its version across compiles, a full draw cycle, and `data` never
-reaching the output.
+the same errors, with the pure-draw cases explicitly separated and the differences below pinned. `tests/dialect.rs` covers stability across compiler instances, the independently pinned hash
+vectors, named versions, sessionless determinism, and unrelated input never reaching a survey.
 
 The deliberate differences, each pinned by its own test:
 
@@ -670,63 +669,37 @@ The deliberate differences, each pinned by its own test:
 - **A survey file that is not valid JSON** would name the parser's error in its message, which
   differs between `JSON.parse` and `serde_json`. No installed survey reaches it (untested).
 
-### The assignment exchange (`/interpret`, C4 slice 2)
+### Ordinary identity interpretation
 
-> **Retired path (owner decision, 2026-12-01).** C4 is dropped: L0182 is never interpreted, and
-> `/compile` takes the pure draw (`draw.rs`). This section describes merged code that no
-> production path calls; it is removed with the rest of the C4 code after the `l0182r` release
-> (`docs/c4-identity-alternative.md` §5). Its stateless `pick` and the backfill extractor are
-> kept: the compile uses the first, and the read-only report the second.
+L0182 follows the C1 contract. Its pure draw and immutable published survey sets let
+`input_independent` return `!ast.reads_input()`. A normal survey program therefore compiles to a
+complete value model containing its version and validated response. The shared `/interpret`
+returns that value unchanged in both modes, without consulting the source or drawing again.
 
-`/compile` has no assignment table and takes the pure draw (`draw.rs`). `/interpret` always has a table (empty when the api passes none), and `survey`
-resolves from it in `assigned.rs`, never drawing (`docs/c4-l0182-assignment-plan.md` decisions
-1, 2 and 7; the policies selected in `docs/c4-runtime-lifecycle.md` §10). Nothing calls it yet:
-L0182 isn't in the interpreter manifest, and the api side is a later, separately approved slice.
+Programs that read `data`, or use variables that may name it, stay plans. The ordinary kernel
+runs the plan against its upstream input and uses the same pure draw as `/compile`. Neither
+path consults an assignment table, emits `needsAssignment`, freezes a response or calls
+respondent authority. The old stateful C4 machinery is not restored.
 
-- **With a session,** the identity is `(survey ref, session)`, keyed in the table as the JSON
-  text of `[ref, session]` (`assigned::key`). An entry is `{ instance, digest, content? }`, or
-  `{ "absent": true }`, which gives today's "no survey" message.
-  - **A hit** serves the retained `content` when present, after checking that its digest matches
-    (`assignment-content-mismatch`). Otherwise it serves the current candidate with that instance
-    and digest (`assignment-content-missing` when none has it).
-  - **The instance must fit the ref** (`assignment-invalid` otherwise), retained content
-    included. A named ref (`SurveySource::named`) is served only as itself, and a survey id only
-    as `<id>-<n>`, never as itself.
-  - **A miss** asks: `{ identity: { survey, session }, key, ordinal, candidates: [{ instance,
-    digest, content }] }`, possibly with no candidates. The occurrence is pending, and the same
-    identity is asked for once per run.
-  - The digest is the SHA-256 of the file's exact bytes (`source::digest_of`).
-- **Without a session** (selected: stateless reads), nothing is requested, assigned or frozen.
-  - **The pick:** over the candidates sorted by instance name, the candidate at index
-    `u64_be(first 8 bytes of SHA-256("<program digest>\n<ref>\n<ordinal>")) mod n`
-    (`assigned::pick`).
-  - **The program digest** (`assigned::program_digest`) is the hex SHA-256 of a canonical text of
-    the program's graph: each node reachable from the root, visited once, written with its
-    children's ids. The work is linear, and shared subgraphs and cycles are safe. The dialect
-    never sees the api's model digest.
-  - Once anything in the run is pending, a later sessionless occurrence is suspended, so every
-    pick is made with the final call's ordinals.
-- **Pending** suspends every L0182 word that receives it.
-- **`SurveySource`** gained `candidates` and `missing`, which `Files` and `Fixture` implement from
-  the same rules as `load`.
+The interpreter manifest declares L0182 with immutable caps in both modes and no `getOrCreate`.
+This declaration is inert until a separately approved API activation sets
+`INTERPRETER_L0182=on` with a fresh compile generation. No deploy settings change with the
+identity-interpreter implementation.
 
-**The gate** (`tests/interpret.rs`) plays the api over every conformance case. Each case is
-exchanged to a result with progress on every call. It must equal a compile whose source serves
-exactly what the interpreter served, and it must equal today's compile except for the
-deliberate differences, which it counts:
-- a sessionless occurrence of a multi-version survey;
-- one session taking several surveys;
-- an identity computed at run time.
+`tests/interpret.rs` checks the entire 3,606-case corpus against ordinary compile in both modes
+and against several inputs. It also proves that a value interpretation never consults the
+source, input-dependent sessions take the ordinary plan path, obsolete tables cannot change
+the draw, and answering a survey keeps its version across value models. `tests/stateless.rs`
+keeps the bounded-DAG/cycle digest and stateless-picker regressions.
 
-`tests/assigned.rs` covers:
-- requests and hits;
-- one record per identity;
-- zero candidates and `absent`;
-- retained content after a version is removed;
-- the sessionless pick and its deferral;
-- an input-dependent session;
-- branching, computed sessions, suspended `set-var`, `map` and `filter`;
-- a six-call dependency chain.
+The TypeScript implementation is retained as the legacy parity reference; it gains no
+interpreter. The pure-draw differences remain explicit in compile conformance. The legacy
+assignment helpers in `assigned.rs` are unused except for the pure picker, program digest and
+extractor helpers; broader retirement remains a separate change.
+
+Activation bypasses old compile-cache entries. The compatibility report and owner decisions
+must therefore cover activation as well as the initial pure-draw release; leaving `rust-1`
+unchanged for the legacy release does not preserve historical cache hits under interpretation.
 
 **The backfill extractor** (`backfill::extract`, CLI `l0182-extract`, reading
 `{ program, output?, errors? }` on stdin) is pure. From a stored program and its saved output it
@@ -786,8 +759,9 @@ makes no network call at compile time. Run the deploy with `CLOUDSDK_PYTHON` poi
 The shared Rust server sends the same headers `app.ts` does: `/form`'s three `no-store` headers,
 `/assets/*`'s `immutable`, Express's static defaults and `Cross-Origin-Resource-Policy`
 (interpreter plan P4); read "What `app.ts` serves" before pointing the public hostname at `l0182r`. The
-session memory is per process in both, so moving traffic between `l0182` and `l0182r` forgets
-every session's version, as a restart does.
+legacy TypeScript draw is process-local; Rust uses the deterministic draw. Historical saved
+versions and fresh draws can differ at the transition, so the compatibility report and owner
+decisions precede release or activation.
 
 Rust conventions: `cargo fmt` (`rustfmt.toml`, 120 columns) and
 `cargo clippy --all-targets -- -D warnings` clean; `static/` and `target/` are gitignored build

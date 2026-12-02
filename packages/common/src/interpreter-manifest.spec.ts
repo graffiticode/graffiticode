@@ -10,7 +10,7 @@ import {
   stricterCacheClass,
 } from "./interpreter-manifest.js";
 
-// A declaration set for the helpers' tests; the manifest itself declares none yet.
+// Synthetic declarations for the helpers' tests, including the retired get-or-create shape.
 const DECLARED = {
   "0176": { interpreter: "interpreter", cacheCaps: { evaluate: "shared", present: "no-store" }, interprets: ["0158"] },
   "0182": { interpreter: "interpreter", cacheCaps: { evaluate: "private", present: "private" }, getOrCreate: true },
@@ -40,7 +40,17 @@ describe("interpreter-manifest", () => {
     }
     expect(capCacheClass("immutable", "0184", "present")).toBe("immutable");
     expect(capCacheClass("shared", "0184", "evaluate")).toBe("shared");
-    expect(Object.keys(INTERPRETER_DECLARATIONS)).toEqual(["0003", "0010", "0013", "0014", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0183", "0184", "0185", "0186", "0187"]);
+    expect(Object.keys(INTERPRETER_DECLARATIONS)).toEqual(["0003", "0010", "0013", "0014", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0186", "0187"]);
+  });
+
+  it("declares L0182 as an ordinary identity interpreter, with no get-or-create state", () => {
+    expect(INTERPRETER_MANIFEST_VERSION).toBe(11);
+    for (const lang of ["0182", "L0182", "182"]) {
+      expect(interpreterDeclarationFor(lang)).toEqual({
+        interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "immutable" }
+      });
+      expect(interpreterDeclarationFor(lang).getOrCreate).toBeUndefined();
+    }
   });
 
   it("declares L0185 (C3) with immutable caps, so its own claim decides: shared with an expiry when it fetched, immutable otherwise", () => {
@@ -57,7 +67,7 @@ describe("interpreter-manifest", () => {
     expect(capCacheClass("immutable", "0176", "evaluate")).toBe("immutable");
     expect(capCacheClass("shared", "0176", "evaluate")).toBe("shared");
     expect(interpreterLangFor("0158")).toBe("0158");
-    expect(INTERPRETER_MANIFEST_VERSION).toBe(10);
+    expect(INTERPRETER_MANIFEST_VERSION).toBe(11);
   });
 
   it("declares L0013 (C5d): no-store in both modes, whatever a result claims, and interprets nothing else", () => {
@@ -68,7 +78,7 @@ describe("interpreter-manifest", () => {
       }
     }
     expect(interpreterLangFor("0013")).toBe("0013");
-    expect(INTERPRETER_MANIFEST_VERSION).toBe(10);
+    expect(INTERPRETER_MANIFEST_VERSION).toBe(11);
   });
 
   it("finds a declaration by any spelling of the language", () => {

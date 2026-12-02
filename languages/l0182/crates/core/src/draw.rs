@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Which version `/compile` serves for a `survey` occurrence (`docs/c4-identity-alternative.md`
+//! Which version compile and ordinary plan interpretation serve for a `survey` occurrence (`docs/c4-identity-alternative.md`
 //! I1). A pure function of the identity: no memory, no store, the same on every instance and
 //! after every restart.
 //!
@@ -33,7 +33,7 @@ pub fn session_pick(survey: &str, session: &str, n: usize) -> usize {
     (u64::from_be_bytes(first) % n as u64) as usize
 }
 
-/// Resolves one occurrence for `/compile`.
+/// Resolves one occurrence for compile or ordinary plan interpretation.
 pub fn resolve(cx: &mut Evaluator<'_>, source: &dyn SurveySource, asked: &Asked) -> Resolved {
     let mut candidates = match source.candidates(&asked.id) {
         Ok(candidates) => candidates,
