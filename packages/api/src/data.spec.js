@@ -13,6 +13,7 @@ import { admin } from "./storage/firebase.js";
 import { clearFirestore } from "./testing/firestore.js";
 import { DATA1, DATA2, TASK1, TASK2 } from "./testing/fixture.js";
 import { normalizeLang } from "./admission.js";
+import { dataTask } from "./routes/chain.js";
 
 describe("data", () => {
   beforeEach(async () => {
@@ -430,24 +431,79 @@ describe("data", () => {
       await expect(compileStorer.get({ id })).resolves.toEqual(expect.objectContaining({ data: FAILURE }));
     });
 
-    it("logs a later stage that replaces an earlier stage's failure", async () => {
+    // Error handling, step 1, PR 1b: every chain stops at its first blocking
+    // failure, as admitted chains always have.
+    const TASK3 = { lang: "0000", code: { 1: { tag: "STR", elts: ["third"] }, 2: { tag: "EXPRS", elts: [1] }, 3: { tag: "PROG", elts: [2] }, root: 3 } };
+    const chainOf = async (...tasks) => {
+      let id = await taskStorer.create({ task: tasks[0] });
+      for (const task of tasks.slice(1)) id = taskStorer.appendIds(id, await taskStorer.create({ task }));
+      return id;
+    };
+
+    it("stops a chain at its tail's failure: the tail's diagnostics, and no later stage compiles", async () => {
+      // Right to left: TASK3 is the tail and runs first.
+      const id = await chainOf(TASK1, TASK2, TASK3);
+      mockCompileData(FAILURE);
+      const action = /** @type {any} */ ({});
+
+      await expect(api().get({ taskStorer, compileStorer, id, action })).resolves.toStrictEqual(FAILURE);
+
+      expect(compile).toHaveBeenCalledTimes(1);
+      expect(compile.mock.calls[0][0]).toEqual(expect.objectContaining({ code: TASK3.code }));
+      expect(action.compiled).toBeUndefined();
+      expect(action.noStore).toBe(true);
+      await expect(compileStorer.get({ id })).resolves.toBeUndefined();
+    });
+
+    it("stops at a middle stage's failure: the head never compiles", async () => {
+      const id = await chainOf(TASK1, TASK2, TASK3);
+      mockCompileData(DATA2);
+      mockCompileData(FAILURE);
+
+      await expect(api().get({ taskStorer, compileStorer, id })).resolves.toStrictEqual(FAILURE);
+
+      expect(compile).toHaveBeenCalledTimes(2);
+      expect(compile.mock.calls.map(([args]) => args.code)).toEqual([TASK3.code, TASK2.code]);
+    });
+
+    it("never logs an overwritten failure again: there is none to log", async () => {
       const log = jest.spyOn(console, "log").mockImplementation(() => {});
       try {
-        const id1 = await taskStorer.create({ task: TASK1 });
-        const id2 = await taskStorer.create({ task: TASK2 });
-        const id = taskStorer.appendIds(id1, id2);
-        // Right to left: TASK2 fails, then TASK1 succeeds on its output.
+        const id = await chainOf(TASK1, TASK2);
         mockCompileData(FAILURE);
         mockCompileData(DATA1);
 
-        await expect(api().get({ taskStorer, compileStorer, id })).resolves.toStrictEqual(DATA1);
+        await expect(api().get({ taskStorer, compileStorer, id })).resolves.toStrictEqual(FAILURE);
 
-        const lines = log.mock.calls.filter(([what]) => what === "stage-failure-overwritten");
-        expect(lines).toHaveLength(1);
-        expect(JSON.parse(String(lines[0][1]))).toEqual(expect.objectContaining({ id, failed: "s1", by: "s0", admitted: false }));
+        expect(compile).toHaveBeenCalledTimes(1);
+        expect(log.mock.calls.filter(([what]) => what === "stage-failure-overwritten")).toHaveLength(0);
       } finally {
         log.mockRestore();
       }
+    });
+
+    it("lets warnings and notes through: only a blocking error stops the chain", async () => {
+      const id = await chainOf(TASK1, TASK2);
+      const WARNED = { data: { val: "x" }, errors: [{ message: "deprecated", from: 0, to: 1, severity: "warning" }, { message: "fyi", from: -1, to: -1, severity: "info" }] };
+      mockCompileData(WARNED);
+      mockCompileData(DATA1);
+
+      await expect(api().get({ taskStorer, compileStorer, id })).resolves.toStrictEqual(DATA1);
+      expect(compile).toHaveBeenCalledTimes(2);
+    });
+
+    it("never reads a user's data as a failure: a data task whose JSON has an `errors` key still feeds the next stage", async () => {
+      // POST /compile appends the request's data as an L0000 data task; the
+      // kernel wraps its value as { data, errors }, so the user's own `errors`
+      // key is data (languages/l0000 compiler.rs envelope).
+      const USER = { errors: ["the user's own"], answer: 42 };
+      const id = await chainOf(TASK1, dataTask(USER));
+      mockCompileData({ data: USER, errors: [] });
+      mockCompileData(DATA1);
+
+      await expect(api().get({ taskStorer, compileStorer, id })).resolves.toStrictEqual(DATA1);
+      expect(compile).toHaveBeenCalledTimes(2);
+      expect(compile.mock.calls[1][0]).toEqual(expect.objectContaining({ code: TASK1.code, data: { data: USER, errors: [] } }));
     });
   });
 

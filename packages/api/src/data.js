@@ -20,6 +20,13 @@ import {
   interpretedRestrictions, legacyRestrictions, permanent, sharable, stageCacheKey, withoutStageMetadata,
 } from "./interpret.js";
 
+// A result with a blocking error: any error but a warning or a note
+// (severity "warning"/"info", error handling 2c). An error without a severity
+// (every one from before severity existed) blocks.
+const NON_BLOCKING = new Set(["warning", "info"]);
+const hasBlockingError = out =>
+  Array.isArray(out?.errors) && out.errors.some(e => !(e && typeof e === "object" && NON_BLOCKING.has(e.severity)));
+
 // A compile error that names why it failed (spec FAIL-01): `message` is the
 // text callers already read; `code` and `category` say which kind of failure;
 // `reason` and `recovery` are its public fields (common/public-error, PR 2b).
@@ -556,13 +563,21 @@ const buildGetData = ({
       const store = Boolean(key) && inputSharable && sharable(effective, now()) && !out?.errors?.length && reply?.revision === revision;
       return { out, own, baseUrl, store: store ? { key, revision, ...effective } : null, mode, record: { ...record, revision, cache: key && inputSharable && !refresh ? "miss" : "skip" } };
     };
-    // The first stage whose own compile failed, and whether a later stage's
-    // success has replaced that failure. Measured before ordinary chains stop
-    // at a failure as admitted ones do (proposal, step 1, PR 1b).
-    let failedStage = null;
-    let failureOverwritten = false;
+    // Whether a stage run in this request has failed (error handling, step 1,
+    // PR 1b). Every chain stops at its first blocking failure, as admitted
+    // ones always have: later stages never execute, and the failing stage's
+    // envelope (its diagnostics, its effects already collected) is the
+    // answer. Decided from each stage's own result, never from its input: a
+    // user-supplied data task (POST /compile) may carry an `errors` key of its
+    // own. A week of the stage-failure-overwritten log (1a), from
+    // 2026-11-27, found no chain that relied on a later stage replacing a
+    // failure.
+    let failed = false;
     const runStage = async (dataPromise, task, index) => {
       const data = await dataPromise;
+      // A stage before this one failed: this one never runs (above). Checked
+      // after the wait, since every stage's callback starts at once.
+      if (failed) return data;
       // Under a plan, the first failing stage stops the chain: later stages
       // never execute (spec ADMIT-03). Its effects are already reported.
       if (admitted && data?.errors?.length) return data;
@@ -675,14 +690,7 @@ const buildGetData = ({
       // use any existing compiles.
       async (dataPromise, task, index) => {
         const out = await runStage(dataPromise, task, index);
-        if (out?.errors?.length) {
-          failedStage ??= { index, lang: normalizeLang(task.lang) };
-        } else if (failedStage && !failureOverwritten) {
-          failureOverwritten = true;
-          console.log("stage-failure-overwritten", JSON.stringify({
-            id, failed: `s${failedStage.index}`, failedLang: failedStage.lang, by: `s${index}`, byLang: normalizeLang(task.lang), admitted: Boolean(admitted)
-          }));
-        }
+        if (hasBlockingError(out)) failed = true;
         return out;
       },
       Promise.resolve({})

@@ -276,6 +276,25 @@ describe("getData with interpreted stages", () => {
     expect(result.data.from).toEqual({ data: { y: 2, from: {} }, errors: [] });
   });
 
+  // Error handling, step 1, PR 1b: an interpreted chain stops at its first
+  // blocking failure too, whichever kind of stage fails.
+  it("stops at an interpreted stage's failure: the legacy head never compiles (1b)", async () => {
+    const FAILED = { data: null, errors: [{ message: "boom", from: -1, to: -1 }], revision: "r1" };
+    const t = setup({ interpretReply: () => FAILED });
+    const id = await t.chain([task("0000"), task("0900")]);
+    const result = await t.get(id);
+    expect(t.calls.map(c => `${c.call}:${c.lang}`)).toEqual(["model:0900", "interpret:0900"]);
+    expect(result.errors).toEqual([{ message: "boom", from: -1, to: -1 }]);
+  });
+
+  it("stops at a legacy stage's failure: the interpreted head never runs (1b)", async () => {
+    const t = setup({ compileReply: () => ({ data: null, errors: [{ message: "refused", from: -1, to: -1 }] }) });
+    const id = await t.chain([task("0900"), task("0000")]);
+    const result = await t.get(id);
+    expect(t.calls.map(c => `${c.call}:${c.lang}`)).toEqual(["compile:0000"]);
+    expect(result.errors).toEqual([{ message: "refused", from: -1, to: -1 }]);
+  });
+
   it("names stages by chain position, the same on every run, and presents only at the head", async () => {
     const t = setup();
     const id = await t.chain([task("0900", "a"), task("0000", "b"), task("0900", "c"), task("0901", "d")]);
@@ -494,13 +513,16 @@ describe("getData with interpreted stages", () => {
     expect(t.interpreter.interpret).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps a stage with compile errors out of every cache, and forwards them as a legacy stage would", async () => {
+  // Before 1b the errors were forwarded to the next stage, as a legacy
+  // stage's were; now the chain stops there (error handling, step 1, PR 1b).
+  it("keeps a stage with compile errors out of every cache, and stops the chain there", async () => {
     const t = setup();
     t.interpreter.model.mockResolvedValueOnce({ model: null, errors: [{ message: "bad", from: 0, to: 1 }], revision: "r1" });
     const id = await t.chain([task("0000"), task("0900")]);
-    await t.get(id);
+    const result = await t.get(id);
     expect(t.interpreter.interpret).not.toHaveBeenCalled();
-    expect(t.calls.find(c => c.call === "compile").data).toEqual({ data: null, errors: [{ message: "bad", from: 0, to: 1 }] });
+    expect(t.calls.find(c => c.call === "compile")).toBeUndefined();
+    expect(result.errors).toEqual([{ message: "bad", from: 0, to: 1 }]);
     expect(t.stageResults.put).not.toHaveBeenCalled();
   });
 
