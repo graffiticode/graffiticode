@@ -24,7 +24,9 @@ const queryView = q => ({
   orderBy: (...args) => queryView(q.orderBy(...args)),
   limit: n => queryView(q.limit(n)),
   startAfter: (...args) => queryView(q.startAfter(...args)),
-  get: async () => (await q.get()).docs.map(snapshot)
+  get: async () => (await q.get()).docs.map(snapshot),
+  // An aggregation: how many documents match, without reading any of them.
+  count: async () => (await q.count().get()).data().count
 });
 
 // The store, read-only: collections to query, documents to read.
@@ -77,24 +79,90 @@ const tasksIn = docId => String(docId).split("@")[0].split(/[ +]/).flatMap(part 
   }
 });
 
+// A read that didn't finish. The message is fixed text naming what stopped it (never a document's
+// id or content), so it can be logged; `kind` is "cap", "deadline" or "upstream".
+export class CompatReadError extends Error {
+  constructor(kind, message) {
+    super(message);
+    this.name = "CompatReadError";
+    this.kind = kind;
+  }
+}
+
+// gRPC codes worth another attempt: DEADLINE_EXCEEDED, RESOURCE_EXHAUSTED, ABORTED, INTERNAL,
+// UNAVAILABLE. Anything else (PERMISSION_DENIED above all) fails at once.
+const RETRYABLE = new Set([4, 8, 10, 13, 14]);
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+// The limits one run reads under. `deadlineAt` is a time (ms); every call races it.
+const limitsOf = ({ maxTasks = Infinity, maxCompiles = Infinity, deadlineAt = Infinity, retries = 3, backoffMs = 250, now = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) =>
+  ({ maxTasks, maxCompiles, deadlineAt, retries, backoffMs, now, sleep });
+
+// One call, raced against the deadline, retried a bounded number of times on a retryable code.
+const call = async (limits, what, fn) => {
+  for (let attempt = 0; ; attempt++) {
+    const left = limits.deadlineAt - limits.now();
+    if (left <= 0) throw new CompatReadError("deadline", `the run's deadline passed while reading ${what}`);
+    let timer;
+    try {
+      // No deadline, or one beyond a timer's range (Node fires a longer delay at once): no race.
+      if (!Number.isFinite(left) || left > MAX_TIMER_MS) return await fn();
+      return await Promise.race([
+        fn(),
+        new Promise((_resolve, reject) => { timer = setTimeout(() => reject(new CompatReadError("deadline", `the run's deadline passed while reading ${what}`)), left); })
+      ]);
+    } catch (err) {
+      if (err instanceof CompatReadError) throw err;
+      const code = typeof err?.code === "number" ? err.code : null;
+      if (code === null || !RETRYABLE.has(code) || attempt >= limits.retries) {
+        throw new CompatReadError("upstream", `reading ${what} failed (code ${code ?? "unknown"}, attempt ${attempt + 1})`);
+      }
+      await limits.sleep(Math.min(limits.backoffMs * 2 ** attempt, Math.max(0, limits.deadlineAt - limits.now())));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+};
+
+// The counts the full read would see, by aggregation queries only: never a document read, and no
+// fallback to one if an aggregation fails.
+export async function compatCounts({ db = admin.firestore(), ...limitOptions } = {}) {
+  const store = readOnly(db);
+  const limits = limitsOf(limitOptions);
+  const tasks = {};
+  for (const lang of L0182) {
+    tasks[lang] = await call(limits, "the task count", () => store.collection("tasks").where("lang", "==", lang).count());
+  }
+  const compiles = await call(limits, "the compile count", () => store.collection("compiles").count());
+  return { tasks, compiles };
+}
+
 // Records for every L0182 task: one per compile saved with it at the head (whatever the id's
 // encoding: one task or several, a composition, generation suffixes), and one with `output: null`
 // for a task with none. A compile id can't be found from its task's id by prefix (several task
 // ids encode together), so the compiles are scanned, read-only, and each id decoded. `stats`
 // counts what was read and passed over.
-export async function * compatRecords({ db = admin.firestore(), pageSize = 200, stats = /** @type {Record<string, number>} */ ({}) } = {}) {
+//
+// Bounded: at most `maxTasks` task documents and `maxCompiles` compile documents are read (each
+// page asks for no more than what's left); reaching a cap with more left to read is a "cap" error,
+// found by an aggregation, never by reading past it. Every call races `deadlineAt`, and a
+// retryable failure is tried again at most `retries` times. A failure throws CompatReadError, and
+// the records already yielded are not a complete read.
+export async function * compatRecords({ db = admin.firestore(), pageSize = 200, stats = /** @type {Record<string, number>} */ ({}), ...limitOptions } = {}) {
   const store = readOnly(db);
+  const limits = limitsOf(limitOptions);
   // Counted here, and kept in `stats` as they change, for the caller to read.
   const counts = Object.assign(stats, { tasks: 0, compilesRead: 0, compilesUndecodable: 0, compilesWithL0182NotHead: 0, records: 0 });
   const programs = new Map();
+  const taskBudget = { left: limits.maxTasks };
   for (const lang of L0182) {
-    for await (const task of pages(store.collection("tasks").where("lang", "==", lang), pageSize)) {
+    for await (const task of pages(store.collection("tasks").where("lang", "==", lang), { pageSize, budget: taskBudget, limits, what: "tasks" })) {
       programs.set(task.id, task.data().code ?? null);
     }
   }
   counts.tasks = programs.size;
   const compiled = new Set();
-  for await (const compile of pages(store.collection("compiles"), pageSize)) {
+  for await (const compile of pages(store.collection("compiles"), { pageSize, budget: { left: limits.maxCompiles }, limits, what: "compiles" })) {
     counts.compilesRead += 1;
     const head = headTask(compile.id);
     if (head === null) {
@@ -117,15 +185,24 @@ export async function * compatRecords({ db = admin.firestore(), pageSize = 200, 
   }
 }
 
-// A query's documents, page by page in document-id order.
-async function * pages(query, pageSize) {
+// A query's documents, page by page in document-id order, each page no larger than the budget
+// left. With the budget spent, an aggregation says whether anything remains: if so, the cap.
+async function * pages(query, { pageSize, budget, limits, what }) {
   let after = null;
   for (;;) {
-    let q = query.orderBy(documentId()).limit(pageSize);
+    if (budget.left <= 0) {
+      const rest = after === null ? query : query.where(documentId(), ">", after);
+      const remaining = await call(limits, what, () => rest.count());
+      if (remaining > 0) throw new CompatReadError("cap", `the cap on ${what} was reached with more left to read`);
+      return;
+    }
+    const size = Math.min(pageSize, budget.left);
+    let q = query.orderBy(documentId()).limit(size);
     if (after) q = q.startAfter(after);
-    const page = await q.get();
+    const page = await call(limits, what, () => q.get());
+    budget.left -= page.length;
     yield * page;
-    if (page.length < pageSize) return;
+    if (page.length < size) return;
     after = page[page.length - 1].id;
   }
 }

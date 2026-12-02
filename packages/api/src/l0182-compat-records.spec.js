@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { admin } from "./storage/firebase.js";
 import { encodeId } from "./storage/tasks.js";
 import { clearFirestore } from "./testing/firestore.js";
-import { compatRecords, headTask, readOnly } from "./l0182-compat-records.js";
+import { CompatReadError, compatCounts, compatRecords, headTask, readOnly } from "./l0182-compat-records.js";
 
 const db = () => admin.firestore();
 const program = session => ({ root: 1, 1: { tag: "PROG", elts: [2] }, 2: { tag: "STR", elts: [session] } });
@@ -137,4 +137,98 @@ describe("l0182-compat-records", () => {
     expect(code).not.toMatch(/storage\/compile\.js/);
     expect(code).not.toMatch(/buildCompileStorer|compileStorer/);
   });
+
+  // --- bounds (the production run's prerequisites) ---------------------------------------
+
+  it("reads to an exact cap at every page boundary, and refuses one short of it", async () => {
+    await seed();
+    for (let i = 0; i < 4; i++) await db().doc(`compiles/${encodeId({ taskIds: [`task-x${i}`] })}`).set({ data: "{}" });
+    const total = (await db().collection("compiles").get()).size;
+    for (const pageSize of [1, 2, 3, total, total + 1]) {
+      const { db: idb, log } = instrumented(db());
+      const stats = {};
+      await all({ db: idb, pageSize, maxCompiles: total, stats });
+      expect(stats.compilesRead).toBe(total);
+      const limits = log.limits.filter(([path]) => path === "compiles").map(([, n]) => n);
+      // Each page asks for no more than is left, and never more than the page size.
+      expect(limits.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(total);
+      expect(Math.max(...limits)).toBeLessThanOrEqual(pageSize);
+    }
+    for (const pageSize of [1, 2, total]) {
+      const stats = {};
+      await expect(all({ pageSize, maxCompiles: total - 1, stats })).rejects.toMatchObject({ name: "CompatReadError", kind: "cap" });
+      expect(stats.compilesRead).toBeLessThanOrEqual(total - 1);
+    }
+    // A cap of nothing reads nothing.
+    const { db: idb, log } = instrumented(db());
+    await expect(all({ db: idb, maxCompiles: 0 })).rejects.toMatchObject({ kind: "cap" });
+    expect(log.reads.compiles).toBe(0);
+  });
+
+  it("bounds the task read the same way, across both language labels", async () => {
+    await seed();
+    await expect(all({ pageSize: 1, maxTasks: 3 })).resolves.toBeDefined();
+    await expect(all({ pageSize: 1, maxTasks: 2 })).rejects.toMatchObject({ kind: "cap" });
+    await expect(all({ pageSize: 2, maxTasks: 2 })).rejects.toMatchObject({ kind: "cap" });
+  });
+
+  it("retries a retryable failure a bounded number of times, and never a permanent one", async () => {
+    await seed();
+    const failing = (code, times) => {
+      let left = times;
+      return instrumented(db(), { beforeGet: () => { if (left-- > 0) throw Object.assign(new Error("boom task-a"), { code }); } });
+    };
+    const noSleep = { sleep: async () => {} };
+    const ok = failing(14, 2);
+    await expect(all({ db: ok.db, retries: 2, ...noSleep })).resolves.toBeDefined();
+    const tooMany = failing(14, 3);
+    await expect(all({ db: tooMany.db, retries: 2, ...noSleep })).rejects.toMatchObject({ kind: "upstream" });
+    expect(tooMany.log.attempts).toBe(3);
+    const denied = failing(7, 1);
+    const err = await all({ db: denied.db, retries: 5, ...noSleep }).catch(e => e);
+    expect(err).toMatchObject({ kind: "upstream" });
+    expect(denied.log.attempts).toBe(1);
+    // The message is fixed text: nothing from the failure itself.
+    expect(err.message).not.toMatch(/boom|task-a/);
+  });
+
+  it("enforces the deadline, before a call and during one", async () => {
+    await seed();
+    await expect(all({ deadlineAt: Date.now() - 1 })).rejects.toMatchObject({ kind: "deadline" });
+    const slow = instrumented(db(), { beforeGet: () => new Promise(resolve => setTimeout(resolve, 300)) });
+    await expect(all({ db: slow.db, deadlineAt: Date.now() + 50 })).rejects.toMatchObject({ kind: "deadline" });
+  });
+
+  it("counts by aggregation only, with no document read and no fallback to one", async () => {
+    await seed();
+    const { db: idb, log } = instrumented(db());
+    expect(await compatCounts({ db: idb })).toStrictEqual({ tasks: { "0182": 2, L0182: 1 }, compiles: 4 });
+    expect(log.reads.tasks + log.reads.compiles).toBe(0);
+    const broken = instrumented(db(), { beforeCount: () => { throw Object.assign(new Error("x"), { code: 9 }); } });
+    await expect(compatCounts({ db: broken.db })).rejects.toBeInstanceOf(CompatReadError);
+    expect(broken.log.reads.tasks + broken.log.reads.compiles).toBe(0);
+  });
 });
+
+// A Firestore whose queries record their page limits, document reads and aggregations, with
+// optional faults before a read (`beforeGet`) or an aggregation (`beforeCount`).
+function instrumented(real, hooks = {}) {
+  const log = { limits: [], reads: { tasks: 0, compiles: 0 }, attempts: 0, counts: 0 };
+  const wrap = (q, path) => ({
+    where: (...a) => wrap(q.where(...a), path),
+    orderBy: (...a) => wrap(q.orderBy(...a), path),
+    limit: n => { log.limits.push([path, n]); return wrap(q.limit(n), path); },
+    startAfter: (...a) => wrap(q.startAfter(...a), path),
+    get: async () => {
+      log.attempts += 1;
+      await hooks.beforeGet?.(path);
+      const snap = await q.get();
+      log.reads[path] += snap.size;
+      return snap;
+    },
+    count: () => ({ get: async () => { log.counts += 1; await hooks.beforeCount?.(path); return q.count().get(); } }),
+    doc: id => q.doc(id)
+  });
+  // A stand-in for the reader's store: only what the reader calls.
+  return { db: /** @type {any} */ ({ collection: path => wrap(real.collection(path), path) }), log };
+}

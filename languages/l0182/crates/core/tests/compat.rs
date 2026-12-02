@@ -156,32 +156,140 @@ fn identifiers_are_redacted_by_default_and_survey_content_never_appears() {
     assert!(!raw.contains(&title) && !redacted.contains(&title));
 }
 
-#[test]
-fn the_cli_reads_records_and_writes_the_report() {
-    let lines = [
+/// A new, empty directory for one test's files, removed when dropped.
+struct TempDir(std::path::PathBuf);
+impl TempDir {
+    fn new(name: &str) -> TempDir {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("l0182-compat-{name}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        TempDir(dir)
+    }
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Runs the CLI over `input` (written as is), returning its exit code, stdout and stderr.
+fn cli(args: &[&str], input: &str) -> (i32, String, String) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_l0182-compat"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    (out.status.code().unwrap_or(-1), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+}
+
+fn cli_lines() -> Vec<Json> {
+    vec![
         json!({ "task": "task-1", "program": program("civic-priorities", "s-2", true), "output": shown("civic-priorities", "s-2", "civic-priorities-3", true) }),
         json!({ "task": "task-2", "program": program("workplace-pulse", "s-9", false), "output": null }),
-    ];
-    let run = |args: &[&str]| -> Json {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_l0182-compat"))
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut stdin = child.stdin.take().unwrap();
-        for line in &lines {
-            writeln!(stdin, "{line}").unwrap();
-        }
-        drop(stdin);
-        let out = child.wait_with_output().unwrap();
-        assert!(out.status.success());
-        serde_json::from_slice(&out.stdout).unwrap()
-    };
-    let redacted = run(&[]);
+    ]
+}
+
+fn joined(lines: &[Json]) -> String {
+    lines.iter().map(|l| format!("{l}\n")).collect()
+}
+
+fn ended(lines: &[Json]) -> String {
+    format!("{}{}\n", joined(lines), json!({ "end": true, "records": lines.len() }))
+}
+
+#[test]
+fn the_cli_reads_records_and_writes_the_report() {
+    let (code, out, _) = cli(&[], &ended(&cli_lines()));
+    assert_eq!(code, 0);
+    let redacted: Json = serde_json::from_str(&out).unwrap();
     assert_eq!(redacted["summary"]["byStatus"], json!({ "differs": 1, "no-evidence": 1 }));
-    assert!(!redacted.to_string().contains("s-2"));
-    assert_eq!(run(&["--raw"])["identities"][0]["session"], "s-2");
+    assert!(!out.contains("s-2"));
+    let (_, raw, _) = cli(&["--raw"], &ended(&cli_lines()));
+    assert_eq!(serde_json::from_str::<Json>(&raw).unwrap()["identities"][0]["session"], "s-2");
+}
+
+// --- the bounded run (end marker, both reports, private files) -------------------------------
+
+#[test]
+fn input_without_the_end_marker_is_an_incomplete_read_and_writes_nothing() {
+    let dir = TempDir::new("incomplete");
+    let out = dir.path().join("report.json");
+    let raw = dir.path().join("report-raw.json");
+    let args = ["--out", out.to_str().unwrap(), "--raw-out", raw.to_str().unwrap()];
+    let lines = cli_lines();
+    let bad = [
+        // The reader stopped part way: no marker.
+        (joined(&lines), "without the reader's end marker"),
+        (String::new(), "without the reader's end marker"),
+        // A marker whose count isn't what was read.
+        (format!("{}{}\n", joined(&lines), json!({ "end": true, "records": 3 })), "count isn't the number of records"),
+        // Anything after the marker.
+        (format!("{}{}\n", ended(&lines), lines[0]), "after the end marker"),
+    ];
+    for (input, why) in bad {
+        let (code, stdout, stderr) = cli(&args, &input);
+        assert_eq!(code, 2, "{why}");
+        assert!(stderr.contains(why), "{stderr}");
+        assert!(stdout.is_empty());
+        assert!(!out.exists() && !raw.exists(), "{why}: nothing written");
+    }
+    // Without output files, nothing reaches stdout either.
+    let (code, stdout, _) = cli(&[], &joined(&lines));
+    assert_eq!((code, stdout.as_str()), (2, ""));
+}
+
+#[test]
+fn malformed_input_is_refused_without_echoing_a_record() {
+    let secret = "a private answer";
+    let inputs = [
+        format!("{{\"task\": \"t\", \"program\": \"{secret}\"\n"), // not valid JSON
+        format!("{}\n", json!({ "program": secret })),             // not a record
+        format!("{}\n", json!({ "task": 7, "program": { "x": secret } })), // not a record
+    ];
+    for input in inputs {
+        let (code, stdout, stderr) = cli(&[], &input);
+        assert_eq!(code, 2);
+        assert!(stdout.is_empty());
+        assert!(!stderr.contains(secret), "{stderr}");
+        assert!(stderr.contains("line 1:"), "{stderr}");
+    }
+}
+
+#[test]
+fn both_reports_come_from_one_input_into_new_private_files() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new("both");
+    let out = dir.path().join("report.json");
+    let raw = dir.path().join("report-raw.json");
+    let args = ["--out", out.to_str().unwrap(), "--raw-out", raw.to_str().unwrap()];
+    let (code, stdout, _) = cli(&args, &ended(&cli_lines()));
+    assert_eq!((code, stdout.as_str()), (0, ""));
+    let redacted: Json = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+    let rawr: Json = serde_json::from_str(&std::fs::read_to_string(&raw).unwrap()).unwrap();
+    assert_eq!(redacted["redacted"], true);
+    assert_eq!(rawr["redacted"], false);
+    // The same records: the same summary and statuses, only the identifiers differ.
+    assert_eq!(redacted["summary"], rawr["summary"]);
+    let statuses =
+        |r: &Json| r["identities"].as_array().unwrap().iter().map(|i| i["status"].clone()).collect::<Vec<_>>();
+    assert_eq!(statuses(&redacted), statuses(&rawr));
+    for f in [&out, &raw] {
+        assert_eq!(std::fs::metadata(f).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    // An existing report is never overwritten; what this run created is removed.
+    std::fs::remove_file(&out).unwrap();
+    let before = std::fs::read_to_string(&raw).unwrap();
+    let (code, _, stderr) = cli(&args, &ended(&cli_lines()));
+    assert_eq!(code, 3, "{stderr}");
+    assert!(!out.exists(), "the redacted report this run wrote is removed");
+    assert_eq!(std::fs::read_to_string(&raw).unwrap(), before);
 }
 
 // --- review regressions (1d52c973) -------------------------------------------------------

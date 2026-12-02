@@ -743,9 +743,22 @@ It never draws, evaluates a survey, or reads a store. `tests/backfill.rs` covers
 
 **The compatibility report** (`compat::report`, CLI `l0182-compat`) is the pre-release report
 for the pure draw (`docs/c4-identity-alternative.md` §6.2). It reads records from stdin, one
-`{ task, program, output?, errors? }` per line, written by
-`packages/api/tools/l0182-compat-records.js`. That reader is read-only: it never uses the compile
-store's counting `get`, and refuses a real project without `--production-read-approved`.
+`{ task, program, output?, errors? }` per line, ending with the reader's end marker
+`{ "end": true, "records": n }`. Input without the marker, or with a wrong count, is an
+incomplete read: the CLI exits 2 and writes nothing. `--out` and `--raw-out` write the redacted
+and raw reports from the same input, each to a new 0600 file (an existing one is refused). Error
+messages are fixed text with a line number, never a record's content.
+
+Runs go through `packages/api/tools/l0182-compat-run.js` (`count`: aggregation queries only;
+`full`: the bounded read piped into this CLI).
+- **Reading:** the reader is read-only and never uses the compile store's counting `get`. It reads
+  at most `--max-tasks` / `--max-compiles` documents, every call races a deadline, and retries are
+  bounded.
+- **Credentials:** a real project is read only as an impersonated service account, with the
+  project and database named, and only with `--production-read-approved`.
+- **Publishing:** reports are published under their final names only when both processes finish.
+  Statistics go to `stats.json`, or `stats.incomplete.json` with a nonzero exit. The output
+  directory is 0700 and nothing is overwritten.
 
 For every identity, the report sets the versions saved compiles demonstrate beside the I1 pick
 (`draw::session_pick` over the installed candidates, sorted by name). It separates answered
