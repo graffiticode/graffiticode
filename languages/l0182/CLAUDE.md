@@ -627,7 +627,9 @@ them is on the compile path. The compile calls no library worth keeping in JavaS
   canonical JSON, the bytes `@graffiticode/common/canonical` writes) or for the identity in any
   program (SHA-256 of `"<ref>\n<session>"`). The order is a named version, then the program's
   entry, then the identity's entry, then the draw. A kept version that isn't installed is refused,
-  never redrawn. Two entries for one key never load, which is how conflicting evidence surfaces.
+  never redrawn, and so is a matched entry labelled with another survey. Two entries for one key,
+  or entries labelling one identity with different surveys, never load: that is how conflicting
+  evidence surfaces.
   The lookup runs inside `draw::resolve`, so compile, value models and input-dependent plans all
   agree. The program comes from the kernel's `Evaluator::program`, and nothing in a result or a
   model records that a manifest was consulted.

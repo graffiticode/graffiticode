@@ -77,7 +77,14 @@ pub fn resolve(
     if !preservation.is_empty() {
         let identity = identity_key(&survey, session);
         let program = this_program(cx);
-        if let Some(entry) = preservation.lookup(Some(&program), &identity).filter(|e| e.survey == survey) {
+        if let Some(entry) = preservation.lookup(Some(&program), &identity) {
+            // A matched entry is used or refused, never skipped: one labelled with another survey
+            // is inconsistent, and drawing past it would serve what the manifest meant to replace.
+            if entry.survey != survey {
+                return Resolved::Refused(Diagnostic::new(
+                    "survey: the version kept for this response belongs to another survey".to_owned(),
+                ));
+            }
             return match candidates.iter().find(|c| c.instance == entry.version) {
                 Some(kept) => match parse(&kept.instance, &kept.text) {
                     Ok(data) => Resolved::Loaded(Loaded { instance: Js::Str(kept.instance.clone()), data }),

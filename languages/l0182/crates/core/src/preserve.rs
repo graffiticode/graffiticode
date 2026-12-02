@@ -35,7 +35,10 @@
 //!
 //! Two entries for one key are refused when the manifest loads, whether or not their versions
 //! agree: conflicting evidence is reported to whoever builds the manifest, and never becomes a
-//! runtime behaviour by itself. A program entry that disagrees with its identity's entry is
+//! runtime behaviour by itself. So are two entries that label one identity key with different
+//! surveys. An identity key is a hash, so a label can't be checked against it when the manifest
+//! loads; at an occurrence, a matched entry whose survey isn't the occurrence's is refused with a
+//! diagnostic, never skipped for the draw. A program entry that disagrees with its identity's entry is
 //! allowed (the program entry wins) and is listed by [`Preservation::conflicts`].
 //!
 //! **The manifest is a private build input.** `build.rs` embeds the file named by
@@ -142,6 +145,9 @@ impl Preservation {
         let mut by_program: HashMap<(String, String), (usize, Entry)> = HashMap::new();
         let mut by_identity: HashMap<String, (usize, Entry)> = HashMap::new();
         let mut problems: Vec<String> = Vec::new();
+        // The survey each identity key is labelled with, and the first entry that said so: every
+        // entry for one identity (program-scoped or not) must name the same survey.
+        let mut labels: HashMap<String, (usize, String)> = HashMap::new();
         for (n, raw) in entries.iter().enumerate() {
             let entry = match Self::entry(n, raw) {
                 Ok(entry) => entry,
@@ -150,6 +156,17 @@ impl Preservation {
                     continue;
                 }
             };
+            match labels.get(&entry.identity) {
+                Some((at, label)) if *label != entry.survey => {
+                    problems
+                        .push(format!("preservation: entries {at} and {n} label one identity with different surveys"));
+                    continue;
+                }
+                Some(_) => {}
+                None => {
+                    labels.insert(entry.identity.clone(), (n, entry.survey.clone()));
+                }
+            }
             let earlier = match &entry.program {
                 Some(program) => {
                     by_program.get(&(program.clone(), entry.identity.clone())).map(|(at, e)| (*at, e.clone()))

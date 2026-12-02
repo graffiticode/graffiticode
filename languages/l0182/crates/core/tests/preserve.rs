@@ -272,6 +272,72 @@ async fn a_kept_version_that_isnt_installed_is_refused_not_redrawn() {
     assert!(format!("{errors:?}").contains("civic-priorities-99"), "{errors:?}");
 }
 
+/// A manifest that is valid (installed versions, well-formed) but whose matched entry is
+/// labelled with another survey: built without the combined-label check, as one entry each.
+fn mislabelled(program: Option<String>) -> Preservation {
+    let mut entry =
+        json!({"identity": ik("civic-priorities", "s-1"), "survey": "workplace-pulse", "version": "workplace-pulse-2"});
+    if let Some(program) = program {
+        entry["program"] = json!(program);
+    }
+    manifest(json!([entry]))
+}
+
+async fn refused(c: &Compiler, code: &Json) -> String {
+    let out = c.compile(code, &json!({}), &json!({}), Identity::default()).await;
+    let errors = format!("{:?}", out.result.expect_err("refused, not drawn"));
+    let model = c.model(code, &json!({})).await.expect_err("no model either");
+    assert!(format!("{model:?}").contains("belongs to another survey"), "{model:?}");
+    errors
+}
+
+#[tokio::test]
+async fn a_matched_program_entry_for_another_survey_is_refused_not_drawn() {
+    let code = one("civic-priorities", Some("s-1"), false);
+    let c = compiler(mislabelled(Some(program_key(&code))));
+    assert!(refused(&c, &code).await.contains("belongs to another survey"));
+    // Another program of the identity doesn't match the program entry, so it draws as before.
+    assert_eq!(
+        instances(&compiled(&c, &one("civic-priorities", Some("s-1"), true), &json!({})).await),
+        ["civic-priorities-6"]
+    );
+}
+
+#[tokio::test]
+async fn a_matched_identity_entry_for_another_survey_is_refused_not_drawn() {
+    let c = compiler(mislabelled(None));
+    for code in [one("civic-priorities", Some("s-1"), false), one("civic-priorities", Some("s-1"), true)] {
+        assert!(refused(&c, &code).await.contains("belongs to another survey"));
+    }
+}
+
+#[test]
+fn entries_that_label_one_identity_with_different_surveys_never_load() {
+    // The review's case: an identity entry keeping civic-priorities-3, and a program entry with
+    // the same program and identity keys labelled workplace-pulse. Each is valid alone.
+    let code = one("civic-priorities", Some("s-1"), false);
+    let key = ik("civic-priorities", "s-1");
+    for entries in [
+        json!([
+            {"identity": key, "survey": "civic-priorities", "version": "civic-priorities-3"},
+            {"program": program_key(&code), "identity": key, "survey": "workplace-pulse", "version": "workplace-pulse-2"}
+        ]),
+        json!([
+            {"program": program_key(&code), "identity": key, "survey": "workplace-pulse", "version": "workplace-pulse-2"},
+            {"identity": key, "survey": "civic-priorities", "version": "civic-priorities-3"}
+        ]),
+        json!([
+            {"program": "a".repeat(64), "identity": key, "survey": "civic-priorities", "version": "civic-priorities-3"},
+            {"program": "b".repeat(64), "identity": key, "survey": "workplace-pulse", "version": "workplace-pulse-2"}
+        ]),
+    ] {
+        let err =
+            Preservation::parse(&serde_json::to_vec(&json!({"schema": 1, "entries": entries})).unwrap()).unwrap_err();
+        assert!(err.contains("entries 0 and 1 label one identity with different surveys"), "{err}");
+        assert!(!err.contains(&key), "{err}");
+    }
+}
+
 // ---- The manifest: conflicting evidence and its shape ----------------------------------------
 
 #[test]

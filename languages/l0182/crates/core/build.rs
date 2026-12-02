@@ -50,8 +50,7 @@ fn main() {
 fn preservation(crate_dir: &Path) {
     use sha2::{Digest, Sha256};
 
-    let lock_path =
-        fs::canonicalize(crate_dir.join("preservation.lock.json")).expect("preservation.lock.json exists");
+    let lock_path = fs::canonicalize(crate_dir.join("preservation.lock.json")).expect("preservation.lock.json exists");
     println!("cargo:rerun-if-changed={}", lock_path.display());
     println!("cargo:rerun-if-env-changed=L0182_PRESERVATION_MANIFEST");
     let lock: serde_json::Value =
