@@ -158,9 +158,10 @@ export async function * compatRecords({ db = admin.firestore(), pageSize = 200, 
   for (const lang of L0182) {
     for await (const task of pages(store.collection("tasks").where("lang", "==", lang), { pageSize, budget: taskBudget, limits, what: "tasks" })) {
       programs.set(task.id, task.data().code ?? null);
+      // Counted as each is read, so a read that stops part way reports what it did read.
+      counts.tasks = programs.size;
     }
   }
-  counts.tasks = programs.size;
   const compiled = new Set();
   for await (const compile of pages(store.collection("compiles"), { pageSize, budget: { left: limits.maxCompiles }, limits, what: "compiles" })) {
     counts.compilesRead += 1;

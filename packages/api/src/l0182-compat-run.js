@@ -22,7 +22,7 @@ import { closeSync, constants, existsSync, linkSync, mkdirSync, openSync, statSy
 import { join } from "node:path";
 import { CompatReadError, compatCounts, compatRecords } from "./l0182-compat-records.js";
 
-export const FINAL = { report: "report.json", raw: "report-raw.json", stats: "stats.json", incomplete: "stats.incomplete.json", counts: "counts.json" };
+export const FINAL = { report: "report.json", raw: "report-raw.json", stats: "stats.json", incomplete: "stats.incomplete.json", counts: "counts.json", countsIncomplete: "counts.incomplete.json" };
 
 // Refused before anything was read (arguments, the output directory).
 export class CompatRunError extends Error {
@@ -69,73 +69,159 @@ const writeNew = (path, text) => {
   }
 };
 
-// Moves a finished temporary file to its final name, refusing to replace one.
-const publish = (tmp, final) => {
-  linkSync(tmp, final);
-  unlinkSync(tmp);
-};
-
 const reasonOf = err => (err instanceof CompatReadError || err instanceof CompatRunError || err instanceof CompatIncompleteError ? err.message : `internal error (${err?.code ?? err?.name ?? "unknown"})`);
 
-// The count: aggregations only.
+// A run's numeric bounds, checked before anything is read. A cap that is given is a non-negative
+// safe integer (Infinity included is refused: it is what a too-long digit string becomes); only an
+// absent cap is unbounded, which only a test leaves. A deadline that is given is a finite time
+// still ahead.
+/** @typedef {{ maxTasks?: number, maxCompiles?: number, deadlineAt?: number, retries?: number, backoffMs?: number, now?: () => number, sleep?: (ms: number) => Promise<void> }} CompatLimits */
+
+/** @param {CompatLimits} [limits] */
+export const checkLimits = ({ maxTasks, maxCompiles, deadlineAt } = {}, now = Date.now()) => {
+  /** @type {Array<[string, number | undefined]>} */
+  const caps = [["maxTasks", maxTasks], ["maxCompiles", maxCompiles]];
+  for (const [name, v] of caps) {
+    if (v !== undefined && !(Number.isSafeInteger(v) && v >= 0)) throw new CompatRunError(`${name} must be a whole number of documents`);
+  }
+  if (deadlineAt !== undefined && !(Number.isFinite(deadlineAt) && deadlineAt > now)) throw new CompatRunError("the deadline must be a time still ahead");
+};
+
+// A whole number from the command line: digits only, and a safe integer within [min, max] (a
+// 309-digit string is all digits, and Infinity).
+export const wholeNumber = (name, text, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) => {
+  if (typeof text !== "string" || !/^\d{1,16}$/.test(text)) throw new CompatRunError(`${name} must be a whole number`);
+  const n = Number(text);
+  if (!Number.isSafeInteger(n) || n < min || n > max) throw new CompatRunError(`${name} must be a whole number from ${min} to ${max}`);
+  return n;
+};
+
+// A promise that settles no later than the deadline: past it, `onTimeout` runs and the result is
+// a deadline failure.
+const byDeadline = (promise, deadlineAt, what) => {
+  const left = deadlineAt - Date.now();
+  if (left <= 0) return Promise.reject(new CompatIncompleteError(`the run's deadline passed while ${what}`));
+  if (!Number.isFinite(left) || left > 2 ** 31 - 1) return promise;
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_resolve, reject) => { timer = setTimeout(() => reject(new CompatIncompleteError(`the run's deadline passed while ${what}`)), left); })
+  ]).finally(() => clearTimeout(timer));
+};
+
+// The count: aggregations only. A failure still leaves its statistics (counts.incomplete.json).
+/** @param {{ db: any, out: string, limits?: CompatLimits, log?: (line: string) => void }} options */
 export async function runCount({ db, out, limits = {}, log = /** @param {string} _line */ _line => {} }) {
-  prepareOut(out, [FINAL.counts]);
+  checkLimits(limits);
+  prepareOut(out, [FINAL.counts, FINAL.countsIncomplete]);
   const started = new Date().toISOString();
   let counts;
   try {
     counts = await compatCounts({ db, ...limits });
   } catch (err) {
-    throw new CompatIncompleteError(reasonOf(err));
+    const reason = reasonOf(err);
+    writeNew(join(out, FINAL.countsIncomplete), `${JSON.stringify({ complete: false, reason, started, finished: new Date().toISOString() }, null, 2)}\n`);
+    log(`l0182-compat-run: count incomplete: ${reason}`);
+    throw new CompatIncompleteError(reason);
   }
-  writeNew(join(out, FINAL.counts), `${JSON.stringify({ started, finished: new Date().toISOString(), ...counts }, null, 2)}\n`);
+  writeNew(join(out, FINAL.counts), `${JSON.stringify({ complete: true, started, finished: new Date().toISOString(), ...counts }, null, 2)}\n`);
   log(`l0182-compat-run: counts ${JSON.stringify(counts)}`);
   return counts;
 }
 
-// The full read: records into the report's process, both reports published on success.
+// How long a report process may take to exit once told to stop, before it is killed.
+const STOP_GRACE_MS = 5_000;
+
+// The full read: records into the report's process, both reports published on success. Every
+// failure (reading, the deadline, the process failing to start, exit or write, publication) goes
+// through one path: the process is stopped, temporary and partly published files are removed,
+// and stats.incomplete.json is written.
+/** @param {{ db: any, out: string, bin: string, limits?: CompatLimits, pageSize?: number, log?: (line: string) => void }} options */
 export async function runFull({ db, out, bin, limits = {}, pageSize = 200, log = /** @param {string} _line */ _line => {} }) {
+  checkLimits(limits);
   prepareOut(out, [FINAL.report, FINAL.raw, FINAL.stats, FINAL.incomplete]);
+  const deadlineAt = limits.deadlineAt ?? Infinity;
   const tmp = { report: join(out, `.${FINAL.report}.partial`), raw: join(out, `.${FINAL.raw}.partial`) };
+  const published = [];
   const stats = /** @type {Record<string, number>} */ ({});
   const started = new Date().toISOString();
-  const child = spawn(bin, ["--out", tmp.report, "--raw-out", tmp.raw], { stdio: ["pipe", "ignore", "pipe"] });
-  let childStderr = "";
-  child.stderr.on("data", chunk => { if (childStderr.length < 4096) childStderr += chunk; });
-  const exited = new Promise(resolve => child.on("close", code => resolve(code)));
-  let stdinError = null;
-  child.stdin.on("error", err => { stdinError = err; });
-  const write = line => new Promise((resolve, reject) => {
-    if (stdinError) return reject(new CompatIncompleteError("the report process stopped reading"));
-    if (child.stdin.write(`${line}\n`)) return resolve();
-    child.stdin.once("drain", resolve);
-    child.stdin.once("error", () => reject(new CompatIncompleteError("the report process stopped reading")));
-  });
   let failure = null;
-  let records = 0;
+  let child = null;
+  let exited = Promise.resolve(/** @type {number | null} */ (null));
+  let startError = null;
+  let childStderr = "";
   try {
+    child = spawn(bin, ["--out", tmp.report, "--raw-out", tmp.raw], { stdio: ["pipe", "ignore", "pipe"] });
+    const proc = child;
+    // A process that can't start (no such file, not executable) reports it here, not as a throw.
+    exited = new Promise(resolve => {
+      proc.once("error", err => { startError = err; resolve(null); });
+      proc.once("close", code => resolve(code));
+    });
+    proc.stderr.on("data", chunk => { if (childStderr.length < 4096) childStderr += chunk; });
+    let stdinError = null;
+    let stdinClosed = false;
+    proc.stdin.on("error", err => { stdinError = err; });
+    proc.stdin.on("close", () => { stdinClosed = true; });
+    const stopped = () => new CompatIncompleteError(startError ? `the report process couldn't run (${startError.code ?? "error"})` : "the report process stopped reading");
+    // One line, with backpressure; its listeners are removed once it settles, so none pile up.
+    const write = line => byDeadline(new Promise((resolve, reject) => {
+      if (stdinError || stdinClosed || startError) return reject(stopped());
+      if (proc.stdin.write(`${line}\n`)) return resolve(undefined);
+      const settle = fn => () => {
+        proc.stdin.off("drain", onDrain);
+        proc.stdin.off("error", onFail);
+        proc.stdin.off("close", onFail);
+        fn();
+      };
+      const onDrain = settle(() => resolve(undefined));
+      const onFail = settle(() => reject(stopped()));
+      proc.stdin.once("drain", onDrain);
+      proc.stdin.once("error", onFail);
+      proc.stdin.once("close", onFail);
+    }), deadlineAt, "writing to the report");
+    let records = 0;
     for await (const record of compatRecords({ db, pageSize, stats, ...limits })) {
       await write(JSON.stringify(record));
       records += 1;
     }
     await write(JSON.stringify({ end: true, records }));
+    proc.stdin.end();
+    const code = await byDeadline(exited, deadlineAt, "the report was written");
+    if (startError) throw stopped();
+    if (code !== 0) throw new CompatIncompleteError(`the report process failed (exit ${code}): ${childStderr.trim().split("\n")[0]}`);
+    if (Date.now() >= deadlineAt) throw new CompatIncompleteError("the run's deadline passed while the report was written");
+    for (const [from, to] of [[tmp.report, FINAL.report], [tmp.raw, FINAL.raw]]) {
+      linkSync(from, join(out, to));
+      published.push(join(out, to));
+      unlinkSync(from);
+    }
+    writeNew(join(out, FINAL.stats), `${JSON.stringify({ complete: true, started, finished: new Date().toISOString(), ...stats }, null, 2)}\n`);
   } catch (err) {
     failure = err;
   }
-  // On failure the stream ends without the end marker: the report writes nothing.
-  child.stdin.end();
-  const code = await exited;
-  if (!failure && code !== 0) failure = new CompatIncompleteError(`the report process failed (exit ${code}): ${childStderr.trim().split("\n")[0]}`);
-  const finished = new Date().toISOString();
-  if (failure) {
-    for (const path of Object.values(tmp)) if (existsSync(path)) unlinkSync(path);
-    const reason = reasonOf(failure);
-    writeNew(join(out, FINAL.incomplete), `${JSON.stringify({ complete: false, reason, started, finished, ...stats }, null, 2)}\n`);
-    log(`l0182-compat-run: incomplete: ${reason}`);
-    throw new CompatIncompleteError(reason);
+  if (!failure) {
+    log(`l0182-compat-run: complete ${JSON.stringify(stats)}`);
+    return stats;
   }
-  publish(tmp.report, join(out, FINAL.report));
-  publish(tmp.raw, join(out, FINAL.raw));
-  writeNew(join(out, FINAL.stats), `${JSON.stringify({ complete: true, started, finished, ...stats }, null, 2)}\n`);
-  log(`l0182-compat-run: complete ${JSON.stringify(stats)}`);
-  return stats;
+  // Stop the process: its input ends without the end marker, and if it hasn't exited within the
+  // grace (or the deadline has passed), it is killed.
+  if (child) {
+    try { child.stdin.end(); } catch { /* already closed */ }
+    const grace = Math.max(0, Math.min(STOP_GRACE_MS, deadlineAt - Date.now()));
+    const done = await Promise.race([exited.then(() => true), new Promise(resolve => setTimeout(() => resolve(false), grace))]);
+    if (!done) {
+      child.kill("SIGKILL");
+      await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 1_000))]);
+    }
+  }
+  for (const path of [...Object.values(tmp), ...published]) {
+    try { if (existsSync(path)) unlinkSync(path); } catch { /* best effort; reported below */ }
+  }
+  const reason = reasonOf(failure);
+  try {
+    writeNew(join(out, FINAL.incomplete), `${JSON.stringify({ complete: false, reason, started, finished: new Date().toISOString(), ...stats }, null, 2)}\n`);
+  } catch { /* the reason is still logged and thrown */ }
+  log(`l0182-compat-run: incomplete: ${reason}`);
+  throw new CompatIncompleteError(reason);
 }

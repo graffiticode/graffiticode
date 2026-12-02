@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { admin } from "./storage/firebase.js";
 import { encodeId } from "./storage/tasks.js";
 import { clearFirestore } from "./testing/firestore.js";
-import { CompatIncompleteError, CompatRunError, FINAL, runCount, runFull } from "./l0182-compat-run.js";
+import { CompatIncompleteError, CompatRunError, FINAL, checkLimits, runCount, runFull, wholeNumber } from "./l0182-compat-run.js";
 
 const db = () => admin.firestore();
 const SECRET = "my private answer";
@@ -22,25 +22,29 @@ const seed = async () => {
 };
 
 // The stand-in report process: the real one's input and output contract, nothing more.
-// Where the stand-in notes each end marker it accepted.
+// `behaviour`: "ok"; "exit3" (fails); "hang" (never finishes); "slow" (finishes after 600 ms);
+// "clobber" (finishes, but a file appears under the report's final name first).
 const sawEnd = root => join(root, "saw-end");
-
-const fakeBin = (root, { exit = 0 } = {}) => {
-  const path = join(root, `fake-compat-${exit}.mjs`);
+const fakeBin = (root, { behaviour = "ok", out = "" } = {}) => {
+  const path = join(root, `fake-compat-${behaviour}.mjs`);
   writeFileSync(path, `#!/usr/bin/env node
-import { openSync, writeSync, closeSync, constants } from "node:fs";
+import { openSync, writeSync, closeSync, constants, writeFileSync } from "node:fs";
+const behaviour = ${JSON.stringify(behaviour)};
 const args = process.argv.slice(2);
-const out = args[args.indexOf("--out") + 1], raw = args[args.indexOf("--raw-out") + 1];
+const outFile = args[args.indexOf("--out") + 1], raw = args[args.indexOf("--raw-out") + 1];
 let text = ""; for await (const c of process.stdin) text += c;
 const lines = text.split("\\n").filter(Boolean).map(l => JSON.parse(l));
 const end = lines.at(-1);
 if (!end?.end || end.records !== lines.length - 1) { console.error("l0182-compat: incomplete; nothing was written"); process.exit(2); }
 writeSync(openSync(${JSON.stringify(sawEnd(root))}, "a"), "end\\n");
-if (${exit}) { console.error("l0182-compat: can't create"); process.exit(${exit}); }
-for (const [path, r] of [[out, false], [raw, true]]) {
-  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+if (behaviour === "exit3") { console.error("l0182-compat: can't create"); process.exit(3); }
+if (behaviour === "hang") await new Promise(() => setInterval(() => {}, 1000));
+if (behaviour === "slow") await new Promise(r => setTimeout(r, 600));
+for (const [p, r] of [[outFile, false], [raw, true]]) {
+  const fd = openSync(p, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
   writeSync(fd, JSON.stringify({ records: lines.length - 1, raw: r }) + "\\n"); closeSync(fd);
 }
+if (behaviour === "clobber") writeFileSync(${JSON.stringify(join(out, "report.json"))}, "someone else's");
 `);
   chmodSync(path, 0o755);
   return path;
@@ -92,13 +96,15 @@ describe("l0182-compat-run", () => {
     }
   });
 
-  it("a deadline or a report process failure is incomplete too, and publishes nothing", async () => {
+  it("a past deadline is refused before reading, and a report process failure publishes nothing", async () => {
     await seed();
+    // A deadline already past is refused before anything is read or created (the deadline
+    // during a run is covered below).
     const late = join(root, "late");
-    await expect(runFull({ db: db(), out: late, bin: fakeBin(root), limits: { deadlineAt: Date.now() - 1 } })).rejects.toBeInstanceOf(CompatIncompleteError);
-    expect(readdirSync(late)).toStrictEqual([FINAL.incomplete]);
+    await expect(runFull({ db: db(), out: late, bin: fakeBin(root), limits: { deadlineAt: Date.now() - 1 } })).rejects.toBeInstanceOf(CompatRunError);
+    expect(existsSync(late)).toBe(false);
     const failed = join(root, "failed");
-    const err = await runFull({ db: db(), out: failed, bin: fakeBin(root, { exit: 3 }) }).catch(e => e);
+    const err = await runFull({ db: db(), out: failed, bin: fakeBin(root, { behaviour: "exit3" }) }).catch(e => e);
     expect(err).toBeInstanceOf(CompatIncompleteError);
     expect(err.message).toMatch(/report process failed \(exit 3\)/);
     expect(readdirSync(failed)).toStrictEqual([FINAL.incomplete]);
@@ -132,5 +138,76 @@ describe("l0182-compat-run", () => {
     const out2 = join(root, "count2");
     await expect(runCount({ db: broken, out: out2 })).rejects.toBeInstanceOf(CompatIncompleteError);
     expect(existsSync(join(out2, FINAL.counts))).toBe(false);
+  });
+
+  // --- review regressions (9b38b21c) ---------------------------------------------------
+
+  it("the deadline bounds the report process: a late finish publishes nothing, a hung one is killed", async () => {
+    await seed();
+    const late = join(root, "late");
+    const t0 = Date.now();
+    const err = await runFull({ db: db(), out: late, bin: fakeBin(root, { behaviour: "slow" }), limits: { deadlineAt: Date.now() + 250 } }).catch(e => e);
+    expect(err).toBeInstanceOf(CompatIncompleteError);
+    expect(err.message).toMatch(/deadline/);
+    expect(readdirSync(late)).toStrictEqual([FINAL.incomplete]);
+    const hung = join(root, "hung");
+    const t1 = Date.now();
+    const err2 = await runFull({ db: db(), out: hung, bin: fakeBin(root, { behaviour: "hang" }), limits: { deadlineAt: Date.now() + 250 } }).catch(e => e);
+    expect(err2.message).toMatch(/deadline/);
+    expect(Date.now() - t1).toBeLessThan(3_000);
+    expect(readdirSync(hung)).toStrictEqual([FINAL.incomplete]);
+    expect(Date.now() - t0).toBeLessThan(6_000);
+  });
+
+  it("a report process that can't start, or a publication that clashes, goes through the same cleanup", async () => {
+    await seed();
+    const missing = join(root, "missing");
+    const err = await runFull({ db: db(), out: missing, bin: join(root, "no-such-binary") }).catch(e => e);
+    expect(err).toBeInstanceOf(CompatIncompleteError);
+    expect(err.message).toMatch(/couldn't run \(ENOENT\)|stopped reading/);
+    expect(readdirSync(missing)).toStrictEqual([FINAL.incomplete]);
+    expect(JSON.parse(readFileSync(join(missing, FINAL.incomplete), "utf8")).complete).toBe(false);
+    const clash = join(root, "clash");
+    mkdirSync(clash, { mode: 0o700 });
+    chmodSync(clash, 0o700);
+    const err2 = await runFull({ db: db(), out: clash, bin: fakeBin(root, { behaviour: "clobber", out: clash }) }).catch(e => e);
+    expect(err2).toBeInstanceOf(CompatIncompleteError);
+    // Nothing this run made is left: no temporary file, no raw report; the other file is untouched.
+    expect(readdirSync(clash).sort()).toStrictEqual([FINAL.report, FINAL.incomplete].sort());
+    expect(readFileSync(join(clash, FINAL.report), "utf8")).toBe("someone else's");
+  });
+
+  it("failure statistics are written, and count what was read", async () => {
+    await seed();
+    const out = join(root, "capped");
+    await expect(runFull({ db: db(), out, bin: fakeBin(root), pageSize: 1, limits: { maxTasks: 1 } })).rejects.toBeInstanceOf(CompatIncompleteError);
+    expect(JSON.parse(readFileSync(join(out, FINAL.incomplete), "utf8"))).toMatchObject({ complete: false, tasks: 1, reason: expect.stringMatching(/cap on tasks/) });
+    const denied = { collection: () => ({ where: () => ({ count: () => ({ get: async () => { throw Object.assign(new Error("x"), { code: 7 }); } }) }) }) };
+    const countOut = join(root, "count-denied");
+    await expect(runCount({ db: denied, out: countOut })).rejects.toBeInstanceOf(CompatIncompleteError);
+    expect(readdirSync(countOut)).toStrictEqual([FINAL.countsIncomplete]);
+    expect(JSON.parse(readFileSync(join(countOut, FINAL.countsIncomplete), "utf8"))).toMatchObject({ complete: false, reason: expect.stringMatching(/code 7/) });
+    expect(mode(join(countOut, FINAL.countsIncomplete))).toBe(0o600);
+  });
+
+  it("numeric bounds are safe integers in range, and a deadline still ahead, checked before reading", async () => {
+    expect(wholeNumber("--max-compiles", "1000")).toBe(1000);
+    for (const text of ["9".repeat(309), "1e3", "-1", "1.5", "", " 1", "0x10", "99999999999999999"]) {
+      expect(() => wholeNumber("--max-compiles", text)).toThrow(CompatRunError);
+    }
+    expect(() => wholeNumber("--deadline-minutes", "0", { min: 1, max: 1440 })).toThrow(/from 1 to 1440/);
+    expect(() => wholeNumber("--deadline-minutes", "1441", { min: 1, max: 1440 })).toThrow(/from 1 to 1440/);
+    expect(() => checkLimits({ maxCompiles: Number("9".repeat(309)) })).toThrow(/whole number/);
+    expect(() => checkLimits({ maxTasks: Infinity })).toThrow(/whole number/);
+    expect(() => checkLimits({})).not.toThrow();
+    expect(() => checkLimits({ maxTasks: -1 })).toThrow(/whole number/);
+    expect(() => checkLimits({ deadlineAt: NaN })).toThrow(/deadline/);
+    expect(() => checkLimits({ deadlineAt: Date.now() - 1 })).toThrow(/deadline/);
+    await seed();
+    const reads = { n: 0 };
+    const counted = { collection: path => { reads.n += 1; return db().collection(path); } };
+    await expect(runFull({ db: counted, out: join(root, "bad"), bin: fakeBin(root), limits: { maxCompiles: Infinity * -1 } })).rejects.toBeInstanceOf(CompatRunError);
+    await expect(runCount({ db: counted, out: join(root, "bad2"), limits: { deadlineAt: NaN } })).rejects.toBeInstanceOf(CompatRunError);
+    expect(reads.n).toBe(0);
   });
 });
