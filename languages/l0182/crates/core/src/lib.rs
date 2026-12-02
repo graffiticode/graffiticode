@@ -22,6 +22,7 @@ pub mod backfill;
 pub mod compat;
 pub mod draw;
 pub mod js;
+pub mod preserve;
 pub mod ranked;
 pub mod rating;
 pub mod resolve;
@@ -33,9 +34,11 @@ use std::sync::{Arc, LazyLock};
 
 use async_trait::async_trait;
 use graffiticode_l0000::{Ast, Diagnostic, Dialect, Evaluator, Lexicon, NodeId, Op, Value};
+use serde_json::Value as Json;
 
 use crate::attributes::{VOCAB, check_value};
 use crate::js::{Js, Obj};
+use crate::preserve::{Lock, Preservation};
 use crate::source::{Files, SurveySource};
 
 /// The words L0182 adds to the base lexicon. Generated from the TypeScript package by
@@ -52,22 +55,39 @@ pub fn lexicon() -> &'static Lexicon {
     &LEXICON
 }
 
-/// The dialect, holding the source it reads surveys from. The default reads the installed
-/// surveys; `with_source` is the seam the TypeScript calls `setSource`.
+/// The dialect, holding the source it reads surveys from and the preservation manifest the draw
+/// consults (`preserve.rs`). The default reads the installed surveys and the manifest this build
+/// embeds; `with_source` is the seam the TypeScript calls `setSource`, and preserves nothing
+/// until `with_preservation` gives it a manifest.
 #[derive(Clone)]
 pub struct L0182 {
     source: Arc<dyn SurveySource>,
+    preservation: Arc<Preservation>,
 }
 
 impl Default for L0182 {
+    /// Panics if the embedded manifest doesn't load or names a version that isn't installed, so
+    /// a server with a bad manifest never starts.
     fn default() -> Self {
-        L0182::with_source(Files::default())
+        let preservation = Preservation::embedded().unwrap_or_else(|e| panic!("{e}"));
+        let source = Files::default();
+        if let Err(problems) = preservation.validate(&source) {
+            panic!("{}", problems.join("; "));
+        }
+        L0182::with_source(source).with_preservation(preservation)
     }
 }
 
 impl L0182 {
     pub fn with_source(source: impl SurveySource + 'static) -> Self {
-        L0182 { source: Arc::new(source) }
+        L0182 { source: Arc::new(source), preservation: Arc::new(Preservation::none()) }
+    }
+
+    /// The same dialect with `preservation` consulted before the draw. The caller validates it
+    /// ([`Preservation::validate`]); an entry whose version can't be served is refused where
+    /// it's used.
+    pub fn with_preservation(self, preservation: Preservation) -> Self {
+        L0182 { preservation: Arc::new(preservation), ..self }
     }
 }
 
@@ -90,6 +110,21 @@ fn refuse(cx: &mut Evaluator<'_>, message: String) -> Value {
 impl Dialect for L0182 {
     fn lang_id(&self) -> &str {
         "0182"
+    }
+
+    /// For `/egress`: which preservation manifest this build carries (its full digest and the
+    /// generation label it ships under), so a release check can compare it with
+    /// `COMPILE_GENERATION_L0182`. Never an entry.
+    fn status(&self) -> Option<Json> {
+        let lock = Lock::embedded().ok();
+        Some(serde_json::json!({
+            "preservation": {
+                "schema": preserve::SCHEMA,
+                "generation": lock.as_ref().map(|l| l.generation.clone()),
+                "manifest": self.preservation.digest(),
+                "entries": self.preservation.len(),
+            }
+        }))
     }
 
     /// Published survey data and the draw are immutable functions of the program. As with
@@ -118,7 +153,7 @@ impl Dialect for L0182 {
             };
             // Compile and plan interpretation use the same pure draw. L0182 has no assignment
             // exchange: value models are already complete and interpreted by identity.
-            let resolved = draw::resolve(cx, &*self.source, &asked);
+            let resolved = draw::resolve(cx, &*self.source, &self.preservation, &asked);
             let loaded = match resolved {
                 assigned::Resolved::Loaded(loaded) => loaded,
                 assigned::Resolved::Pending(pending) => return Some(pending),

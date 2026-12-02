@@ -328,6 +328,7 @@ impl Compiler {
         let schemas: &dyn SchemaSource = if exec.mode() == Mode::Replay { &ReplaySchemas } else { &*self.schemas };
         Evaluator::new(Context {
             ast: &ast,
+            program: code,
             dialect,
             schemas,
             keyring: &self.keyring,

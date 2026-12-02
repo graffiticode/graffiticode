@@ -60,6 +60,8 @@ const MAX_RANGE: usize = 1_000_000;
 
 pub struct Evaluator<'e> {
     ast: &'e Ast,
+    /// The program as the request carried it, before [`Dialect::normalize`].
+    program: &'e Json,
     dialect: &'e dyn Dialect,
     schemas: &'e dyn SchemaSource,
     keyring: &'e Keyring,
@@ -98,6 +100,7 @@ pub(crate) enum Evaluated {
 
 pub(crate) struct Context<'e> {
     pub ast: &'e Ast,
+    pub program: &'e Json,
     pub dialect: &'e dyn Dialect,
     pub schemas: &'e dyn SchemaSource,
     pub keyring: &'e Keyring,
@@ -111,6 +114,7 @@ impl<'e> Evaluator<'e> {
     pub(crate) fn new(cx: Context<'e>) -> Self {
         Self {
             ast: cx.ast,
+            program: cx.program,
             dialect: cx.dialect,
             schemas: cx.schemas,
             keyring: cx.keyring,
@@ -154,6 +158,14 @@ impl<'e> Evaluator<'e> {
 
     pub fn ast(&self) -> &'e Ast {
         self.ast
+    }
+
+    /// The stored program this run evaluates, exactly as the request carried it (a compile's
+    /// `code`, a plan model's program, or the code a value model is built from), before
+    /// [`Dialect::normalize`]. A dialect may derive a key from it (L0182's preservation
+    /// lookup); the kernel itself never reads it.
+    pub fn program(&self) -> &'e Json {
+        self.program
     }
 
     /// The upstream value this task was chained onto (what `data` reads).

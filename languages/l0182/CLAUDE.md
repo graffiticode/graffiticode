@@ -622,6 +622,27 @@ them is on the compile path. The compile calls no library worth keeping in JavaS
   only, and pins their number (`tests/conformance.rs`, `draws`). `tests/dialect.rs` pins
   `session_pick` against values computed outside Rust; changing it re-draws every unanswered
   respondent and needs an owner decision.
+- **Preservation comes before the draw** (`src/preserve.rs`). A static manifest can keep a
+  version for a survey identity: for one program (keyed by the SHA-256 of the stored program's
+  canonical JSON, the bytes `@graffiticode/common/canonical` writes) or for the identity in any
+  program (SHA-256 of `"<ref>\n<session>"`). The order is a named version, then the program's
+  entry, then the identity's entry, then the draw. A kept version that isn't installed is refused,
+  never redrawn. Two entries for one key never load, which is how conflicting evidence surfaces.
+  The lookup runs inside `draw::resolve`, so compile, value models and input-dependent plans all
+  agree. The program comes from the kernel's `Evaluator::program`, and nothing in a result or a
+  model records that a manifest was consulted.
+  - **The manifest is a private build input.** `build.rs` embeds the file named by
+    `L0182_PRESERVATION_MANIFEST` only if its full SHA-256 is the one
+    `crates/core/preservation.lock.json` names. Without it, the lock must name none. The lock
+    also names the generation the manifest ships under (`-p<first 8 hex>`, a label only).
+    `scripts/test/l0182-preservation.test.js` requires the API's `COMPILE_GENERATION_L0182` to
+    equal it, so a manifest change is always a generation change for every cache.
+  - **Keys are pinned.** `tests/preservation-vectors.json`, written with the JavaScript canonical
+    implementation, pins them on both sides.
+  - **Status.** `/egress` reports the manifest's digest, generation and entry count, and never
+    an entry.
+  - **Not yet set.** No real entries, generation change, console change or release has been
+    made: those are separate, owner-approved steps (`docs/c4-identity-alternative.md`).
 - **Published surveys are immutable** (I2). `packages/core/published-surveys.json` lists every
   published version with the SHA-256 of its file, and `tests/published.rs` fails on an edited,
   removed or unlisted file. A revised survey is a new id; an existing id never gains, loses or
