@@ -31,9 +31,10 @@
 //                approved producer -> interpreter pairs. One mapping drives
 //                both routing and provenance checks.
 //   getOrCreate  the one declared exception to a read-only get: an atomic,
-//                idempotent create of per-viewer state (L0182's assignment).
+//                idempotent create of per-viewer state. No production language
+//                uses it: L0182's stateful assignment design was retired.
 
-export const INTERPRETER_MANIFEST_VERSION = 10;
+export const INTERPRETER_MANIFEST_VERSION = 11;
 
 // From loosest to strictest.
 export const CACHE_CLASSES = Object.freeze(["immutable", "shared", "private", "no-store"] as const);
@@ -66,6 +67,11 @@ export type InterpreterDeclaration = Readonly<{
 //         Upstream data never reaches a board and layout is deterministic per
 //         profile, so a program that doesn't read its input is a value model;
 //         immutable in either mode, as L0186.
+//   0182  C4, ordinary C1-style interpretation: the pure survey draw and immutable
+//         published survey sets make an input-independent program a complete
+//         value model, interpreted by identity. Input-reading programs remain
+//         ordinary kernel plans. No assignment table or getOrCreate; immutable
+//         in both modes. Activation remains a separately approved API flag.
 //   0174, 0179, 0181, 0183  C2: languages that read their input (forms,
 //         spreadsheets, flashcard decks, concept webs). They don't declare input
 //         independence, so every model is a plan the kernel evaluates against
@@ -149,6 +155,10 @@ export const INTERPRETER_DECLARATIONS: Readonly<Record<string, InterpreterDeclar
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
   }),
   "0181": Object.freeze({
+    interpreter: "interpreter",
+    cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
+  }),
+  "0182": Object.freeze({
     interpreter: "interpreter",
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
   }),

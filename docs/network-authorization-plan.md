@@ -10,7 +10,7 @@
 5. Enforcement is declared per language, only once its reachable revisions have lost open egress and are drained, with a deploy guard against rollback and no fallback to open egress when the fetch service fails (§6).
 
 **Relation to the interpreter plan.** This is a separate workstream (Track N in [graffiticode-interpreter-plan.md](graffiticode-interpreter-plan.md)). It depends on interpreter execution, because fetches move into `/interpret` (C3) and durable runs (Track E) resume across deployments. It doesn't redesign any Track C upgrade:
-- C4 is dropped (`docs/c4-identity-alternative.md`, 2026-12-01): L0182 stays compile-only and makes no fetch or platform call.
+- C4 uses ordinary identity interpretation (`docs/c4-identity-alternative.md`, corrected 2026-12-01): L0182 makes no public fetch or respondent-authority call, and uses no assignment store.
 - C5d keeps its own release gates and stays held. Its Broker-mediated, item-scoped snapshot capability never acquires a public-domain opt-in (decision 8).
 
 ## 1. Where we start

@@ -110,6 +110,66 @@ const setup = ({ env = ON, generations = {}, compileReply, interpretReply, revis
   return { calls, stages, compile, interpreter, stageResults, taskStorer, compileStorer, dataApi, chain, get };
 };
 
+describe("L0182 ordinary identity interpretation", () => {
+  const survey = {
+    survey: { id: "civic-priorities", sessionId: "s-1", instance: "civic-priorities-6" },
+    response: { choices: ["o0"] }
+  };
+  const make = (env = {}) => {
+    const assignments = {
+      resolve: jest.fn(() => { throw new Error("no assignment exchange for L0182"); }),
+      submit: jest.fn(() => { throw new Error("no submission freeze for L0182"); }),
+      unboundSessions: jest.fn(() => { throw new Error("no respondent authority for L0182"); })
+    };
+    const t = setup({
+      declarations: INTERPRETER_DECLARATIONS,
+      getInterpreterLanguages: () => getInterpreterLanguages(env),
+      generations: { "0182": "interp-1" },
+      assignments
+    });
+    t.interpreter.model.mockImplementation(async ({ lang }) => ({
+      model: { lang, kind: "value", value: survey, digest: canonicalDigest(survey) }, errors: [], revision: "r1"
+    }));
+    t.interpreter.interpret.mockImplementation(async ({ model, mode }) => {
+      t.calls.push({ call: "interpret", lang: "0182", mode });
+      return { data: model.value, errors: [], revision: "r1" };
+    });
+    return { ...t, assignments };
+  };
+
+  it("is inert until the separately configured interpreter flag is on", async () => {
+    const t = make();
+    await t.get(await t.chain([task("0182")]));
+    expect(t.compile).toHaveBeenCalledTimes(1);
+    expect(t.interpreter.model).not.toHaveBeenCalled();
+    expect(t.interpreter.interpret).not.toHaveBeenCalled();
+    expect(t.compileStorer.entries.size).toBe(1);
+    expect(t.assignments.resolve).not.toHaveBeenCalled();
+  });
+
+  it("uses the ordinary present path and stage cache, without assignments or a freeze", async () => {
+    const t = make({ INTERPRETER_L0182: "on" });
+    const id = await t.chain([task("0182")]);
+    const first = await t.get(id);
+    await expect(t.get(id)).resolves.toEqual(first);
+    expect(t.compile).not.toHaveBeenCalled();
+    expect(t.interpreter.interpret).toHaveBeenCalledTimes(1);
+    expect(t.interpreter.interpret.mock.calls[0][0].mode).toBe("present");
+    expect(t.stageResults.put).toHaveBeenCalledTimes(1);
+    expect(t.compileStorer.entries.size).toBe(0);
+    for (const spy of Object.values(t.assignments)) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("uses evaluate when the survey feeds another stage, with no assignment request", async () => {
+    const t = make({ INTERPRETER_L0182: "on" });
+    await t.get(await t.chain([task("0000"), task("0182")]));
+    expect(t.interpreter.interpret).toHaveBeenCalledTimes(1);
+    expect(t.interpreter.interpret.mock.calls[0][0].mode).toBe("evaluate");
+    expect(t.compile.mock.calls[0][0].data).toMatchObject({ data: survey });
+    for (const spy of Object.values(t.assignments)) expect(spy).not.toHaveBeenCalled();
+  });
+});
+
 describe("interpret.js", () => {
   it("turns on only declared interpreters whose flag is on", () => {
     const log = jest.spyOn(console, "log").mockImplementation(() => {});

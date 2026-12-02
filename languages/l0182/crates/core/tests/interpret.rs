@@ -1,35 +1,29 @@
 // SPDX-License-Identifier: MIT
 
-//! The interpretation gate (C4, `docs/c4-l0182-assignment-plan.md` §4): every conformance case
-//! interpreted through the assignment exchange, the way the api would drive it.
-//!
-//! L0182 is no longer to be interpreted (`docs/c4-identity-alternative.md`): `/compile` takes a
-//! pure draw, and this path is retired after that release. Until then this gate checks that the
-//! exchange still agrees with the compile: the test plays the api, answering every request with
-//! the compile's own pure draw (`draw::session_pick`), or `absent` when there is no candidate,
-//! and the interpreted result must equal the plain compile, except where the extractor can't name
-//! an identity. The deepest exchange is reported and bounded by 16 calls.
+//! Ordinary C1-style interpretation: value models are interpreted by identity, while programs
+//! that read input are plans evaluated by the kernel. Both modes match compile over the full
+//! TypeScript-derived corpus; no assignment table, request, store or authority is required.
 
-use graffiticode_l0000::{Compilation, Compiler, Identity, Mode, json_text};
-use graffiticode_l0182::L0182;
-use graffiticode_l0182::backfill::extract;
-use graffiticode_l0182::draw::session_pick;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
+use graffiticode_l0000::{Compiler, Diagnostic, Identity, Mode, ModelKind, Value};
 use graffiticode_l0182::js::Js;
-use graffiticode_l0182::source::{Candidate, Files, Fixture, SurveySource};
+use graffiticode_l0182::source::{Candidate, Files, SurveySource};
+use graffiticode_l0182::{L0182, assigned::key};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
+
+mod common;
+use common::Prog;
 
 #[derive(Deserialize)]
 struct Case {
     src: String,
     ast: Json,
     fixture: Option<Served>,
-    expect: Expect,
-}
-
-#[derive(Deserialize)]
-struct Expect {
-    errors: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -37,142 +31,157 @@ struct Served {
     data: Json,
 }
 
-fn cases() -> Vec<Case> {
-    serde_json::from_str(include_str!("conformance/cases.json")).unwrap()
-}
-
-/// The conformance test's own deliberate differences from TypeScript, which concern compiling
-/// and are skipped here too.
-fn diverges(case: &Case) -> bool {
-    case.ast.to_string().contains("\"GET_VAL_PUBLIC\"")
-        || (case.src.contains("12345678901234567890")
-            && case.expect.errors.iter().flatten().any(|e| e.contains("native code")))
-}
-
-fn inner(case: &Case) -> Box<dyn SurveySource> {
-    match &case.fixture {
-        Some(served) => Box::new(Fixture(served.data.clone())),
-        None => Box::new(Files::installed()),
+fn written(result: &Result<Value, Vec<Diagnostic>>) -> Result<Option<String>, String> {
+    match result {
+        Ok(value) => Ok(value.to_json().map(|value| graffiticode_l0000::json_text(&value))),
+        Err(errors) => Err(format!("{errors:?}")),
     }
-}
-
-/// The api's side of the exchange, answering with the compile's pure draw.
-#[derive(Default)]
-struct Api {
-    table: serde_json::Map<String, Json>,
-}
-
-impl Api {
-    fn answer(&mut self, request: &Json) {
-        let key = request["key"].as_str().expect("a request names its key").to_owned();
-        assert!(!self.table.contains_key(&key), "asked again for {key}");
-        let survey = request["identity"]["survey"].as_str().unwrap();
-        let session = request["identity"]["session"].as_str().unwrap();
-        let mut candidates: Vec<(&str, &str)> = request["candidates"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|c| (c["instance"].as_str().unwrap(), c["digest"].as_str().unwrap()))
-            .collect();
-        candidates.sort();
-        let entry = match candidates.as_slice() {
-            [] => json!({ "absent": true }),
-            [(instance, digest)] if *instance == survey => json!({ "instance": instance, "digest": digest }),
-            _ => {
-                let (instance, digest) = candidates[session_pick(survey, session, candidates.len())];
-                json!({ "instance": instance, "digest": digest })
-            }
-        };
-        self.table.insert(key, entry);
-    }
-}
-
-/// What a run gave: the value's JSON text, or the error messages.
-fn outcome(compiled: &Compilation) -> Result<Option<String>, Vec<String>> {
-    match &compiled.result {
-        Ok(value) => Ok(value.to_json().map(|json| json_text(&json))),
-        Err(errors) => Err(errors.iter().map(|e| e.message.clone()).collect()),
-    }
-}
-
-/// Interprets a case through the exchange. Returns the outcome, the final table and the
-/// number of calls.
-async fn exchange(case: &Case) -> (Result<Option<String>, Vec<String>>, Json, usize) {
-    let compiler = Compiler::new(L0182::with_source(BoxedSource(inner(case))));
-    let model = match compiler.model(&case.ast, &json!({})).await {
-        Ok(model) => model,
-        Err(errors) => return (Err(errors.into_iter().map(|e| e.message).collect()), json!({}), 0),
-    };
-    let mut api = Api::default();
-    for call in 1..=16 {
-        let table = Json::Object(api.table.clone());
-        let compiled = compiler
-            .interpret_assigned(&model, &json!({}), &json!({}), Mode::Evaluate, Identity::default(), Some(&table))
-            .await;
-        match &compiled.needs_assignment {
-            Some(requests) => {
-                assert!(!requests.is_empty(), "{}: an empty needsAssignment", case.src);
-                for request in requests {
-                    api.answer(request); // asserts progress: never a key already answered
-                }
-            }
-            None => return (outcome(&compiled), table, call),
-        }
-    }
-    panic!("{}: no result within 16 calls", case.src);
-}
-
-struct BoxedSource(Box<dyn SurveySource>);
-
-impl SurveySource for BoxedSource {
-    fn candidates(&self, id: &Js) -> Result<Vec<Candidate>, String> {
-        self.0.candidates(id)
-    }
-    fn missing(&self, id: &Js) -> String {
-        self.0.missing(id)
-    }
-    fn named(&self, id: &Js) -> bool {
-        self.0.named(id)
-    }
-}
-
-async fn compile_with(source: impl SurveySource + 'static, ast: &Json) -> Result<Option<String>, Vec<String>> {
-    let compiled =
-        Compiler::new(L0182::with_source(source)).compile(ast, &json!({}), &json!({}), Identity::default()).await;
-    outcome(&compiled)
-}
-
-/// Where interpreting can't be compared with the compile: an occurrence whose identity the
-/// extractor can't name (its program computes the survey or session).
-fn deliberate(case: &Case) -> bool {
-    !extract(&case.ast, None, false)["quarantine"].as_array().unwrap().is_empty()
 }
 
 #[tokio::test]
-async fn every_case_interprets_through_the_exchange() {
-    let cases = cases();
-    assert!(cases.len() >= 3000, "the fixture looks truncated: {} cases", cases.len());
-    let mut unexplained = Vec::new();
-    let mut deliberate_count = 0;
-    let mut deepest = (0, String::new());
-    for case in cases.iter().filter(|case| !diverges(case)) {
-        let (interpreted, _table, calls) = exchange(case).await;
-        if calls > deepest.0 {
-            deepest = (calls, case.src.clone());
+async fn every_case_interprets_exactly_as_it_compiles() {
+    let cases: Vec<Case> = serde_json::from_str(include_str!("conformance/cases.json")).unwrap();
+    assert_eq!(cases.len(), 3606, "review corpus additions or removals");
+    let inputs = [json!({}), json!({"unrelated": 1}), json!({"data": {"unrelated": 2}, "errors": []})];
+    let (mut values, mut plans, mut failures) = (0, 0, Vec::new());
+    for case in &cases {
+        let compiler = match &case.fixture {
+            Some(served) => Compiler::new(L0182::with_source(graffiticode_l0182::source::Fixture(served.data.clone()))),
+            None => Compiler::new(L0182::default()),
+        };
+        let model = match compiler.model(&case.ast, &json!({})).await {
+            Ok(model) => model,
+            Err(errors) => {
+                let compiled = compiler.compile(&case.ast, &json!({}), &json!({}), Identity::default()).await;
+                if written(&compiled.result) != Err(format!("{errors:?}")) {
+                    failures.push(format!("{}: model errors {errors:?}, compile {:?}", case.src, compiled.result));
+                }
+                continue;
+            }
+        };
+        match &model.kind {
+            ModelKind::Value(_) => values += 1,
+            ModelKind::Plan(_) => plans += 1,
         }
-        let compiled = compile_with(BoxedSource(inner(case)), &case.ast).await;
-        if deliberate(case) {
-            deliberate_count += 1;
-        } else if compiled != interpreted {
-            unexplained.push(format!("{}\n  interpreted {interpreted:?}\n  compiled    {compiled:?}", case.src));
+        for input in &inputs {
+            let compiled = compiler.compile(&case.ast, input, &json!({}), Identity::default()).await;
+            for mode in [Mode::Evaluate, Mode::Present] {
+                let interpreted = compiler.interpret(&model, input, &json!({}), mode, Identity::default()).await;
+                if interpreted.needs_assignment.is_some() || written(&interpreted.result) != written(&compiled.result) {
+                    failures.push(format!(
+                        "{} ({input}, {mode:?}): compile {:?}, interpret {:?}",
+                        case.src, compiled.result, interpreted
+                    ));
+                }
+            }
         }
     }
-    eprintln!(
-        "interpretation gate: deepest exchange {} calls ({}); {deliberate_count} cases not comparable",
-        deepest.0, deepest.1
-    );
-    let other = unexplained.len();
-    unexplained.truncate(5);
-    assert!(other == 0, "{other} cases differ from the compile:\n\n{}", unexplained.join("\n\n"));
-    assert!(deepest.0 <= 16);
+    eprintln!("identity gate: {values} value models, {plans} plans, {} corpus cases", cases.len());
+    let count = failures.len();
+    failures.truncate(8);
+    assert!(failures.is_empty(), "{count} mismatches:\n{}", failures.join("\n\n"));
+    assert!(values > 100, "input-independent survey programs must be value models");
+}
+
+struct Counted {
+    files: Files,
+    calls: Arc<AtomicUsize>,
+}
+
+impl SurveySource for Counted {
+    fn candidates(&self, id: &Js) -> Result<Vec<Candidate>, String> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.files.candidates(id)
+    }
+    fn missing(&self, id: &Js) -> String {
+        self.files.missing(id)
+    }
+    fn named(&self, id: &Js) -> bool {
+        self.files.named(id)
+    }
+}
+
+fn program(survey: &str, session: Option<&str>, answered: bool) -> Json {
+    let mut p = Prog::default();
+    let session = session.map(|session| p.str(session));
+    let response = if answered {
+        let option = p.str("o0");
+        let options = p.form("LIST", &[option]);
+        let choices = p.form("CHOICES", &[options]);
+        let attrs = p.form("LIST", &[choices]);
+        vec![p.form("RESPONSE", &[attrs])]
+    } else {
+        Vec::new()
+    };
+    let survey = p.survey(survey, session, &response);
+    p.program(&[survey])
+}
+
+#[tokio::test]
+async fn value_models_are_complete_and_interpret_without_reading_the_source() {
+    for (survey, session, answered) in [
+        ("civic-priorities", Some("s-1"), false),
+        ("civic-priorities", Some("s-1"), true),
+        ("civic-priorities", None, false),
+        ("civic-priorities-7", Some("s-1"), false),
+    ] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let compiler = Compiler::new(L0182::with_source(Counted { files: Files::installed(), calls: calls.clone() }));
+        let model = compiler.model(&program(survey, session, answered), &json!({})).await.unwrap();
+        let ModelKind::Value(expected) = &model.kind else { panic!("a complete value model") };
+        let read_at_compile = calls.load(Ordering::SeqCst);
+        assert!(read_at_compile > 0);
+        for input in [Json::Null, json!({"data": {"session": "another"}, "errors": []})] {
+            for mode in [Mode::Evaluate, Mode::Present] {
+                let result = compiler.interpret(&model, &input, &json!({}), mode, Identity::default()).await;
+                assert!(result.needs_assignment.is_none());
+                assert_eq!(result.result.unwrap().to_json(), Some(expected.clone()));
+                assert_eq!(calls.load(Ordering::SeqCst), read_at_compile, "interpret is identity");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn input_dependent_sessions_use_the_normal_plan_path_without_assignments() {
+    let mut p = Prog::default();
+    let fallback = p.form("RECORD", &[]);
+    let data = p.form("DATA", &[fallback]);
+    let field = p.str("session");
+    let session = p.form("GET", &[field, data]);
+    let survey = p.survey("civic-priorities", Some(session), &[]);
+    let code = p.program(&[survey]);
+    let compiler = Compiler::new(L0182::default());
+    let model = compiler.model(&code, &json!({})).await.unwrap();
+    assert!(matches!(model.kind, ModelKind::Plan(_)));
+    for session in ["s-1", "s-2", "items/abc/def"] {
+        let input = json!({"session": session});
+        let compiled = compiler.compile(&code, &input, &json!({}), Identity::default()).await;
+        assert!(compiled.result.is_ok());
+        for mode in [Mode::Evaluate, Mode::Present] {
+            let result = compiler.interpret(&model, &input, &json!({}), mode, Identity::default()).await;
+            assert!(result.needs_assignment.is_none());
+            assert_eq!(written(&result.result), written(&compiled.result));
+            // Even an obsolete table supplied by a direct caller cannot change the pure draw.
+            let table =
+                json!({key("civic-priorities", session): {"instance": "civic-priorities-3", "digest": "ignored"}});
+            let result =
+                compiler.interpret_assigned(&model, &input, &json!({}), mode, Identity::default(), Some(&table)).await;
+            assert!(result.needs_assignment.is_none());
+            assert_eq!(written(&result.result), written(&compiled.result));
+        }
+    }
+}
+
+#[tokio::test]
+async fn answering_a_survey_preserves_its_version_across_value_models() {
+    let compiler = Compiler::new(L0182::default());
+    let taking = compiler.model(&program("civic-priorities", Some("s-1"), false), &json!({})).await.unwrap();
+    let answering = compiler.model(&program("civic-priorities", Some("s-1"), true), &json!({})).await.unwrap();
+    let (ModelKind::Value(taking), ModelKind::Value(answering)) = (taking.kind, answering.kind) else {
+        panic!("both revisions are value models")
+    };
+    assert_eq!(taking["survey"]["instance"], answering["survey"]["instance"]);
+    assert_eq!(taking["survey"], answering["survey"]);
+    assert!(answering.get("response").is_some());
 }

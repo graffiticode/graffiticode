@@ -65,7 +65,7 @@ Several pieces of the interpreter pass exist today under other names. This desig
 - **L0013** `snap` renders in headless Chrome and uploads a PNG to GCS during compile. The object path is fixed per item (`thumbnails/{item}.png`, `languages/l0013/packages/core/src/snap.ts:319`) and is overwritten on every snap. The content hash is only a cache-busting query parameter on the returned URL (`:486`). So repeated captures can produce different bytes, and an older capture can overwrite a newer one.
 - **Other nondeterminism**, with no external effect:
   - L0176 stamps dynamic-content tables with a timestamp reference (`"graffiticode-" + new Date().toISOString()…`, `languages/l0176/packages/core/src/items.ts:64`).
-  - L0182 draws survey versions at random and records the draws in process-local state during compile (`languages/l0182/packages/core/src/source.ts:123`). *(Resolved 2026-12-01 without the interpreter: the Rust compile takes a pure draw by session, [c4-identity-alternative.md](c4-identity-alternative.md).)*
+  - L0182 draws survey versions at random and records the draws in process-local state during compile (`languages/l0182/packages/core/src/source.ts:123`). *(Resolved by a pure draw (2026-12-01); ordinary input-independent programs then interpret by identity, [c4-identity-alternative.md](c4-identity-alternative.md).)*
   - L0176's `init <activity>` operator signs during compile, separately from `signForRender`.
 
   Removing the effects above does not make these compilers deterministic.
@@ -733,7 +733,7 @@ Three cursors answer different questions and are never interchanged:
   - identity or not;
   - the least restrictive `cache` class;
   - producer → interpreter pairs;
-  - L0182's get-or-create *(withdrawn 2026-12-01: L0182 isn't interpreted, [c4-identity-alternative.md](c4-identity-alternative.md))*.
+  - L0182's get-or-create *(withdrawn 2026-12-01: L0182 needs no get-or-create and uses ordinary identity interpretation, [c4-identity-alternative.md](c4-identity-alternative.md))*.
 - Adding or changing a declaration therefore touches no token, receipt, admission or artifact check. The manifest is reviewed like the registry.
 - Per-language activation is API env: `INTERPRETER_LNNNN` for reads and `COMMANDS_LNNNN` for effects, each always paired with a new `COMPILE_GENERATION_LNNNN`.
 - `REGISTRY_VERSION` changes only when protected functions themselves change. A bump is an expand/contract rollout across Policy, Broker, compilers and API, and each admitted plan keeps the version it was admitted under (plan P1b).
@@ -807,7 +807,7 @@ For a value model, `get` returns its value (identity) and unsupported operations
   - The command's outcome is persisted in its command record.
   - A `completed` save replaces the **artifact** that connection and publication views read (§8). Any other outcome leaves the current artifact in place.
 - **L0176 dynamic-content reference:** derive the reference from the content (for example a digest of the table), not from the clock (the TypeScript compiler uses the clock today, `items.ts:64`).
-- **L0182 version draws** *(superseded, 2026-12-01: L0182 stays compile-only with a pure draw by session and immutable published surveys; [c4-identity-alternative.md](c4-identity-alternative.md). The bullets below are kept as the record.)* A draw is per respondent, not per program. The model lists the versions; it doesn't choose one. Assigning a version is the one declared exception to a read-only `get`: an **idempotent get-or-create**.
+- **L0182 version draws** *(superseded, 2026-12-01: L0182 uses ordinary identity interpretation with a pure draw by session and immutable published surveys; [c4-identity-alternative.md](c4-identity-alternative.md). The bullets below are kept as the record.)* A draw is per respondent, not per program. The model lists the versions; it doesn't choose one. Assigning a version is the one declared exception to a read-only `get`: an **idempotent get-or-create**.
   - **Declared, not implicit.** The interpreter manifest names get-or-create for L0182 explicitly. No other language's `get` may write state.
   - **Atomic.** The assignment is created only if absent, in one transaction, keyed by `(survey item id, respondent)`. Concurrent first reads converge on one assignment, and later reads return it. It is stored durably, not in process-local maps, so restarts don't change it.
   - **Stable across revisions.** The key uses the item id, not the task id. A revision keeps the respondent's assignment as long as the assigned version still exists. If a revision removes that version, the respondent is reassigned only if they have submitted no answers.
@@ -879,12 +879,11 @@ Phases 1–3 are done when tests show:
    - Every model and stage result, including value models and intermediate stages, is plain JSON.
    - For every task in each language's test corpus, the new *interpreted result* equals today's evaluated compile output, plain JSON as the TypeScript `Renderer` produces it. The compiled model itself is not compared; it is meant to differ.
    - The identity, cache-hit and fresh read paths return the same result envelope, with `cache`, `expiresAt` and refresh metadata.
-7. **L0182 assignment** *(withdrawn 2026-12-01: L0182 stays compile-only, [c4-identity-alternative.md](c4-identity-alternative.md); its pure draw is pinned by `languages/l0182` tests instead)*.
-   - Concurrent first reads produce one assignment.
-   - Restarts don't change it.
-   - A revision that keeps the version keeps the assignment.
-   - Submitted answers freeze it.
-   - Answers submitted against a version that a later revision removes can still be rendered and validated.
+7. **L0182 ordinary identity interpretation** *(corrected 2026-12-01, [c4-identity-alternative.md](c4-identity-alternative.md))*.
+   - The pure draw selects the same version for a survey reference and session across instances, restarts and answer revisions; published candidate sets and content stay immutable.
+   - Input-independent programs produce complete value models. Both interpretation modes return the value without reading the survey source.
+   - Input-dependent plans match ordinary compile against the same input. Neither path requests assignments, freezes answers or checks respondent authority.
+   - Historical compatibility is reviewed before release and activation; interpretation bypasses old compile caches, so preserving the earlier generation alone does not protect old draws.
 8. **Cutover.**
    - After rollout, forms load results from generation-scoped URLs. That includes the shared View's own `/data` and `POST /compile` requests, and its SWR keys include the generation.
    - No legacy compile entry is served as a model.
