@@ -295,6 +295,38 @@ describe("getData with interpreted stages", () => {
     expect(result.errors).toEqual([{ message: "refused", from: -1, to: -1 }]);
   });
 
+  // Review of 1b: a model whose only diagnostics are warnings is still
+  // interpreted, and its warnings travel with the result, from the model
+  // cache too.
+  it("interprets a model that only warns, keeps its warnings, and feeds the next stage (1b)", async () => {
+    const W = { message: "deprecated attribute", from: 0, to: 1, severity: "warning" };
+    const modelCache = buildModelCache();
+    const t = setup({ modelCache });
+    const original = t.interpreter.model.getMockImplementation();
+    t.interpreter.model.mockImplementation(async (args) => ({ ...(await original(args)), errors: [W] }));
+    const id = await t.chain([task("0000"), task("0900")]);
+    for (const run of [1, 2]) {
+      t.calls.length = 0;
+      const result = await t.get(id, { refresh: true });
+      expect(t.calls.map(c => `${c.call}:${c.lang}`)).toEqual(run === 1 ? ["model:0900", "interpret:0900", "compile:0000"] : ["interpret:0900", "compile:0000"]);
+      const fed = t.calls.find(c => c.call === "compile").data;
+      expect(fed.errors).toEqual([W]);
+      expect(fed.data).toEqual(expect.objectContaining({ by: "0900" }));
+      expect(result.data.from).toEqual(fed);
+    }
+    expect(t.interpreter.model).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops at a model's blocking diagnostic, even beside a warning (1b)", async () => {
+    const t = setup();
+    t.interpreter.model.mockResolvedValueOnce({ model: null, errors: [{ message: "w", from: 0, to: 1, severity: "warning" }, { message: "bad", from: 0, to: 1 }], revision: "r1" });
+    const id = await t.chain([task("0000"), task("0900")]);
+    const result = await t.get(id);
+    expect(t.interpreter.interpret).not.toHaveBeenCalled();
+    expect(t.calls.find(c => c.call === "compile")).toBeUndefined();
+    expect(result.errors.map(e => e.message)).toEqual(["w", "bad"]);
+  });
+
   it("names stages by chain position, the same on every run, and presents only at the head", async () => {
     const t = setup();
     const id = await t.chain([task("0900", "a"), task("0000", "b"), task("0900", "c"), task("0901", "d")]);

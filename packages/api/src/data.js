@@ -470,16 +470,20 @@ const buildGetData = ({
       record.modelCache = modelKey ? (cachedModel ? "hit" : "miss") : "skip";
       const compiled = cachedModel ?? await timed("model", () => interpreter.model({ lang, code: task.code, auth: authToken, options, uid, baseUrl: modelBaseUrl }));
       if (compiled?.responseLost) return failure(`Error: stage ${stage}'s compiler didn't answer`, "compile-response-lost");
-      if (Array.isArray(compiled?.errors) && compiled.errors.length) {
+      // A blocking diagnostic stops the stage; warnings and notes don't
+      // (review of 1b): the model is interpreted, and they travel with its
+      // result.
+      if (hasBlockingError(compiled)) {
         return { out: { data: null, errors: compiled.errors }, own: NO_STORE, baseUrl, record: { ...record, cache: "skip", outcome: "compile-errors" } };
       }
+      const modelWarnings = Array.isArray(compiled?.errors) ? compiled.errors : [];
       const model = compiled?.model;
       if (!model || typeof model.digest !== "string") return failure(`Error: stage ${stage}'s compiler returned no model`, "model-unavailable");
       // The model's kind, for the B5 usage gate's counts by kind (plan, "Gates for B5 and B6").
       record.kind = model.kind === "value" ? "value" : "plan";
       const revision = typeof compiled.revision === "string" ? compiled.revision : null;
       // Only a model that names the revision that compiled it is kept.
-      if (modelKey && !cachedModel && revision) modelCache.put(modelKey, { model, revision });
+      if (modelKey && !cachedModel && revision) modelCache.put(modelKey, { model, revision, ...(modelWarnings.length ? { errors: modelWarnings } : {}) });
       // The stage cache is shared: never for a user testing an override, never
       // without the revision that keys it, and only for input that may itself
       // be shared (not private or no-store, and not expired). A protected task's
@@ -553,7 +557,13 @@ const buildGetData = ({
       const own = reply?.responseLost || reply?.refused
         ? NO_STORE
         : getOrCreate ? combineRestrictions(capped(reply), { cacheClass: "private", expiresAt: null }) : capped(reply);
-      const out = takeEffects(withoutStageMetadata(reply), index);
+      const interpreted = takeEffects(withoutStageMetadata(reply), index);
+      // The model's warnings first, then the run's own diagnostics. A result
+      // that carries any is never stored (below), so a stage cache hit never
+      // drops them.
+      const out = modelWarnings.length && interpreted && typeof interpreted === "object"
+        ? { ...interpreted, errors: [...modelWarnings, ...(Array.isArray(interpreted.errors) ? interpreted.errors : [])] }
+        : interpreted;
       // What the entry may be kept as: the result's own terms and its input's
       // together, so it is never retained longer or shared more widely than
       // the input it was computed from. Stored only when that may be shared,
@@ -569,18 +579,18 @@ const buildGetData = ({
     // envelope (its diagnostics, its effects already collected) is the
     // answer. Decided from each stage's own result, never from its input: a
     // user-supplied data task (POST /compile) may carry an `errors` key of its
-    // own. A week of the stage-failure-overwritten log (1a), from
-    // 2026-11-27, found no chain that relied on a later stage replacing a
-    // failure.
+    // own. The stage-failure-overwritten log (1a), observed from 2026-11-27
+    // 16:46:45Z to 2026-12-02 (the rest of the planned week was waived),
+    // found no chain that relied on a later stage replacing a failure.
     let failed = false;
     const runStage = async (dataPromise, task, index) => {
       const data = await dataPromise;
       // A stage before this one failed: this one never runs (above). Checked
       // after the wait, since every stage's callback starts at once.
       if (failed) return data;
-      // Under a plan, the first failing stage stops the chain: later stages
-      // never execute (spec ADMIT-03). Its effects are already reported.
-      if (admitted && data?.errors?.length) return data;
+      // Under a plan as everywhere, the first blocking failure stops the
+      // chain (spec ADMIT-03, through `failed` above): a warning or a note
+      // doesn't (review of 1b). Its effects are already reported.
       // A refused chain stops at the refusal: no later stage runs.
       if (refused) return data;
       const { lang, code } = task;
