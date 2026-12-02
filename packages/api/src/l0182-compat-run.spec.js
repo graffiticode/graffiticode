@@ -30,6 +30,7 @@ const fakeBin = (root, { behaviour = "ok", out = "" } = {}) => {
   writeFileSync(path, `#!/usr/bin/env node
 import { openSync, writeSync, closeSync, constants, writeFileSync } from "node:fs";
 const behaviour = ${JSON.stringify(behaviour)};
+if (behaviour === "die") process.exit(4);
 const args = process.argv.slice(2);
 const outFile = args[args.indexOf("--out") + 1], raw = args[args.indexOf("--raw-out") + 1];
 let text = ""; for await (const c of process.stdin) text += c;
@@ -210,4 +211,52 @@ describe("l0182-compat-run", () => {
     await expect(runCount({ db: counted, out: join(root, "bad2"), limits: { deadlineAt: NaN } })).rejects.toBeInstanceOf(CompatRunError);
     expect(reads.n).toBe(0);
   });
+
+  // --- review regressions (66e1d305) ---------------------------------------------------
+
+  it("a report process that can't start reads nothing; one that dies stops the scan at the next page", async () => {
+    await seed();
+    for (let i = 0; i < 30; i++) await db().doc(`compiles/${encodeId({ taskIds: [`unrelated-${i}`] })}`).set({ data: "{}" });
+    const missing = counting(db());
+    const err = await runFull({ db: missing.db, out: join(root, "missing"), bin: join(root, "no-such-binary"), pageSize: 1 }).catch(e => e);
+    expect(err.message).toMatch(/couldn't run \(ENOENT\)/);
+    expect(missing.log.gets).toBe(0);
+    expect(readdirSync(join(root, "missing"))).toStrictEqual([FINAL.incomplete]);
+    // Each page takes 100 ms, so the whole scan would ask for 34 pages over about 3.4 s.
+    const dies = counting(db(), { delayMs: 100 });
+    const err2 = await runFull({ db: dies.db, out: join(root, "dies"), bin: fakeBin(root, { behaviour: "die" }), pageSize: 1 }).catch(e => e);
+    expect(err2).toBeInstanceOf(CompatIncompleteError);
+    expect(err2.message).toMatch(/stopped reading/);
+    // 2 tasks and 32 compiles, one per page: only the few asked for while the process started
+    // and exited, then none.
+    expect(dies.log.gets).toBeLessThan(8);
+    expect(readdirSync(join(root, "dies"))).toStrictEqual([FINAL.incomplete]);
+  });
+
+  it("a count whose file appears meanwhile is incomplete, and the file is left as it was", async () => {
+    await seed();
+    const out = join(root, "count-clash");
+    // The final aggregation is answered only after someone else's counts.json appears.
+    const clashing = counting(db(), { beforeCount: path => { if (path === "compiles") writeFileSync(join(out, FINAL.counts), "someone else's", { mode: 0o600 }); } });
+    const err = await runCount({ db: clashing.db, out }).catch(e => e);
+    expect(err).toBeInstanceOf(CompatIncompleteError);
+    expect(readFileSync(join(out, FINAL.counts), "utf8")).toBe("someone else's");
+    expect(JSON.parse(readFileSync(join(out, FINAL.countsIncomplete), "utf8"))).toMatchObject({ complete: false, reason: expect.stringMatching(/internal error \(EEXIST\)/) });
+  });
 });
+
+// A store that counts the documents reads it is asked for (optionally slowed, or with a hook before
+// an aggregation), passing everything through.
+function counting(real, { delayMs = 0, beforeCount = null } = {}) {
+  const log = { gets: 0 };
+  const wrap = (q, path) => ({
+    where: (...a) => wrap(q.where(...a), path),
+    orderBy: (...a) => wrap(q.orderBy(...a), path),
+    limit: n => wrap(q.limit(n), path),
+    startAfter: (...a) => wrap(q.startAfter(...a), path),
+    get: async () => { log.gets += 1; if (delayMs) await new Promise(resolve => setTimeout(resolve, delayMs)); return q.get(); },
+    count: () => ({ get: async () => { await beforeCount?.(path); return q.count().get(); } }),
+    doc: id => q.doc(id)
+  });
+  return { db: /** @type {any} */ ({ collection: path => wrap(real.collection(path), path) }), log };
+}

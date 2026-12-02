@@ -80,7 +80,8 @@ const tasksIn = docId => String(docId).split("@")[0].split(/[ +]/).flatMap(part 
 });
 
 // A read that didn't finish. The message is fixed text naming what stopped it (never a document's
-// id or content), so it can be logged; `kind` is "cap", "deadline" or "upstream".
+// id or content), so it can be logged; `kind` is "cap", "deadline", "upstream" or "stopped" (the
+// caller's signal aborted it).
 export class CompatReadError extends Error {
   constructor(kind, message) {
     super(message);
@@ -95,12 +96,14 @@ const RETRYABLE = new Set([4, 8, 10, 13, 14]);
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
 // The limits one run reads under. `deadlineAt` is a time (ms); every call races it.
-const limitsOf = ({ maxTasks = Infinity, maxCompiles = Infinity, deadlineAt = Infinity, retries = 3, backoffMs = 250, now = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) =>
-  ({ maxTasks, maxCompiles, deadlineAt, retries, backoffMs, now, sleep });
+const limitsOf = ({ maxTasks = Infinity, maxCompiles = Infinity, deadlineAt = Infinity, retries = 3, backoffMs = 250, now = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), signal = /** @type {AbortSignal | null} */ (null) } = {}) =>
+  ({ maxTasks, maxCompiles, deadlineAt, retries, backoffMs, now, sleep, signal });
 
 // One call, raced against the deadline, retried a bounded number of times on a retryable code.
 const call = async (limits, what, fn) => {
   for (let attempt = 0; ; attempt++) {
+    // Stopped from outside (the report process went away): no further request is made.
+    if (limits.signal?.aborted) throw new CompatReadError("stopped", `the read was stopped before reading ${what}`);
     const left = limits.deadlineAt - limits.now();
     if (left <= 0) throw new CompatReadError("deadline", `the run's deadline passed while reading ${what}`);
     let timer;
@@ -126,6 +129,9 @@ const call = async (limits, what, fn) => {
 
 // The counts the full read would see, by aggregation queries only: never a document read, and no
 // fallback to one if an aggregation fails.
+/** @typedef {{ maxTasks?: number, maxCompiles?: number, deadlineAt?: number, retries?: number, backoffMs?: number, now?: () => number, sleep?: (ms: number) => Promise<void>, signal?: AbortSignal | null }} ReadLimits */
+
+/** @param {{ db?: any } & ReadLimits} [options] */
 export async function compatCounts({ db = admin.firestore(), ...limitOptions } = {}) {
   const store = readOnly(db);
   const limits = limitsOf(limitOptions);
@@ -148,6 +154,7 @@ export async function compatCounts({ db = admin.firestore(), ...limitOptions } =
 // found by an aggregation, never by reading past it. Every call races `deadlineAt`, and a
 // retryable failure is tried again at most `retries` times. A failure throws CompatReadError, and
 // the records already yielded are not a complete read.
+/** @param {{ db?: any, pageSize?: number, stats?: Record<string, number> } & ReadLimits} [options] */
 export async function * compatRecords({ db = admin.firestore(), pageSize = 200, stats = /** @type {Record<string, number>} */ ({}), ...limitOptions } = {}) {
   const store = readOnly(db);
   const limits = limitsOf(limitOptions);

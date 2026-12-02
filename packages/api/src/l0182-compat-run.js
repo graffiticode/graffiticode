@@ -118,13 +118,16 @@ export async function runCount({ db, out, limits = {}, log = /** @param {string}
   let counts;
   try {
     counts = await compatCounts({ db, ...limits });
+    // Publication too: a name that appeared meanwhile is a failure, never overwritten.
+    writeNew(join(out, FINAL.counts), `${JSON.stringify({ complete: true, started, finished: new Date().toISOString(), ...counts }, null, 2)}\n`);
   } catch (err) {
     const reason = reasonOf(err);
-    writeNew(join(out, FINAL.countsIncomplete), `${JSON.stringify({ complete: false, reason, started, finished: new Date().toISOString() }, null, 2)}\n`);
+    try {
+      writeNew(join(out, FINAL.countsIncomplete), `${JSON.stringify({ complete: false, reason, started, finished: new Date().toISOString() }, null, 2)}\n`);
+    } catch { /* the reason is still logged and thrown */ }
     log(`l0182-compat-run: count incomplete: ${reason}`);
     throw new CompatIncompleteError(reason);
   }
-  writeNew(join(out, FINAL.counts), `${JSON.stringify({ complete: true, started, finished: new Date().toISOString(), ...counts }, null, 2)}\n`);
   log(`l0182-compat-run: counts ${JSON.stringify(counts)}`);
   return counts;
 }
@@ -154,16 +157,24 @@ export async function runFull({ db, out, bin, limits = {}, pageSize = 200, log =
     child = spawn(bin, ["--out", tmp.report, "--raw-out", tmp.raw], { stdio: ["pipe", "ignore", "pipe"] });
     const proc = child;
     // A process that can't start (no such file, not executable) reports it here, not as a throw.
+    // Any sign the process is gone stops the read at its next page or aggregation.
+    const stop = new AbortController();
     exited = new Promise(resolve => {
-      proc.once("error", err => { startError = err; resolve(null); });
-      proc.once("close", code => resolve(code));
+      proc.once("error", err => { startError = err; stop.abort(); resolve(null); });
+      proc.once("close", code => { stop.abort(); resolve(code); });
     });
+    // Started, or not, before anything is read: a process that can't start reads nothing.
+    await byDeadline(new Promise(resolve => {
+      proc.once("spawn", () => resolve(undefined));
+      proc.once("error", () => resolve(undefined));
+    }), deadlineAt, "the report process started");
     proc.stderr.on("data", chunk => { if (childStderr.length < 4096) childStderr += chunk; });
     let stdinError = null;
     let stdinClosed = false;
-    proc.stdin.on("error", err => { stdinError = err; });
+    proc.stdin.on("error", err => { stdinError = err; stop.abort(); });
     proc.stdin.on("close", () => { stdinClosed = true; });
     const stopped = () => new CompatIncompleteError(startError ? `the report process couldn't run (${startError.code ?? "error"})` : "the report process stopped reading");
+    if (startError) throw stopped();
     // One line, with backpressure; its listeners are removed once it settles, so none pile up.
     const write = line => byDeadline(new Promise((resolve, reject) => {
       if (stdinError || stdinClosed || startError) return reject(stopped());
@@ -181,9 +192,15 @@ export async function runFull({ db, out, bin, limits = {}, pageSize = 200, log =
       proc.stdin.once("close", onFail);
     }), deadlineAt, "writing to the report");
     let records = 0;
-    for await (const record of compatRecords({ db, pageSize, stats, ...limits })) {
-      await write(JSON.stringify(record));
-      records += 1;
+    try {
+      for await (const record of compatRecords({ db, pageSize, stats, signal: stop.signal, ...limits })) {
+        await write(JSON.stringify(record));
+        records += 1;
+      }
+    } catch (err) {
+      // Stopped because the process went away: that is the failure to report.
+      if (err instanceof CompatReadError && err.kind === "stopped") throw stopped();
+      throw err;
     }
     await write(JSON.stringify({ end: true, records }));
     proc.stdin.end();
