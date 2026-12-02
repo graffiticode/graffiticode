@@ -387,6 +387,22 @@ describe("execution under the plan (ADMIT-03)", () => {
     expect(out.effects).toEqual([{ fn: "save-to-itembank", status: "partial", steps: ["questions"], stage: "s1" }]);
   });
 
+  // Review of 1b: a warning doesn't stop an admitted chain any more than an
+  // ordinary one; only a blocking failure does.
+  it("runs the next stage after a stage that only warns (1b)", async () => {
+    chain = fakeChain();
+    compile = jest.fn(async (/** @type {any} */ req) => {
+      calls.push(["compile", req.stage]);
+      return req.stage === "s1"
+        ? { data: { tail: true }, errors: [{ message: "deprecated attribute", from: 0, to: 1, severity: "warning" }], revision: `rev-${req.lang}` }
+        : { data: { head: true }, errors: [], revision: `rev-${req.lang}` };
+    });
+    const { id } = await chainOf();
+    const out = await get(api().dataApi, id);
+    expect(compiles().map(c => c[1])).toEqual(["s1", "s0"]);
+    expect(out.data).toEqual({ head: true });
+  });
+
   it("refuses a stage that answered from another revision than the plan pins, and runs nothing after it", async () => {
     chain = fakeChain();
     compile = jest.fn(async (/** @type {any} */ req) => {
