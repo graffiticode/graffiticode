@@ -50,6 +50,9 @@ const PREFLIGHT_MISMATCH_REASON = "preflight-mismatch";
 const ADMISSION_REFUSED_REASON = "admission-refused";
 const SESSION_REFUSED_REASON = "session-refused";
 const LOST_REASON = "compile-response-lost";
+// Definite-not-sent (error handling): the call never reached the transport,
+// so the stage did nothing (lang/compile.js NOT_SENT).
+const NOT_SENT_REASON = "compile-not-sent";
 const REFUSED_REASON = "compile-refused";
 // A reason that is registered *and* one Policy can store (isRecordableReason:
 // its token shape and length). A registered reason too long to store (Broker's
@@ -67,8 +70,12 @@ const failureOf = (answer, fallback) => {
   const category = FAILURE_CATEGORIES.includes(first?.category) ? first.category : classify(reason).category;
   return { reason, category };
 };
-// A lost or refused answer's failure.
-const unanswered = answer => (answer?.refused ? failureOf(answer, REFUSED_REASON) : { reason: LOST_REASON, category: classify(LOST_REASON).category });
+// A lost, unsent or refused answer's failure.
+const unanswered = answer => {
+  if (answer?.refused) return failureOf(answer, REFUSED_REASON);
+  const reason = answer?.notSent ? NOT_SENT_REASON : LOST_REASON;
+  return { reason, category: classify(reason).category };
+};
 
 // A stage's answer was lost and the stage can be asked again (it has no
 // effects, or its runtime expansion is still open and its bound occurrences
@@ -210,7 +217,7 @@ export const buildCommandWorker = ({
         // No answer: try again later (the command stays pending, and recovery
         // continues it). A compile error is the program's: nothing runs.
         if (out?.responseLost) {
-          await noteFailure({ stage, reason: LOST_REASON, phase: "model" });
+          await noteFailure({ stage, reason: out.notSent ? NOT_SENT_REASON : LOST_REASON, phase: "model" });
           throw new Error(`command ${id}: ${stage}'s model got no answer`);
         }
         // The compiler refused (a 4xx, before running anything): a definite
@@ -466,6 +473,27 @@ export const buildCommandWorker = ({
           log(`WARN command ${id}: fault lose-head-answer`);
           answer = { responseLost: true };
         }
+      }
+      if (answer?.notSent && !answer?.refused) {
+        // Never sent (definite-not-sent): this attempt did nothing, so no
+        // occurrence is made uncertain for it (no lost). What earlier stages
+        // and attempts did is settled from receipts and kept. An open runtime
+        // expansion is resumed as for a lost answer; otherwise the stage and
+        // those above it are not reached, and the command's status comes from
+        // the recorded outcomes alone (failed, partial or uncertain).
+        await step(() => policy.settle({ commandId: id, generation: g }));
+        // An earlier attempt at this stage (a resumed run) may have bound
+        // occurrences: what they did is theirs, not this attempt's, so the
+        // stage is resumed, never closed as not reached over them.
+        const { occurrences } = await step(() => policy.read({ commandId: id, what: "occurrences" }));
+        const boundEarlier = (occurrences ?? []).some(o => o?.stage === stage);
+        if (admitted.intents.some(i => i.runtime) || boundEarlier) {
+          await noteFailure({ stage, ...unanswered(answer), phase: "start" });
+          throw new ResumeLater(`${stage}'s call wasn't sent${boundEarlier ? ", after an earlier attempt bound occurrences" : " with its expansion open"}`);
+        }
+        await failWith({ stage, ...unanswered(answer), phase: "start" });
+        await step(() => policy.notReached({ commandId: id, generation: g, stages: [stage, ...notReached] }));
+        return null;
       }
       if (lostOrRefused(answer)) {
         await step(() => policy.settle({ commandId: id, generation: g }));

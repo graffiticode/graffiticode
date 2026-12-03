@@ -499,6 +499,7 @@ const buildGetData = ({
       const cachedModel = modelKey ? modelCache.get(modelKey) : null;
       record.modelCache = modelKey ? (cachedModel ? "hit" : "miss") : "skip";
       const compiled = cachedModel ?? await timed("model", () => interpreter.model({ lang, code: task.code, auth: authToken, options, uid, baseUrl: modelBaseUrl }));
+      if (compiled?.notSent) return failure(`Error: stage ${stage}'s compiler call was never sent`, "compile-not-sent");
       if (compiled?.responseLost) return failure(`Error: stage ${stage}'s compiler didn't answer`, "compile-response-lost");
       // A blocking diagnostic stops the stage; warnings and notes don't
       // (review of 1b): the model is interpreted, and they travel with its
@@ -666,6 +667,14 @@ const buildGetData = ({
         baseUrl: stageBaseUrl,
         ...(pinned ? { admissionToken: admitted.admissionToken } : {})
       });
+      // Definite-not-sent (error handling): the language client's mark that
+      // the call never reached the transport. It is ours, never the client's:
+      // the envelope a caller sees is unchanged, its diagnostic says it.
+      const notSent = obj?.notSent === true;
+      if (obj && typeof obj === "object" && "notSent" in obj) {
+        const { notSent: _mark, ...unmarked } = obj;
+        obj = unmarked;
+      }
       if (pinned) {
         const { revision, responseLost, ...rest } = obj ?? {};
         if (rest.refused) {
@@ -680,6 +689,14 @@ const buildGetData = ({
             ...rest,
             data: null,
             ...(mayHaveActed ? { effects: [{ status: "uncertain", steps: [], reason: "compile-refused", category: "unavailable" }] } : {}),
+          };
+        } else if (responseLost && notSent) {
+          // Never sent: the stage did nothing through the connection, so no
+          // effect is reported, uncertain or otherwise.
+          obj = {
+            ...rest,
+            data: null,
+            errors: [failedWith(`Error: stage ${pinned.stage}'s compiler call was never sent, so it did nothing. It can be sent again`, "compile-not-sent")],
           };
         } else if (responseLost) {
           // No answer is not a mismatch: the stage may have acted through

@@ -3,6 +3,7 @@
 // receipts (claim once, replay after) and asks Policy before each step, and a
 // kernel-like language that binds each occurrence before it mints. The
 // provider counts its writes: no test may see a write repeated.
+import { jest } from "@jest/globals";
 import express from "express";
 import request from "supertest";
 import { generateKeyPair, exportJWK } from "jose";
@@ -28,6 +29,7 @@ import {
 } from "@graffiticode/policy";
 import { createMemoryReceiptStore, createReceiptReader, argsDigest } from "@graffiticode/broker";
 import { buildCommandWorker, LEASE_RENEW_MS } from "./worker.js";
+import { buildCompile as buildLangCompile } from "../lang/compile.js";
 import { PreflightRefused, PreflightUnavailable } from "../admission.js";
 import { parseCommandFaults } from "./faults.js";
 import { buildSweep } from "./sweep.js";
@@ -1316,5 +1318,137 @@ describe("a stage that resumes later", () => {
     const taken = await takeOver(commandId, generation, "w2");
     expect(await workerAs("w2", resuming)({ commandId, generation: taken.generation })).toMatchObject({ status: "completed" });
     expect(provider).toHaveLength(1);
+  });
+});
+
+// Definite-not-sent (error handling): a stage's call that never reached the
+// transport did nothing. What earlier stages did is kept from receipts, no
+// occurrence is made uncertain for the unsent call, and the command's status
+// comes from the recorded outcomes alone.
+describe("a stage's call never sent", () => {
+  const summaryOf = commandId => policy.getCommand({ caller: GATEWAY, commandId });
+  const NOT_SENT = { errors: [{ message: "Language server error: the request's deadline has passed", from: -1, to: -1, code: "compile-not-sent" }], responseLost: true, notSent: true };
+  const outcomesOf = async commandId => (await policy.commandRead({ caller: GATEWAY, commandId, what: "outcomes" })).outcomes;
+  // Two saves: s1 runs first and writes, then s0's call is never sent.
+  const twoSaves = () => {
+    TASKS["ns-save-1"] = { lang: "0176", code: { root: "save-1" } };
+    TASKS["ns-save-2"] = { lang: "0176", code: { root: "save-2" } };
+    return encodeChainId(["ns-save-2", "ns-save-1"]);
+  };
+  const allocateChain = taskId => policy.allocateCommand({
+    caller: GATEWAY,
+    user: { uid: OWNER },
+    connectionId: "conn-1",
+    taskId,
+    inputDigest: hex("9"),
+    idempotencyKey: `ns-${taskId}`,
+    lang: "0176",
+    request: JSON.stringify({ id: taskId, connectionId: "conn-1", options: {} }),
+    worker: "w1",
+  });
+  const workerWith = (name, lang, overrides = {}) => buildCommandWorker({
+    policy: { ...client(), ...overrides }, taskStorer, language: lang, artifactStorer: artifacts, worker: name, setInterval: () => null, clearInterval: () => {}, log: () => {},
+  });
+  // s1's input is the head task's data; the save writes what it is given.
+  const savesThenUnsent = { ...language, start: async args => (args.stage === "s0" ? NOT_SENT : language.start({ ...args, input: { data: { items: [1, 2] } } })) };
+
+  it("keeps an earlier stage's write and finishes partial, with no lost-response outcome", async () => {
+    const { commandId, generation } = await allocateChain(twoSaves());
+    const lost = jest.fn();
+    const state = await workerWith("w1", savesThenUnsent, { lost })({ commandId, generation });
+    expect(state.status).toBe("partial");
+    expect(provider).toHaveLength(1);
+    expect(lost).not.toHaveBeenCalled();
+    const outcomes = await outcomesOf(commandId);
+    expect(outcomes).toEqual([expect.objectContaining({ stage: "s1", outcome: "completed", source: "receipt" })]);
+    expect(outcomes.some(o => o.source === "lost-response")).toBe(false);
+    const summary = await summaryOf(commandId);
+    expect(summary.failure).toMatchObject({ stage: "s0", reason: "compile-not-sent", category: "unavailable", phase: "start" });
+    expect(summary.stages?.s0?.state ?? (await policy.commandRead({ caller: GATEWAY, commandId, what: "state" })).stages.s0.state).toBe("not-reached");
+  });
+
+  it("finishes failed when nothing was written anywhere", async () => {
+    const { commandId, generation } = await allocate();
+    const unsent = { ...language, start: async () => NOT_SENT };
+    const state = await workerWith("w1", unsent)({ commandId, generation });
+    expect(state.status).toBe("failed");
+    expect(provider).toHaveLength(0);
+    expect(await outcomesOf(commandId)).toEqual([]);
+    expect((await summaryOf(commandId)).failure).toMatchObject({ stage: "s0", reason: "compile-not-sent", phase: "start" });
+  });
+
+  it("still marks a lost answer's occurrences uncertain: only an unsent call is spared", async () => {
+    const { commandId, generation } = await allocate();
+    faults.loseAfterWrite = true;
+    expect((await workerAs("w1")({ commandId, generation })).status).toBe("uncertain");
+    expect((await outcomesOf(commandId)).some(o => o.source === "lost-response" || o.outcome === "uncertain")).toBe(true);
+  });
+
+  it("stops as one that lost the command when ownership is lost while settling, and fails nothing", async () => {
+    const { commandId, generation } = await allocate();
+    const unsent = { ...language, start: async () => NOT_SENT };
+    const settle = async () => { throw new PolicyRefused("stale-generation"); };
+    const state = await workerWith("w1", unsent, { settle })({ commandId, generation });
+    expect(state).toEqual({ commandId, status: "pending", lost: "stale-generation" });
+    const summary = await summaryOf(commandId);
+    expect(summary.status).toBe("pending");
+    expect(summary).not.toHaveProperty("failure");
+  });
+
+  // Review of #518: only the client may say a call was never sent. A start
+  // whose answer claims it is handled for what it is.
+  describe("a start whose own answer claims notSent", () => {
+    // The stage's answer comes through the real language client.
+    const throughClient = (lang = language) => ({
+      ...lang,
+      start: async args => {
+        const body = { ...(await lang.start(args)), notSent: true };
+        const langCompile = buildLangCompile(/** @type {any} */ ({
+          getBaseUrlForLanguage: async () => "http://lang.test",
+          fetch: async () => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }),
+          log: () => {},
+        }));
+        return langCompile("L0176", {}, { path: "/interpret" });
+      },
+    });
+
+    it("is a completed write when it answered with its result", async () => {
+      const { commandId, generation } = await allocate();
+      const lost = jest.fn();
+      const notReached = jest.fn();
+      const state = await workerWith("w1", throughClient(), { lost, notReached })({ commandId, generation });
+      expect(state).toMatchObject({ status: "completed", result: { state: "available" } });
+      expect(lost).not.toHaveBeenCalled();
+      expect(notReached).not.toHaveBeenCalled();
+      expect(provider).toHaveLength(1);
+    });
+
+    it("is a lost answer when it said so: settled from receipts and recorded lost, never not reached", async () => {
+      const { commandId, generation } = await allocate();
+      faults.loseAnswer = true;
+      const lost = jest.fn(client().lost);
+      const notReached = jest.fn();
+      const state = await workerWith("w1", throughClient(), { lost, notReached })({ commandId, generation });
+      // As a lost answer after its write: completed from the receipt, no result.
+      expect(state).toMatchObject({ status: "completed", result: { state: "unavailable" } });
+      expect(lost).toHaveBeenCalledTimes(1);
+      expect(notReached).not.toHaveBeenCalled();
+    });
+  });
+
+  it("is resumed, not failed, when the stage's expansion is open", async () => {
+    TASKS["ns-rt"] = { lang: "0176", code: { root: "rt" } };
+    TASKS["ns-data"] = { lang: "0000", code: { root: "data" } };
+    const { commandId, generation } = await allocateChain(encodeChainId(["ns-rt", "ns-data"]));
+    const runtime = {
+      ...language,
+      model: async ({ lang, code }) => (lang === "0176"
+        ? { model: { lang, kind: "plan", digest: hex("a"), program: code, intents: [{ id: "save:1", fn: "save-to-itembank", op: WRITE, runtime: true, bounds: { maxOccurrences: 2 } }] }, errors: [], revision: REVISIONS[lang] }
+        : language.model({ lang, code })),
+      start: async () => NOT_SENT,
+    };
+    const state = await workerWith("w1", runtime)({ commandId, generation });
+    expect(state).toMatchObject({ commandId, status: "pending", resume: true, pendingReason: { stage: "s0", reason: "compile-not-sent" } });
+    expect((await summaryOf(commandId)).status).toBe("pending");
   });
 });

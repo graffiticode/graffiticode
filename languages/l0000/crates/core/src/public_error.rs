@@ -119,7 +119,8 @@ pub fn category_for_status(status: f64) -> &'static str {
 pub struct RecoveryContext<'a> {
     /// "read" (no effects) or "write"; anything else, or none, is taken as a write.
     pub operation: Option<&'a str>,
-    /// The operation's recorded state. Anything but `failed` decides before the reason.
+    /// The operation's recorded state. Anything but `failed` decides before the reason;
+    /// `failed` turns a same-key retry into none.
     pub recorded_state: Option<&'a str>,
     /// The thrower established that nothing ran and the refusal ends.
     pub temporary: bool,
@@ -144,6 +145,9 @@ pub fn recovery_for(reason: Option<&str>, context: &RecoveryContext<'_>) -> Reco
             }
         }
     };
+    // A failed record is terminal: its key names it, so the same key is never
+    // sent again (common's recoveryFor, review of #518).
+    let action = if context.recorded_state == Some("failed") && action == "retry-same-key" { "none" } else { action };
     Recovery { action: action.to_owned(), operation }
 }
 
@@ -292,7 +296,11 @@ mod tests {
         assert_eq!(write(Some("uncertain")), "reconcile");
         assert_eq!(write(Some("partial")), "read-existing");
         assert_eq!(write(Some("something-new")), "read-existing");
-        assert_eq!(write(Some("failed")), "retry-same-key");
+        // A failed record is terminal: its key is never sent again (review of #518).
+        assert_eq!(write(Some("failed")), "none");
+        let failed = RecoveryContext { operation: Some("write"), recorded_state: Some("failed"), temporary: false };
+        assert_eq!(recovery_for(Some("not-granted"), &failed).action, "change-connection");
+        assert_eq!(recovery_for(Some("compile-not-sent"), &failed).action, "none");
         assert_eq!(write(None), "retry-same-key");
         let temporary = RecoveryContext { temporary: true, ..RecoveryContext::default() };
         assert_eq!(recovery_for(Some("item-authority-unavailable"), &temporary).action, "retry-same-key");

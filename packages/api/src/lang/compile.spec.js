@@ -3,6 +3,8 @@ import http from "node:http";
 import { buildCompile, retryAfterMs } from "./compile.js";
 import { REFUSAL_BODY_LIMIT } from "./bounded-body.js";
 import { runWithDeadline } from "../deadline.js";
+import { buildCallerIdentity } from "../caller-identity.js";
+import { buildCompile as buildStageCompile } from "../comp.js";
 import { listenForTest } from "../testing/listen.js";
 
 // A real language service on a local port, so the client's fetch, its
@@ -187,7 +189,7 @@ describe("compile", () => {
       expect(lines.length).toBeGreaterThan(0);
       for (const line of lines) expect(line).not.toContain(SENTINEL);
       const logged = JSON.parse(lines.find(line => line.startsWith("ERROR language call")).replace("ERROR language call ", ""));
-      expect(Object.keys(logged).sort()).toEqual(["attempt", "bytesRead", "category", "code", "lang", "path", "reason", "status", "truncated"]);
+      expect(Object.keys(logged).sort()).toEqual(["attempt", "bytesRead", "category", "code", "lang", "path", "reason", "sent", "status", "truncated"]);
     });
   });
 
@@ -289,7 +291,7 @@ describe("compile", () => {
       expect(out.refused).toBeUndefined();
     });
 
-    it("sends nothing once the budget is gone, and reports it as a lost answer naming the deadline", async () => {
+    it("sends nothing once the budget is gone, and reports it as never sent", async () => {
       server = await startServer((_req, res) => json(res, 200, { data: 1, errors: [] }));
       let clock = 0;
       const out = await runWithDeadline(10, () => {
@@ -297,8 +299,8 @@ describe("compile", () => {
         return client()("L0000", { code: {} });
       }, { now: () => clock });
       expect(server.requests).toHaveLength(0);
-      // Lost, as an abandoned call is: data.js keeps its uncertain-effect rule.
-      expect(out).toMatchObject({ responseLost: true, errors: [{ code: "deadline-exceeded", from: -1, to: -1 }] });
+      // Definite-not-sent: still no answer, and provably nothing done.
+      expect(out).toEqual({ responseLost: true, notSent: true, errors: [{ code: "compile-not-sent", from: -1, to: -1, message: expect.stringContaining("deadline") }] });
     });
 
     it("doesn't wait for a retry the remaining budget can't hold (Retry-After)", async () => {
@@ -402,6 +404,92 @@ describe("compile", () => {
       const out = await runWithDeadline(60_000, () => client()("L0176", { code: {} }));
       expect(out.responseLost).toBe(true);
       expect(server.requests).toHaveLength(1);
+    });
+  });
+  // Definite-not-sent (error handling): only a call that never reached the
+  // transport is known to have done nothing. Once fetch is called, an abort,
+  // a timeout or a body cut short is a lost answer, as before.
+  describe("a call never sent", () => {
+    it("never calls fetch when the budget is gone, and says so", async () => {
+      const fetch = jest.fn();
+      let clock = 0;
+      const out = await runWithDeadline(10, () => {
+        clock = 10;
+        return buildCompile(/** @type {any} */ ({ getBaseUrlForLanguage: async () => "http://127.0.0.1:9", fetch, log }))("L0176", { code: {} });
+      }, { now: () => clock });
+      expect(fetch).not.toHaveBeenCalled();
+      expect(out).toMatchObject({ responseLost: true, notSent: true, errors: [{ code: "compile-not-sent" }] });
+      const logged = JSON.parse(lines.find(line => line.startsWith("ERROR language call")).replace("ERROR language call ", ""));
+      expect(logged).toMatchObject({ sent: false, code: "DEADLINE_EXCEEDED", attempt: 0 });
+    });
+
+    it("isn't sent when minting the identity token took the rest of the budget", async () => {
+      server = await startServer((_req, res) => json(res, 200, { data: 1, errors: [] }));
+      // The mint never answers: the identity gives up at the budget, and the
+      // compile, with nothing left, is never sent.
+      const callerIdentity = buildCallerIdentity({ idToken: () => new Promise(() => {}), timeoutMs: 60_000, log });
+      const compile = buildStageCompile({ langCompile: client(), callerIdentity });
+      const out = await runWithDeadline(200, () => compile({ lang: "0176", code: {} }));
+      expect(server.requests).toHaveLength(0);
+      expect(out).toMatchObject({ responseLost: true, notSent: true, errors: [{ code: "compile-not-sent" }] });
+      expect(lines.some(line => line.startsWith("ERROR caller identity for L0176 not minted"))).toBe(true);
+    });
+
+    it("never takes a language's own notSent as the client's: an answered body loses it", async () => {
+      server = await startServer((_req, res, n) => json(res, 200, n === 1
+        ? { data: { saved: 1 }, errors: [], notSent: true }
+        : { errors: [{ message: "lost" }], responseLost: true, notSent: true }));
+      const ok = await client()("L0176", { code: {} });
+      expect(ok).toEqual({ data: { saved: 1 }, errors: [] });
+      // A body that says its answer was lost is passed on as it always was,
+      // without the claim that nothing was sent.
+      const lost = await client()("L0176", { code: {} });
+      expect(lost).toEqual({ errors: [{ message: "lost" }], responseLost: true });
+      expect(server.requests).toHaveLength(2);
+    });
+
+    it("isn't sent when the request can't be built", async () => {
+      const fetch = jest.fn();
+      const circular = {};
+      circular.self = circular;
+      const out = await buildCompile(/** @type {any} */ ({ getBaseUrlForLanguage: async () => "http://127.0.0.1:9", fetch, log }))("L0176", { code: circular });
+      expect(fetch).not.toHaveBeenCalled();
+      expect(out).toMatchObject({ notSent: true, errors: [{ code: "compile-not-sent" }] });
+    });
+
+    it("is lost, not unsent, when the deadline ends it after it was sent", async () => {
+      server = await startServer(() => {});
+      const out = await runWithDeadline(300, () => client({ deadlines: { read: 30_000, other: 30_000 } })("L0176", { code: {} }));
+      expect(server.requests).toHaveLength(1);
+      expect(out.responseLost).toBe(true);
+      expect(out.notSent).toBeUndefined();
+      expect(out.errors[0].code).not.toBe("compile-not-sent");
+    });
+
+    it("is lost, not unsent, when its body is cut short", async () => {
+      server = await startServer((_req, res) => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.write("{\"data\":");
+        setTimeout(() => res.socket.destroy(), 20);
+      });
+      const out = await client()("L0176", { code: {} });
+      expect(server.requests).toHaveLength(1);
+      expect(out.responseLost).toBe(true);
+      expect(out.notSent).toBeUndefined();
+    });
+
+    it("is lost, not unsent, when a read was sent and its retry wasn't", async () => {
+      // The first attempt is reset after it arrived; the retry's wait fits,
+      // then the budget is gone before the retry is sent.
+      let arrived = false;
+      let reads = 0;
+      server = await startServer(req => { arrived = true; req.socket.destroy(); });
+      const now = () => (arrived && ++reads > 1 ? 10_000 : 0);
+      const out = await runWithDeadline(5_000, () => client()("L0184", { model: {} }, { path: "/interpret", retryReset: true }), { now });
+      expect(server.requests).toHaveLength(1);
+      expect(out.responseLost).toBe(true);
+      expect(out.notSent).toBeUndefined();
+      expect(out.errors[0].code).not.toBe("compile-not-sent");
     });
   });
 });

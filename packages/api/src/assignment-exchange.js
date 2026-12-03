@@ -40,6 +40,7 @@ const exchange = async ({ interpret, assignments, taskId }) => {
   const served = new Map();
   for (let call = 1; call <= MAX_CALLS; call++) {
     const reply = await interpret(table, call);
+    if (reply?.notSent) return failed(failedWith("Error: the stage's interpreter call was never sent", "compile-not-sent"));
     if (reply?.responseLost) return failed(failedWith("Error: the stage's interpreter didn't answer", "compile-response-lost"));
     const requests = reply?.needsAssignment;
     if (requests === undefined) return { reply, served, calls: call };

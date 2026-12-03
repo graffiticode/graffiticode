@@ -126,6 +126,7 @@ describe("diagnosticFields", () => {
   it("gives a registered code as the reason, with its recovery", () => {
     expect(diagnosticFields("not-granted")).toEqual({ reason: "not-granted", recovery: { action: "change-connection", operation: null } });
     expect(diagnosticFields("compile-response-lost", { operation: "read" })).toEqual({ reason: "compile-response-lost", recovery: { action: "retry-same-key", operation: "read" } });
+    expect(diagnosticFields("compile-not-sent", { operation: "write" })).toEqual({ reason: "compile-not-sent", recovery: { action: "retry-same-key", operation: "write" } });
   });
 
   it("gives null and no action for an unregistered or missing code", () => {
