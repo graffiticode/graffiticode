@@ -58,8 +58,8 @@ const SOURCES = [
   'add "中"\r\nfoo..',
   '"😀"\nadd 1..',
   'add\n  "é"\n  (sub 1)..',
-  // Lists and records: the parser reports a list element that is neither first nor last
-  // one unit right of where it is (see positions.rs); both kernels see the same AST.
+  // Lists and records: a list element that is neither first nor last (placed one unit
+  // right before @graffiticode/parser 1.11.2; see positions.rs); both kernels see the same AST.
   "[foo bar]..",
   "[1 foo]..",
   "[1 foo bar]..",

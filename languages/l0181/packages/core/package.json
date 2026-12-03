@@ -27,7 +27,7 @@
     "@graffiticode/l0000": "^0.8.0"
   },
   "devDependencies": {
-    "@graffiticode/parser": "^1.7.0",
+    "@graffiticode/parser": "^1.11.2",
     "ajv": "^8.20.0",
     "spec-md": "^3.1.0",
     "vitest": "^5.0.1"

@@ -47,6 +47,6 @@
     "vitest": "^5.0.1"
   },
   "dependencies": {
-    "@graffiticode/parser": "^1.7.0"
+    "@graffiticode/parser": "^1.11.2"
   }
 }

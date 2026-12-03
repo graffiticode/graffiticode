@@ -3563,13 +3563,13 @@
    "2": {
     "tag": "NUM",
     "elts": [
-     "7"
+     "6"
     ]
    },
    "3": {
     "tag": "NUM",
     "elts": [
-     "4"
+     "3"
     ]
    },
    "4": {
@@ -3578,8 +3578,8 @@
      "Undefined reference 'foo'."
     ],
     "coord": {
-     "from": 4,
-     "to": 7
+     "from": 3,
+     "to": 6
     }
    },
    "5": {
@@ -3590,8 +3590,8 @@
      2
     ],
     "coord": {
-     "from": 4,
-     "to": 7
+     "from": 3,
+     "to": 6
     }
    },
    "root": 5
@@ -3599,9 +3599,9 @@
   "errors": [
    {
     "message": "Undefined reference 'foo'.",
-    "from": 4,
-    "to": 7,
-    "text": "oo "
+    "from": 3,
+    "to": 6,
+    "text": "foo"
    }
   ]
  },
@@ -3613,13 +3613,13 @@
    "2": {
     "tag": "NUM",
     "elts": [
-     "10"
+     "9"
     ]
    },
    "3": {
     "tag": "NUM",
     "elts": [
-     "7"
+     "6"
     ]
    },
    "4": {
@@ -3628,8 +3628,8 @@
      "Undefined reference 'foo'."
     ],
     "coord": {
-     "from": 7,
-     "to": 10
+     "from": 6,
+     "to": 9
     }
    },
    "5": {
@@ -3640,8 +3640,8 @@
      2
     ],
     "coord": {
-     "from": 7,
-     "to": 10
+     "from": 6,
+     "to": 9
     }
    },
    "root": 5
@@ -3649,9 +3649,9 @@
   "errors": [
    {
     "message": "Undefined reference 'foo'.",
-    "from": 7,
-    "to": 10,
-    "text": "oo "
+    "from": 6,
+    "to": 9,
+    "text": "foo"
    }
   ]
  },

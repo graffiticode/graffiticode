@@ -25,7 +25,7 @@
     "check-corpus": "node tools/check-corpus.mjs"
   },
   "devDependencies": {
-    "@graffiticode/parser": "^1.7.0",
+    "@graffiticode/parser": "^1.11.2",
     "@eslint/js": "^10.0.1",
     "@graffiticode/l0000": "^0.10.1",
     "eslint": "^10.10.0",
