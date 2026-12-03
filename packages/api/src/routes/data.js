@@ -25,8 +25,6 @@ export const buildGetData = ({ taskStorer, compileStorer, dataApi }) => {
     namedGenerations = /** @type {string | undefined} */ (undefined), generationDataTask = false,
     // Each id's tasks, already loaded by the route (or undefined).
     preloadedTasks = /** @type {any[] | undefined} */ (undefined),
-    // The verified caller context (respondent.js), or null.
-    caller = /** @type {any} */ (null),
     // ?evidence=generations: one object per id, filled with that id's evidence.
     evidence = /** @type {any[] | null} */ (null)
   }) => {
@@ -51,7 +49,6 @@ export const buildGetData = ({ taskStorer, compileStorer, dataApi }) => {
       generation,
       namedGenerations,
       generationDataTask,
-      caller,
       ...(evidence ? { evidence: evidence[i] } : {}),
       ...(preloadedTasks ? { preloadedTasks: preloadedTasks[i] } : {})
     })));
@@ -69,14 +66,7 @@ export const buildGetData = ({ taskStorer, compileStorer, dataApi }) => {
 // an error anywhere.
 const carriesErrors = data => (Array.isArray(data) ? data.some(carriesErrors) : Boolean(data?.errors?.length));
 
-// C4's verified caller (respondent.js), built only if a stage needs it, once per request.
-const lazyCaller = (callerContext, req, auth) => {
-  if (!callerContext) return null;
-  let made;
-  return () => (made ??= callerContext(req, auth));
-};
-
-const buildGetDataHandler = ({ taskStorer, compileStorer, dataApi, signingLimiter = null, callerContext = null }) => {
+const buildGetDataHandler = ({ taskStorer, compileStorer, dataApi, signingLimiter = null }) => {
   const getData = buildGetData({ taskStorer, compileStorer, dataApi });
   return buildHttpHandler(async (req, res) => {
     if (req.renderGrant) return renderData(req, res);
@@ -125,9 +115,8 @@ const buildGetDataHandler = ({ taskStorer, compileStorer, dataApi, signingLimite
     const action = {};
     // GET /data is a view: through a connection it reads the caller's stored
     // result; through a publication, the published one.
-    const caller = lazyCaller(callerContext, req, auth);
     const evidence = wantsEvidence ? ids.map(id => ({ id })) : null;
-    const data = await getData({ auth, authToken, ids, action, refresh, connectionId, publicationId, read: true, generation, namedGenerations, preloadedTasks, caller, evidence });
+    const data = await getData({ auth, authToken, ids, action, refresh, connectionId, publicationId, read: true, generation, namedGenerations, preloadedTasks, evidence });
     // A refreshed response must not be held anywhere. The id is immutable but
     // we just proved its data is not, and the whole point of asking was to get
     // past a stale copy — an immutable header here would plant another one in
@@ -191,9 +180,9 @@ const buildGetDataHandler = ({ taskStorer, compileStorer, dataApi, signingLimite
 
 // `signingLimiter` (signing-limit.js), when given, charges each request's
 // system signing stages; without one nothing is charged.
-export default ({ taskStorer, compileStorer, dataApi, signingLimiter = null, callerContext = null }) => {
+export default ({ taskStorer, compileStorer, dataApi, signingLimiter = null }) => {
   // @ts-expect-error TS-MIGRATE: express Router is callable; its types reject `new`
   const router = new Router();
-  router.get("/", buildGetDataHandler({ taskStorer, compileStorer, dataApi, signingLimiter, callerContext }));
+  router.get("/", buildGetDataHandler({ taskStorer, compileStorer, dataApi, signingLimiter }));
   return router;
 };

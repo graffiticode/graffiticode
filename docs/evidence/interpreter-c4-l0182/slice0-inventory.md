@@ -1,6 +1,6 @@
 # C4 slice 0: L0182 production inventory (redacted)
 
-**Date:** 2026-11-25. **Scope:** read-only, approved by the owner. **Plan:** `docs/c4-l0182-assignment-plan.md` §6 step 0.
+**Date:** 2026-11-25. **Scope:** read-only, approved by the owner. **Plan:** the retired C4 assignment plan's §6 step 0 (that plan was removed on 2026-12-03; see git history and `docs/c4-identity-alternative.md`).
 
 **Method.**
 - Firestore REST `runQuery` and `batchGet` only, in `graffiticode` (tasks, compiles) and `graffiticode-app` (items, versions).

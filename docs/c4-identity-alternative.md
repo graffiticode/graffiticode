@@ -4,7 +4,7 @@
 
 **Rollout simplified (owner decision, 2026-12-03):** historical responses are not preserved. The owner accepts historical version changes, missing-survey errors and validation failures (section 3, item 7). The static preservation manifest stays empty, and preservation comparisons, revision pinning, pause records and operator tooling are no longer rollout prerequisites. What remains before the language release is normal interpreter verification and the corpus ping (section 6). This decision changes documentation only: it approves no staging, production request, release or activation.
 
-This document supersedes the stateful design in [c4-l0182-assignment-plan.md](c4-l0182-assignment-plan.md), [c4-runtime-lifecycle.md](c4-runtime-lifecycle.md) and [c4-continuation-race-review.md](c4-continuation-race-review.md). None of its assignment, freeze, respondent-authority or continuation machinery is required for ordinary interpretation.
+This document supersedes the stateful design: the assignment plan, the runtime lifecycle and the continuation race review. None of its assignment, freeze, respondent-authority or continuation machinery is required for ordinary interpretation. On 2026-12-03 the owner had that design removed entirely: its documents, harnesses and code (API, kernel and console) are deleted, and remain only in git history.
 
 ## 1. Where L0182 starts
 
@@ -77,7 +77,7 @@ Kept:
 - console session folding and write checks (#142's core), fresh Copy/Share (#152/#157) and the ordinary claim transition (#160);
 - TypeScript and its fixtures as the independent parity reference.
 
-Retired through separately reviewed cleanup:
+Retired (removed 2026-12-03, owner decision):
 - the stateful assignment store, draw cycles, retained-model store, cutover barrier, quarantine and audited resolution writers;
 - the API assignment exchange (#493/#494/#496) and continuation routes (#499);
 - the console respondent-authority route (#142's route half), C1/C3/C5 console continuation steps (#143), pending-destination hiding (#144), runner (#145), claim orchestration (#149), transfer orchestration/comments (#155/#156), and the explicit continuation actions/mutations/fetchers (#158);
@@ -93,7 +93,7 @@ L0182's ordinary interpreter and manifest entry are kept. Pure helpers still use
 4. Separately approve the l0182r release. With the API interpreter flag off and `rust-1` unchanged, legacy `/compile` takes the pure draw. Before it, run normal interpreter verification and the corpus ping. Run the live parity gate with the intended draw differences named, including sessionless cases.
 5. Separately approve an API release carrying the declaration with the flag off, the standard interpreted gate, and a staged activation with `INTERPRETER_L0182=on` paired with a new generation such as `interp-1`. Canary identity behavior, plan inputs, both modes, cache hits/misses, API entry points and representative historical outcomes of each accepted kind before promotion.
 6. Rollback uses the standard interpreter procedure: turn the flag off by value in a forward release with a fresh generation, or use a compatible release receipt. Cache misses after rollback follow the accepted historical outcomes; rollback does not recover an old random draw. No continuation floors, binding protocol or assignment cutover is introduced.
-7. Retire inactive stateful C4 code in separately reviewed PRs after the language release, checking consumers before removing shared helpers. Keep ordinary interpretation and parity coverage.
+7. Retire inactive stateful C4 code after the language release, checking consumers before removing shared helpers. Keep ordinary interpretation and parity coverage. *(Done 2026-12-03, after activation: removed without separate review at the owner's direction.)*
 
 Releases, production access, migrations, resets and all C5d holds remain unchanged.
 
