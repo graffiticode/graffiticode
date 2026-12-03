@@ -181,3 +181,24 @@ describe("isRecordableReason", () => {
     for (const bad of ["a".repeat(RECORDED_REASON_MAX + 1), "Has Spaces", "x_y", "", "-a", "a:", 7, null]) expect(isRecordableReason(bad)).toBe(false);
   });
 });
+
+// Step 4, owner decision 4: graffiticode-app's generation codes with no
+// fitting reason get canonical ones. None has a recovery rule, so none grants
+// an automatic retry: a terminal generation is never retried, and starting
+// another one is a separate action.
+describe("generation failure reasons", () => {
+  const REASONS = { "credentials-refused": "authentication", "generation-failed": "malformed", "compiler-output-invalid": "unavailable", "verification-failed": "unavailable" };
+
+  it("are registered with their categories", () => {
+    for (const [reason, category] of Object.entries(REASONS)) expect([reason, classify(reason)]).toEqual([reason, { category, classified: true }]);
+  });
+
+  it("recover as none, read or write, and as none on a failed record", () => {
+    for (const reason of Object.keys(REASONS)) {
+      expect(recoveryFor(reason, { operation: "write" }).action).toBe("none");
+      expect(recoveryFor(reason, { operation: "read" }).action).toBe("none");
+      expect(recoveryFor(reason, { recordedState: "failed" }).action).toBe("none");
+      expect(specOf(reason)?.recovery).toBeUndefined();
+    }
+  });
+});

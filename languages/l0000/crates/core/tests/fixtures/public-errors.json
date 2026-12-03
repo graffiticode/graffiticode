@@ -690,6 +690,90 @@
         },
         "retryable": false
       }
+    },
+    {
+      "name": "a generation whose act-as grant was refused is authentication, with no automatic recovery",
+      "error": {
+        "code": "credentials-refused",
+        "message": "This generation's authorization was refused. Try again."
+      },
+      "options": {
+        "operation": "write"
+      },
+      "expected": {
+        "version": 1,
+        "reason": "credentials-refused",
+        "category": "authentication",
+        "message": "The request's credentials weren't accepted.",
+        "recovery": {
+          "action": "none",
+          "operation": "write"
+        },
+        "retryable": false
+      }
+    },
+    {
+      "name": "a generated program that did not compile is malformed, with no automatic recovery",
+      "error": {
+        "code": "generation-failed",
+        "message": "No taskId returned"
+      },
+      "options": {
+        "operation": "write"
+      },
+      "expected": {
+        "version": 1,
+        "reason": "generation-failed",
+        "category": "malformed",
+        "message": "The request isn't valid.",
+        "recovery": {
+          "action": "none",
+          "operation": "write"
+        },
+        "retryable": false
+      }
+    },
+    {
+      "name": "a repair stopped by the compiler's invalid output is unavailable, with no automatic recovery",
+      "error": {
+        "code": "compiler-output-invalid",
+        "message": "The program couldn't be checked."
+      },
+      "options": {
+        "operation": "write"
+      },
+      "expected": {
+        "version": 1,
+        "reason": "compiler-output-invalid",
+        "category": "unavailable",
+        "message": "The service couldn't handle the request now.",
+        "recovery": {
+          "action": "none",
+          "operation": "write"
+        },
+        "retryable": false
+      }
+    },
+    {
+      "name": "a repair stopped by a failure that is not the program's is unavailable, with no automatic recovery",
+      "error": {
+        "code": "verification-failed",
+        "message": "The program couldn't be checked."
+      },
+      "options": {
+        "operation": "write"
+      },
+      "expected": {
+        "version": 1,
+        "reason": "verification-failed",
+        "category": "unavailable",
+        "message": "The service couldn't handle the request now.",
+        "recovery": {
+          "action": "none",
+          "operation": "write"
+        },
+        "retryable": false
+      }
     }
   ]
 }

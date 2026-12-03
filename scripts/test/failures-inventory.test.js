@@ -85,14 +85,28 @@ test("every refusal reason Policy, Broker and api emit has a category", () => {
   assert.deepEqual(missing, [], `unclassified reasons:\n  ${missing.join("\n  ")}`);
 });
 
+test("a reason registered for another repository isn't also emitted here", () => {
+  const found = emitted();
+  for (const reason of EMITTED_ELSEWHERE) {
+    assert.ok(REASON_CATEGORIES[reason], `${reason} is registered`);
+    assert.ok(!found.has(reason), `${reason} is emitted here now: remove it from EMITTED_ELSEWHERE`);
+  }
+});
+
 test("every category in the table is one of the five", () => {
   for (const [reason, category] of Object.entries(REASON_CATEGORIES)) assert.ok(FAILURE_CATEGORIES.includes(category), `${reason}: ${category}`);
 });
 
+// Reasons registered for another repository's emitters, which this scan can't
+// read: graffiticode-app's generation jobs (error handling step 4, owner
+// decision 4; app packages/core/src/lib/generation-reasons.ts maps its codes
+// to these). Each is still registered, categorized and fixture-tested here.
+const EMITTED_ELSEWHERE = new Set(["credentials-refused", "generation-failed", "compiler-output-invalid", "verification-failed"]);
+
 test("the table has no stale reasons the code no longer emits", () => {
   const found = emitted();
   // Reasons only reached through a wrapper or a constant the scan reads.
-  const stale = Object.keys(REASON_CATEGORIES).filter(r => !found.has(r));
+  const stale = Object.keys(REASON_CATEGORIES).filter(r => !found.has(r) && !EMITTED_ELSEWHERE.has(r));
   assert.deepEqual(stale, [], `reasons in the table that nothing emits: ${stale.join(", ")}`);
 });
 
