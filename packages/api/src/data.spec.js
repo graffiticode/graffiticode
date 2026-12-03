@@ -207,6 +207,45 @@ describe("data", () => {
       expect(compile).toHaveBeenCalledTimes(1);
     });
 
+    // ?evidence=generations: a bridged answer is a command record (or its
+    // refusal), not this snapshot's compile, so it never carries generations.
+    it("labels a recorded command result as a command, never as compile evidence", async () => {
+      const id = await taskStorer.create({ task: L0013 });
+      const recorded = { data: { url: "https://example.test/recorded.png" }, errors: [] };
+      const commandBridge = /** @type {any} */ (jest.fn()).mockResolvedValue(recorded);
+      const api = /** @type {any} */ (buildDataApi(/** @type {any} */ ({ compile, commandBridge, getLanguageGenerations: () => ({ "0013": "g2" }) })));
+      const evidence = { id };
+      await withEnv(C5, async () => {
+        await expect(api.get({ taskStorer, compileStorer, id, auth: { uid: "u1" }, authToken: "t", evidence })).resolves.toStrictEqual(recorded);
+      });
+      expect(compile).not.toHaveBeenCalled();
+      expect(evidence).toStrictEqual({ id, source: "command" });
+    });
+
+    it("labels a command-only chain's refusal as a command", async () => {
+      const id = await taskStorer.create({ task: L0013 });
+      const api = /** @type {any} */ (buildDataApi(/** @type {any} */ ({ compile, getLanguageGenerations: () => ({ "0013": "g2" }) })));
+      const evidence = { id };
+      await withEnv({ COMMANDS_L0013: "on" }, async () => {
+        const out = await api.get({ taskStorer, compileStorer, id, evidence });
+        expect(out.errors[0]).toMatchObject({ code: "policy-unavailable" });
+      });
+      expect(evidence).toStrictEqual({ id, source: "command" });
+    });
+
+    it("labels what the bridge leaves to the compiler as an ordinary compile", async () => {
+      const id = await taskStorer.create({ task: L0013 });
+      const commandBridge = /** @type {any} */ (jest.fn()).mockResolvedValue(null);
+      mockCompileData(DATA1);
+      const api = /** @type {any} */ (buildDataApi(/** @type {any} */ ({ compile, commandBridge, getLanguageGenerations: () => ({ "0013": "g2" }) })));
+      const evidence = { id };
+      await withEnv(C5, async () => {
+        await expect(api.get({ taskStorer, compileStorer, id, evidence })).resolves.toStrictEqual(DATA1);
+      });
+      expect(compile).toHaveBeenCalledTimes(1);
+      expect(evidence).toStrictEqual({ id, source: "compile", generations: { "0013": "g2" } });
+    });
+
     it("refuses an L0013 chain with its commands on and no bridge to run them", async () => {
       const id = await taskStorer.create({ task: L0013 });
       const api = /** @type {any} */ (buildDataApi(/** @type {any} */ ({ compile })));

@@ -43,6 +43,18 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 // It is kept out of every stage's data and the response.
 const logStage = record => console.log("stage", JSON.stringify(record));
 
+// A result the command bridge answered (C5): a command record's envelope, or
+// its refusal. No compile ran under this request's snapshot, so its evidence
+// says only where it came from: it never carries the current generations, a
+// cache hit or an override, and it can't pass for an ordinary compile.
+const commandAnswer = (evidence, answer) => {
+  if (evidence) {
+    for (const key of Object.keys(evidence)) if (key !== "id") delete evidence[key];
+    evidence.source = "command";
+  }
+  return answer;
+};
+
 // What a private artifact keeps of a compile's output: everything but a
 // signature. A language's envelope is { data, errors }; L0176 folds its
 // time-limited preview signature into data.request, and the read path signs
@@ -383,9 +395,9 @@ const buildGetData = ({
     if (!connectionId && (scopesEnabled() || commandOnlyChain(tasks))) {
       if (commandBridge) {
         const bridged = await commandBridge({ tasks, id, auth, authToken, connectionId: null, options, idempotencyKey, client });
-        if (bridged) return bridged;
+        if (bridged) return commandAnswer(evidence, bridged);
       } else if (commandOnlyChain(tasks)) {
-        return { errors: [failedWith("Error: commands are unavailable on this server", "policy-unavailable")] };
+        return commandAnswer(evidence, { errors: [failedWith("Error: commands are unavailable on this server", "policy-unavailable")] });
       }
     }
     if (connectionId) {
@@ -394,7 +406,7 @@ const buildGetData = ({
       }
       if (commandBridge) {
         const bridged = await commandBridge({ tasks, id, auth, authToken, connectionId, options, idempotencyKey, client });
-        if (bridged) return bridged;
+        if (bridged) return commandAnswer(evidence, bridged);
       }
       try {
         invocation = await allocateInvocation({ authToken, connectionId, taskId: id, options, idempotencyKey, admission: Boolean(chainAdmission) && admissionWanted(connectionId) });
