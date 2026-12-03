@@ -36,7 +36,8 @@ five-screen React player. All of it is gone — see "What was deleted, and why i
 back" before proposing anything that resembles it.
 
 > **Two implementations live here.** `crates/` is L0182 in Rust, which production runs
-> (`l0182r`, since the interpreter plan's Track A; `COMPILE_GENERATION_L0182=rust-1`);
+> (`l0182r`, since the interpreter plan's Track A; interpreted by the API under
+> `INTERPRETER_L0182=on` and `COMPILE_GENERATION_L0182=interp-1` once that API release is live);
 > `packages/` is the TypeScript L0182, which stays the source of truth for the vocabulary, the
 > spec and the conformance fixtures. Everything down to "The Rust implementation" describes the
 > TypeScript side.
@@ -637,14 +638,17 @@ them is on the compile path. The compile calls no library worth keeping in JavaS
     `L0182_PRESERVATION_MANIFEST` only if its full SHA-256 is the one
     `crates/core/preservation.lock.json` names. Without it, the lock must name none. The lock
     also names the generation the manifest ships under (`-p<first 8 hex>`, a label only).
-    `scripts/test/l0182-preservation.test.js` requires the API's `COMPILE_GENERATION_L0182` to
-    equal it, so a manifest change is always a generation change for every cache.
+    With a manifest, `scripts/test/l0182-preservation.test.js` requires the API's
+    `COMPILE_GENERATION_L0182` to equal that label, so a manifest change is always a generation
+    change for every cache. With no manifest (the lock's `manifest: null`) nothing is bound: the
+    API's generation moves on its own (`interp-1` at activation) but may not carry a `-p` label.
   - **Keys are pinned.** `tests/preservation-vectors.json`, written with the JavaScript canonical
     implementation, pins them on both sides.
   - **Status.** `/egress` reports the manifest's digest, generation and entry count, and never
     an entry.
-  - **Not yet set.** No real entries, generation change, console change or release has been
-    made: those are separate, owner-approved steps (`docs/c4-identity-alternative.md`).
+  - **Empty by decision.** The owner kept the manifest empty (2026-12-03,
+    `docs/c4-identity-alternative.md`): historical responses aren't preserved, so the lookup
+    changes no result.
 - **Published surveys are immutable** (I2). `packages/core/published-surveys.json` lists every
   published version with the SHA-256 of its file, and `tests/published.rs` fails on an edited,
   removed or unlisted file. A revised survey is a new id; an existing id never gains, loses or
@@ -705,9 +709,9 @@ path consults an assignment table, emits `needsAssignment`, freezes a response o
 respondent authority. The old stateful C4 machinery is not restored.
 
 The interpreter manifest declares L0182 with immutable caps in both modes and no `getOrCreate`.
-This declaration is inert until a separately approved API activation sets
-`INTERPRETER_L0182=on` with a fresh compile generation. No deploy settings change with the
-identity-interpreter implementation.
+The API's `deploy.json` sets `INTERPRETER_L0182=on` with the fresh compile generation
+`interp-1`. It takes effect only when an API release carrying it is promoted, a separate
+owner-approved step.
 
 `tests/interpret.rs` checks the entire 3,606-case corpus against ordinary compile in both modes
 and against several inputs. It also proves that a value interpretation never consults the
@@ -720,9 +724,10 @@ interpreter. The pure-draw differences remain explicit in compile conformance. T
 assignment helpers in `assigned.rs` are unused except for the pure picker, program digest and
 extractor helpers; broader retirement remains a separate change.
 
-Activation bypasses old compile-cache entries. The compatibility report and owner decisions
-must therefore cover activation as well as the initial pure-draw release; leaving `rust-1`
-unchanged for the legacy release does not preserve historical cache hits under interpretation.
+Activation bypasses old compile-cache entries (`interp-1` is a new namespace), so historical
+tasks are re-evaluated. The owner accepted the outcomes (version changes, missing-survey errors,
+validation failures; `docs/c4-identity-alternative.md` §3 item 7), for activation as for the
+pure-draw release.
 
 **The backfill extractor** (`backfill::extract`, CLI `l0182-extract`, reading
 `{ program, output?, errors? }` on stdin) is pure. From a stored program and its saved output it
