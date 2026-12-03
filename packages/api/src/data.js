@@ -32,7 +32,11 @@ const hasBlockingError = out =>
 // `reason` and `recovery` are its public fields (common/public-error, PR 2b).
 // `category`, when given, was decided where the failure was read (a
 // refusal's, from its status when it named no reason) and is kept as is.
-const failedWith = (message, code, category = classify(code).category) => ({ message, from: -1, to: -1, code, category, ...diagnosticFields(code, { category }) });
+// `recovery`, when given, is what the failing call's own situation tells the
+// shared rule (common/failures recoveryFor): its operation ("read" for a call
+// with no effects) or its recorded state ("uncertain" for an effect that may
+// have happened). Without it, the call is taken as a write with no record.
+const failedWith = (message, code, category = classify(code).category, recovery = {}) => ({ message, from: -1, to: -1, code, category, ...diagnosticFields(code, { category, ...recovery }) });
 
 const ARTIFACT_WRITE_ATTEMPTS = 3;
 const ARTIFACT_RETRY_MS = 100;
@@ -709,7 +713,11 @@ const buildGetData = ({
             data: null,
             errors: [failedWith(mayHaveActed
               ? `Error: stage ${pinned.stage}'s compiler didn't answer, so what it did through the connection is uncertain. Check before running it again: a retry with the same key replays only what was recorded`
-              : `Error: stage ${pinned.stage}'s compiler didn't answer`, "compile-response-lost")],
+              : `Error: stage ${pinned.stage}'s compiler didn't answer`, "compile-response-lost", undefined,
+            // Its effect is uncertain: checked from receipts (reconcile),
+            // never read as a write still running. A stage that could do
+            // nothing is a read, and may be asked again.
+            mayHaveActed ? { recordedState: "uncertain" } : { operation: "read" })],
             ...(mayHaveActed ? { effects: [{ status: "uncertain", steps: [], reason: "compile-response-lost", category: "unavailable" }] } : {}),
           };
         } else if (revision !== pinned.revision) {
