@@ -301,6 +301,9 @@ describe("what the gateway mustn't hide or ignore", () => {
     const out = await get(api().dataApi, id);
     expect(out.errors[0]).toMatchObject({ code: "compile-response-lost", category: "unavailable" });
     expect(out.errors[0].message).toMatch(/uncertain.*Check before running it again/);
+    // Its recovery says the same as its effect: check it from receipts, never
+    // "read the existing write" (which callers show as still running).
+    expect(out.errors[0].recovery).toEqual({ action: "reconcile", operation: null });
     expect(out.effects).toEqual([{ status: "uncertain", steps: [], reason: "compile-response-lost", category: "unavailable", stage: "s1" }]);
     expect(JSON.stringify(out)).not.toContain("plan-binding-mismatch");
     // The chain stopped there.
@@ -393,6 +396,8 @@ describe("what the gateway mustn't hide or ignore", () => {
     const { id } = await chainOf();
     const out = await get(api().dataApi, id);
     expect(out.errors[0]).toMatchObject({ code: "compile-response-lost" });
+    // It could do nothing: a read, which may be asked again.
+    expect(out.errors[0].recovery).toEqual({ action: "retry-same-key", operation: "read" });
     expect(out.effects).toBeUndefined();
   });
 
