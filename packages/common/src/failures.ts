@@ -68,6 +68,9 @@ export const REASON_CATEGORIES: Readonly<Record<string, FailureCategory>> = Obje
     "invocation-incompatible", "contract-version-unsupported",
   ]),
   ...cat("unavailable", ["admission-stale", "preflight-unavailable", "compile-response-lost"]),
+  // A language call that provably never reached the transport (the request's
+  // budget was gone before it was sent): nothing ran, unlike a lost answer.
+  ...cat("unavailable", ["compile-not-sent"]),
   // An admitted stage that could have acted was refused (error handling 1c):
   // what it did is uncertain until its receipts are read.
   ...cat("unavailable", ["compile-refused"]),
@@ -315,6 +318,9 @@ const SPEC_EXTRAS: Readonly<Record<string, Omit<Partial<FailureSpec>, "category"
   // A lost answer: a read has no effects and may be asked again; a write may
   // have acted, so its existing record is read first.
   "compile-response-lost": { recovery: { read: "retry-same-key", write: "read-existing" } },
+  // Never sent: nothing ran, read or write, so the same request may be sent
+  // again (an operation's recorded state still decides first).
+  "compile-not-sent": { recovery: "retry-same-key" },
   // A refusal from a stage that could have acted (PR 1c): its receipts say.
   "compile-refused": { recovery: { read: "none", write: "reconcile" } },
   "command-not-found": { status: 404 },

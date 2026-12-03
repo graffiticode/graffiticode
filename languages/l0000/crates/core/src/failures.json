@@ -253,6 +253,11 @@
       "category": "permission",
       "status": 403
     },
+    "compile-not-sent": {
+      "category": "unavailable",
+      "status": 503,
+      "recovery": "retry-same-key"
+    },
     "compile-refused": {
       "category": "unavailable",
       "status": 503,

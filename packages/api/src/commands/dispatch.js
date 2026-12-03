@@ -52,6 +52,8 @@ export const legacyOutcome = envelope => {
   // A refusal is routed as a lost answer was before refusals were told apart
   // (error handling, PR 1c): a pinned TypeScript revision can refuse after
   // acting, so only its receipts say what happened.
+  // A pinned stage whose call was never sent (definite-not-sent) arrives here
+  // with its diagnostic and no effect, so it is failed, not uncertain.
   if (envelope?.responseLost || envelope?.refused || statuses.includes("uncertain")) return "uncertain";
   const errors = Array.isArray(envelope?.errors) && envelope.errors.length > 0;
   if (!statuses.length) return errors ? "failed" : "completed";

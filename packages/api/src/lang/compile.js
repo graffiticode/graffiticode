@@ -53,6 +53,8 @@ export const retryAfterMs = (header, now = Date.now()) => {
 /** @type {Readonly<{ read: number, other: number }>} */
 export const CALL_DEADLINES_MS = Object.freeze({ read: 30000, other: 240000 });
 const LANG_TIMEOUT = "LANG_TIMEOUT";
+// The reason a call never sent carries (common failures.ts).
+export const NOT_SENT = "compile-not-sent";
 // The answers a language gives: 200, or 202 for a call it accepted.
 const ANSWERED = new Set([200, 202]);
 
@@ -86,18 +88,27 @@ export const buildCompile = ({ getBaseUrlForLanguage, fetch: doFetch = fetch, de
   const baseUrl = pinned ?? await getBaseUrlForLanguage(lang, { uid });
   const cap = retryReset ? deadlines.read : deadlines.other;
   const what = `${path} to ${lang}`;
+  // Whether any attempt reached the transport. Until one has, a failure
+  // proves the call was never sent (definite-not-sent): the request's budget
+  // was gone, or the request couldn't be built. Once fetch is called, nothing
+  // establishes that: an abort, a timeout or a body cut short may come after
+  // the far end acted, so that is a lost answer.
+  let dispatched = false;
   const send = async () => {
     // The call's cap, cut to the request's remaining budget; none left, and it
     // isn't sent (DeadlineExceeded, below).
     const { ms: deadline, signal, clear } = callBudget(cap);
     try {
-      const res = await doFetch(`${baseUrl}${path}`, {
+      /** @type {RequestInit} */
+      const init = {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json", ...(headers ?? {}) },
         body: JSON.stringify(req),
         redirect: "manual",
         signal,
-      });
+      };
+      dispatched = true;
+      const res = await doFetch(`${baseUrl}${path}`, init);
       if (ANSWERED.has(res.status)) return await res.json();
       if (isRefusal(res.status)) {
         const refusal = await readRefusal(res);
@@ -147,14 +158,22 @@ export const buildCompile = ({ getBaseUrlForLanguage, fetch: doFetch = fetch, de
       attempt,
       status: x?.statusCode ?? null,
       code: typeof x?.code === "string" ? x.code : null,
+      sent: dispatched,
       ...(refusal ? { reason: loggableReason(refusal.reason), category: refusal.category, bytesRead: refusal.bytesRead, truncated: refusal.truncated } : {}),
     });
     if (refusal) return refusalEnvelope(refusal);
+    // Never sent (error handling, definite-not-sent): no attempt reached the
+    // transport, so the language did nothing. Still no answer (responseLost),
+    // for a caller that only needs that; `notSent` lets one that settles
+    // effects record that nothing happened instead of an uncertain effect.
+    if (!dispatched) {
+      return { errors: [{ message: `Language server error: ${x?.message ?? "not sent"}`, from: -1, to: -1, code: NOT_SENT }], responseLost: true, notSent: true };
+    }
     // No usable answer: the compiler may have acted before it was lost. The
     // gateway decides what that means for the stage (data.js). The request's
-    // deadline ending the call is the same: a lost answer, even before it was
-    // sent, so no stage is ever taken as having done nothing because time ran
-    // out (its diagnostic names the reason, deadline-exceeded).
+    // deadline ending a call that was sent is the same: a lost answer (its
+    // diagnostic names the reason, deadline-exceeded). A retry the budget
+    // stopped before sending doesn't change that: an earlier attempt was sent.
     const deadline = x?.code === DEADLINE_EXCEEDED ? { code: "deadline-exceeded" } : {};
     return { errors: [{ message: `Language server error: ${x?.message ?? "no answer"}`, from: -1, to: -1, ...deadline }], responseLost: true };
   }

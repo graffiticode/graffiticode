@@ -83,6 +83,27 @@
       }
     },
     {
+      "name": "a call never sent may be sent again, read or write",
+      "error": {
+        "code": "compile-not-sent",
+        "message": "Language server error: the request's deadline has passed"
+      },
+      "options": {
+        "operation": "write"
+      },
+      "expected": {
+        "version": 1,
+        "reason": "compile-not-sent",
+        "category": "unavailable",
+        "message": "The service couldn't handle the request now.",
+        "recovery": {
+          "action": "retry-same-key",
+          "operation": "write"
+        },
+        "retryable": true
+      }
+    },
+    {
       "name": "an unavailable category alone grants no retry",
       "error": {
         "reason": "session-exhausted"

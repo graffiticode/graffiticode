@@ -105,6 +105,12 @@ describe("recoveryFor", () => {
     // An unknown operation is taken as a write.
     expect(recoveryFor("compile-response-lost", { operation: "something" }).action).toBe("read-existing");
     expect(recoveryFor("compile-response-lost").action).toBe("read-existing");
+    // Never sent: nothing ran, so a write may be sent again too, unless its
+    // recorded state says otherwise.
+    expect(recoveryFor("compile-not-sent", { operation: "write" }).action).toBe("retry-same-key");
+    expect(recoveryFor("compile-not-sent", { operation: "read" }).action).toBe("retry-same-key");
+    expect(recoveryFor("compile-not-sent", { operation: "write", recordedState: "partial" }).action).toBe("read-existing");
+    expect(recoveryFor("compile-not-sent", { operation: "write", recordedState: "uncertain" }).action).toBe("reconcile");
     // Unavailable, with no rule of its own: no retry.
     expect(recoveryFor("session-exhausted", { operation: "read" }).action).toBe("none");
     expect(recoveryFor("no-such-reason", { operation: "read" }).action).toBe("none");

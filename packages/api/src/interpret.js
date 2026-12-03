@@ -83,7 +83,7 @@ export const interpretedRestrictions = (envelope, lang, mode, declarations = INT
 // What the API reads from an interpreted stage's answer and never forwards:
 // the next stage, a legacy compiler and the client see the envelope without
 // it.
-const STAGE_METADATA = ["cache", "expiresAt", "revision", "responseLost"];
+const STAGE_METADATA = ["cache", "expiresAt", "revision", "responseLost", "notSent"];
 export const withoutStageMetadata = envelope => {
   if (!envelope || typeof envelope !== "object" || Array.isArray(envelope)) return envelope;
   const out = { ...envelope };

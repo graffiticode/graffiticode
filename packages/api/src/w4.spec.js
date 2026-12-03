@@ -306,6 +306,24 @@ describe("what the gateway mustn't hide or ignore", () => {
     expect(compiles().map(c => c[1])).toEqual(["s1"]);
   });
 
+  // Definite-not-sent: a call that never reached the transport did nothing,
+  // so a stage that could have acted reports no effect at all.
+  it("reports a compiler call that was never sent with its reason, and no effect, even where it could have acted", async () => {
+    chain = fakeChain({ manifests: { s0: { ...manifestFor(TASK1, "s0") }, s1: { ...manifestFor(TASK2, "s1"), requiredFunctions: ["save-to-itembank"] } } });
+    compile = jest.fn(async (/** @type {any} */ req) => {
+      calls.push(["compile", req.stage]);
+      return { errors: [{ message: "Language server error: the request's deadline has passed", from: -1, to: -1, code: "compile-not-sent" }], responseLost: true, notSent: true };
+    });
+    const { id } = await chainOf();
+    const out = await get(api().dataApi, id);
+    expect(out.errors[0]).toMatchObject({ code: "compile-not-sent", category: "unavailable", reason: "compile-not-sent", recovery: { action: "retry-same-key" } });
+    expect(out.effects).toBeUndefined();
+    // The client's own mark never reaches the caller.
+    expect(out).not.toHaveProperty("notSent");
+    expect(JSON.stringify(out)).not.toMatch(/compile-response-lost|uncertain/);
+    expect(compiles().map(c => c[1])).toEqual(["s1"]);
+  });
+
   // Error handling proposal, PR 1c.
   it("reports a stage's refusal with its reason, and an uncertain effect where it could have acted", async () => {
     chain = fakeChain({ manifests: { s0: { ...manifestFor(TASK1, "s0") }, s1: { ...manifestFor(TASK2, "s1"), requiredFunctions: ["save-to-itembank"] } } });
