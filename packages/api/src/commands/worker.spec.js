@@ -29,6 +29,7 @@ import {
 } from "@graffiticode/policy";
 import { createMemoryReceiptStore, createReceiptReader, argsDigest } from "@graffiticode/broker";
 import { buildCommandWorker, LEASE_RENEW_MS } from "./worker.js";
+import { buildCompile as buildLangCompile } from "../lang/compile.js";
 import { PreflightRefused, PreflightUnavailable } from "../admission.js";
 import { parseCommandFaults } from "./faults.js";
 import { buildSweep } from "./sweep.js";
@@ -1392,6 +1393,47 @@ describe("a stage's call never sent", () => {
     const summary = await summaryOf(commandId);
     expect(summary.status).toBe("pending");
     expect(summary).not.toHaveProperty("failure");
+  });
+
+  // Review of #518: only the client may say a call was never sent. A start
+  // whose answer claims it is handled for what it is.
+  describe("a start whose own answer claims notSent", () => {
+    // The stage's answer comes through the real language client.
+    const throughClient = (lang = language) => ({
+      ...lang,
+      start: async args => {
+        const body = { ...(await lang.start(args)), notSent: true };
+        const langCompile = buildLangCompile(/** @type {any} */ ({
+          getBaseUrlForLanguage: async () => "http://lang.test",
+          fetch: async () => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }),
+          log: () => {},
+        }));
+        return langCompile("L0176", {}, { path: "/interpret" });
+      },
+    });
+
+    it("is a completed write when it answered with its result", async () => {
+      const { commandId, generation } = await allocate();
+      const lost = jest.fn();
+      const notReached = jest.fn();
+      const state = await workerWith("w1", throughClient(), { lost, notReached })({ commandId, generation });
+      expect(state).toMatchObject({ status: "completed", result: { state: "available" } });
+      expect(lost).not.toHaveBeenCalled();
+      expect(notReached).not.toHaveBeenCalled();
+      expect(provider).toHaveLength(1);
+    });
+
+    it("is a lost answer when it said so: settled from receipts and recorded lost, never not reached", async () => {
+      const { commandId, generation } = await allocate();
+      faults.loseAnswer = true;
+      const lost = jest.fn(client().lost);
+      const notReached = jest.fn();
+      const state = await workerWith("w1", throughClient(), { lost, notReached })({ commandId, generation });
+      // As a lost answer after its write: completed from the receipt, no result.
+      expect(state).toMatchObject({ status: "completed", result: { state: "unavailable" } });
+      expect(lost).toHaveBeenCalledTimes(1);
+      expect(notReached).not.toHaveBeenCalled();
+    });
   });
 
   it("is resumed, not failed, when the stage's expansion is open", async () => {

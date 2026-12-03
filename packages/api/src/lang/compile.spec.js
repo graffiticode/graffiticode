@@ -435,6 +435,19 @@ describe("compile", () => {
       expect(lines.some(line => line.startsWith("ERROR caller identity for L0176 not minted"))).toBe(true);
     });
 
+    it("never takes a language's own notSent as the client's: an answered body loses it", async () => {
+      server = await startServer((_req, res, n) => json(res, 200, n === 1
+        ? { data: { saved: 1 }, errors: [], notSent: true }
+        : { errors: [{ message: "lost" }], responseLost: true, notSent: true }));
+      const ok = await client()("L0176", { code: {} });
+      expect(ok).toEqual({ data: { saved: 1 }, errors: [] });
+      // A body that says its answer was lost is passed on as it always was,
+      // without the claim that nothing was sent.
+      const lost = await client()("L0176", { code: {} });
+      expect(lost).toEqual({ errors: [{ message: "lost" }], responseLost: true });
+      expect(server.requests).toHaveLength(2);
+    });
+
     it("isn't sent when the request can't be built", async () => {
       const fetch = jest.fn();
       const circular = {};

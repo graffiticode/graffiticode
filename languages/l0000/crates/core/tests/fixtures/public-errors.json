@@ -339,7 +339,7 @@
       }
     },
     {
-      "name": "a write recorded as failed (nothing took effect) follows the reason's rule",
+      "name": "a write recorded as failed is terminal: its key is never sent again",
       "error": {
         "reason": "policy-unavailable"
       },
@@ -353,10 +353,73 @@
         "category": "unavailable",
         "message": "The service couldn't handle the request now.",
         "recovery": {
-          "action": "retry-same-key",
+          "action": "none",
           "operation": "write"
         },
-        "retryable": true
+        "retryable": false
+      }
+    },
+    {
+      "name": "a failed record's other guidance stands",
+      "error": {
+        "reason": "not-granted"
+      },
+      "options": {
+        "operation": "write",
+        "recordedState": "failed"
+      },
+      "expected": {
+        "version": 1,
+        "reason": "not-granted",
+        "category": "permission",
+        "message": "The request isn't allowed.",
+        "recovery": {
+          "action": "change-connection",
+          "operation": "write"
+        },
+        "retryable": false
+      }
+    },
+    {
+      "name": "a call never sent, in a command still pending, reads the command first",
+      "error": {
+        "reason": "compile-not-sent"
+      },
+      "options": {
+        "operation": "write",
+        "recordedState": "pending"
+      },
+      "expected": {
+        "version": 1,
+        "reason": "compile-not-sent",
+        "category": "unavailable",
+        "message": "The service couldn't handle the request now.",
+        "recovery": {
+          "action": "read-existing",
+          "operation": "write"
+        },
+        "retryable": false
+      }
+    },
+    {
+      "name": "a call never sent, in a command that failed, isn't sent again with its key",
+      "error": {
+        "reason": "compile-not-sent"
+      },
+      "options": {
+        "operation": "write",
+        "recordedState": "failed"
+      },
+      "expected": {
+        "version": 1,
+        "reason": "compile-not-sent",
+        "category": "unavailable",
+        "message": "The service couldn't handle the request now.",
+        "recovery": {
+          "action": "none",
+          "operation": "write"
+        },
+        "retryable": false
       }
     },
     {

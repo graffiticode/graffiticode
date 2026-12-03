@@ -79,6 +79,16 @@ const refusalEnvelope = ({ status, reason, category, message }) => ({
   refused: true,
 });
 
+// An answered body, as the language gave it, except `notSent`: only this
+// client may say a call was never sent, so a body claiming it (a language's
+// own field, or anything a program put there) is never read as one. A
+// `responseLost` in a body is passed on as it always was.
+const answered = body => {
+  if (!body || typeof body !== "object" || Array.isArray(body) || !Object.hasOwn(body, "notSent")) return body;
+  const { notSent: _claimed, ...rest } = body;
+  return rest;
+};
+
 // One line per failed call, with allowlisted fields only: never a body, its
 // message, or the request.
 const logFailure = (log, fields) => log(`ERROR language call ${JSON.stringify(fields)}`);
@@ -109,7 +119,7 @@ export const buildCompile = ({ getBaseUrlForLanguage, fetch: doFetch = fetch, de
       };
       dispatched = true;
       const res = await doFetch(`${baseUrl}${path}`, init);
-      if (ANSWERED.has(res.status)) return await res.json();
+      if (ANSWERED.has(res.status)) return answered(await res.json());
       if (isRefusal(res.status)) {
         const refusal = await readRefusal(res);
         throw Object.assign(new Error(`${what} refused (${res.status})`), { statusCode: res.status, refusal });

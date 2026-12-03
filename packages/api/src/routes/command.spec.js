@@ -156,6 +156,30 @@ describe("GET /command/:id", () => {
     expect(res.body.data).not.toHaveProperty("pendingReason");
   });
 
+  // Review of #518: a failed command is terminal, so its key is never the
+  // way forward; one still pending is read again.
+  it("never tells a failed command's caller to send the same key again", async () => {
+    policy.get = async ({ commandId }) => ({
+      commandId,
+      status: "failed",
+      result: { state: "none" },
+      failure: { stage: "s0", reason: "compile-not-sent", category: "unavailable", phase: "start", generation: 1, at: "2026-12-03T00:00:00Z" },
+    });
+    const res = await request(build({})).get("/command/c%3A1").set({ authorization: "Bearer t" });
+    expect(res.body.data.failure).toMatchObject({ reason: "compile-not-sent", recovery: { action: "none", operation: "write" } });
+  });
+
+  it("tells a pending command's caller whose call wasn't sent to read it again", async () => {
+    policy.get = async ({ commandId }) => ({
+      commandId,
+      status: "pending",
+      result: { state: "none" },
+      pendingReason: { stage: "s0", reason: "compile-not-sent", category: "unavailable", phase: "start", attempt: 1, generation: 1, at: "2026-12-03T00:00:00Z" },
+    });
+    const res = await request(build({})).get("/command/c%3A1").set({ authorization: "Bearer t" });
+    expect(res.body.data.pendingReason).toMatchObject({ reason: "compile-not-sent", recovery: { action: "read-existing", operation: "write" } });
+  });
+
   it("says why a pending command waits, and to read it again", async () => {
     policy.get = async ({ commandId }) => ({
       commandId,

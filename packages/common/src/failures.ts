@@ -350,7 +350,8 @@ export const specOf = (reason: unknown): FailureSpec | undefined =>
 // operation that has a record is never simply sent again on a reason's
 // default. Uncertain is reconciled from receipts; one that completed, partly
 // completed or is still running is read; `failed` (nothing took effect) and
-// no record leave the decision to the reason.
+// no record leave the decision to the reason, except that a failed record's
+// key is never sent again (recoveryFor).
 export const RECORDED_STATE_RECOVERY: Readonly<Record<string, RecoveryAction>> = Object.freeze({
   uncertain: "reconcile",
   partial: "read-existing",
@@ -370,9 +371,16 @@ export const recoveryFor = (reason: unknown, { operation = null, recordedState =
     return { action: ownEntry(RECORDED_STATE_RECOVERY, recordedState) ?? "read-existing", operation };
   }
   const rule = specOf(reason)?.recovery;
-  if (!rule) return { action: temporary === true ? "retry-same-key" : "none", operation };
-  if (typeof rule === "string") return { action: rule, operation };
-  return { action: operation === "read" ? rule.read : rule.write, operation };
+  let action: RecoveryAction;
+  if (!rule) action = temporary === true ? "retry-same-key" : "none";
+  else if (typeof rule === "string") action = rule;
+  else action = operation === "read" ? rule.read : rule.write;
+  // A record that failed is terminal: its key now names that failed record,
+  // so sending the same key again only returns it (review of #518). The
+  // reason's other guidance stands; a same-key retry becomes none. As
+  // graffiticode-app's generation jobs record a terminal failure.
+  if (recordedState === "failed" && action === "retry-same-key") action = "none";
+  return { action, operation };
 };
 
 // Broker wraps Policy's reason (`authorization-denied:<reason>`); the category

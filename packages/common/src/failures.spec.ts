@@ -136,9 +136,23 @@ describe("recoveryFor", () => {
     expect(write("completed")).toBe("read-existing");
     expect(write("pending")).toBe("read-existing");
     expect(write("something-new")).toBe("read-existing");
-    // Nothing took effect, or no record: the reason decides.
-    expect(write("failed")).toBe("retry-same-key");
+    // No record: the reason decides.
     expect(write(null)).toBe("retry-same-key");
+    // A failed record is terminal (review of #518): its key now names it, so
+    // a same-key retry, whatever gave it, becomes none; any other guidance
+    // stands.
+    expect(write("failed")).toBe("none");
+    expect(recoveryFor("compile-not-sent", { operation: "write", recordedState: "failed" }).action).toBe("none");
+    expect(recoveryFor("compile-not-sent", { operation: "read", recordedState: "failed" }).action).toBe("none");
+    expect(recoveryFor("no-such-reason", { recordedState: "failed", temporary: true }).action).toBe("none");
+    expect(recoveryFor("not-granted", { operation: "write", recordedState: "failed" }).action).toBe("change-connection");
+    expect(recoveryFor("compile-refused", { operation: "write", recordedState: "failed" }).action).toBe("reconcile");
+    expect(recoveryFor("token-expired", { recordedState: "failed" }).action).toBe("reauthenticate");
+    // In a request with no record, an unsent call may be sent again, read or write.
+    expect(recoveryFor("compile-not-sent", { operation: "write" }).action).toBe("retry-same-key");
+    expect(recoveryFor("compile-not-sent", { operation: "read" }).action).toBe("retry-same-key");
+    // A pending command is read first, as before.
+    expect(recoveryFor("compile-not-sent", { operation: "write", recordedState: "pending" }).action).toBe("read-existing");
     expect(recoveryFor("compile-response-lost", { operation: "read", recordedState: "completed" }).action).toBe("read-existing");
   });
 

@@ -12,6 +12,7 @@ import { InvocationRefused } from "./invocations.js";
 import { buildChainAdmission, parseChainAdmission, PreflightRefused, PreflightUnavailable } from "./admission.js";
 import { runWithDeadline } from "./deadline.js";
 import { buildValidateOutput } from "./lang/validate-output.js";
+import { buildCompile as buildLangCompile } from "./lang/compile.js";
 import { buildMemoryArtifactStorer } from "./storage/artifacts.js";
 import { createStorers } from "./storage/index.js";
 import { clearFirestore } from "./testing/firestore.js";
@@ -322,6 +323,42 @@ describe("what the gateway mustn't hide or ignore", () => {
     expect(out).not.toHaveProperty("notSent");
     expect(JSON.stringify(out)).not.toMatch(/compile-response-lost|uncertain/);
     expect(compiles().map(c => c[1])).toEqual(["s1"]);
+  });
+
+  // Review of #518: only the client may say a call was never sent. A body a
+  // stage answered with that claims it is handled for what it is.
+  describe("a stage's own notSent in its answer", () => {
+    // The stage's answer comes through the real language client.
+    const throughClient = bodyFor => jest.fn(async (/** @type {any} */ req) => {
+      calls.push(["compile", req.stage]);
+      const langCompile = buildLangCompile(/** @type {any} */ ({
+        getBaseUrlForLanguage: async () => "http://lang.test",
+        fetch: async () => new Response(JSON.stringify(bodyFor(req)), { status: 200, headers: { "Content-Type": "application/json" } }),
+        log: () => {},
+      }));
+      return langCompile(`L${req.lang}`, { code: req.code, data: req.data }, {});
+    });
+    const couldAct = () => fakeChain({ manifests: { s0: { ...manifestFor(TASK1, "s0") }, s1: { ...manifestFor(TASK2, "s1"), requiredFunctions: ["save-to-itembank"] } } });
+
+    it("with responseLost, is a lost answer: an uncertain effect where the stage could have acted", async () => {
+      chain = couldAct();
+      compile = throughClient(() => ({ errors: [{ message: "lost" }], responseLost: true, notSent: true }));
+      const { id } = await chainOf();
+      const out = await get(api().dataApi, id);
+      expect(out.errors[0]).toMatchObject({ code: "compile-response-lost" });
+      expect(out.effects).toEqual([{ status: "uncertain", steps: [], reason: "compile-response-lost", category: "unavailable", stage: "s1" }]);
+      expect(JSON.stringify(out)).not.toContain("compile-not-sent");
+    });
+
+    it("with an answer, is that answer, and no unsent diagnostic", async () => {
+      chain = couldAct();
+      compile = throughClient(req => ({ data: { stage: req.stage }, errors: [], notSent: true, revision: `rev-${req.lang}` }));
+      const { id } = await chainOf();
+      const out = await get(api().dataApi, id);
+      expect(out).toMatchObject({ data: { stage: "s0" }, errors: [] });
+      expect(compiles().map(c => c[1])).toEqual(["s1", "s0"]);
+      expect(JSON.stringify(out)).not.toMatch(/compile-not-sent|notSent/);
+    });
   });
 
   // Error handling proposal, PR 1c.
