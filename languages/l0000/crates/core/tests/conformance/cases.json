@@ -17106,92 +17106,76 @@
   "src": "add 1e21 1..",
   "data": {},
   "ast": {
+   "2": {
+    "tag": "NUM",
+    "elts": [
+     "1e21"
+    ]
+   },
    "3": {
     "tag": "NUM",
     "elts": [
-     "8"
+     "1"
     ]
-   },
-   "4": {
-    "tag": "NUM",
-    "elts": [
-     "5"
-    ]
-   },
-   "5": {
-    "tag": "STR",
-    "elts": [
-     "Undefined reference 'e21'."
-    ],
-    "coord": {
-     "from": 5,
-     "to": 8
-    }
    },
    "6": {
-    "tag": "ERROR",
+    "tag": "ADD",
     "elts": [
-     5,
-     4,
+     2,
      3
-    ],
-    "coord": {
-     "from": 5,
-     "to": 8
-    }
+    ]
    },
-   "root": 6
+   "7": {
+    "tag": "EXPRS",
+    "elts": [
+     6
+    ]
+   },
+   "8": {
+    "tag": "PROG",
+    "elts": [
+     7
+    ]
+   },
+   "root": 8
   },
   "expect": {
-   "errors": [
-    "Undefined reference 'e21'."
-   ]
+   "data": 1e+21
   }
  },
  {
   "src": "mul 1e200 1e200..",
   "data": {},
   "ast": {
-   "3": {
+   "2": {
     "tag": "NUM",
     "elts": [
-     "9"
-    ]
-   },
-   "4": {
-    "tag": "NUM",
-    "elts": [
-     "5"
+     "1e200"
     ]
    },
    "5": {
-    "tag": "STR",
+    "tag": "MUL",
     "elts": [
-     "Undefined reference 'e200'."
-    ],
-    "coord": {
-     "from": 5,
-     "to": 9
-    }
+     2,
+     2
+    ]
    },
    "6": {
-    "tag": "ERROR",
+    "tag": "EXPRS",
     "elts": [
-     5,
-     4,
-     3
-    ],
-    "coord": {
-     "from": 5,
-     "to": 9
-    }
+     5
+    ]
    },
-   "root": 6
+   "7": {
+    "tag": "PROG",
+    "elts": [
+     6
+    ]
+   },
+   "root": 7
   },
   "expect": {
-   "errors": [
-    "Undefined reference 'e200'."
-   ]
+   "data": null
   }
  },
  {
@@ -20802,92 +20786,76 @@
   "src": "str 1e21..",
   "data": {},
   "ast": {
-   "3": {
+   "2": {
     "tag": "NUM",
     "elts": [
-     "8"
+     "1e21"
     ]
    },
    "4": {
-    "tag": "NUM",
+    "tag": "STR_OF",
     "elts": [
-     "5"
-    ]
-   },
-   "5": {
-    "tag": "STR",
-    "elts": [
-     "Undefined reference 'e21'."
+     2
     ],
     "coord": {
-     "from": 5,
-     "to": 8
+     "from": 0,
+     "to": 3
     }
    },
    "6": {
-    "tag": "ERROR",
+    "tag": "EXPRS",
     "elts": [
-     5,
-     4,
-     3
-    ],
-    "coord": {
-     "from": 5,
-     "to": 8
-    }
+     4
+    ]
    },
-   "root": 6
+   "7": {
+    "tag": "PROG",
+    "elts": [
+     6
+    ]
+   },
+   "root": 7
   },
   "expect": {
-   "errors": [
-    "Undefined reference 'e21'."
-   ]
+   "data": "1e+21"
   }
  },
  {
   "src": "str 1e-7..",
   "data": {},
   "ast": {
-   "3": {
+   "2": {
     "tag": "NUM",
     "elts": [
-     "8"
+     "1e-7"
     ]
    },
    "4": {
-    "tag": "NUM",
+    "tag": "STR_OF",
     "elts": [
-     "5"
-    ]
-   },
-   "5": {
-    "tag": "STR",
-    "elts": [
-     "Undefined reference 'e-7'."
+     2
     ],
     "coord": {
-     "from": 5,
-     "to": 8
+     "from": 0,
+     "to": 3
     }
    },
    "6": {
-    "tag": "ERROR",
+    "tag": "EXPRS",
     "elts": [
-     5,
-     4,
-     3
-    ],
-    "coord": {
-     "from": 5,
-     "to": 8
-    }
+     4
+    ]
    },
-   "root": 6
+   "7": {
+    "tag": "PROG",
+    "elts": [
+     6
+    ]
+   },
+   "root": 7
   },
   "expect": {
-   "errors": [
-    "Undefined reference 'e-7'."
-   ]
+   "data": "1e-7"
   }
  },
  {

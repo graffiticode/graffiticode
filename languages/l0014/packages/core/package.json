@@ -30,7 +30,7 @@
     "@graffiticode/translatex": "^0.24.1"
   },
   "devDependencies": {
-    "@graffiticode/parser": "^1.6.1",
+    "@graffiticode/parser": "^1.11.2",
     "spec-md": "^3.1.0"
   }
 }

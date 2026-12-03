@@ -30,6 +30,6 @@
     "supertest": "^7.0.0",
     "vitest": "^5.0.1",
     "ajv": "^8.20.0",
-    "@graffiticode/parser": "^1.7.0"
+    "@graffiticode/parser": "^1.11.2"
   }
 }

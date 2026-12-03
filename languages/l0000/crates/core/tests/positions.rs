@@ -15,11 +15,10 @@
 //! neither recomputes them; this test also checks each one by slicing the source in UTF-16
 //! units and comparing the text with what JavaScript sliced.
 //!
-//! **A parser quirk, shared by both kernels.** A list element that is neither first nor last
-//! is reported one unit right of where it starts (`[1 foo bar]` puts `foo` at 4, not 3; its
-//! `text` is `"oo "`). It comes from the parser, upstream of both kernels, so they agree; the
-//! cases pin it until the parser is fixed (a separate parser PR and release, after which
-//! `positions.json` is regenerated).
+//! **List elements.** `@graffiticode/parser` before 1.11.2 reported a list element that was
+//! neither first nor last one unit right of its start (`[1 foo bar]` put `foo` at 4). 1.11.2
+//! fixed it and `positions.json` was regenerated: `foo` is at 3, its `text` `"foo"`. The
+//! cases pin the corrected spans.
 
 use std::sync::Arc;
 
