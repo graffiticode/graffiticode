@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { InvalidArgumentError } from "../errors/http.js";
-import { parseGenerationParam, parseGenerationsParam } from "../generation.js";
+import { parseEvidenceParam, parseGenerationParam, parseGenerationsParam } from "../generation.js";
 import { countSigningStages } from "../signing-limit.js";
 import {
   buildHttpHandler,
@@ -26,7 +26,9 @@ export const buildGetData = ({ taskStorer, compileStorer, dataApi }) => {
     // Each id's tasks, already loaded by the route (or undefined).
     preloadedTasks = /** @type {any[] | undefined} */ (undefined),
     // The verified caller context (respondent.js), or null.
-    caller = /** @type {any} */ (null)
+    caller = /** @type {any} */ (null),
+    // ?evidence=generations: one object per id, filled with that id's evidence.
+    evidence = /** @type {any[] | null} */ (null)
   }) => {
     if (ids.length < 1) {
       throw new InvalidArgumentError("must provide at least one id");
@@ -50,6 +52,7 @@ export const buildGetData = ({ taskStorer, compileStorer, dataApi }) => {
       namedGenerations,
       generationDataTask,
       caller,
+      ...(evidence ? { evidence: evidence[i] } : {}),
       ...(preloadedTasks ? { preloadedTasks: preloadedTasks[i] } : {})
     })));
     let data;
@@ -107,6 +110,9 @@ const buildGetDataHandler = ({ taskStorer, compileStorer, dataApi, signingLimite
     // the URL was made under. It only decides whether an interpreted result
     // may be held as immutable.
     const namedGenerations = parseGenerationsParam(req.query.generations);
+    // ?evidence=generations (opt-in): report, per id, the generation snapshot
+    // its result came from. The data itself is the same either way.
+    const wantsEvidence = parseEvidenceParam(req.query.evidence);
     // The per-client signing limit (signing-limit.js): with no connection and
     // no publication, each L0176 stage of each id signs under the system
     // preview session, so each is charged, before anything dispatches. The
@@ -120,17 +126,21 @@ const buildGetDataHandler = ({ taskStorer, compileStorer, dataApi, signingLimite
     // GET /data is a view: through a connection it reads the caller's stored
     // result; through a publication, the published one.
     const caller = lazyCaller(callerContext, req, auth);
-    const data = await getData({ auth, authToken, ids, action, refresh, connectionId, publicationId, read: true, generation, namedGenerations, preloadedTasks, caller });
+    const evidence = wantsEvidence ? ids.map(id => ({ id })) : null;
+    const data = await getData({ auth, authToken, ids, action, refresh, connectionId, publicationId, read: true, generation, namedGenerations, preloadedTasks, caller, evidence });
     // A refreshed response must not be held anywhere. The id is immutable but
     // we just proved its data is not, and the whole point of asking was to get
     // past a stale copy — an immutable header here would plant another one in
     // the CDN and in the caller's browser.
     // Optional refresh metadata (B4): when the result expires, the time to
     // load it again. Absent, nothing expires, as before.
-    const body = action.expiresAt !== undefined
+    const answer = action.expiresAt !== undefined
       ? { ...createSuccessResponse({ data }), refreshAt: new Date(action.expiresAt).toISOString() }
       : createSuccessResponse({ data });
-    if (refresh) {
+    const body = evidence ? { ...answer, evidence } : answer;
+    // Evidence describes the generations in service when this request ran, so
+    // an answer carrying it is never held: a later read must ask again.
+    if (refresh || evidence) {
       setNoStoreCacheHeaders(res);
       res.status(200).json(body);
       return;

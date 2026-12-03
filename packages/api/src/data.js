@@ -12,7 +12,7 @@ import { modelCacheKey } from "./model-cache.js";
 import { decodeChainId } from "@graffiticode/common/chain";
 import { noAudit } from "./audit.js";
 import { normalizeLang, PreflightRefused, PreflightUnavailable } from "./admission.js";
-import { checkGeneration, checkGenerationWithDataTask, compileCacheKey, languageGenerationSuffix, getActiveGeneration as readActiveGeneration, getLanguageGenerations as readLanguageGenerations } from "./generation.js";
+import { chainGenerations, checkGeneration, checkGenerationWithDataTask, compileCacheKey, languageGenerationSuffix, getActiveGeneration as readActiveGeneration, getLanguageGenerations as readLanguageGenerations } from "./generation.js";
 import { INTERPRETER_DECLARATIONS, interpreterDeclarationFor, interpreterLangFor } from "@graffiticode/common/interpreter-manifest";
 import { runAssignedStage } from "./assignment-exchange.js";
 import {
@@ -42,6 +42,18 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 // B3): its stage id, language, how it ran and whether the stage cache answered.
 // It is kept out of every stage's data and the response.
 const logStage = record => console.log("stage", JSON.stringify(record));
+
+// A result the command bridge answered (C5): a command record's envelope, or
+// its refusal. No compile ran under this request's snapshot, so its evidence
+// says only where it came from: it never carries the current generations, a
+// cache hit or an override, and it can't pass for an ordinary compile.
+const commandAnswer = (evidence, answer) => {
+  if (evidence) {
+    for (const key of Object.keys(evidence)) if (key !== "id") delete evidence[key];
+    evidence.source = "command";
+  }
+  return answer;
+};
 
 // What a private artifact keeps of a compile's output: everything but a
 // signature. A language's envelope is { data, errors }; L0176 folds its
@@ -228,7 +240,10 @@ const buildGetData = ({
     preloadedTasks = /** @type {any} */ (undefined),
     // The caller context ingress built (respondent.js): the verified principal a C4
     // submission is checked against. Never taken from the request body or the program.
-    caller = /** @type {any} */ (null)
+    caller = /** @type {any} */ (null),
+    // ?evidence=generations: an object this id's evidence is written into (the
+    // generation snapshot its result came from), or null. Never part of the result.
+    evidence = /** @type {any} */ (null)
   }) => {
     // Captured before anything else and kept for this request's read and its
     // write: a request that started without a generation, or before one was
@@ -238,6 +253,7 @@ const buildGetData = ({
     const interpreterLangs = interpreter ? getInterpreterLanguages() : new Set();
     const tasks = preloadedTasks !== undefined ? preloadedTasks : await taskStorer.get({ id, auth });
     if (!tasks) {
+      if (evidence) Object.assign(evidence, { source: "none" });
       return { errors: [{ message: "Task not found", from: -1, to: -1 }] };
     }
     // Refused (400) unless it is the active generation and every task is
@@ -259,6 +275,15 @@ const buildGetData = ({
     if (namedGenerations !== undefined && !urlNamesGenerations && typeof action === "object") action.noStore = true;
     // A view of a published item serves the result the publication names,
     // under the publisher's authority; the viewer may be anonymous.
+    // Evidence from the snapshot taken above, which keys this request's compile
+    // store and stage cache however late it finishes. A published or connection
+    // result is a stored artifact, not this snapshot's output: it is labelled by
+    // its source alone, never with the current generations.
+    if (evidence) {
+      Object.assign(evidence, read && (publicationId || connectionId)
+        ? { source: publicationId ? "publication" : "connection" }
+        : { source: "compile", generations: chainGenerations(tasks, generations), ...(generation ? { generation } : {}) });
+    }
     if (read && publicationId) {
       if (typeof action === "object") action.noStore = true;
       return readPublished({ tasks, id, publicationId });
@@ -284,6 +309,9 @@ const buildGetData = ({
     // Whether the user binds any language: a doc whose bindings were all
     // cleared is no override, so it neither bypasses nor skips any cache.
     const overriding = hasBindings(override);
+    // A result routed through the caller's override came from a revision of the
+    // caller's choosing: the evidence says so, so no one takes it for the service's.
+    if (evidence && overriding) evidence.override = true;
     // `refresh` is the caller saying "compile this now", not "tell me what it
     // once compiled to". It exists because a taskId is content-addressed over
     // {lang, code} and says NOTHING about the compiler version: when a language
@@ -321,6 +349,8 @@ const buildGetData = ({
       const cached = await compileStorer.get({ id: cacheKey, auth });
       if (cached && cached.data) {
         if (!cached.data.errors?.length) {
+          // Stored under this snapshot's key, so it is this snapshot's result.
+          if (evidence) evidence.cache = "hit";
           return cached.data;
         }
         storedFailure = true;
@@ -365,9 +395,9 @@ const buildGetData = ({
     if (!connectionId && (scopesEnabled() || commandOnlyChain(tasks))) {
       if (commandBridge) {
         const bridged = await commandBridge({ tasks, id, auth, authToken, connectionId: null, options, idempotencyKey, client });
-        if (bridged) return bridged;
+        if (bridged) return commandAnswer(evidence, bridged);
       } else if (commandOnlyChain(tasks)) {
-        return { errors: [failedWith("Error: commands are unavailable on this server", "policy-unavailable")] };
+        return commandAnswer(evidence, { errors: [failedWith("Error: commands are unavailable on this server", "policy-unavailable")] });
       }
     }
     if (connectionId) {
@@ -376,7 +406,7 @@ const buildGetData = ({
       }
       if (commandBridge) {
         const bridged = await commandBridge({ tasks, id, auth, authToken, connectionId, options, idempotencyKey, client });
-        if (bridged) return bridged;
+        if (bridged) return commandAnswer(evidence, bridged);
       }
       try {
         invocation = await allocateInvocation({ authToken, connectionId, taskId: id, options, idempotencyKey, admission: Boolean(chainAdmission) && admissionWanted(connectionId) });
