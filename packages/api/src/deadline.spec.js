@@ -8,6 +8,7 @@ import {
 } from "./deadline.js";
 import { buildMetadataIdToken } from "./invocations.js";
 import { buildChainAdmission, PreflightUnavailable } from "./admission.js";
+import { listenForTest } from "./testing/listen.js";
 
 // A response whose body never finishes: the headers and one chunk, then
 // nothing, until the client gives up.
@@ -25,10 +26,9 @@ const startStalling = async ({ status = 200 } = {}) => {
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
   });
-  await new Promise(resolve => server.listen(0, "127.0.0.1", () => resolve(undefined)));
-  const { port } = /** @type {import("node:net").AddressInfo} */ (server.address());
+  const base = await listenForTest(server);
   return {
-    url: `http://127.0.0.1:${port}/`,
+    url: `${base}/`,
     requests: () => requests,
     // Responses the client stopped reading (their request was aborted).
     abandoned: () => abandoned,
@@ -272,10 +272,9 @@ describe("budgetedFetch", () => {
       res.writeHead(201, { "Content-Type": "application/json", "X-Test": "1" });
       res.end("{\"ok\":true}");
     });
-    await new Promise(resolve => quick.listen(0, "127.0.0.1", () => resolve(undefined)));
-    const { port } = /** @type {import("node:net").AddressInfo} */ (quick.address());
+    const base = await listenForTest(quick);
     try {
-      const res = await runWithDeadline(5_000, () => budgetedFetch(fetch, { capMs: 5_000 })(`http://127.0.0.1:${port}/`));
+      const res = await runWithDeadline(5_000, () => budgetedFetch(fetch, { capMs: 5_000 })(`${base}/`));
       expect([res.status, res.ok, res.headers.get("x-test")]).toEqual([201, true, "1"]);
       await expect(res.json()).resolves.toEqual({ ok: true });
     } finally {

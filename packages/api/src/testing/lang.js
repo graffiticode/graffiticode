@@ -1,10 +1,6 @@
+import http from "node:http";
 import { createHttpApp } from "@graffiticode/common/http";
-
-const listen = app => {
-  return new Promise(resolve => {
-    const server = app.listen(0, "127.0.0.1", () => resolve(server));
-  });
-};
+import { listenForTest } from "./listen.js";
 
 const createKey = code => {
   if (Array.isArray(code)) {
@@ -59,9 +55,8 @@ export const startLangApp = async () => {
       }
     });
   });
-  const server = await listen(app);
-  const { address, port } = server.address();
-  const url = `http://${address}:${port}`;
+  const server = http.createServer(app);
+  const url = await listenForTest(server);
 
   const setData = (code, data) => (
     db.set(createKey(code), data)
