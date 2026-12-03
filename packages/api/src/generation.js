@@ -124,6 +124,27 @@ export const languageGenerationSuffix = (tasks, generations) =>
     .map(lang => `@L${lang}=${generations[lang]}`)
     .join("");
 
+// The switch generations a chain's compile used, as evidence (?evidence=generations):
+// `{ "<lang>": "<generation>" }` for each distinct language in the chain that
+// has one, from the same snapshot that keyed its compile store and stage cache.
+export const chainGenerations = (tasks, generations) =>
+  Object.fromEntries(
+    [...new Set((tasks ?? []).map(task => normalizeLang(task?.lang)))]
+      .filter(lang => generations?.[lang])
+      .sort()
+      .map(lang => [lang, generations[lang]])
+  );
+
+// The `evidence` query parameter: `generations` asks /data to report, beside
+// each id's result, the generation snapshot that produced it. Absent, nothing
+// changes; any other value is refused.
+export const EVIDENCE_GENERATIONS = "generations";
+export const parseEvidenceParam = value => {
+  if (value === undefined) return false;
+  if (value === EVIDENCE_GENERATIONS) return true;
+  throw new InvalidArgumentError("evidence must be \"generations\"");
+};
+
 // The `generations` query parameter (interpreter plan B4): the switch
 // generations a /data URL was made under, as languageGenerationSuffix wrote
 // them. /form puts it on the data URL it hands a View, so the URL itself names

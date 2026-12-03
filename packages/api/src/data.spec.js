@@ -890,6 +890,112 @@ describe("data", () => {
     });
   });
 
+  // ?evidence=generations: each id's result reports the generation snapshot that
+  // produced it, written into an out-param that is never part of the result.
+  describe("generation evidence", () => {
+    const OLD = { val: "under g1" };
+    const NEW = { val: "under g2" };
+    let generations;
+    const buildApi = /** @type {any} */ (buildDataApi);
+    const lang = normalizeLang(TASK1.lang);
+    beforeEach(() => {
+      generations = { [lang]: "g1" };
+      dataApi = buildApi({ compile, getLanguageGenerations: () => generations });
+    });
+    const stored = async key => {
+      const doc = await admin.firestore().doc(`compiles/${key}`).get();
+      return doc.exists ? JSON.parse(doc.data().data) : undefined;
+    };
+    const deferred = () => {
+      /** @type {(value: any) => void} */
+      let resolve = () => {};
+      const promise = new Promise(_resolve => { resolve = _resolve; });
+      return { promise, resolve };
+    };
+    const until = async check => {
+      for (let i = 0; i < 200 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 5));
+      expect(check()).toBe(true);
+    };
+
+    it("reports the snapshot on a miss and on a hit, and changes neither the result nor the record", async () => {
+      const id = await taskStorer.create({ task: TASK1 });
+      mockCompileData(OLD);
+      const miss = {};
+      await expect(dataApi.get({ taskStorer, compileStorer, id, evidence: miss })).resolves.toStrictEqual(OLD);
+      expect(miss).toStrictEqual({ source: "compile", generations: { [lang]: "g1" } });
+      expect(await stored(`${id}@L${lang}=g1`)).toStrictEqual(OLD);
+      const hit = {};
+      await expect(dataApi.get({ taskStorer, compileStorer, id, evidence: hit })).resolves.toStrictEqual(OLD);
+      expect(hit).toStrictEqual({ source: "compile", generations: { [lang]: "g1" }, cache: "hit" });
+      expect(compile).toHaveBeenCalledTimes(1);
+      // Without evidence: the same result and the same record.
+      await expect(dataApi.get({ taskStorer, compileStorer, id })).resolves.toStrictEqual(OLD);
+      expect(await stored(`${id}@L${lang}=g1`)).toStrictEqual(OLD);
+    });
+
+    it("reports no generations for a chain none of whose languages has one", async () => {
+      generations = {};
+      const id = await taskStorer.create({ task: TASK1 });
+      mockCompileData(OLD);
+      const evidence = {};
+      await dataApi.get({ taskStorer, compileStorer, id, evidence });
+      expect(evidence).toStrictEqual({ source: "compile", generations: {} });
+    });
+
+    it("reports the generation a delayed request started with, not the one configured when it finished", async () => {
+      const id = await taskStorer.create({ task: TASK1 });
+      const held = deferred();
+      compile.mockReturnValueOnce(held.promise);
+      const evidence = {};
+      const request = dataApi.get({ taskStorer, compileStorer, id, evidence });
+      await until(() => compile.mock.calls.length === 1);
+      // The generation moves while the first request is still compiling.
+      generations = { [lang]: "g2" };
+      mockCompileData(NEW);
+      const later = {};
+      await expect(dataApi.get({ taskStorer, compileStorer, id, evidence: later })).resolves.toStrictEqual(NEW);
+      expect(later).toStrictEqual({ source: "compile", generations: { [lang]: "g2" } });
+      held.resolve(OLD);
+      await expect(request).resolves.toStrictEqual(OLD);
+      expect(evidence).toStrictEqual({ source: "compile", generations: { [lang]: "g1" } });
+      // And each result sits under the generation its evidence names.
+      expect(await stored(`${id}@L${lang}=g1`)).toStrictEqual(OLD);
+      expect(await stored(`${id}@L${lang}=g2`)).toStrictEqual(NEW);
+    });
+
+    it("labels a chain's every language with a generation, and the requested L0158 one apart", async () => {
+      generations = { [lang]: "g1", "0000": "rust-1" };
+      const id = taskStorer.appendIds(
+        await taskStorer.create({ task: TASK1 }),
+        await taskStorer.create({ task: { lang: "0000", code: TASK2.code } }));
+      mockCompileData(OLD);
+      mockCompileData(NEW);
+      const evidence = {};
+      await dataApi.get({ taskStorer, compileStorer, id, evidence });
+      expect(evidence.generations).toStrictEqual(lang === "0000" ? { "0000": "rust-1" } : { "0000": "rust-1", [lang]: "g1" });
+    });
+
+    it("labels a published or connection result by its source, never with the current generations", async () => {
+      const id = await taskStorer.create({ task: TASK1 });
+      /** @type {Array<[any, string]>} */
+      const cases = [[{ publicationId: "pub-1" }, "publication"], [{ connectionId: "conn-1", auth: { uid: "u1" } }, "connection"]];
+      for (const [extra, source] of cases) {
+        const evidence = {};
+        await dataApi.get({ taskStorer, compileStorer, id, read: true, evidence, ...extra });
+        expect(evidence).toStrictEqual({ source });
+      }
+    });
+
+    it("says when nothing was found", async () => {
+      // A loader that finds nothing (the route's preloaded tasks for a missing id).
+      const evidence = {};
+      await expect(dataApi.get({ taskStorer, compileStorer, id: "missing", preloadedTasks: null, evidence }))
+        .resolves.toStrictEqual({ errors: [{ message: "Task not found", from: -1, to: -1 }] });
+      expect(evidence).toStrictEqual({ source: "none" });
+      expect(compile).not.toHaveBeenCalled();
+    });
+  });
+
   // A user's language override is read once per request: that snapshot routes
   // every stage and schema fetch, whatever the binding says by the time a later
   // stage runs. Wired with the real resolver and a memo that never holds, so

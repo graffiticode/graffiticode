@@ -308,3 +308,68 @@ describe("routes/data compile generation", () => {
     expect(langApp.calls()).toBe(2);
   });
 });
+
+// ?evidence=generations, end to end: opt-in, per id, never held, and nothing
+// changes without it.
+describe("routes/data generation evidence", () => {
+  const ENV = ["COMPILE_GENERATION_L0000", "BASE_URL_L0000"];
+  let saved;
+  let langApp;
+  let authApp;
+  let app;
+  beforeEach(async () => {
+    await clearFirestore();
+    saved = Object.fromEntries(ENV.map(k => [k, process.env[k]]));
+    langApp = await startLangApp();
+    langApp.setData(TASK1.code, DATA1);
+    langApp.setData(TASK2.code, DATA2);
+    process.env.BASE_URL_L0000 = langApp.url;
+    process.env.COMPILE_GENERATION_L0000 = "rust-1";
+    authApp = await startAuthApp();
+    app = createApp({ authUrl: authApp.url });
+  });
+  afterEach(async () => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    await authApp.cleanUp();
+    await langApp.cleanUp();
+  });
+  const postTask = async task => {
+    const res = await request(app).post("/task").set("x-graffiticode-storage-type", "persistent").send({ task }).expect(200);
+    return res.body.data.id;
+  };
+
+  it("leaves a response without the parameter exactly as it was", async () => {
+    const id = await postTask(TASK1);
+    const res = await request(app).get("/data").query({ id }).expect(200, createSuccessResponse({ data: DATA1 }));
+    expect(res.body.evidence).toBeUndefined();
+  });
+
+  it("reports each id's generations beside the same data, a miss then a hit, and is never held", async () => {
+    const id1 = await postTask(TASK1);
+    const id2 = await postTask(TASK2);
+    const id = [id1, id2].join(",");
+    const expected = extra => [
+      { id: id1, source: "compile", generations: { "0000": "rust-1" }, ...extra },
+      { id: id2, source: "compile", generations: { "0000": "rust-1" }, ...extra },
+    ];
+    const miss = await request(app).get("/data").query({ id, evidence: "generations" }).expect(200);
+    expect(miss.body.evidence).toStrictEqual(expected({}));
+    expect(miss.headers["cache-control"]).toMatch(/no-store/);
+    const hit = await request(app).get("/data").query({ id, evidence: "generations" }).expect(200);
+    expect(hit.body.evidence).toStrictEqual(expected({ cache: "hit" }));
+    expect(hit.headers["cache-control"]).toMatch(/no-store/);
+    // The data is exactly what the same request without evidence answers.
+    const plain = await request(app).get("/data").query({ id }).expect(200, createSuccessResponse({ data: [DATA1, DATA2] }));
+    expect(miss.body.data).toStrictEqual(plain.body.data);
+    expect(hit.body.data).toStrictEqual(plain.body.data);
+    expect(plain.headers["cache-control"]).not.toMatch(/no-store/);
+  });
+
+  it("refuses any other evidence value", async () => {
+    const id = await postTask(TASK1);
+    await request(app).get("/data").query({ id, evidence: "all" }).expect(400);
+  });
+});
