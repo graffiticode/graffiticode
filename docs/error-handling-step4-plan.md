@@ -40,35 +40,38 @@ Each slice is its own PR. Merges, releases and production backfill writes each n
 
 ## Slices
 
-**4a. Lost legacy compile: recovery matches its effect** (graffiticode, api). Merged in #522.
+**4a. Lost legacy compile: recovery matches its effect** (graffiticode, api). **Merged, unreleased:** graffiticode#522.
 - A pinned stage's lost answer that may have acted recovers as `reconcile` (recorded state `uncertain`).
 - One that could do nothing is a read: `retry-same-key`.
 - Pinned in `w4.spec.js`.
 
-**4b. Carry the recorded outcome** (graffiticode-app; api only if the bridge envelope needs it).
+**4b. Carry the recorded outcome** (graffiticode-app). **Merged, unreleased:** graffiticode-app#169. A terminal outcome (`failed`, `completed`) decides first, whatever the recovery; a legacy-protocol save stores no outcome (owner decision: only an outcome authoritative for the execution whose answer is recorded).
 - Store `outcome` (`completed | partial | uncertain | failed | pending`) on `LastWrite` from `answer.outcome` and from the bridge envelope's `command.outcome`.
 - Expose it as optional `ItemWrite.outcome` (GraphQL) and `last_write.outcome` (OpenAPI). OpenAPI also gains the `reason` and `recovery` its GraphQL counterpart has.
 - `describeWriteProblem` and `isCheckableWrite` decide from `outcome` when it is present. `saysPartial` remains only in the reader for records without it.
 - Tests:
   - a partial save whose message lacks the word, and a pending save whose message contains it, are each handled by their outcome;
   - GraphQL/OpenAPI `last_write` parity;
-  - MCP schemas unchanged, or extended only with optional fields;
+  - MCP schemas and snapshots unchanged: MCP exposes no write state, and nothing new is emitted;
   - sentinel leak tests extended to the new field.
 
-**4c. One set of shared builders** (graffiticode: common and api).
+**4c. One set of shared builders** (graffiticode: common and api). **Merged, unreleased:** graffiticode#523.
 - Add to common:
   - `statusFor(reason, category)`, applying per-reason overrides;
   - one diagnostic builder that takes an explicit `operation` / `recordedState`.
-- Replace the four api diagnostic copies and the three api status tables with these. Merge `routes/utils.js`'s envelope into `common/http`.
+- Replace the four api diagnostic copies and the api status tables with these.
+- **Delivered scope:** the api error envelope (`routes/utils.js`) **stayed separate**, because its wire shape differs from `common/http`'s; only the semantics are shared. One status change was approved: a relayed `rate-limited` refusal is 429, not 503.
 - The C4 code (`assignment-exchange.js`, `routes/continuations.js`) is retired by graffiticode#506. It is deleted in its own retirement change rather than converted here; until then a test pins that it is unreachable while C4 is inactive.
 - Behavior is pinned by the existing additive-field, `requestRef`, `no-store` and sentinel specs. Any status or recovery that changes is listed in the PR.
 
-**4d. The app's table comes from common** (graffiticode-app).
+**4d. The app's table comes from common** (graffiticode-app). **Merged, unreleased:** graffiticode-app#170, with the canonical generation reasons registered in graffiticode#526. The vendored `failures.json` and shared fixtures are pinned to graffiticode `b111c5bb`.
 - Generate the app's copy of the failure table from common's `failures.json`, the file the Rust kernel already reads, with a parity test.
 - Replace the openapi `errors.ts` status table with `statusFor`.
 - Retire the legacy retry flags in favor of `recoveryFor`.
-- Replace openapi's message regexes with the GraphQL extensions already sent.
-- Give `artifact-storage-unavailable` its recovery rule in the shared table instead of deciding it in `data.js`.
+- **Follow-ups, not delivered in 4d:**
+  - typed `getSpec` errors, after which openapi's `console.ts` message adapters can go (this changes MCP `get_spec` error output, so it is a separate change);
+  - consolidating `artifact-storage-unavailable`'s recovery into the shared table instead of `data.js`.
+- Also delivered: the app's command readers read a 429 or 404 body, so reason and recovery survive; OpenAPI declares 429 on the data routes.
 
 **4e. Legacy records: backfill, then retire the reader** (graffiticode-app script; production run approved separately).
 - **Inventory (read-only):** count `lastWrite` records without `outcome`, and items with `generationError` but no `generationFailure`.
@@ -107,8 +110,8 @@ Each slice is its own PR. Merges, releases and production backfill writes each n
 
 ## Acceptance for step 4
 
-- No behavior that decides recovery, checkability or retry depends on message text for any record written after 4b.
+- No behavior that decides recovery, checkability or retry depends on message text for any record that authoritative evidence covers, whatever its age. A record the evidence doesn't resolve keeps conservative handling: it is never shown as completed or as safe to retry.
 - Each consumer's copy of the failure table is generated from common's and parity-tested.
 - Unchanged public fields, safe recovery, request references, `no-store`, unknown reasons and sentinel leak protection, each covered by its existing guard.
-- Published MCP schemas compatible: the snapshot test passes, or the change adds only optional fields.
+- Published MCP schemas compatible: the snapshot test passes. A new field, optional or not, is published before it is emitted wherever a schema has `additionalProperties: false`. An optional field alone does not establish compatibility.
 - The legacy adapter is removed only after the backfill is approved, run and verified, and compatibility tests permit it. What remains is listed in the close-out (step 7).
