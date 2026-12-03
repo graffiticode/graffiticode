@@ -1,4 +1,4 @@
-import { FAILURE_CATEGORIES, isRecordableReason, RECORDED_REASON_MAX, REASON_CATEGORIES, classify, underlyingReason, categoryForStatus, isMalformedBody, FAILURE_SPECS, SPEC_EXTRA_REASONS, RECOVERY_ACTIONS, STATUS_FOR_CATEGORY, DETAIL_KINDS, recoveryFor, specOf, canonicalReason } from "./failures.js";
+import { FAILURE_CATEGORIES, isRecordableReason, RECORDED_REASON_MAX, REASON_CATEGORIES, classify, underlyingReason, categoryForStatus, isMalformedBody, FAILURE_SPECS, SPEC_EXTRA_REASONS, RECOVERY_ACTIONS, STATUS_FOR_CATEGORY, DETAIL_KINDS, recoveryFor, specOf, canonicalReason, statusFor } from "./failures.js";
 
 describe("failure categories", () => {
   it("are the five FAIL-01 distinguishes", () => {
@@ -200,5 +200,41 @@ describe("generation failure reasons", () => {
       expect(recoveryFor(reason, { recordedState: "failed" }).action).toBe("none");
       expect(specOf(reason)?.recovery).toBeUndefined();
     }
+  });
+});
+
+// Step 4c: the one place a route turns a refusal's reason and category into
+// its HTTP status.
+describe("statusFor", () => {
+  it("is the category's status for a registered reason without its own", () => {
+    expect(statusFor("not-granted")).toBe(403);
+    expect(statusFor("token-expired")).toBe(401);
+    expect(statusFor("idempotency-key-reused")).toBe(409);
+    expect(statusFor("bad-request")).toBe(400);
+    expect(statusFor("maintenance")).toBe(503);
+  });
+
+  it("applies a reason's own status", () => {
+    expect(statusFor("rate-limited")).toBe(429);
+    expect(statusFor("command-not-found")).toBe(404);
+    expect(statusFor("rate-limited", "unavailable")).toBe(429);
+    expect(statusFor("command-not-found", "permission")).toBe(404);
+  });
+
+  it("keeps a category decided upstream, and then the category's status", () => {
+    // A reason reclassified where it was read gets its category's status, not the reason's own.
+    expect(statusFor("rate-limited", "permission")).toBe(403);
+    expect(statusFor("not-granted", "unavailable")).toBe(503);
+    expect(statusFor("some-reason-nobody-registered", "malformed")).toBe(400);
+  });
+
+  it("is unavailable's status for an unregistered reason and no valid category", () => {
+    expect(statusFor("some-reason-nobody-registered")).toBe(503);
+    expect(statusFor(undefined)).toBe(503);
+    expect(statusFor("not-granted", "not-a-category")).toBe(403);
+  });
+
+  it("agrees with every registered reason's spec", () => {
+    for (const [reason, spec] of Object.entries(FAILURE_SPECS)) expect([reason, statusFor(reason)]).toEqual([reason, spec.status]);
   });
 });

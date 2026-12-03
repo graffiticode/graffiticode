@@ -13,7 +13,7 @@
 import { REGISTRY_VERSION, ARTIFACT_COMPATIBLE_VERSIONS, compilerConfigForLang, isArtifactCompatible } from "@graffiticode/common/protected-registry";
 import { InvocationRefused } from "./invocations.js";
 import { classify } from "@graffiticode/common/failures";
-import { diagnosticFields } from "@graffiticode/common/public-error";
+import { diagnosticFor } from "@graffiticode/common/public-error";
 import { noAudit } from "./audit.js";
 
 export const signProgram = activity => ({
@@ -26,10 +26,8 @@ export const signProgram = activity => ({
 
 // `code` and `category` say which kind of failure (spec FAIL-01); `message` is
 // the text callers already read.
-const failure = (message, code) => {
-  const { category } = classify(code);
-  return { errors: [{ message, from: -1, to: -1, code, category, ...diagnosticFields(code, { category }) }] };
-};
+// The shared builder (common/public-error diagnosticFor, step 4c).
+const failure = (message, code) => ({ errors: [diagnosticFor(message, code)] });
 
 const signsEveryRender = lang => compilerConfigForLang(lang).implicitProtectedFunctions.length > 0;
 

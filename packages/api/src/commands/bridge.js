@@ -43,7 +43,7 @@
 
 import { PROTECTED_FUNCTIONS, credentialOf, protectedFunctionsForLang, writesOutsideCommandControl } from "@graffiticode/common/protected-registry";
 import { classify } from "@graffiticode/common/failures";
-import { diagnosticFields } from "@graffiticode/common/public-error";
+import { diagnosticFor } from "@graffiticode/common/public-error";
 import { randomUUID } from "node:crypto";
 import { normalizeLang, PreflightRefused, PreflightUnavailable } from "../admission.js";
 import { inputDigest } from "../invocations.js";
@@ -136,7 +136,8 @@ const STATUS = { completed: "succeeded", failed: "failed", partial: "partial", u
 // `recordedState`, when the failure is about a command that has a record, is
 // its status: what it recorded decides the recovery before the reason does
 // (uncertain → reconcile; partial, pending, completed → read-existing).
-const failure = (message, code, category = classify(code).category, recordedState = null) => ({ message, from: -1, to: -1, code, category, ...diagnosticFields(code, { category, recordedState }) });
+// The shared builder (common/public-error diagnosticFor, step 4c).
+const failure = (message, code, category = undefined, recordedState = null) => diagnosticFor(message, code, { category, recordedState });
 
 // Today's compile envelope from a command's records: the head's committed
 // result as `data` (only when there is one), an error for any outcome but
