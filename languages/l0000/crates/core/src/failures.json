@@ -218,6 +218,10 @@
         "write": "read-existing"
       }
     },
+    "compiler-output-invalid": {
+      "category": "unavailable",
+      "status": 503
+    },
     "connection-disabled": {
       "category": "permission",
       "status": 403,
@@ -248,6 +252,10 @@
       "category": "permission",
       "status": 403
     },
+    "credentials-refused": {
+      "category": "authentication",
+      "status": 401
+    },
     "deadline-exceeded": {
       "category": "unavailable",
       "status": 503
@@ -255,6 +263,10 @@
     "fn-not-in-session": {
       "category": "permission",
       "status": 403
+    },
+    "generation-failed": {
+      "category": "malformed",
+      "status": 400
     },
     "grant-not-found": {
       "category": "malformed",
@@ -732,6 +744,10 @@
     "unknown-backend": {
       "category": "malformed",
       "status": 400
+    },
+    "verification-failed": {
+      "category": "unavailable",
+      "status": 503
     },
     "worker-unsupported": {
       "category": "conflict",

@@ -74,6 +74,22 @@ export const REASON_CATEGORIES: Readonly<Record<string, FailureCategory>> = Obje
   // An admitted stage that could have acted was refused (error handling 1c):
   // what it did is uncertain until its receipts are read.
   ...cat("unavailable", ["compile-refused"]),
+  // graffiticode-app's generation jobs (error handling step 4, owner decision
+  // 4): canonical reasons for the app's codes that have no fitting one. Each
+  // app code keeps its own public code, message and `retryable`; its reason is
+  // carried beside them, and decides no recovery (none of these has a rule, so
+  // each recovers as none: a terminal generation is never retried
+  // automatically, and starting another generation is a separate action).
+  // credentials_refused: the act-as grant for the generation's principal was
+  // refused definitively, so who it acts for isn't established.
+  ...cat("authentication", ["credentials-refused"]),
+  // generation_failed: the generated program didn't compile and named no
+  // diagnostic code; the program is wrong, nothing temporary.
+  ...cat("malformed", ["generation-failed"]),
+  // compiler-output-invalid: repair stopped because the compiler's own output
+  // failed its schema; verification-failed: repair stopped on a failure that
+  // isn't the program's, with no diagnostic code. Neither is the caller's.
+  ...cat("unavailable", ["compiler-output-invalid", "verification-failed"]),
   // Commands (B5, docs/b5-commands-plan.md): a key the other protocol holds
   // (D2a), an owner request that isn't the current owner's, a takeover of a
   // live lease, and a command that is over or unknown.
