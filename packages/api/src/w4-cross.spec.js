@@ -30,6 +30,7 @@ import { createApiAudit } from "./audit.js";
 import { buildMemoryArtifactStorer } from "./storage/artifacts.js";
 import { createStorers } from "./storage/index.js";
 import { clearFirestore } from "./testing/firestore.js";
+import { listenForTest } from "./testing/listen.js";
 
 const OWNER = "0xowner0000000000000000000000000000000001";
 const SA = {
@@ -47,10 +48,11 @@ const verifyIdToken = async (token, audience) => {
 const verifyUser = async token => { if (!token.startsWith("user:")) throw new Error("bad user token"); return { uid: token.slice(5) }; };
 
 const openServers = [];
-const listen = handler => new Promise(resolve => {
-  const server = http.createServer(handler).listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${/** @type {import("node:net").AddressInfo} */ (server.address()).port}`));
+const listen = handler => {
+  const server = http.createServer(handler);
   openServers.push(server);
-});
+  return listenForTest(server);
+};
 afterEach(async () => {
   const servers = openServers.splice(0);
   await Promise.all(servers.map(s => new Promise(resolve => { s.closeAllConnections?.(); s.close(() => resolve()); })));

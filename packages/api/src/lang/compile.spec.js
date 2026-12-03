@@ -3,6 +3,7 @@ import http from "node:http";
 import { buildCompile, retryAfterMs } from "./compile.js";
 import { REFUSAL_BODY_LIMIT } from "./bounded-body.js";
 import { runWithDeadline } from "../deadline.js";
+import { listenForTest } from "../testing/listen.js";
 
 // A real language service on a local port, so the client's fetch, its
 // deadline and its bounded body read run exactly as in production.
@@ -21,10 +22,9 @@ const startServer = async handler => {
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
   });
-  await new Promise(resolve => server.listen(0, "127.0.0.1", () => resolve(undefined)));
-  const { port } = /** @type {import("node:net").AddressInfo} */ (server.address());
+  const url = await listenForTest(server);
   return {
-    url: `http://127.0.0.1:${port}`,
+    url,
     requests,
     close: () => new Promise(resolve => {
       for (const socket of sockets) socket.destroy();
