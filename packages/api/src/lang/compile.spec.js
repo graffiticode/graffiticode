@@ -425,11 +425,16 @@ describe("compile", () => {
 
     it("isn't sent when minting the identity token took the rest of the budget", async () => {
       server = await startServer((_req, res) => json(res, 200, { data: 1, errors: [] }));
-      // The mint never answers: the identity gives up at the budget, and the
-      // compile, with nothing left, is never sent.
-      const callerIdentity = buildCallerIdentity({ idToken: () => new Promise(() => {}), timeoutMs: 60_000, log });
+      // The mint takes the whole budget and never answers: the identity gives
+      // up at the budget, and the compile, with nothing left, is never sent.
+      // The budget runs on a clock the mint moves past the deadline, so it is
+      // spent exactly when the compile checks it: a real timer can fire a
+      // moment before the deadline and leave the call a millisecond to be sent.
+      let at = 1_000_000;
+      const now = () => at;
+      const callerIdentity = buildCallerIdentity({ idToken: () => { at += 200; return new Promise(() => {}); }, timeoutMs: 60_000, log });
       const compile = buildStageCompile({ langCompile: client(), callerIdentity });
-      const out = await runWithDeadline(200, () => compile({ lang: "0176", code: {} }));
+      const out = await runWithDeadline(200, () => compile({ lang: "0176", code: {} }), { now });
       expect(server.requests).toHaveLength(0);
       expect(out).toMatchObject({ responseLost: true, notSent: true, errors: [{ code: "compile-not-sent" }] });
       expect(lines.some(line => line.startsWith("ERROR caller identity for L0176 not minted"))).toBe(true);
