@@ -2,7 +2,7 @@
 
 //! Ordinary C1-style interpretation: value models are interpreted by identity, while programs
 //! that read input are plans evaluated by the kernel. Both modes match compile over the full
-//! TypeScript-derived corpus; no assignment table, request, store or authority is required.
+//! TypeScript-derived corpus.
 
 use std::sync::{
     Arc,
@@ -10,9 +10,9 @@ use std::sync::{
 };
 
 use graffiticode_l0000::{Compiler, Diagnostic, Identity, Mode, ModelKind, Value};
+use graffiticode_l0182::L0182;
 use graffiticode_l0182::js::Js;
 use graffiticode_l0182::source::{Candidate, Files, SurveySource};
-use graffiticode_l0182::{L0182, assigned::key};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -67,7 +67,7 @@ async fn every_case_interprets_exactly_as_it_compiles() {
             let compiled = compiler.compile(&case.ast, input, &json!({}), Identity::default()).await;
             for mode in [Mode::Evaluate, Mode::Present] {
                 let interpreted = compiler.interpret(&model, input, &json!({}), mode, Identity::default()).await;
-                if interpreted.needs_assignment.is_some() || written(&interpreted.result) != written(&compiled.result) {
+                if written(&interpreted.result) != written(&compiled.result) {
                     failures.push(format!(
                         "{} ({input}, {mode:?}): compile {:?}, interpret {:?}",
                         case.src, compiled.result, interpreted
@@ -134,7 +134,6 @@ async fn value_models_are_complete_and_interpret_without_reading_the_source() {
         for input in [Json::Null, json!({"data": {"session": "another"}, "errors": []})] {
             for mode in [Mode::Evaluate, Mode::Present] {
                 let result = compiler.interpret(&model, &input, &json!({}), mode, Identity::default()).await;
-                assert!(result.needs_assignment.is_none());
                 assert_eq!(result.result.unwrap().to_json(), Some(expected.clone()));
                 assert_eq!(calls.load(Ordering::SeqCst), read_at_compile, "interpret is identity");
             }
@@ -143,7 +142,7 @@ async fn value_models_are_complete_and_interpret_without_reading_the_source() {
 }
 
 #[tokio::test]
-async fn input_dependent_sessions_use_the_normal_plan_path_without_assignments() {
+async fn input_dependent_sessions_use_the_normal_plan_path() {
     let mut p = Prog::default();
     let fallback = p.form("RECORD", &[]);
     let data = p.form("DATA", &[fallback]);
@@ -160,14 +159,6 @@ async fn input_dependent_sessions_use_the_normal_plan_path_without_assignments()
         assert!(compiled.result.is_ok());
         for mode in [Mode::Evaluate, Mode::Present] {
             let result = compiler.interpret(&model, &input, &json!({}), mode, Identity::default()).await;
-            assert!(result.needs_assignment.is_none());
-            assert_eq!(written(&result.result), written(&compiled.result));
-            // Even an obsolete table supplied by a direct caller cannot change the pure draw.
-            let table =
-                json!({key("civic-priorities", session): {"instance": "civic-priorities-3", "digest": "ignored"}});
-            let result =
-                compiler.interpret_assigned(&model, &input, &json!({}), mode, Identity::default(), Some(&table)).await;
-            assert!(result.needs_assignment.is_none());
             assert_eq!(written(&result.result), written(&compiled.result));
         }
     }

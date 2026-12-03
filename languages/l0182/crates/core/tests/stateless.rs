@@ -1,24 +1,22 @@
 // SPDX-License-Identifier: MIT
 
 //! The stateless picker and its bounded program digest, shared by compile and value models.
-//! These regressions survive retirement of the stateful assignment exchange.
 
 use graffiticode_l0000::{Ast, Compilation, Compiler, Identity, Mode};
 use graffiticode_l0182::L0182;
-use graffiticode_l0182::assigned::{key, program_digest};
+use graffiticode_l0182::assigned::program_digest;
 use serde_json::{Value as Json, json};
 
 mod common;
 use common::Prog;
 
-async fn interpret(code: &Json, table: &Json) -> Compilation {
+async fn interpret(code: &Json) -> Compilation {
     let compiler = Compiler::new(L0182::default());
     let model = compiler.model(code, &json!({})).await.expect("a model");
-    compiler.interpret_assigned(&model, &json!({}), &json!({}), Mode::Evaluate, Identity::default(), Some(table)).await
+    compiler.interpret(&model, &json!({}), &json!({}), Mode::Evaluate, Identity::default()).await
 }
 
 fn value(compiled: &Compilation) -> Json {
-    assert!(compiled.needs_assignment.is_none(), "an identity interpreter never asks for assignments");
     compiled.result.as_ref().unwrap_or_else(|errors| panic!("{errors:?}")).to_json().unwrap()
 }
 
@@ -57,9 +55,9 @@ async fn the_program_digest_is_bounded_for_a_shared_dag_and_a_cycle() {
     for code in [dag, cycle] {
         // Expanding the graph (the previous digest) never returned for either; this is linear.
         let started = std::time::Instant::now();
-        let first = value(&interpret(&code, &json!({})).await);
+        let first = value(&interpret(&code).await);
         assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
-        assert_eq!(value(&interpret(&code, &json!({})).await), first);
+        assert_eq!(value(&interpret(&code).await), first);
         let digest = program_digest(&Ast::from_json(&code).unwrap());
         assert_eq!(digest, program_digest(&Ast::from_json(&code).unwrap()));
     }
@@ -80,21 +78,18 @@ fn the_program_digest_covers_the_program_and_nothing_else() {
     assert_eq!(a, program_digest(&Ast::from_json(&placed).unwrap()));
 }
 
-// ---- Sessionless (selected: stateless reads) ----
+// ---- Sessionless ----
 
 #[tokio::test]
-async fn a_sessionless_occurrence_is_never_requested_and_picks_statelessly() {
+async fn a_sessionless_occurrence_picks_statelessly() {
     let mut p = Prog::default();
     let a = p.survey("civic-priorities", None, &[]);
     let b = p.survey("civic-priorities", None, &[]);
     let list = p.form("LIST", &[a, b]);
     let code = p.program(&[list]);
-    let first = value(&interpret(&code, &json!({})).await);
+    let first = value(&interpret(&code).await);
     for _ in 0..3 {
-        assert_eq!(value(&interpret(&code, &json!({})).await), first);
+        assert_eq!(value(&interpret(&code).await), first);
     }
-    // A table, even one naming these surveys, changes nothing: nothing is looked up.
-    let table = json!({ key("civic-priorities", ""): { "instance": "civic-priorities-1", "digest": "ignored" } });
-    assert_eq!(value(&interpret(&code, &table).await), first);
     assert!(first[0]["survey"].get("sessionId").is_none());
 }
