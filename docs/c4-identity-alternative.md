@@ -2,6 +2,8 @@
 
 **Status:** owner correction, 2026-12-01: L0182 uses the same ordinary identity-interpreter path as C1 languages. This replaces #506's permanent compile-only choice. The pure draw, immutable published survey sets and retirement of the stateful assignment/continuation design remain accepted. #507 implements the pure draw and #508 the read-only compatibility report; neither merge approves a release or production read. The identity-interpreter code and manifest declaration are prepared separately from activation.
 
+**Rollout simplified (owner decision, 2026-12-03):** historical responses are not preserved. The owner accepts historical version changes, missing-survey errors and validation failures (section 3, item 7). The static preservation manifest stays empty, and preservation comparisons, revision pinning, pause records and operator tooling are no longer rollout prerequisites. What remains before the language release is normal interpreter verification and the corpus ping (section 6). This decision changes documentation only: it approves no staging, production request, release or activation.
+
 This document supersedes the stateful design in [c4-l0182-assignment-plan.md](c4-l0182-assignment-plan.md), [c4-runtime-lifecycle.md](c4-runtime-lifecycle.md) and [c4-continuation-race-review.md](c4-continuation-race-review.md). None of its assignment, freeze, respondent-authority or continuation machinery is required for ordinary interpretation.
 
 ## 1. Where L0182 starts
@@ -27,7 +29,7 @@ Named versions load the exact named file. Sessionless occurrences retain the sta
 
 ### I2. Published survey sets are immutable
 
-Published files are never edited or removed, and a published survey id never gains or loses a candidate. Revised content or a revised candidate set needs a new survey id.
+Published files are never edited or removed, and a published survey id never gains or loses a candidate. Revised content or a revised candidate set needs a new survey id. The draw indexes into the sorted candidates, so changing a published id's membership would remap the version for existing sessions.
 
 `published-surveys.json` records file digests. The Rust test catches a file edit, removal or unlisted addition. Changes to the manifest are a review boundary: existing ids, candidate membership and digests must be preserved; adding a file and updating the same id's manifest entry together does not make that change valid.
 
@@ -53,6 +55,12 @@ A holder is not necessarily the person who answered. A claim changes the holder 
 4. Interpreter activation bypasses the legacy compile cache and requires a new generation. It therefore re-evaluates historical tasks too. The compatibility report and owner decisions must precede activation; keeping `rust-1` during the earlier language release is not an activation safeguard.
 5. The report covers answered identities and those shown a version but not yet answered. It lists saved versions, the pure pick, conflicting observations, unavailable versions and missing evidence, without selecting an original where the evidence conflicts. Naming a demonstrated original version is one possible owner-reviewed resolution. There is no automatic reset, backfill write or bulk rewrite.
 6. No submitter attribution is added. Current ownership does not prove who wrote a historical answer.
+7. **Accepted historical outcomes (owner decision, 2026-12-03).** The rollout does not preserve what historical responses showed. When a historical task is rebuilt under the pure draw, it may:
+   - **change version.** An identity whose recorded version differs from its pure pick, or whose recorded versions conflict, takes the pure pick;
+   - **report a missing survey.** A response that references a survey that is no longer installed (a bare reference or a named version) gets a missing-survey error. It is not redrawn, and nothing in the preservation manifest affects this. Only an installed source or an approved alias would change it, and neither is planned;
+   - **fail validation.** A saved answer can be invalid against the version it now gets.
+
+   The static preservation lookup (#513) stays in the language with an empty manifest, so it changes no result. Revisions need no pin: a revision keeps its survey reference and demonstrated session (I3), so the pure draw selects the same version again. That stability depends on I2. Changing a published survey's candidate membership would remap existing sessions, so membership stays immutable.
 
 ## 4. Parity and the TypeScript reference
 
@@ -81,10 +89,10 @@ L0182's ordinary interpreter and manifest entry are kept. Pure helpers still use
 
 1. Merge the language/manifest/identity tests and the corrected documents as code only. Deployment settings stay unchanged and the interpreter flag stays off.
 2. Review and merge bounded report tooling. Approve its identity/IAM, count and full production-read steps separately. Keep scan-completeness statistics with the private report; excluded non-head chains and undecodable ids remain explicit gaps.
-3. Review differences and gaps for both answered and shown-but-unanswered identities. Make per-identity decisions before release or activation; no bulk change is implied.
-4. Separately approve the l0182r release. With the API interpreter flag off and `rust-1` unchanged, legacy `/compile` takes the pure draw. Run the live parity gate with the intended draw differences named, including sessionless cases.
-5. Separately approve an API release carrying the declaration with the flag off, the standard interpreted gate, and a staged activation with `INTERPRETER_L0182=on` paired with a new generation such as `interp-1`. Canary identity behavior, plan inputs, both modes, cache hits/misses, API entry points and representative historical resolutions before promotion.
-6. Rollback uses the standard interpreter procedure: turn the flag off by value in a forward release with a fresh generation, or use a compatible release receipt. The compatibility review must cover the resulting cache misses; rollback does not recover an old random draw. No continuation floors, binding protocol or assignment cutover is introduced.
+3. Review differences and gaps for both answered and shown-but-unanswered identities. *(Done: the full report was reviewed privately, and on 2026-12-03 the owner accepted the historical outcomes in section 3, item 7, instead of preserving them. No preservation entries, production comparison, revision pin, pause record or operator tool is a prerequisite. Existing evidence is unchanged.)*
+4. Separately approve the l0182r release. With the API interpreter flag off and `rust-1` unchanged, legacy `/compile` takes the pure draw. Before it, run normal interpreter verification and the corpus ping. Run the live parity gate with the intended draw differences named, including sessionless cases.
+5. Separately approve an API release carrying the declaration with the flag off, the standard interpreted gate, and a staged activation with `INTERPRETER_L0182=on` paired with a new generation such as `interp-1`. Canary identity behavior, plan inputs, both modes, cache hits/misses, API entry points and representative historical outcomes of each accepted kind before promotion.
+6. Rollback uses the standard interpreter procedure: turn the flag off by value in a forward release with a fresh generation, or use a compatible release receipt. Cache misses after rollback follow the accepted historical outcomes; rollback does not recover an old random draw. No continuation floors, binding protocol or assignment cutover is introduced.
 7. Retire inactive stateful C4 code in separately reviewed PRs after the language release, checking consumers before removing shared helpers. Keep ordinary interpretation and parity coverage.
 
 Releases, production access, migrations, resets and all C5d holds remain unchanged.
@@ -94,5 +102,8 @@ Releases, production access, migrations, resets and all C5d holds remain unchang
 - Owner correction, 2026-12-01: L0182 receives ordinary C1-style identity interpretation; permanent compile-only routing from #506 is superseded.
 - The pure draw and immutable published candidate sets remain selected.
 - The stateful assignment/freeze/continuation design remains retired.
-- Historical cases remain owner-reviewed per identity, with no automatic resets or backfill writes.
+- Historical cases were reviewed from the full report. On 2026-12-03 the owner accepted historical version changes, missing-survey errors and validation failures instead of preserving them; there are still no automatic resets or backfill writes.
+- The static preservation manifest stays empty. Preservation comparisons, revision pinning, pause records and operator tooling are removed as rollout prerequisites (owner decision, 2026-12-03).
+- Published candidate membership stays immutable, because changing it can remap existing sessions.
+- Normal interpreter verification and the corpus ping remain required before the language release.
 - Each release, activation, production read and broader retirement keeps its separate approval boundary.

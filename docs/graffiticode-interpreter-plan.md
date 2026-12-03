@@ -438,6 +438,13 @@ Activation is API env, like the switch: `INTERPRETER_LNNNN=on` (and, for C5 and 
      - **C2 is done.** All ten languages that read their input are interpreted.
 3. **C3 L0185:** fetching moves into `interpret`, results are `shared`, and fetched reads are recorded for commands.
 4. **C4 L0182: ordinary identity interpretation (owner correction, 2026-12-01).** Input-independent survey programs compile to complete value models and interpret by identity, as C1 languages do; programs that read upstream input use ordinary kernel plans. The pure draw and immutable published survey sets ([c4-identity-alternative.md](c4-identity-alternative.md), #507) replace the earlier stateful assignment/freeze/continuation design. That stateful design is superseded; L0182's ordinary interpreter is kept. The manifest declares immutable caps in both modes, without `getOrCreate`; release and activation (flag plus new generation) remain separate approvals. The compatibility report covers answered and shown-but-unanswered identities before either step. TypeScript remains the legacy parity reference and gains no interpreter.
+   - **Rollout simplified (owner decision, 2026-12-03).** Historical responses are not preserved. The owner accepts historical version changes, missing-survey errors and validation failures.
+     - The static preservation manifest stays empty.
+     - Preservation comparisons, revision pinning, pause records and operator tooling are removed as rollout prerequisites.
+     - Published candidate membership stays immutable, because changing it can remap existing sessions.
+     - Normal interpreter verification and the corpus ping remain.
+     - The l0182r release and activation each still need separate approval, and C5d stays held.
+     - Details are in [c4-identity-alternative.md](c4-identity-alternative.md), sections 3 and 6.
 5. **C5 L0013 snapshots become brokered commands** (plan: `docs/c5-l0013-commands-plan.md`). Today `l0013r` uploads directly with its own service account, `l0013r-run` (`languages/l0013/crates/capture/src/storage.rs:88`, `predefinedAcl=publicRead`); the TypeScript `l0013` service was retired at A7. There is no Policy invocation, broker receipt or fencing, so nothing exists to adopt or replay. C5 builds that path first:
    - **C5a Authorization without a provider connection: scopes per intent, within the chain's one invocation.**
      - Policy's allocation requires a connection today (`allocateInvocation`, `packages/policy/src/policy.ts:232`), and the broker normally loads credentials from that connection. Snapshot callers have neither.
