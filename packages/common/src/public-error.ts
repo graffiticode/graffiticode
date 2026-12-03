@@ -143,3 +143,16 @@ export const diagnosticFields = (code: unknown, { category, ...options }: Public
   const { reason, recovery } = toPublicError({ reason: code, category }, options);
   return { reason, recovery };
 };
+
+// A compile diagnostic that names why it failed (spec FAIL-01; step 4c): the
+// one builder the gateway's diagnostics use. `message` is the text callers
+// already read; `code` and `category` say which kind of failure; `reason` and
+// `recovery` are its public fields. `category`, when given, was decided where
+// the failure was read and is kept. `operation` ("read" for a call with no
+// effects) and `recordedState` (a command's recorded status, or "uncertain"
+// for an effect that may have happened) are what the failing call's own
+// situation tells the shared recovery rule; without them it is a write with
+// no record.
+export type DiagnosticOptions = { category?: FailureCategory; operation?: string | null; recordedState?: string | null };
+export const diagnosticFor = (message: string, code: string, { category = classify(code).category, operation = null, recordedState = null }: DiagnosticOptions = {}) =>
+  ({ message, from: -1, to: -1, code, category, ...diagnosticFields(code, { category, operation, recordedState }) });

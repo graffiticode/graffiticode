@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { toPublicError, withPublicFields, diagnosticFields, PUBLIC_ERROR_VERSION, CATEGORY_MESSAGES } from "./public-error.js";
+import { toPublicError, withPublicFields, diagnosticFields, diagnosticFor, PUBLIC_ERROR_VERSION, CATEGORY_MESSAGES } from "./public-error.js";
 import { FailureError } from "./failure-error.js";
 import { requestContextMiddleware } from "./request-context.js";
 
@@ -133,5 +133,43 @@ describe("diagnosticFields", () => {
     for (const code of ["bad_request", undefined, 7, "constructor"]) {
       expect(diagnosticFields(code)).toEqual({ reason: null, recovery: { action: "none", operation: null } });
     }
+  });
+});
+
+// Step 4c: the one builder the gateway's compile diagnostics use.
+describe("diagnosticFor", () => {
+  it("names the failure in a diagnostic: its code, category, reason and recovery", () => {
+    expect(diagnosticFor("Error: no", "not-granted")).toEqual({
+      message: "Error: no",
+      from: -1,
+      to: -1,
+      code: "not-granted",
+      category: "permission",
+      reason: "not-granted",
+      recovery: { action: "change-connection", operation: null },
+    });
+  });
+
+  it("keeps a category decided where the failure was read", () => {
+    expect(diagnosticFor("m", "not-granted", { category: "unavailable" })).toMatchObject({ code: "not-granted", category: "unavailable" });
+  });
+
+  it("takes the call's own situation for its recovery", () => {
+    expect(diagnosticFor("m", "compile-response-lost").recovery).toEqual({ action: "read-existing", operation: null });
+    expect(diagnosticFor("m", "compile-response-lost", { operation: "read" }).recovery).toEqual({ action: "retry-same-key", operation: "read" });
+    expect(diagnosticFor("m", "compile-response-lost", { recordedState: "uncertain" }).recovery).toEqual({ action: "reconcile", operation: null });
+    expect(diagnosticFor("m", "policy-unavailable", { recordedState: "failed" }).recovery).toEqual({ action: "none", operation: null });
+  });
+
+  it("gives an unregistered code no reason and no recovery, as unavailable", () => {
+    expect(diagnosticFor("m", "nobody-registered-this")).toEqual({
+      message: "m", from: -1, to: -1, code: "nobody-registered-this", category: "unavailable", reason: null, recovery: { action: "none", operation: null },
+    });
+  });
+
+  it("is what diagnosticFields adds, beside the diagnostic's own fields", () => {
+    const d = diagnosticFor("m", "plan-binding-mismatch");
+    const { reason, recovery } = diagnosticFields("plan-binding-mismatch", { category: d.category });
+    expect({ reason: d.reason, recovery: d.recovery }).toEqual({ reason, recovery });
   });
 });

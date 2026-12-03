@@ -36,7 +36,7 @@ import { InvalidArgumentError } from "../errors/http.js";
 import { buildPostTasks } from "./tasks.js";
 import { buildChainWithData } from "./chain.js";
 import { inputDigest } from "../invocations.js";
-import { categoryForStatus, classify } from "@graffiticode/common/failures";
+import { categoryForStatus, classify, statusFor } from "@graffiticode/common/failures";
 import { toPublicError, withPublicFields } from "@graffiticode/common/public-error";
 import { PolicyRefused } from "../commands/policy-commands.js";
 import { normalizeLang, PreflightRefused, PreflightUnavailable } from "../admission.js";
@@ -55,8 +55,6 @@ export const repairEnabledFor = (admission, env = process.env) => {
   const langs = [...new Set(Object.values(admission?.stages ?? {}).filter(s => (s?.intents ?? []).length > 0).map(s => s.lang))];
   return langs.length > 0 && langs.every(lang => repairEnabled(lang, env));
 };
-// A refusal's HTTP status, from its category.
-const STATUS_OF = { authentication: 401, permission: 403, malformed: 400, conflict: 409, unavailable: 503 };
 
 // `reason`: why Policy refused the command's admission, when it did (a
 // permission not granted, a revision retired, ...); the command failed with
@@ -185,12 +183,12 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
         // A compiler refused its preflight: its reason, at the status its
         // category maps to (the category read from its answer, never from the
         // reason again). One it couldn't answer: unavailable, not a 500.
-        if (e instanceof PreflightRefused) return refused(res, STATUS_OF[e.category] ?? 503, e.reason, null, e.category);
+        if (e instanceof PreflightRefused) return refused(res, statusFor(e.reason, e.category), e.reason, null, e.category);
         if (e instanceof PreflightUnavailable) return refused(res, 503, "preflight-unavailable");
         throw e;
       }
       restricted = verdict?.refusal ?? (!connectionId && connectionRequired(verdict) ? "connection-required" : null);
-      if (restricted) return refused(res, STATUS_OF[classify(restricted).category] ?? 403, restricted);
+      if (restricted) return refused(res, statusFor(restricted), restricted);
       const create = Boolean(verdict);
       if (scopes && !create) {
         // Looked up above: nothing holds the key, and nothing is created.
@@ -270,7 +268,7 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
       }
       state = { ...state, commandId: allocated.commandId };
     } catch (e) {
-      if (e instanceof PolicyRefused) return refused(res, e.reason === "command-not-found" ? 404 : STATUS_OF[classify(e.reason).category] ?? 403, e.reason, e.detail ?? null);
+      if (e instanceof PolicyRefused) return refused(res, statusFor(e.reason), e.reason, e.detail ?? null);
       throw e;
     }
     res.status(200).json({ status: "success", data: { ...answer(state), repairOf: req.params.id }, error: null });
@@ -283,7 +281,7 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
     const out = await materialize({ commandId: req.params.id });
     if (!out.ok) {
       const { reason, ok: _ok, ...detail } = out;
-      return refused(res, STATUS_OF[classify(reason).category] ?? 409, reason, Object.keys(detail).length ? detail : null);
+      return refused(res, statusFor(reason), reason, Object.keys(detail).length ? detail : null);
     }
     res.status(200).json({ status: "success", data: { ...answer(found.command), result: "available", published: out.published }, error: null });
   }));

@@ -22,6 +22,7 @@
 // (L0176 answered unsigned), or an error: 400 a malformed activity, 413 too
 // large, 422 L0176's compile errors, 429 the limit, 502 no answer from L0176.
 import { Router, json } from "express";
+import { statusFor } from "@graffiticode/common/failures";
 import { runInRequestContext } from "@graffiticode/common/request-context";
 import { HttpError, InvalidArgumentError } from "../errors/http.js";
 import { getInterpreterLanguages as readInterpreterLanguages, withoutStageMetadata } from "../interpret.js";
@@ -124,8 +125,6 @@ export const buildInterpretedSign = ({ interpreter, modelCache = null, getLangua
 
 // The routing record (C6 part 2): which path signed, in this revision's log, so
 // a staged revision's evidence is its own. No activity, user or signature.
-// A refusal's HTTP status, from its category (as routes/command.js maps it).
-const REFUSAL_STATUS = { authentication: 401, permission: 403, malformed: 400, conflict: 409, unavailable: 503 };
 
 const logPreviewSign = record => console.log("preview-sign", JSON.stringify(record));
 
@@ -151,7 +150,7 @@ const buildPostSignHandler = ({
   // category maps to, never a 502 (error handling proposal, PR 1c).
   if (obj?.refused) {
     const first = obj.errors?.[0] ?? {};
-    const status = REFUSAL_STATUS[first.category] ?? 503;
+    const status = statusFor(first.code, first.category);
     res.status(status).json(createErrorResponse({
       ...createError(status, "the preview signer refused the request"),
       ...(typeof first.code === "string" ? { reason: first.code } : {}),
