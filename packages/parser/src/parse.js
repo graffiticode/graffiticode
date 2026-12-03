@@ -65,6 +65,24 @@ function getPos(ctx) {
   return ctx.scan.stream.pos;
 }
 
+// Where the last token scanned ends (UTF-16 code units, exclusive), as recorded
+// by peek(), whatever the stream has skipped since.
+// Where a token starts: past the whitespace the scanner skipped before it (the
+// same four characters start() skips). parse() skips spaces, tabs and newlines
+// between steps but not a carriage return, so a token after a CRLF line break
+// would otherwise start at the \r.
+function skipSpace(ctx, from, to) {
+  const s = ctx.scan.stream.string;
+  while (from < to && (s[from] === " " || s[from] === "\t" || s[from] === "\n" || s[from] === "\r")) {
+    from++;
+  }
+  return from;
+}
+
+function tokenEnd(ctx) {
+  return ctx.state.nextTokenCoord ? ctx.state.nextTokenCoord.to : getPos(ctx);
+}
+
 // A stack's first line is the error message, which can carry program source
 // (an unterminated string's message runs to the end of the program). Log the
 // message's length and the frames, never the message itself.
@@ -270,7 +288,7 @@ export const parse = (function () {
   function eat(ctx, tk) {
     const nextToken = next(ctx);
     if (nextToken !== tk) {
-      const to = getPos(ctx);
+      const to = tokenEnd(ctx);
       const from = to - lexeme.length;
       const errorMessage = "Expecting " + tokenToLexeme(tk) +
                           ", found " + tokenToLexeme(nextToken) + ".";
@@ -352,7 +370,7 @@ export const parse = (function () {
       scanTime += (t1 - t0);
       ctx.state.nextToken = tk;
       const to = getPos(ctx);
-      ctx.state.nextTokenCoord = { from, to };
+      ctx.state.nextTokenCoord = { from: skipSpace(ctx, from, to), to };
     } else {
       tk = nextToken;
     }
@@ -562,7 +580,12 @@ export const parse = (function () {
   }
   function name(ctx, cc) {
     eat(ctx, TK_IDENT);
-    const to = getPos(ctx);
+    // The token's own end, recorded when it was scanned. The stream can be past
+    // it by now: a token peeked in one step (a list element after the element
+    // before it) is eaten in the next, after parse() has skipped the whitespace
+    // that follows it, so the stream's position would put it one or more units
+    // late ([1 foo bar] put foo at 4, not 3).
+    const to = tokenEnd(ctx);
     const from = to - lexeme.length;
     const coord = { from, to };
     const word = Env.findWord(ctx, lexeme);
