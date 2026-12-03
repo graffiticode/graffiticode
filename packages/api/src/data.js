@@ -6,7 +6,7 @@ import { ArtifactConflict } from "./storage/artifacts.js";
 import { bindingFor, hasBindings } from "./storage/lang-override.js";
 import { randomUUID } from "node:crypto";
 import { classify } from "@graffiticode/common/failures";
-import { diagnosticFields } from "@graffiticode/common/public-error";
+import { diagnosticFor } from "@graffiticode/common/public-error";
 import { canonicalDigest } from "@graffiticode/common/canonical";
 import { modelCacheKey } from "./model-cache.js";
 import { decodeChainId } from "@graffiticode/common/chain";
@@ -36,7 +36,8 @@ const hasBlockingError = out =>
 // shared rule (common/failures recoveryFor): its operation ("read" for a call
 // with no effects) or its recorded state ("uncertain" for an effect that may
 // have happened). Without it, the call is taken as a write with no record.
-const failedWith = (message, code, category = classify(code).category, recovery = {}) => ({ message, from: -1, to: -1, code, category, ...diagnosticFields(code, { category, ...recovery }) });
+// The shared builder (common/public-error diagnosticFor, step 4c).
+const failedWith = (message, code, category = undefined, recovery = {}) => diagnosticFor(message, code, { category, ...recovery });
 
 const ARTIFACT_WRITE_ATTEMPTS = 3;
 const ARTIFACT_RETRY_MS = 100;

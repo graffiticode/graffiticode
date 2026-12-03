@@ -415,6 +415,18 @@ export const classify = (reason: unknown): { category: FailureCategory, classifi
 };
 
 // For responses without a reason: the HTTP status's category.
+// The HTTP status of a refusal whose reason and category are known (step 4c):
+// the one place a route turns them into a status. `category`, when it is a
+// valid one, was decided where the failure was read and is kept; otherwise the
+// reason's (unavailable for an unregistered reason). A registered reason's own
+// status (rate-limited 429, command-not-found 404) applies when that is still
+// its category: a reason reclassified upstream gets its category's status.
+export const statusFor = (reason: unknown, category?: unknown): number => {
+  const kept = typeof category === "string" && (FAILURE_CATEGORIES as readonly string[]).includes(category) ? category as FailureCategory : classify(reason).category;
+  const spec = specOf(reason);
+  return spec && spec.category === kept ? spec.status : STATUS_FOR_CATEGORY[kept];
+};
+
 export const categoryForStatus = (status: number): FailureCategory => {
   if (status === 401) return "authentication";
   if (status === 403) return "permission";
