@@ -294,8 +294,8 @@ impl Preservation {
 /// `preservation.lock.json`: the committed record of the manifest a build must embed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lock {
-    /// The compile generation the manifest ships under (`COMPILE_GENERATION_L0182`). A label: the
-    /// full digest is what's verified.
+    /// The compile generation the manifest ships under (with a manifest, the API's
+    /// `COMPILE_GENERATION_L0182` must equal it). A label: the full digest is what's verified.
     pub generation: String,
     /// The manifest's full SHA-256, or `None` for no manifest.
     pub manifest: Option<String>,
