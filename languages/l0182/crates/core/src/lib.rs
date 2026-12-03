@@ -140,23 +140,17 @@ impl Dialect for L0182 {
             return None;
         }
         let arg = cx.eval_arg(id, elts, 0).await;
-        // Preserve the shared kernel's suspension rule for a pending argument. L0182 itself
-        // never creates an assignment request.
-        if arg.contains_pending() {
-            return Some(cx.suspend(&[]));
-        }
         let raw = Js::from_value(&arg);
         if tag == "SURVEY" {
             let asked = match survey::read_survey_attributes(&raw) {
                 Ok(asked) => asked,
                 Err(message) => return Some(refuse(cx, message)),
             };
-            // Compile and plan interpretation use the same pure draw. L0182 has no assignment
-            // exchange: value models are already complete and interpreted by identity.
+            // Compile and plan interpretation use the same pure draw: value models are already
+            // complete and interpreted by identity.
             let resolved = draw::resolve(cx, &*self.source, &self.preservation, &asked);
             let loaded = match resolved {
                 assigned::Resolved::Loaded(loaded) => loaded,
-                assigned::Resolved::Pending(pending) => return Some(pending),
                 assigned::Resolved::Refused(diagnostic) => {
                     cx.report_diagnostic(diagnostic);
                     return Some(empty());

@@ -31,25 +31,11 @@ pub struct Loaded {
     pub data: Js,
 }
 
-/// One version a survey id could be assigned (C4, `docs/c4-l0182-assignment-plan.md` decision
-/// 1): its instance name and the exact bytes of its file. Its digest is the SHA-256 of those
-/// bytes, so the api can retain the content an answer was given against.
+/// One version a survey id could be served: its instance name and the exact bytes of its file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
     pub instance: String,
     pub text: String,
-}
-
-impl Candidate {
-    /// The lower-case hex SHA-256 of the file's exact bytes.
-    pub fn digest(&self) -> String {
-        digest_of(&self.text)
-    }
-
-    /// As a request carries it: `{ instance, digest, content }`.
-    pub fn to_json(&self) -> Json {
-        serde_json::json!({ "instance": self.instance, "digest": self.digest(), "content": self.text })
-    }
 }
 
 /// The lower-case hex SHA-256 of `text`'s bytes.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! The backfill's extractor (C4, `docs/c4-l0182-assignment-plan.md` decision 10 and §4). A pure
+//! The backfill's extractor (`docs/c4-identity-alternative.md`). A pure
 //! function: it reads a stored program (its AST pool) and the output a compile saved for it, and
 //! reports, per identity, what the saved output **demonstrates**. It never draws, never
 //! evaluates a survey, and reads and writes nothing else. The backfill script decides what to do

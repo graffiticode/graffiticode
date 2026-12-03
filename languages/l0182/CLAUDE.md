@@ -705,8 +705,8 @@ returns that value unchanged in both modes, without consulting the source or dra
 
 Programs that read `data`, or use variables that may name it, stay plans. The ordinary kernel
 runs the plan against its upstream input and uses the same pure draw as `/compile`. Neither
-path consults an assignment table, emits `needsAssignment`, freezes a response or calls
-respondent authority. The old stateful C4 machinery is not restored.
+path keeps state, freezes a response or calls respondent authority. The stateful C4 assignment
+exchange was dropped (`docs/c4-identity-alternative.md`) and its kernel support removed.
 
 The interpreter manifest declares L0182 with immutable caps in both modes and no `getOrCreate`.
 The API's `deploy.json` sets `INTERPRETER_L0182=on` with the fresh compile generation
@@ -715,14 +715,13 @@ owner-approved step.
 
 `tests/interpret.rs` checks the entire 3,606-case corpus against ordinary compile in both modes
 and against several inputs. It also proves that a value interpretation never consults the
-source, input-dependent sessions take the ordinary plan path, obsolete tables cannot change
-the draw, and answering a survey keeps its version across value models. `tests/stateless.rs`
+source, input-dependent sessions take the ordinary plan path, and answering a survey keeps its version across value models. `tests/stateless.rs`
 keeps the bounded-DAG/cycle digest and stateless-picker regressions.
 
 The TypeScript implementation is retained as the legacy parity reference; it gains no
-interpreter. The pure-draw differences remain explicit in compile conformance. The legacy
-assignment helpers in `assigned.rs` are unused except for the pure picker, program digest and
-extractor helpers; broader retirement remains a separate change.
+interpreter. The pure-draw differences remain explicit in compile conformance. `assigned.rs`
+holds only helpers shared by the draw, the extractor and the report: the identity `key`,
+`is_version_of`, the sessionless pick (`pick`, `sessionless`) and `program_digest`.
 
 Activation bypasses old compile-cache entries (`interp-1` is a new namespace), so historical
 tasks are re-evaluated. The owner accepted the outcomes (version changes, missing-survey errors,
