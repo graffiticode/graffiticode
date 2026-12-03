@@ -10,10 +10,10 @@ import {
   stricterCacheClass,
 } from "./interpreter-manifest.js";
 
-// Synthetic declarations for the helpers' tests, including the retired get-or-create shape.
+// Synthetic declarations for the helpers' tests.
 const DECLARED = {
   "0176": { interpreter: "interpreter", cacheCaps: { evaluate: "shared", present: "no-store" }, interprets: ["0158"] },
-  "0182": { interpreter: "interpreter", cacheCaps: { evaluate: "private", present: "private" }, getOrCreate: true },
+  "0182": { interpreter: "interpreter", cacheCaps: { evaluate: "private", present: "private" } },
 } as const;
 
 describe("interpreter-manifest", () => {
@@ -44,12 +44,12 @@ describe("interpreter-manifest", () => {
   });
 
   it("declares L0182 as an ordinary identity interpreter, with no get-or-create state", () => {
-    expect(INTERPRETER_MANIFEST_VERSION).toBe(11);
+    expect(INTERPRETER_MANIFEST_VERSION).toBe(12);
     for (const lang of ["0182", "L0182", "182"]) {
       expect(interpreterDeclarationFor(lang)).toEqual({
         interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "immutable" }
       });
-      expect(interpreterDeclarationFor(lang).getOrCreate).toBeUndefined();
+      expect("getOrCreate" in interpreterDeclarationFor(lang)).toBe(false);
     }
   });
 
@@ -67,7 +67,7 @@ describe("interpreter-manifest", () => {
     expect(capCacheClass("immutable", "0176", "evaluate")).toBe("immutable");
     expect(capCacheClass("shared", "0176", "evaluate")).toBe("shared");
     expect(interpreterLangFor("0158")).toBe("0158");
-    expect(INTERPRETER_MANIFEST_VERSION).toBe(11);
+    expect(INTERPRETER_MANIFEST_VERSION).toBe(12);
   });
 
   it("declares L0013 (C5d): no-store in both modes, whatever a result claims, and interprets nothing else", () => {
@@ -78,7 +78,7 @@ describe("interpreter-manifest", () => {
       }
     }
     expect(interpreterLangFor("0013")).toBe("0013");
-    expect(INTERPRETER_MANIFEST_VERSION).toBe(11);
+    expect(INTERPRETER_MANIFEST_VERSION).toBe(12);
   });
 
   it("finds a declaration by any spelling of the language", () => {
@@ -116,7 +116,7 @@ describe("interpreter-manifest", () => {
       "0001": { interpreter: "maybe", cacheCaps: { evaluate: "forever" } },
       "0002": { interpreter: "interpreter", cacheCaps: { evaluate: "shared", present: "shared" }, interprets: ["0002", "abc", "0158"] },
       "0003": { interpreter: "interpreter", cacheCaps: { evaluate: "shared", present: "shared" }, interprets: ["0158"] },
-      "0004": { interpreter: "compile-only", cacheCaps: { evaluate: "shared", present: "shared" }, getOrCreate: true },
+      "0004": { interpreter: "interpreter", cacheCaps: { evaluate: "shared", present: "shared" }, getOrCreate: false },
       "0005": null,
     })).toEqual([
       "176: not a four-digit language id",
@@ -126,7 +126,7 @@ describe("interpreter-manifest", () => {
       "0002: interprets itself",
       "0002: interprets abc, not a four-digit language id",
       "0158: interpreted by both 0002 and 0003",
-      "0004: getOrCreate needs an interpreter",
+      "0004: getOrCreate is retired",
       "0005: not a declaration",
     ]);
   });

@@ -26,10 +26,6 @@ import { OAuth2Client } from "google-auth-library";
 import { buildDataApi } from "./data.js";
 import { createApiAudit } from "./audit.js";
 import { buildCallerIdentity } from "./caller-identity.js";
-import { buildAssignmentStore } from "./assignments.js";
-import { buildCallerContext, buildRespondentAuthority, parseRespondentConfig } from "./respondent.js";
-import { buildContinuationStore } from "./continuations.js";
-import { buildContinuationRouter, parseContinuationConfig } from "./routes/continuations.js";
 import { buildSigningLimiter, parseSigningLimitConfig } from "./signing-limit.js";
 import { requestContextMiddleware, runInRequestContext, withinRequestContext } from "@graffiticode/common/request-context";
 import { buildAllocateInvocation, buildMetadataIdToken } from "./invocations.js";
@@ -39,21 +35,6 @@ import { buildChainAdmission, parseChainAdmission } from "./admission.js";
 import * as routes from "./routes/index.js";
 import { createStorers } from "./storage/index.js";
 import { deadlineMiddleware, withinDeadline } from "./deadline.js";
-
-// The C4 assignment store, built on its first call, so an api that never interprets a
-// getOrCreate stage never constructs it.
-// PREREQUISITE before any canary activation: this passes canarySessions but no
-// canaryPrincipals, so every canary freeze is refused (canary-fixture-only) until the
-// canary-owned principals are configured.
-const lazyAssignmentStore = ({ canarySessions }) => {
-  let store;
-  const get = () => (store ??= buildAssignmentStore({ canarySessions }));
-  return {
-    resolve: args => get().resolve(args),
-    submit: args => get().submit(args),
-    unboundSessions: sessions => get().unboundSessions(sessions),
-  };
-};
 
 const require = createRequire(import.meta.url);
 
@@ -123,7 +104,6 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
   const commandBridge = policyCommands && eligible
     ? buildCommandBridge({ eligible, getRunner: () => commandRunner, compileEnvelope, scopes })
     : null;
-  const respondentConfig = parseRespondentConfig(process.env);
   const dataApi = buildDataApi({
     // D2a: a command's key on /compile is answered from its record.
     commandEnvelope: policyCommands ? buildCommandEnvelope({ policy: policyCommands }) : null,
@@ -140,21 +120,6 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
     interpreter,
     stageResults: stageResultStorer,
     modelCache,
-    // C4 (assignment-exchange.js): used only for a stage whose language is declared
-    // `getOrCreate`, and none is, so nothing reaches them yet. The store is built on first
-    // use; respondent authority without its URL and audience answers nothing (fail closed).
-    assignments: lazyAssignmentStore(respondentConfig),
-    respondentAuthority: buildRespondentAuthority({
-      url: respondentConfig.respondentAuthorityUrl,
-      audience: respondentConfig.respondentAuthorityAudience,
-      idToken: identityMinter,
-    }),
-  });
-  const callerContext = buildCallerContext({
-    verifyIdToken: respondentConfig.frontends.length ? buildGoogleIdTokenVerifier({ OAuth2Client }) : null,
-    audience: respondentConfig.audience,
-    frontends: respondentConfig.frontends,
-    freePlanUid: respondentConfig.freePlanUid,
   });
 
   const app = express();
@@ -267,30 +232,12 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
   // A token that verified is remembered for up to 60 s (common/verified-tokens).
   const validateToken = givenValidateToken ?? cacheVerifications(buildValidateToken({ authUrl }));
 
-  // C4's continuation routes (routes/continuations.js): service callers with their own ID
-  // tokens, before user authentication. Mounted ONLY with CONTINUATION_AUDIENCE and
-  // CONTINUATION_CALLERS; unconfigured (the default) or misconfigured, they don't exist. Even
-  // mounted, nothing is created until the creation barrier is opened, and no route opens it.
-  // PREREQUISITE before any canary continuation: canaryPrincipals, as for the freeze above.
-  const continuationConfig = parseContinuationConfig(process.env);
-  if (continuationConfig?.error) console.log(`ERROR continuation routes not mounted: ${continuationConfig.error}`);
-  if (continuationConfig && !continuationConfig.error) {
-    app.use("/internal/continuations", buildContinuationRouter({
-      store: buildContinuationStore({ canarySessions: respondentConfig.canarySessions }),
-      verifyIdToken: buildGoogleIdTokenVerifier({ OAuth2Client }),
-      audience: continuationConfig.audience,
-      callers: continuationConfig.callers,
-      validateToken,
-      freePlanUid: respondentConfig.freePlanUid,
-    }));
-  }
-
   // Authentication
   app.use(routes.auth({ validateToken }));
 
   // Routes
   app.use("/", routes.root());
-  app.use("/compile", routes.compile({ taskStorer, compileStorer, dataApi, signingLimiter, callerContext }));
+  app.use("/compile", routes.compile({ taskStorer, compileStorer, dataApi, signingLimiter }));
   // Commands (B5, D1): only with Policy, and allocating only for languages
   // whose COMMANDS_LNNNN is on.
   if (commandWorker) {
@@ -300,7 +247,7 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
     app.use("/command", buildCommandRouter({ taskStorer, policy: commandWorker.policy, run: commandWorker.run, worker: commandWorker.worker, legacy, eligible, materialize: commandWorker.materialize }));
   }
   app.use("/config", routes.configHandler);
-  app.use("/data", routes.data({ taskStorer, compileStorer, dataApi, signingLimiter, callerContext }));
+  app.use("/data", routes.data({ taskStorer, compileStorer, dataApi, signingLimiter }));
   app.use("/preview", routes.preview({ compile, signingLimiter, interpreter, modelCache }));
   app.use("/lang-overrides", routes.langOverrides({ langOverrideStorer }));
   const langRouter = routes.buildLangRouter({ pingLang, getLangAsset });

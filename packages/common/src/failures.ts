@@ -193,59 +193,6 @@ export const REASON_CATEGORIES: Readonly<Record<string, FailureCategory>> = Obje
   // ...and, when Policy's own reason for refusing a command's admission or a
   // stage's session isn't registered, the refusal itself.
   ...cat("permission", ["admission-refused", "session-refused"]),
-  // C4 assignments (packages/api/src/assignments.js; docs/c4-l0182-assignment-plan.md
-  // decisions 3, 7, 10 and 12; docs/c4-runtime-lifecycle.md §9). Why a response is a read
-  // for a session: the caller isn't its respondent, or its authority is unknown or ambiguous;
-  // and a canary namespace's fixtures-only rule.
-  ...cat("permission", ["not-respondent", "respondent-unknown", "respondent-ambiguous", "canary-fixture-only"]),
-  // A request, principal or cutover state that isn't one, and one program reaching two
-  // namespaces.
-  ...cat("malformed", ["assignment-request-invalid", "principal-invalid", "cutover-invalid", "namespace-mixed"]),
-  // Recorded state that refuses: an unresolved record or quarantined task (until the owner
-  // decides it), a record that moved between interpret and freeze, retained bytes that
-  // differ or are missing, a cutover state that changed, and a pin naming no namespace.
-  ...cat("conflict", [
-    "assignment-under-review", "assignment-changed", "survey-model-conflict", "assignment-model-missing",
-    "cutover-changed", "namespace-invalid",
-  ]),
-  // Temporary: the cutover's write barrier, a continuation in progress, respondent authority
-  // that couldn't be asked, and a free-plan caller whose workspace wasn't attested.
-  ...cat("unavailable", ["assignment-reconciling", "respondent-continuing", "respondent-authority-unavailable", "respondent-unattested"]),
-  // C4's exchange and freeze in an interpreted stage (packages/api/src/assignment-exchange.js,
-  // respondent.js): an anonymous caller's response is a read; a language that asked again
-  // for what it was given, or past the call ceiling; assignments that kept changing, or no
-  // store to ask; and a frontend identity that didn't verify, isn't registered, or couldn't
-  // be checked.
-  ...cat("permission", ["respondent-anonymous", "frontend-not-registered"]),
-  ...cat("conflict", ["assignment-stalled", "assignment-depth"]),
-  ...cat("unavailable", ["assignment-contended", "assignment-unavailable", "frontend-identity-unavailable"]),
-  ...cat("authentication", ["frontend-identity-invalid"]),
-  // C4's continuation operations (packages/api/src/continuations.js, routes/continuations.js;
-  // docs/c4-continuation-race-review.md §5, docs/c4-runtime-lifecycle.md §7 and §9).
-  // The calling service and the respondent: an identity or credential that is missing or
-  // didn't verify; a service not listed, or listed without the route's role; a claim without a
-  // signed-in user or the console's attested workspace; a recovery cancel without its guard, or
-  // of a phase that only rolls forward; a
-  // source that isn't the session's current holder or item.
-  ...cat("authentication", ["continuation-caller-invalid", "respondent-credential-missing", "respondent-credential-invalid"]),
-  ...cat("permission", [
-    "continuation-caller-not-allowed", "continuation-role-not-allowed", "claim-needs-user", "claim-workspace-unattested",
-    "recovery-cancel-unguarded", "recovery-roll-forward-only", "not-current-holder", "not-session-source",
-  ]),
-  // A request that isn't one, or names no operation.
-  ...cat("malformed", ["continuation-request-invalid", "unknown-operation"]),
-  // Recorded state that refuses: the binding moved, the operation is terminal or in another
-  // phase, an acknowledgement that doesn't match, a descriptor already written, a cancel after
-  // activation, a settlement before the end, and a step naming another namespace.
-  ...cat("conflict", [
-    "revision-changed", "operation-terminal", "unexpected-phase", "not-prepared", "not-ready", "ack-mismatch",
-    "history-conflict", "past-point-of-no-return", "not-terminal", "console-not-settled", "namespace-mismatch",
-  ]),
-  // Temporary: the creation barrier closed (or never opened), a recovery decision the phase
-  // outran, and an identity, credential or store that couldn't be checked now.
-  ...cat("unavailable", [
-    "barrier-closed", "phase-advanced", "continuation-caller-unavailable", "respondent-credential-unavailable", "continuation-unavailable",
-  ]),
 ]));
 
 // What a caller may safely do next (error handling proposal, step 2). An

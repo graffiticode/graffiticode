@@ -30,11 +30,8 @@
 //   interprets   other languages whose models this language interprets: the
 //                approved producer -> interpreter pairs. One mapping drives
 //                both routing and provenance checks.
-//   getOrCreate  the one declared exception to a read-only get: an atomic,
-//                idempotent create of per-viewer state. No production language
-//                uses it: L0182's stateful assignment design was retired.
 
-export const INTERPRETER_MANIFEST_VERSION = 11;
+export const INTERPRETER_MANIFEST_VERSION = 12;
 
 // From loosest to strictest.
 export const CACHE_CLASSES = Object.freeze(["immutable", "shared", "private", "no-store"] as const);
@@ -47,7 +44,6 @@ export type InterpreterDeclaration = Readonly<{
   interpreter: "compile-only" | "interpreter";
   cacheCaps: Readonly<Record<InterpretMode, CacheClass>>;
   interprets?: readonly string[];
-  getOrCreate?: boolean;
 }>;
 
 // Languages are added as each is upgraded (plan Track C). A declaration turns
@@ -249,8 +245,8 @@ export const manifestProblems = (declarations: Readonly<Record<string, unknown>>
       else if (claimedBy.has(producer)) problems.push(`${producer}: interpreted by both ${claimedBy.get(producer)} and ${lang}`);
       else claimedBy.set(producer, lang);
     }
-    if (d.getOrCreate !== undefined && typeof d.getOrCreate !== "boolean") problems.push(`${lang}: getOrCreate must be a boolean`);
-    if (d.getOrCreate && d.interpreter !== "interpreter") problems.push(`${lang}: getOrCreate needs an interpreter`);
+    // C4's per-viewer get-or-create was retired with its assignment design (2026-12-03).
+    if ("getOrCreate" in d) problems.push(`${lang}: getOrCreate is retired`);
   }
   return problems;
 };
