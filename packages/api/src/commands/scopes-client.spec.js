@@ -30,6 +30,7 @@ import {
 import { createMemoryReceiptStore, createReceiptReader } from "@graffiticode/broker";
 import { buildCommandWorker } from "./worker.js";
 import { buildPolicyCommands, PolicyRefused } from "./policy-commands.js";
+import { listenForTest } from "../testing/listen.js";
 
 const OWNER = "0xowner";
 const OTHER = "0xother";
@@ -52,10 +53,11 @@ const verifyIdToken = async (token, audience) => {
 const verifyUser = async token => { if (!token.startsWith("user:")) throw new Error("bad user token"); return { uid: token.slice(5) }; };
 
 const openServers = [];
-const listen = handler => new Promise(resolve => {
-  const server = http.createServer(handler).listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${/** @type {import("node:net").AddressInfo} */ (server.address()).port}`));
+const listen = handler => {
+  const server = http.createServer(handler);
   openServers.push(server);
-});
+  return listenForTest(server);
+};
 afterEach(async () => {
   const servers = openServers.splice(0);
   await Promise.all(servers.map(s => new Promise(resolve => { s.closeAllConnections?.(); s.close(() => resolve()); })));

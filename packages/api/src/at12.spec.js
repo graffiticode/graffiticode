@@ -31,6 +31,7 @@ import { createApiAudit } from "./audit.js";
 import { buildMemoryArtifactStorer } from "./storage/artifacts.js";
 import { createStorers } from "./storage/index.js";
 import { clearFirestore } from "./testing/firestore.js";
+import { listenForTest } from "./testing/listen.js";
 
 // The markers redaction must keep out of every record.
 const OWNER = "0x00000000000000000000000000000000000c0ffee";
@@ -63,10 +64,11 @@ const verifyUser = async token => { if (!token.startsWith("user:")) throw new Er
 // Every server is tracked as it starts, so afterEach closes them all even if
 // setup failed partway.
 const openServers = [];
-const listen = app => new Promise(resolve => {
-  const server = http.createServer(app).listen(0, "127.0.0.1", () => resolve({ server, url: `http://127.0.0.1:${/** @type {import("node:net").AddressInfo} */ (server.address()).port}` }));
+const listen = async app => {
+  const server = http.createServer(app);
   openServers.push(server);
-});
+  return { server, url: await listenForTest(server) };
+};
 
 let world;
 let records;
