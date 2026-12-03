@@ -2,7 +2,7 @@
 
 Step 4 of the [design proposal](error-handling-design-proposal.md): "remove duplicate translators and message parsing after compatibility checks pass." The audit behind this plan is in [evidence/error-handling-step4/inventory-2026-12-03.md](evidence/error-handling-step4/inventory-2026-12-03.md). Its references are to graffiticode `9a127062` and graffiticode-app `5bae078`.
 
-Each slice is its own PR. Merges, releases and the production backfill each need separate approval. Published MCP schemas stay compatible throughout: fields are added as optional and none are removed. The interface projections (HTTP status and body, GraphQL extensions, OpenAPI problem fields, MCP structured errors) stay where they are. Only the meaning underneath them moves into `@graffiticode/common`.
+Each slice is its own PR. Merges, releases and production backfill writes each need separate approval. Published MCP schemas stay compatible throughout. Fields are added as optional and none are removed. Where a schema has `additionalProperties: false`, a new field is published before it is emitted. The interface projections (HTTP status and body, GraphQL extensions, OpenAPI problem fields, MCP structured errors) stay where they are. Only the meaning underneath them moves into `@graffiticode/common`.
 
 ## What the audit found
 
@@ -40,7 +40,7 @@ Each slice is its own PR. Merges, releases and the production backfill each need
 
 ## Slices
 
-**4a. Lost legacy compile: recovery matches its effect** (graffiticode, api). In progress.
+**4a. Lost legacy compile: recovery matches its effect** (graffiticode, api). Merged in #522.
 - A pinned stage's lost answer that may have acted recovers as `reconcile` (recorded state `uncertain`).
 - One that could do nothing is a read: `retry-same-key`.
 - Pinned in `w4.spec.js`.
@@ -76,23 +76,34 @@ Each slice is its own PR. Merges, releases and the production backfill each need
   - **command saves:** `commandId = "c:" + sha256([uid, idempotencyKey])` (api `commands/dispatch.js`) leads to the Policy command's `status`;
   - **legacy-protocol saves:** `idempotency-keys` → `invocations` → Broker `receipts`;
   - **failed generations:** `generation-jobs/{id}.dispatch.failure`.
-- **Unknown stays unknown:** a save with no `idempotencyKey` (before W5), an execution record that's gone, or evidence that disagrees is left as is. The legacy reader keeps handling it, conservatively: it is never shown as completed or safe to retry.
+- **Unknown stays unknown:** any save, of any age, whose evidence is missing, expired or contradictory is left as is. That includes a save with no `idempotencyKey`. The legacy reader keeps handling it, conservatively: it is never shown as completed or safe to retry.
 - **Order:**
   1. dry run, with counts and a sample for review;
   2. approval;
   3. the run;
   4. a verification read;
-  5. then the reader is retired, and only when compatibility tests show no reachable record depends on it.
+  5. semantic message parsing is retired only after verified coverage, or with a safe fallback for unknown records.
 
-## Decisions requested
+## Decisions (owner, 2026-12-03)
 
-1. **Partial recovery.**
-   - Recommended: keep `partial` → `read-existing` and carry `outcome` beside it (4b). That needs no change to the shared table or the Rust fixtures.
-   - The alternative, `partial` → `reconcile`, changes the shared table and the published fixtures.
-2. **A stored category keeps winning.** Recommended: yes. A record keeps the category decided when it was written, and a reclassification applies to new records only.
-3. **The app depends on common's tables through the generated `failures.json`** rather than a package dependency. Recommended, as the Rust kernel already does.
-4. **Generation failures join the shared vocabulary.** Recommended as part of 4d: map `generation-jobs` codes to registered reasons, and keep their existing public codes as aliases.
-5. **Backfill or a permanent legacy reader.** Recommended: backfill what the execution records establish, and keep the reader only for what they can't (before W5). This depends on how long `generation-jobs` documents are kept, which the inventory read (4e) will establish.
+1. **Partial recovery.** `partial` stays `read-existing`, with the authoritative `outcome` beside it.
+   - It is carried through both writers (the bridge's compile path and the command path), the effects outbox, reconciliation, GraphQL and OpenAPI.
+   - A validated `outcome` overrides message wording.
+2. **Stored category.** A valid stored category is preserved, and a reclassification applies to new records only. A category alone never authorizes recovery.
+3. **One table.** Consumers use the generated `failures.json`, pinned to its source commit and hash, with the shared fixtures included. CI verifies parity, recovery behavior included. It must not depend on a neighboring checkout, and the check must not be skippable.
+4. **Generation failures join the shared vocabulary.**
+   - Explicit aliases map them to registered reasons.
+   - Existing public codes, messages and `retryable` values are preserved; the canonical reason is carried separately.
+   - A terminal generation failure keeps no automatic retry. Starting another generation stays a separate action.
+5. **Backfill from authoritative execution evidence.**
+   - **Correction:** W5 is not the legacy reader's cutoff. Missing, expired or contradictory evidence can affect newer records too.
+   - Every unresolved record, of any age, keeps conservative handling.
+   - Semantic message parsing is retired only after verified coverage, or with a safe fallback for unknown records.
+
+## Compatibility requirements (owner, 2026-12-03)
+
+- **MCP fields.** Where an existing published schema has `additionalProperties: false`, an optional field is still published before it is emitted. Being optional is not enough.
+- **Builders.** Consolidating the builders preserves each endpoint's wire shape and every explicit upstream classification. Any intended status or recovery change is listed in the PR for review.
 
 ## Acceptance for step 4
 
