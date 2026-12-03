@@ -1,0 +1,197 @@
+{
+  "note": "Shared vectors for L0182's preservation keys: programKey = SHA-256(canonical JSON of the stored program); identityKey = SHA-256(\"<survey>\\n<session>\"). Checked by crates/core/tests/preserve.rs and scripts/test/l0182-preservation.test.js; generated with @graffiticode/common/canonical.",
+  "programs": [
+    {
+      "name": "one survey with a session",
+      "program": {
+        "1": {
+          "tag": "ID",
+          "elts": [
+            7
+          ]
+        },
+        "2": {
+          "tag": "LIST",
+          "elts": [
+            1,
+            6
+          ]
+        },
+        "3": {
+          "tag": "SURVEY",
+          "elts": [
+            2
+          ]
+        },
+        "4": {
+          "tag": "EXPRS",
+          "elts": [
+            3
+          ]
+        },
+        "5": {
+          "tag": "PROG",
+          "elts": [
+            4
+          ]
+        },
+        "6": {
+          "tag": "SESSION_ID",
+          "elts": [
+            8
+          ]
+        },
+        "7": {
+          "tag": "STR",
+          "elts": [
+            "workplace-pulse"
+          ]
+        },
+        "8": {
+          "tag": "STR",
+          "elts": [
+            "s-1"
+          ]
+        },
+        "root": 5
+      },
+      "canonical": "{\"1\":{\"elts\":[7],\"tag\":\"ID\"},\"2\":{\"elts\":[1,6],\"tag\":\"LIST\"},\"3\":{\"elts\":[2],\"tag\":\"SURVEY\"},\"4\":{\"elts\":[3],\"tag\":\"EXPRS\"},\"5\":{\"elts\":[4],\"tag\":\"PROG\"},\"6\":{\"elts\":[8],\"tag\":\"SESSION_ID\"},\"7\":{\"elts\":[\"workplace-pulse\"],\"tag\":\"STR\"},\"8\":{\"elts\":[\"s-1\"],\"tag\":\"STR\"},\"root\":5}",
+      "programKey": "113b26541aaad54bf6cd0d1f91e9123ac1019f228e8c679fb26360b9b9903f03"
+    },
+    {
+      "name": "keys sorted as strings, not numbers",
+      "program": {
+        "1": {
+          "tag": "EXPRS",
+          "elts": [
+            2
+          ]
+        },
+        "2": {
+          "tag": "LIST",
+          "elts": [
+            9,
+            10
+          ]
+        },
+        "9": {
+          "tag": "STR",
+          "elts": [
+            "a"
+          ]
+        },
+        "10": {
+          "tag": "STR",
+          "elts": [
+            "b"
+          ]
+        },
+        "11": {
+          "tag": "PROG",
+          "elts": [
+            1
+          ]
+        },
+        "root": 11
+      },
+      "canonical": "{\"1\":{\"elts\":[2],\"tag\":\"EXPRS\"},\"10\":{\"elts\":[\"b\"],\"tag\":\"STR\"},\"11\":{\"elts\":[1],\"tag\":\"PROG\"},\"2\":{\"elts\":[9,10],\"tag\":\"LIST\"},\"9\":{\"elts\":[\"a\"],\"tag\":\"STR\"},\"root\":11}",
+      "programKey": "4f406c91e991bada098463e4a3592cc8b0955548b287c4e9321cce25f312933f"
+    },
+    {
+      "name": "a response with non-ASCII text, quotes and escapes",
+      "program": {
+        "1": {
+          "tag": "STR",
+          "elts": [
+            "Q é \"x\" \\ /\n\t  😀"
+          ]
+        },
+        "2": {
+          "tag": "WRITE_IN",
+          "elts": [
+            1
+          ]
+        },
+        "3": {
+          "tag": "EXPRS",
+          "elts": [
+            2
+          ]
+        },
+        "4": {
+          "tag": "PROG",
+          "elts": [
+            3
+          ]
+        },
+        "root": 4
+      },
+      "canonical": "{\"1\":{\"elts\":[\"Q é \\\"x\\\" \\\\ /\\n\\t  😀\"],\"tag\":\"STR\"},\"2\":{\"elts\":[1],\"tag\":\"WRITE_IN\"},\"3\":{\"elts\":[2],\"tag\":\"EXPRS\"},\"4\":{\"elts\":[3],\"tag\":\"PROG\"},\"root\":4}",
+      "programKey": "971882fa89379f2bc59af1f261292f92d70dc42730b46ab201dfd622b7dba83b"
+    },
+    {
+      "name": "numbers as JSON.stringify writes them",
+      "program": {
+        "1": {
+          "tag": "NUM",
+          "elts": [
+            "1.50"
+          ]
+        },
+        "2": {
+          "tag": "LIST",
+          "elts": [
+            1,
+            0,
+            0,
+            1.5,
+            1e+21,
+            12345678901234567000
+          ]
+        },
+        "3": {
+          "tag": "PROG",
+          "elts": [
+            2
+          ]
+        },
+        "root": 3
+      },
+      "canonical": "{\"1\":{\"elts\":[\"1.50\"],\"tag\":\"NUM\"},\"2\":{\"elts\":[1,0,0,1.5,1e+21,12345678901234567000],\"tag\":\"LIST\"},\"3\":{\"elts\":[2],\"tag\":\"PROG\"},\"root\":3}",
+      "programKey": "7fae5a081b2f8a29b61b8768241c5c70c16e18690ebcbaef390b3220929a4798"
+    },
+    {
+      "name": "keys beyond the Basic Multilingual Plane sort by UTF-16 code units",
+      "program": {
+        "｡": 1,
+        "😀": 2,
+        "a": 3,
+        "root": 0
+      },
+      "canonical": "{\"a\":3,\"root\":0,\"😀\":2,\"｡\":1}",
+      "programKey": "6e42b3c4236a449b512fbb06273cb4dd1e538367f94102429ca404e7843839d9"
+    }
+  ],
+  "identities": [
+    {
+      "survey": "workplace-pulse",
+      "session": "s-1",
+      "identityKey": "2a8c40b5fa9005c8af71ddcaa6059c2bc62152f22335095c9f89f623fd9f3550"
+    },
+    {
+      "survey": "civic-priorities",
+      "session": "s-1",
+      "identityKey": "9b75639b3ecd30d02ca8c45ff7403c4ddd19b4f8967d8b2980de5b069e932062"
+    },
+    {
+      "survey": "civic-priorities",
+      "session": "s-2",
+      "identityKey": "2395e431daf58e9bcb821c340f6a6cb738f2d0f062e4635e0ac09f5c1956553f"
+    },
+    {
+      "survey": "team-retro",
+      "session": "item é 😀",
+      "identityKey": "f210f9cde0a1d429cf3ca8ebb6f922fbf84fcfca6b7adb4ed78400854b958647"
+    }
+  ]
+}
