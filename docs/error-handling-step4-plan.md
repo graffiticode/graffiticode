@@ -1,0 +1,103 @@
+# Error handling, step 4: consolidation plan
+
+Step 4 of the [design proposal](error-handling-design-proposal.md): "remove duplicate translators and message parsing after compatibility checks pass." The audit behind this plan is in [evidence/error-handling-step4/inventory-2026-12-03.md](evidence/error-handling-step4/inventory-2026-12-03.md). Its references are to graffiticode `9a127062` and graffiticode-app `5bae078`.
+
+Each slice is its own PR. Merges, releases and the production backfill each need separate approval. Published MCP schemas stay compatible throughout: fields are added as optional and none are removed. The interface projections (HTTP status and body, GraphQL extensions, OpenAPI problem fields, MCP structured errors) stay where they are. Only the meaning underneath them moves into `@graffiticode/common`.
+
+## What the audit found
+
+1. **Partial and pending writes are told apart by message text.**
+   - Both recorded outcomes recover as `read-existing` (common `failures.ts` `RECORDED_STATE_RECOVERY`), so only the message ("the command is partial…", written by the api bridge and rebuilt in app `core/src/writes.ts`) keeps them apart.
+   - The app's `saysPartial` (`core/src/lib/write-errors.ts`) parses that text. The result decides the wording shown, and whether a save can be checked (`isCheckableWrite`), which feeds GraphQL `ItemWrite.checkable`, OpenAPI `last_write.checkable` and `reconcileItemWrite`.
+   - The authoritative outcome is in hand and dropped:
+     - `sendWriteOutcome` has `answer.outcome`;
+     - `sendCompile` ignores the bridge envelope's `command.outcome`;
+     - `LastWrite` in Firestore, GraphQL `ItemWrite`, OpenAPI `last_write` and the effects outbox have no outcome field.
+2. **One defect.** A lost legacy-protocol compile from a stage that may have acted reported an uncertain effect but recovery `read-existing`. The app showed it as "hasn't finished yet" and could not check it. It is fixed separately, ahead of this plan (slice 4a).
+3. **Duplicated semantics.**
+   - **The same diagnostic helper, five times:** api `data.js`, `commands/bridge.js`, `commands/dispatch.js` and `read.js`, plus a fifth copy in C4's `assignment-exchange.js` that lacks the public fields.
+   - **The category→status table, five times:** api `routes/command.js`, `routes/continuations.js`, `routes/preview.js`, openapi `errors.ts`, and common. None of the copies applies per-reason status overrides.
+   - **The api's error envelope** (`routes/utils.js`) is a separate implementation of `common/http`.
+4. **Recovery decided outside `recoveryFor`:**
+   - api `data.js` (artifact storage);
+   - app `ConnectionRefusedError`, `task-api.ts` fallbacks and `repair-gate.ts`;
+   - generation jobs' own code set and `retryable` flags;
+   - the app's legacy retry flags, which disagree with common for `token-expiring`, `language-override-refused` and `revision-not-approved`.
+5. **Other message parsing (app):**
+   - openapi `console.ts`, which reads GraphQL message text although structured extensions exist;
+   - openapi `errors.ts`, `items.ts` and `writes.ts`;
+   - `isLanguageOfflineError`;
+   - the `vr.unavailable` regexes in `core/src/lib/api.ts`.
+6. **Legacy records:**
+   - every item `lastWrite`, which has no outcome; those written before 3a have only a message;
+   - `generationError` without `generationFailure`;
+   - Policy commands finished before 2f, which have no `failure`/`pendingReason`.
+7. **Guards present:** additive public fields, `requestRef`, `no-store`, the unknown-reason inventory, sentinel leak tests, Rust parity, and the MCP published-schema snapshots. **Missing:**
+   - a parity check between the app's copy of the failure table and common's;
+   - any check on the status-table copies;
+   - a test for the lost legacy compile (added in 4a);
+   - GraphQL/OpenAPI parity for `last_write`.
+
+## Slices
+
+**4a. Lost legacy compile: recovery matches its effect** (graffiticode, api). In progress.
+- A pinned stage's lost answer that may have acted recovers as `reconcile` (recorded state `uncertain`).
+- One that could do nothing is a read: `retry-same-key`.
+- Pinned in `w4.spec.js`.
+
+**4b. Carry the recorded outcome** (graffiticode-app; api only if the bridge envelope needs it).
+- Store `outcome` (`completed | partial | uncertain | failed | pending`) on `LastWrite` from `answer.outcome` and from the bridge envelope's `command.outcome`.
+- Expose it as optional `ItemWrite.outcome` (GraphQL) and `last_write.outcome` (OpenAPI). OpenAPI also gains the `reason` and `recovery` its GraphQL counterpart has.
+- `describeWriteProblem` and `isCheckableWrite` decide from `outcome` when it is present. `saysPartial` remains only in the reader for records without it.
+- Tests:
+  - a partial save whose message lacks the word, and a pending save whose message contains it, are each handled by their outcome;
+  - GraphQL/OpenAPI `last_write` parity;
+  - MCP schemas unchanged, or extended only with optional fields;
+  - sentinel leak tests extended to the new field.
+
+**4c. One set of shared builders** (graffiticode: common and api).
+- Add to common:
+  - `statusFor(reason, category)`, applying per-reason overrides;
+  - one diagnostic builder that takes an explicit `operation` / `recordedState`.
+- Replace the four api diagnostic copies and the three api status tables with these. Merge `routes/utils.js`'s envelope into `common/http`.
+- The C4 code (`assignment-exchange.js`, `routes/continuations.js`) is retired by graffiticode#506. It is deleted in its own retirement change rather than converted here; until then a test pins that it is unreachable while C4 is inactive.
+- Behavior is pinned by the existing additive-field, `requestRef`, `no-store` and sentinel specs. Any status or recovery that changes is listed in the PR.
+
+**4d. The app's table comes from common** (graffiticode-app).
+- Generate the app's copy of the failure table from common's `failures.json`, the file the Rust kernel already reads, with a parity test.
+- Replace the openapi `errors.ts` status table with `statusFor`.
+- Retire the legacy retry flags in favor of `recoveryFor`.
+- Replace openapi's message regexes with the GraphQL extensions already sent.
+- Give `artifact-storage-unavailable` its recovery rule in the shared table instead of deciding it in `data.js`.
+
+**4e. Legacy records: backfill, then retire the reader** (graffiticode-app script; production run approved separately).
+- **Inventory (read-only):** count `lastWrite` records without `outcome`, and items with `generationError` but no `generationFailure`.
+- **Script:** resumable, conditional and dry-run by default. Each write is a conditional update on a record's current state, so it never overwrites a newer write. It derives from execution records only:
+  - **command saves:** `commandId = "c:" + sha256([uid, idempotencyKey])` (api `commands/dispatch.js`) leads to the Policy command's `status`;
+  - **legacy-protocol saves:** `idempotency-keys` → `invocations` → Broker `receipts`;
+  - **failed generations:** `generation-jobs/{id}.dispatch.failure`.
+- **Unknown stays unknown:** a save with no `idempotencyKey` (before W5), an execution record that's gone, or evidence that disagrees is left as is. The legacy reader keeps handling it, conservatively: it is never shown as completed or safe to retry.
+- **Order:**
+  1. dry run, with counts and a sample for review;
+  2. approval;
+  3. the run;
+  4. a verification read;
+  5. then the reader is retired, and only when compatibility tests show no reachable record depends on it.
+
+## Decisions requested
+
+1. **Partial recovery.**
+   - Recommended: keep `partial` → `read-existing` and carry `outcome` beside it (4b). That needs no change to the shared table or the Rust fixtures.
+   - The alternative, `partial` → `reconcile`, changes the shared table and the published fixtures.
+2. **A stored category keeps winning.** Recommended: yes. A record keeps the category decided when it was written, and a reclassification applies to new records only.
+3. **The app depends on common's tables through the generated `failures.json`** rather than a package dependency. Recommended, as the Rust kernel already does.
+4. **Generation failures join the shared vocabulary.** Recommended as part of 4d: map `generation-jobs` codes to registered reasons, and keep their existing public codes as aliases.
+5. **Backfill or a permanent legacy reader.** Recommended: backfill what the execution records establish, and keep the reader only for what they can't (before W5). This depends on how long `generation-jobs` documents are kept, which the inventory read (4e) will establish.
+
+## Acceptance for step 4
+
+- No behavior that decides recovery, checkability or retry depends on message text for any record written after 4b.
+- Each consumer's copy of the failure table is generated from common's and parity-tested.
+- Unchanged public fields, safe recovery, request references, `no-store`, unknown reasons and sentinel leak protection, each covered by its existing guard.
+- Published MCP schemas compatible: the snapshot test passes, or the change adds only optional fields.
+- The legacy adapter is removed only after the backfill is approved, run and verified, and compatibility tests permit it. What remains is listed in the close-out (step 7).
