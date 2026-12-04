@@ -180,9 +180,12 @@
         "INTERPRETER_L0182": "on",
         "BASE_URL_L0013": "https://l0013r-sja7fatcta-uc.a.run.app",
         "PUBLIC_URL_L0013": "https://l0013.graffiticode.org",
-        "COMPILE_GENERATION_L0013": "rust-1",
+        "COMPILE_GENERATION_L0013": "c5d-1",
         "SYSTEM_SIGNING_STAGES_PER_CLIENT_PER_MINUTE": "10",
-        "SYSTEM_SIGNING_STAGES_BURST": "10"
+        "SYSTEM_SIGNING_STAGES_BURST": "10",
+        "COMMANDS_L0013": "on",
+        "COMMAND_SCOPES": "on",
+        "INTERPRETER_L0013": "on"
       },
       "smoke": [
         {
@@ -194,9 +197,6 @@
         "module": "verify/api.js"
       },
       "retireTags": true,
-      "removeEnv": [
-        "COMMAND_SCOPES"
-      ],
       "baselines": [
         {
           "milestone": "W1",
@@ -231,7 +231,17 @@
       ],
       "secrets": {
         "EDGE_AUTH_SECRET": "edge-auth-secret:1"
-      }
+      },
+      "requires": [
+        {
+          "service": "policy",
+          "milestone": "C5d-hold"
+        },
+        {
+          "service": "broker",
+          "milestone": "C5d-refusal"
+        }
+      ]
     },
     "auth": {
       "image": "us-central1-docker.pkg.dev/graffiticode/services/auth",
@@ -991,7 +1001,17 @@
         "languages/l0000",
         "configs/Dockerfile.l0013r.yaml"
       ],
-      "minInstances": 0
+      "minInstances": 0,
+      "requires": [
+        {
+          "service": "policy",
+          "milestone": "C5d-hold"
+        },
+        {
+          "service": "broker",
+          "milestone": "C5d-refusal"
+        }
+      ]
     },
     "l0014r": {
       "image": "us-central1-docker.pkg.dev/graffiticode/services/l0014r",
@@ -1251,6 +1271,16 @@
         "SYSTEM_PREVIEW_DIRECT",
         "LEARNOSITY_KEY",
         "LEARNOSITY_SECRET"
+      ],
+      "requires": [
+        {
+          "service": "policy",
+          "milestone": "C5d-hold"
+        },
+        {
+          "service": "broker",
+          "milestone": "C5d-refusal"
+        }
       ]
     },
     "l0176r-drive": {

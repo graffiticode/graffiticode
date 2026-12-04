@@ -579,10 +579,16 @@ test("every api entry in the repository's deploy.json sets COMMAND_SCOPES or rem
     assert.ok(set || (s.removeEnv ?? []).includes("COMMAND_SCOPES"), `${name}: COMMAND_SCOPES is neither set nor in removeEnv`);
     if (s.env?.COMMANDS_L0013 === "on") assert.equal(s.env.COMMAND_SCOPES, "on", `${name}: COMMANDS_L0013=on needs COMMAND_SCOPES=on`);
   }
-  // Production runs no v3 command until C5d.
-  assert.equal(raw.services.api.env.COMMAND_SCOPES, undefined);
-  assert.equal(raw.services.api.env.COMMANDS_L0013, undefined);
-  assert.deepEqual(raw.services.api.removeEnv, ["COMMAND_SCOPES"]);
+  // C5d activation step 1 (docs/c5d-snapshot-commands-plan.md): production's L0013 commands
+  // come on together with scopes, the interpreter and its compile generation, the bridge
+  // left on, and only above the C5d-v9 floor (decision 4).
+  const api = raw.services.api;
+  assert.deepEqual(
+    [api.env.COMMANDS_L0013, api.env.COMMAND_SCOPES, api.env.INTERPRETER_L0013, api.env.COMPILE_GENERATION_L0013, api.env.BRIDGE_L0013],
+    ["on", "on", "on", "c5d-1", undefined]);
+  assert.equal(api.removeEnv, undefined);
+  assert.ok(api.baselines.some(b => b.milestone === "C5d-v9" && b.commit === "3b6b4a50d25d5d7ed8f510c51b68483c71202f78" && b.floor === true),
+    "the api's L0013 commands need the C5d-v9 floor");
 });
 
 // B6 slice 5 (the owner's review of #389): before any repair exists, Policy's
@@ -721,9 +727,76 @@ test("Policy requires Broker's C5d-refusal, resolved both ways from the reposito
   const policy = await loadConfig({ ...parseArgs(["--plan"]), service: "policy" }, root, {});
   assert.deepEqual(policy.requires.map(r => [r.service, r.milestone, r.commit]), [["broker", "C5d-refusal", C5D_REFUSAL]]);
   const broker = await loadConfig({ ...parseArgs(["--plan"]), service: "broker" }, root, {});
-  assert.deepEqual(broker.requiredBy.map(r => [r.service, r.milestone, r.commit]), [["policy", "C5d-refusal", C5D_REFUSAL]]);
+  // Policy's requirement (the api, l0013r and l0176r add theirs for C5d activation, below).
+  assert.deepEqual(broker.requiredBy.filter(r => r.service === "policy").map(r => [r.service, r.milestone, r.commit]), [["policy", "C5d-refusal", C5D_REFUSAL]]);
   // Broker's own requirement on Policy is unchanged.
   assert.deepEqual(broker.requires.map(r => [r.service, r.milestone]), [["policy", "sexp"]]);
+});
+
+// C5d activation (docs/capability-policy-iam-review.md, Step 34): the api, l0013r and l0176r run
+// snap commands through Policy's hold and Broker's atomic refusal, so each requires both
+// milestones. None of them is released while a reachable Policy or Broker is below its
+// milestone, and neither of those is rolled back below it.
+const C5D_REQUIRERS = ["api", "l0013r", "l0176r"];
+test("the api, l0013r and l0176r require Policy's C5d-hold and Broker's C5d-refusal, resolved both ways from the repository's deploy.json", async () => {
+  const root = new URL("../../../", import.meta.url).pathname;
+  for (const service of C5D_REQUIRERS) {
+    const loaded = await loadConfig({ ...parseArgs(["--plan"]), service }, root, {});
+    assert.deepEqual(loaded.requires.map(r => [r.service, r.milestone, r.commit]),
+      [["policy", "C5d-hold", C5D_HOLD], ["broker", "C5d-refusal", C5D_REFUSAL]], service);
+  }
+  const policy = await loadConfig({ ...parseArgs(["--plan"]), service: "policy" }, root, {});
+  const broker = await loadConfig({ ...parseArgs(["--plan"]), service: "broker" }, root, {});
+  const by = (loaded, milestone) => loaded.requiredBy.filter(r => r.milestone === milestone).map(r => r.service).sort();
+  assert.deepEqual(by(policy, "C5d-hold"), [...C5D_REQUIRERS].sort());
+  assert.deepEqual(by(broker, "C5d-refusal"), [...C5D_REQUIRERS, "policy"].sort());
+});
+
+const C5D_REQUIRES = [
+  { service: "policy", cloudService: "policy", project: "graffiticode", region: "us-central1", milestone: "C5d-hold", commit: C5D_HOLD },
+  { service: "broker", cloudService: "broker", project: "graffiticode", region: "us-central1", milestone: "C5d-refusal", commit: C5D_REFUSAL },
+];
+const c5dRequiring = { ...context, requires: C5D_REQUIRES };
+// services: { policy: { name: { commit, percent?, tag? } }, broker: { ... } }
+const withServices = (h, services) => async (args, ...rest) => {
+  const revisions = services[args[3]];
+  if (args[1] === "services" && args[2] === "describe" && revisions) {
+    return { status: { traffic: Object.entries(revisions).map(([revisionName, r]) => ({ revisionName, ...(r.percent ? { percent: r.percent } : {}), ...(r.tag ? { tag: r.tag } : {}) })) } };
+  }
+  if (args[1] === "revisions" && args[2] === "describe") {
+    for (const revs of Object.values(services)) {
+      if (revs[args[3]]) return { metadata: { labels: { "commit-sha": revs[args[3]].commit, "gc-dirty": "false" } } };
+    }
+  }
+  return h.deps.cloud(args, ...rest);
+};
+
+test("a C5d requirer isn't promoted while a reachable Policy is below C5d-hold or a reachable Broker is below C5d-refusal", async t => {
+  const cases = [
+    // A Policy with the refusal but not the hold is below C5d-hold.
+    { below: "policy", old: { "policy-old": { commit: C5D_REFUSAL, tag: "old" } }, message: /Requires policy at its C5d-hold milestone, but policy-old is reachable below it\. Not promoted/ },
+    { below: "broker", old: { "broker-old": { commit: C5D_PLAN, tag: "old" } }, message: /Requires broker at its C5d-refusal milestone, but broker-old is reachable below it\. Not promoted/ },
+  ];
+  for (const { below, old, message } of cases) {
+    const h = await harness(t);
+    const services = {
+      policy: { "policy-hold": { commit: C5D_HOLD, percent: 100 } },
+      broker: { "broker-refusal": { commit: C5D_REFUSAL, percent: 100 } },
+    };
+    Object.assign(services[below], old);
+    const cloud = withServices(h, services);
+    await assert.rejects(release(c5dRequiring, source, { ...h.deps, cloud, ...c5dHistory }), message, below);
+    assert.equal(h.getReceipt().failedAt, "candidate", below);
+    assert.equal(promotions(h).length, 0, below);
+    const check = await releaseCheck(c5dRequiring, { ...h.deps, cloud, ...c5dHistory });
+    assert.equal(check.ok, false, below);
+    assert.deepEqual(check.requires, [{ service: below, milestone: below === "policy" ? "C5d-hold" : "C5d-refusal", below: Object.keys(old) }], below);
+    // With the old revision gone, both requirements hold: released, and release-check passes.
+    for (const name of Object.keys(old)) delete services[below][name];
+    assert.equal((await release(c5dRequiring, source, { ...h.deps, cloud, ...c5dHistory })).status, "released", below);
+    const after = await releaseCheck(c5dRequiring, { ...h.deps, cloud, ...c5dHistory });
+    assert.deepEqual([after.requires, after.ok], [[], true], below);
+  }
 });
 
 // The owner's review of #405: a floor governs promotion of a candidate staged
