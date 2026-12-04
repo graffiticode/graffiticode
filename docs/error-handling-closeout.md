@@ -129,15 +129,10 @@ Test paths were checked on each repository's `main`. Anything not verified is ma
   - Failed `lastWrite` records: still 3. All are message-only with no idempotency key, and untouched.
 - **Unresolved:** 103 records (100 generation errors and 3 writes) stay unchanged. The legacy readers handle them conservatively.
 
-## External blockers
+## Not covered here
 
-- **App authentication (blocked on OpenAI):**
-  - The portal shows the server's Authentication as "No authentication". Reconnect only rescans.
-  - A support request asking for optional (mixed) OAuth is drafted and **unsent**.
-  - Reconnect guidance (`OAUTH_RECONNECT_ENABLED`) stays off.
-  - Anonymous ChatGPT use was tested and passed. A signed-in test is blocked until optional authentication is enabled.
-  - Discovery, PKCE, scope `graffiticode` and the 401 challenge were verified. There is no public revocation endpoint; tokens are revoked in the store.
-- **C4:** retired in work by another session (gc#506 and related PRs). It is not covered here.
+- **C4:** retired in work by another session (gc#506 and related PRs).
+- **ChatGPT optional OAuth sign-in:** not error-handling work. It is tracked separately in graffiticode-app#173.
 
 ## Excluded
 
