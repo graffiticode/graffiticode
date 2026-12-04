@@ -231,7 +231,17 @@
       ],
       "secrets": {
         "EDGE_AUTH_SECRET": "edge-auth-secret:1"
-      }
+      },
+      "requires": [
+        {
+          "service": "policy",
+          "milestone": "C5d-hold"
+        },
+        {
+          "service": "broker",
+          "milestone": "C5d-refusal"
+        }
+      ]
     },
     "auth": {
       "image": "us-central1-docker.pkg.dev/graffiticode/services/auth",
@@ -991,7 +1001,17 @@
         "languages/l0000",
         "configs/Dockerfile.l0013r.yaml"
       ],
-      "minInstances": 0
+      "minInstances": 0,
+      "requires": [
+        {
+          "service": "policy",
+          "milestone": "C5d-hold"
+        },
+        {
+          "service": "broker",
+          "milestone": "C5d-refusal"
+        }
+      ]
     },
     "l0014r": {
       "image": "us-central1-docker.pkg.dev/graffiticode/services/l0014r",
@@ -1251,6 +1271,16 @@
         "SYSTEM_PREVIEW_DIRECT",
         "LEARNOSITY_KEY",
         "LEARNOSITY_SECRET"
+      ],
+      "requires": [
+        {
+          "service": "policy",
+          "milestone": "C5d-hold"
+        },
+        {
+          "service": "broker",
+          "milestone": "C5d-refusal"
+        }
       ]
     },
     "l0176r-drive": {
