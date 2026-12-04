@@ -171,9 +171,10 @@ export const parseIdempotencyKey = (value, { connectionId = null, connectionless
 export const bodyParseRefusal = (err, req, res, next) => {
   const status = Number(err?.status ?? err?.statusCode);
   if (!err?.type || !(status >= 400 && status < 500)) return next(err);
-  const message = err.type === "entity.parse.failed" ? "body must be JSON"
-    : status === 413 ? "body is too large"
-      : err.expose ? String(err.message) : "body can't be read";
+  let message = "body can't be read";
+  if (err.type === "entity.parse.failed") message = "body must be JSON";
+  else if (status === 413) message = "body is too large";
+  else if (err.expose) message = String(err.message);
   setNoStoreCacheHeaders(res);
   res.status(status).json(createErrorResponse({ ...createError(status, message), category: "malformed" }));
 };
