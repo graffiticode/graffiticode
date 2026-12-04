@@ -43,9 +43,17 @@ describe("api", () => {
   });
 
   it("names the request when the general parser rejects the body", async () => {
-    const res = await request(app).post("/compile").set("Content-Type", "application/json").send("{ not json");
-    expect(res.status).toBeGreaterThanOrEqual(400);
+    const res = await request(app).post("/compile").set("Content-Type", "application/json").send("{ not json").expect(400);
     expect(res.headers["x-request-id"]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(res.headers["cache-control"]).toBe("no-store");
+    // A body that isn't JSON is the caller's 400, not the final handler's 500.
+    expect(res.body).toMatchObject({ status: "error", error: { code: 400, message: "body must be JSON", category: "malformed", version: 1, requestRef: res.headers["x-request-id"] } });
+  });
+
+  it("refuses a body in an unsupported encoding with the parser's own client status", async () => {
+    const res = await request(app).post("/compile").set("Content-Type", "application/json").set("Content-Encoding", "x-unknown").send("{}");
+    expect(res.status).toBe(415);
+    expect(res.body.error).toMatchObject({ code: 415, category: "malformed" });
     expect(res.headers["cache-control"]).toBe("no-store");
   });
 

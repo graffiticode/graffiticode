@@ -5,7 +5,7 @@ import { buildReadArtifact, buildReadPublished } from "./read.js";
 import { ArtifactConflict } from "./storage/artifacts.js";
 import { bindingFor, hasBindings } from "./storage/lang-override.js";
 import { randomUUID } from "node:crypto";
-import { classify } from "@graffiticode/common/failures";
+import { classify, recoveryFor } from "@graffiticode/common/failures";
 import { diagnosticFor } from "@graffiticode/common/public-error";
 import { canonicalDigest } from "@graffiticode/common/canonical";
 import { modelCacheKey } from "./model-cache.js";
@@ -112,8 +112,10 @@ const artifactNotStored = ({ error, reason, invocation, idempotencyKey }) => ({
   error,
   category: classify(error).category,
   reason,
-  // Without the key a retry is a new invocation, which may write again.
-  retryable: error === "artifact-storage-unavailable" && Boolean(idempotencyKey),
+  // The shared table decides whether the same request may be sent again
+  // (common failures, artifact-storage-unavailable); without the key a retry
+  // is a new invocation, which may write again.
+  retryable: recoveryFor(error, { operation: "write" }).action === "retry-same-key" && Boolean(idempotencyKey),
   invocationId: invocation.invocationId,
   seq: invocation.seq,
   idempotencyKey,

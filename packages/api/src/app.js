@@ -33,6 +33,7 @@ import { buildPublicationClient } from "./publications.js";
 import { buildLang } from "./lang/index.js";
 import { buildChainAdmission, parseChainAdmission } from "./admission.js";
 import * as routes from "./routes/index.js";
+import { bodyParseRefusal } from "./routes/utils.js";
 import { createStorers } from "./storage/index.js";
 import { deadlineMiddleware, withinDeadline } from "./deadline.js";
 
@@ -166,6 +167,9 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
   // stream callbacks lose (the preview parser does so itself).
   app.use("/preview/sign", withinDeadline(routes.previewSignBodyParser));
   app.use(withinRequestContext(withinDeadline(express.json({ limit: "50mb" }))));
+  // A body the parser refused (not JSON, too large) is the request's own 4xx,
+  // not the final handler's 500.
+  app.use(bodyParseRefusal);
   app.use(methodOverride());
   // C5 render grants (render-grant.js): before every route and before user
   // authentication, so a grant reaches only GET /form and GET /data.
