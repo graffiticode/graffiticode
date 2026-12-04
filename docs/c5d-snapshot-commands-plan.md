@@ -12,7 +12,16 @@
 
 Production activation is the last of them.
 
-## 1. Where we start (read 2026-11-19 at `78621ec8`)
+## 1. Where we start (read 2026-11-19 at `78621ec8`; refreshed 2026-12-03)
+
+**Refreshed 2026-12-03** (`c8fc5064`). The rest of this section is the November reading, kept for the record.
+- **api:** `api-rmx7yp0uu-0e6535` (`f1ab6bb6`). Its rollback target is `api-rmx7wkbul-9336a3` (`a723ef6e`). Both are above the `C5d-v9` floor (`3b6b4a50`), and the api still strips `COMMAND_SCOPES`.
+- **`l0013r`:** serving `l0013r-rmx7z424s-cb82a1` (`340bfe7f`), with `rmwjzlgz6`, `rmwl2casf` and `rmwmhjmoi` still approved and tagged. All four carry `THUMBNAIL_BUCKET=graffiticode.appspot.com`, so step 2 retires four revisions.
+- **Policy** `policy-rmx3pefwb-877fd6` (`bb505218`) and **Broker** `broker-rmx5dlwyy-7ea432` (`2068e398`) carry the hold (#467) and the atomic refusal (#466), above their floors (#470, #469). Their `release-check`s pass.
+- **The drive:** Step 32a's fresh drive passed, with 82 checks across 18 phases.
+- **The legacy command** `c:f54ea9f1…` stays quarantined under its durable hold (Step 32a §10). Activation doesn't release it.
+- **Held PRs:** #443 (floor), #445 (step 1, stacked on #443), #444 (step 2) and graffiticode-app#172 (step 5). All were rebased onto current `main`.
+
 
 **Production.**
 - **api `api-rmwkxlbvy-b5fa92`** (`3b6b4a50`):
@@ -116,7 +125,7 @@ The drive runs through production Policy and its own Broker, compilers and api. 
 
 - **The floor:** add an api baseline at `3b6b4a50`, marked `floor: true` (milestone `C5d-v9`), before step 1.
 - **Why:** the first activated api binds snap chains' artifacts to registry 9, and a registry-8 api can't read them. With the floor, no rollback can reach a registry-8 api.
-- **The current rollback target stays allowed:** `api-rmwkxlbvy-b5fa92` is at `3b6b4a50`.
+- **The current rollback target stays allowed:** on 2026-12-03 the serving api (`f1ab6bb6`) and its rollback target (`api-rmx7wkbul-9336a3`, `a723ef6e`) are both above `3b6b4a50`. (In November the target was `api-rmwkxlbvy-b5fa92`, at `3b6b4a50` itself.)
 
 ### 5. Anonymous capture stays bridge-only
 
@@ -245,9 +254,11 @@ Every phase runs as the canary, through `api-c5d-drive`. Its checks read Policy'
 ### Slice 4: activation (Step 34, five ordered steps, each with approval)
 
 **0. Before step 1:**
-- the api floor (Step 33) is released and `release-check` passes;
+- the api floor (Step 33) is merged and `release-check api` passes;
 - `canary.js --snap` and the catch-up tool are merged;
-- the console PR (step 5) is reviewed and merged;
+- Policy and Broker carry the hold and the atomic refusal, and their `release-check`s pass;
+- the legacy command is read as still held (`scripts/command-hold.js status`, a read approved with step 1);
+- the console PR (step 5, graffiticode-app#172) is reviewed; it merges only at step 5;
 - a final read-only `--phase verify` of C5b's copy passes. Any source updated since is expected, and is listed for the catch-up.
 
 **1. The api.**
@@ -262,21 +273,21 @@ Every phase runs as the canary, through `api-c5d-drive`. Its checks read Policy'
   - the bridge observed on a console "Generate thumbnail" of a canary-owned item.
 
 **2. Disable direct uploads on every reachable revision.**
-1. **The release:** `l0013r` without `THUMBNAIL_BUCKET` (decision 2), a configuration release of the approved commit. Its release records it approved at `[3]`. From then on, new admissions pin it.
+1. **The release:** `l0013r` without `THUMBNAIL_BUCKET` (decision 2), released from #444's merge commit. This is a code release of `main` at that point; review the `languages/l0013` and kernel diff since the serving revision first. Its release records it approved (pinnable). From then on, new admissions pin it.
    - **Verify:** `/status` on the serving revision reports the thumbnail bucket as null; a direct `POST /compile` of a snap is refused before rendering.
-2. **Retire every older approved revision that carries the variable,** one at a time, in this order: `l0013r-rmwjzlgz6-2882e6`, then `l0013r-rmwl2casf-31e8b9`, then `l0013r-rmwmhjmoi-17a112`. The command is `node scripts/revisions.js retire l0013r --release <its release id>`, never with `--confirm-unrecoverable` unless the owner decides it for a named plan.
+2. **Retire every older approved revision that carries the variable,** one at a time, oldest first. On 2026-12-03 there are four: `l0013r-rmwjzlgz6-2882e6`, `l0013r-rmwl2casf-31e8b9`, `l0013r-rmwmhjmoi-17a112`, then `l0013r-rmx7z424s-cb82a1`, which serves until step 2. Re-list them right before step 2. The command is `node scripts/revisions.js retire l0013r --release <its release id>`, never with `--confirm-unrecoverable` unless the owner decides it for a named plan.
    - **Commands pinned to a retiring revision:**
      - Retirement first fences new admissions to it.
      - Its report then lists every plan that still needs it: an unfinished or uncertain capture, or an unstored artifact.
      - A non-empty report cancels the retirement, which returns the revision to `approved`. The operator waits for the sweeper to finish those commands on their pinned revision, whose command path still works because `render` doesn't read the variable, then retries.
-     - Only `rmwmhjmoi` can have such commands, from step 1 on. The other two were pinned only by the C5a gate's commands, all terminal.
+     - Only the revision serving at step 1 (`rmx7z424s` on 2026-12-03) can have such commands, from step 1 on. The older three were pinned only by gate and drive commands, all terminal.
      - A pinned command that can't finish (a reservation abandoned beyond recovery) is named in the report and retired by the owner's decision with the C5a gate's fenced takeover and empty finish, never silently.
    - **After each retirement:** the revision is `retired` in the revisions database, its tag is removed, and its tag URL no longer answers (`404`).
 3. **Verify the whole service:**
    - `gcloud run services describe l0013r` lists no tag and no traffic for any revision except step 2's;
    - every former tag URL answers `404`;
    - `release-check l0013r` passes, with no reachable revision carrying `THUMBNAIL_BUCKET`;
-   - `revisions.js status l0013r` shows step 2's revision approved and the three retired.
+   - `revisions.js status l0013r` shows step 2's revision approved and every older one retired.
 
 **3. Drain,** starting when the **last** upload-capable endpoint became unreachable: the later of step 2's promotion and the removal of the last retired tag.
 - **The wait:** `l0013r`'s 300 s request timeout after that moment. A request admitted before the tag was removed may still upload until then.
@@ -288,7 +299,7 @@ Every phase runs as the canary, through `api-c5d-drive`. Its checks read Policy'
 - **Run:** `--phase catchup`, then its verify. Every old object updated after C5b's plan is copied under its generation fence, or skipped where Broker has since published.
 - **Evidence:** the manifest goes into `docs/evidence/c5d/activation/`.
 
-**5. The console.** graffiticode-app's `BUILT_IN_THUMBNAILS` becomes `https://storage.googleapis.com/graffiticode-thumbnails`, released by its own process.
+**5. The console** (held draft graffiticode-app#172). `BUILT_IN_THUMBNAILS` becomes `https://storage.googleapis.com/graffiticode-thumbnails`, released by its own process.
 - **Verify:**
   - the console's thumbnail grid loads from the new bucket;
   - a fresh "Generate thumbnail" shows the new capture;
@@ -300,7 +311,7 @@ Every phase runs as the canary, through `api-c5d-drive`. Its checks read Policy'
 
 | After | Rollback | Effect |
 |---|---|---|
-| Step 1 (api) | `rollback --release <step 1's id>`, to `api-rmwkxlbvy-b5fa92`, which the floor allows | No new snap commands. Pending v3 commands wait in Policy, since the previous api doesn't declare `scopes`, until a roll forward. Direct uploads resume while step 2 hasn't happened. |
+| Step 1 (api) | `rollback --release <step 1's id>`, to the api serving before step 1 (`api-rmx7yp0uu-0e6535` on 2026-12-03), which the floor allows | No new snap commands. Pending v3 commands wait in Policy, since the previous api doesn't declare `scopes`, until a roll forward. Direct uploads resume while step 2 hasn't happened. |
 | Step 1, partially | a configuration release with only `INTERPRETER_L0013` off (the C5 plan's rule after step 2) | Commands keep running; the interpreter routing is reverted |
 | Step 2 (`l0013r`) | **none by rollback:** `forbiddenEnv` refuses any target carrying `THUMBNAIL_BUCKET`, and the older revisions are retired, their tags removed. Roll forward only. A retirement that's still `retiring` can be `--cancel`led (back to `approved`) before it completes | Direct uploads stay off. Re-enabling them is a decision, not a rollback |
 | Step 4 (catch-up) | none needed: create-only or generation-fenced, never over a Broker capture | |

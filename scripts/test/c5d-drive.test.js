@@ -954,14 +954,16 @@ test("the CLI's judge holds boundary to baseline.json: a later baseline can't hi
 });
 
 // #446 review, finding 4.
-test("Step 34 stages the api with --stage and promotes it only with the canary's and canary.js --snap's evidence; Step 33 expects the floor's refusal", () => {
+test("Step 34 stages the api with --stage and promotes it only with the canary's and canary.js --snap's evidence; Step 33 checks the serving api's rollback against the floor", () => {
   const doc = readFileSync(new URL("../../docs/capability-policy-iam-review.md", import.meta.url), "utf8");
   const step33 = doc.slice(doc.indexOf("### Step 33:"), doc.indexOf("### Step 34:"));
   const step34 = doc.slice(doc.indexOf("### Step 34:"), doc.indexOf("## 4. Verification"));
   assert.match(step34, /npm run deploy -- api --stage/);
   assert.match(step34, /npm run deploy -- promote api --release <the staged release id> --evidence docs\/evidence\/c5d\/activation\/api-promote-evidence\.json/);
   assert.doesNotMatch(step34, /`npm run deploy -- api`\)/, "no unstaged api release");
-  assert.match(step33, /npm run rollback -- api --release rmwkxlbvy-b5fa92 --plan/);
+  // Refreshed 2026-12-03: the current target is above the floor, so it is allowed; anything below it is refused.
+  assert.match(step33, /npm run rollback -- api --release <the serving api's release id> --plan/);
+  assert.match(step33, /git merge-base --is-ancestor 3b6b4a50 <that commit>/);
   assert.match(step33, /refus/);
   for (const step of [step33, step34]) assert.match(step, /HELD/);
   // Step 32 keeps both deletions.
