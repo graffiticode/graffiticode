@@ -16,10 +16,9 @@ The implemented runtime changes in steps 1–4 are merged and released; the 4e p
 - **Step 4:** gc#522, gc#523, gc#526, graffiticode-app#169 and #170; plan in gc#521.
 - **Delivered alongside:** gc#518 (definite-not-sent), gc#516/#519 and graffiticode-app#168 (parser 1.11.2), gc#509/#517 (#503).
 - **Excluded:** manual ChatGPT submission.
-- **Open:**
-  - app authentication, blocked on OpenAI;
-  - the 4e backfill, awaiting write approval;
-  - the step 4 follow-ups listed in the close-out.
+- **4e backfill:** applied 2026-12-04 (see the close-out).
+- **Open:** the step 4 follow-ups listed in the close-out.
+- **Tracked separately:** ChatGPT optional OAuth sign-in (graffiticode-app#173).
 
 ## Decision
 
