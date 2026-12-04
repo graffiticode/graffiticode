@@ -1,10 +1,25 @@
 # Graffiticode Error Handling Design Proposal
 
-**Status:** Proposed
+**Status:** Runtime implementation delivered and released (2026-12-04); data backfill and external blockers remain open. Originally proposed November 25, 2026; the decision history below is unchanged.
 
 **Date:** November 25, 2026
 
 **Scope:** Console, MCP, app core and GraphQL, API gateway, language services, and their Policy and Broker interactions
+
+## Status (2026-12-04)
+
+The implemented runtime changes in steps 1–4 are merged and released; the 4e production backfill is still awaiting approval. [error-handling-closeout.md](error-handling-closeout.md) maps every acceptance criterion to its tests and to production evidence, and lists what remains.
+
+- **Step 1:** gc#490, gc#512, gc#492.
+- **Step 2:** gc#495, gc#497, gc#498, gc#500 (Rust), gc#501, gc#502, gc#504, gc#505.
+- **Step 3:** graffiticode-app#147, #148, #150, #151, #153, #161, #162.
+- **Step 4:** gc#522, gc#523, gc#526, graffiticode-app#169 and #170; plan in gc#521.
+- **Delivered alongside:** gc#518 (definite-not-sent), gc#516/#519 and graffiticode-app#168 (parser 1.11.2), gc#509/#517 (#503).
+- **Excluded:** manual ChatGPT submission.
+- **Open:**
+  - app authentication, blocked on OpenAI;
+  - the 4e backfill, awaiting write approval;
+  - the step 4 follow-ups listed in the close-out.
 
 ## Decision
 

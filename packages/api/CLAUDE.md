@@ -70,6 +70,18 @@ This is the Graffiticode API Gateway - a service that acts as the central compil
    - JWT token validation
    - Integration with external auth service (configured via AUTH_URL environment variable)
 
+## Errors and recovery (error handling proposal; see docs/error-handling-closeout.md)
+
+- **Shared vocabulary.** Gateway-created failure diagnostics use `@graffiticode/common`'s failure table for `reason`, `category` and `recovery`. HTTP error envelopes add `requestRef`; individual compile diagnostics do not all carry it. Language-provided source diagnostics keep their existing shape.
+  - Routes that map a refusal classification to an HTTP status use `statusFor(reason, category)` (common `failures.ts`). A reason's own status, such as `rate-limited` 429 or `command-not-found` 404, applies only while the category is still the reason's own; an explicit upstream category otherwise decides.
+  - Diagnostics are built by `diagnosticFor` (common `public-error.ts`), with the call's `operation` or `recordedState` when known.
+- **Recovery** comes from `recoveryFor`: a recorded state decides first (`uncertain` → `reconcile`; `partial`, `completed` and `pending` → `read-existing`).
+  - A **failed** record is never told `retry-same-key`, because its key now names a finished command.
+- **Language calls** (`src/lang/compile.js`):
+  - **`compile-not-sent`:** only when no attempt reached the transport, for example when the request's budget was gone. The client strips any `notSent` an answer's body claims.
+  - **Lost answer (`compile-response-lost`):** any failure after dispatch, a 5xx included. A pinned stage that may have acted reports an uncertain effect and recovers as `reconcile`; one that could do nothing is a read.
+  - **Refusal (`compile-refused`):** a 4xx keeps the language's reason and category.
+
 ## Important Configuration
 
 - **Environment Variables**:
