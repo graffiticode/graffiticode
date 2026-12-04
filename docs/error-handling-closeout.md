@@ -51,7 +51,8 @@ Test paths were checked on each repository's `main`. Anything not verified is ma
 **3. Blocking stage failures stop later ordinary stages without losing diagnostics or prior effects. Data with blocking errors cannot trigger dependent recipe generation or caching.**
 - **Tests:**
   - gc `packages/api/src/data.spec.js`: "stops a chain at its tail's failure…", "stops at a middle stage's failure: the head never compiles", "lets warnings and notes through: only a blocking error stops the chain", "never reaches the next stage's input";
-  - app `tests/baseline/repair-gate.test.ts` and `packages/core/test/repair-gate.test.ts` (blocking diagnostics gate recipe and repair).
+  - app `tests/baseline/repair-gate.test.ts` and `packages/core/test/repair-gate.test.ts` (blocking diagnostics gate repair);
+  - app `packages/core/test/spec-compiled-data.test.ts` (blocking compile diagnostics prevent spec generation; the versioned cache cannot serve a pre-gate spec).
 - **Production:** chain probe "failing chain: no stored compile; control chain: stored".
 
 **4. Lost responses never manufacture outcomes or authorize fresh executions. Deadline, cancellation and lease-loss tests preserve execution authority and avoid duplicate effects.**
@@ -71,7 +72,7 @@ Test paths were checked on each repository's `main`. Anything not verified is ma
   - app `tests/baseline/write-outcome.test.ts` (outcome through GraphQL and OpenAPI, the console's own selection);
   - gc `scripts/test/failures-inventory.test.js`;
   - gc `packages/common/src/failures.spec.ts` (`recoveryFor`, `statusFor`).
-- **Scope:** wording is independent for every record that authoritative evidence covers. Unresolved older records keep conservative message-based handling (see *Compatibility adapters*).
+- **Scope:** wording is independent for every record that authoritative evidence covers. Unresolved records retain the compatibility heuristics and limitations described under *Compatibility adapters*.
 
 **6. TypeScript and Rust produce compatible public errors and diagnostic positions, including non-ASCII source.**
 - **Tests:**
@@ -109,7 +110,7 @@ Test paths were checked on each repository's `main`. Anything not verified is ma
 
 ## Compatibility adapters still in place
 
-- **Legacy write reader** (app `packages/core/src/lib/write-errors.ts`, `legacyWriteProblem`): records with no valid outcome and no recovery are read from the message, conservatively. They are never shown as completed or safe to retry.
+- **Legacy write reader** (app `packages/core/src/lib/write-errors.ts`, `legacyWriteProblem`): records with no valid outcome and no recovery are read from the message. Unknown messages offer no Retry; recognized `policy-unavailable` and `preflight-unavailable` messages still use their shared retry rule. Partial and uncertain messages offer no same-key Retry. These compatibility heuristics are not authoritative execution evidence; missing idempotency keys cannot be backfilled or reconciled.
 - **Legacy generation-error reader:** items with `generationError` but no `generationFailure`.
 - **The app's vendored failure table** (`packages/core/src/failure-table/`): pinned to gc `b111c5bb` and refreshed by its vendor script. It is a mirror, not a second source.
 
@@ -124,7 +125,7 @@ Test paths were checked on each repository's `main`. Anything not verified is ma
 - **4e backfill (awaiting production-write approval):**
   - Read-only dry run, 2026-12-03: 11,948 items scanned.
   - 7 eligible `generationFailure` backfills, derived from existing generation jobs.
-  - 103 unresolved, which stay with the legacy readers: 100 generation errors without a job reference, and 3 message-only failed writes with no idempotency key.
+  - 103 unresolved, which stay unchanged with the legacy readers: 100 generation errors without a job reference, and 3 message-only failed writes with no idempotency key.
 - **C4:** retired in work by another session (gc#506 and related PRs). It is not covered here.
 
 ## Excluded

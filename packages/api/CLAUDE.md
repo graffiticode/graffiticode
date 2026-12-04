@@ -72,8 +72,8 @@ This is the Graffiticode API Gateway - a service that acts as the central compil
 
 ## Errors and recovery (error handling proposal; see docs/error-handling-closeout.md)
 
-- **Shared vocabulary.** Every refusal and diagnostic uses `@graffiticode/common`'s failure table: a reason, its category, and the public fields `reason`, `recovery` and `requestRef`.
-  - A route's HTTP status comes from `statusFor(reason, category)` (common `failures.ts`). A reason's own status, such as `rate-limited` 429 or `command-not-found` 404, applies only while the category is still the reason's own; an explicit upstream category otherwise decides.
+- **Shared vocabulary.** Gateway-created failure diagnostics use `@graffiticode/common`'s failure table for `reason`, `category` and `recovery`. HTTP error envelopes add `requestRef`; individual compile diagnostics do not all carry it. Language-provided source diagnostics keep their existing shape.
+  - Routes that map a refusal classification to an HTTP status use `statusFor(reason, category)` (common `failures.ts`). A reason's own status, such as `rate-limited` 429 or `command-not-found` 404, applies only while the category is still the reason's own; an explicit upstream category otherwise decides.
   - Diagnostics are built by `diagnosticFor` (common `public-error.ts`), with the call's `operation` or `recordedState` when known.
 - **Recovery** comes from `recoveryFor`: a recorded state decides first (`uncertain` → `reconcile`; `partial`, `completed` and `pending` → `read-existing`).
   - A **failed** record is never told `retry-same-key`, because its key now names a finished command.
