@@ -61,7 +61,7 @@ Each slice is its own PR. Merges, releases and production backfill writes each n
   - one diagnostic builder that takes an explicit `operation` / `recordedState`.
 - Replace the four api diagnostic copies and the api status tables with these.
 - **Delivered scope:** the api error envelope (`routes/utils.js`) **stayed separate**, because its wire shape differs from `common/http`'s; only the semantics are shared. One status change was approved: a relayed `rate-limited` refusal is 429, not 503.
-- The C4 code (`assignment-exchange.js`, `routes/continuations.js`) is retired by graffiticode#506. It is deleted in its own retirement change rather than converted here; until then a test pins that it is unreachable while C4 is inactive.
+- The C4 code (`assignment-exchange.js`, `routes/continuations.js`) is retired by graffiticode#506. It was deleted in its own retirement change (#524, #525) rather than converted here.
 - Behavior is pinned by the existing additive-field, `requestRef`, `no-store` and sentinel specs. Any status or recovery that changes is listed in the PR.
 
 **4d. The app's table comes from common** (graffiticode-app). **Merged, unreleased:** graffiticode-app#170, with the canonical generation reasons registered in graffiticode#526. The vendored `failures.json` and shared fixtures are pinned to graffiticode `b111c5bb`.

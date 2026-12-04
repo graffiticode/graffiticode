@@ -1,12 +1,9 @@
 // Step 4c: a refusal's HTTP status comes from one place, common/failures
 // statusFor (its reason's own status, else its category's). No api source keeps
-// its own category → status table. routes/continuations.js is C4's, retired by
-// graffiticode#506 and left as it is until it is deleted.
+// its own category → status table.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-
-const RETIRED = new Set(["routes/continuations.js"]);
 
 describe("status tables", () => {
   it("no api source maps categories to statuses itself", () => {
@@ -22,7 +19,7 @@ describe("status tables", () => {
     walk(root);
     // A table naming at least two categories with their statuses.
     const table = /(authentication|permission|malformed|conflict|unavailable)\s*:\s*\d{3}[\s\S]{0,80}(authentication|permission|malformed|conflict|unavailable)\s*:\s*\d{3}/;
-    const offenders = files.map(f => relative(root, f)).filter(f => !RETIRED.has(f) && table.test(readFileSync(join(root, f), "utf8")));
+    const offenders = files.map(f => relative(root, f)).filter(f => table.test(readFileSync(join(root, f), "utf8")));
     expect(offenders).toEqual([]);
   });
 });
