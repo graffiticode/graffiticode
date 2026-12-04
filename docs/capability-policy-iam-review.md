@@ -3097,43 +3097,51 @@ Stop the drive, run no further phase, and go to §10 from the earliest step that
      - It would be drafted as a runner phase, with tests, for review before use. Without it, #468's coverage is its own tests (`packages/policy/src/bind-http.spec.ts`).
 2. **The template: decided (2026-11-23).** Reuse `egress-proxy-9a1404b049a2` only if all of §4.2's checks pass, including the full logical user-data digest. Otherwise build a new template.
 
-### Step 33: the api's rollback floor, `C5d-v9` [HELD: draft #443]
+### Step 33: the api's rollback floor, `C5d-v9` [HELD: draft #443, refreshed 2026-12-03]
 
 Decision 4: before activation, an api baseline at `3b6b4a50` marked `floor: true` (milestone `C5d-v9`). The first activated api binds snap chains' artifacts to registry 9, which a registry-8 api can't read.
 
 - **The change:** `deploy.json` only, in held draft **#443**. It merges first, with the owner's approval, before Step 34.
 - **No release is needed for the floor itself:** the CLI reads it at every `release`, `release-check` and `rollback`.
-- **What the floor does to today's rollback:**
-  - the serving api is `api-rmwkxlbvy-b5fa92` (release `rmwkxlbvy-b5fa92`, at `3b6b4a50`);
-  - its receipt's rollback target is the revision it replaced, a registry-8 api below `3b6b4a50`, which the floor refuses (`release.js` `belowFloors`, before any traffic moves, with no override, `--below-baseline` included);
-  - so from #443 on, **the serving api has no allowed rollback target** until Step 34's step 1 releases;
-  - that release's rollback target is `api-rmwkxlbvy-b5fa92`, at the floor's own commit, and allowed.
+- **What the floor does to today's rollback (read 2026-12-03):**
+  - the serving api is `api-rmx7yp0uu-0e6535` (release `rmx7yp0uu-0e6535`, at `f1ab6bb6`), above the floor;
+  - its receipt's rollback target is `api-rmx7wkbul-9336a3`, at `a723ef6e`, also above the floor, so it stays allowed;
+  - the floor refuses only a target below `3b6b4a50` (`release.js` `belowFloors`, before any traffic moves, with no override, `--below-baseline` included). No reachable or receipt-named api is below it today;
+  - *(Superseded: in November the serving api's rollback target was a registry-8 api, so the floor would have left no allowed rollback until Step 34's step 1. Later api releases removed that gap.)*
 - **Verify** (read-only; the refusal is shown, never exercised against production):
   1. `npm run deploy -- release-check api` passes.
   2. The current receipt's target and its commit:
 
      ```bash
-     npm run rollback -- api --release rmwkxlbvy-b5fa92 --plan
+     npm run rollback -- api --release <the serving api's release id> --plan   # 2026-12-03: rmx7yp0uu-0e6535
      ```
 
      This prints `restoreTraffic`, the previous revision. `--plan` reads only the receipt; it doesn't apply floors. Its own receipt (`.gc-deploy/releases/<that release id>.json`) names its `commit`.
-  3. That commit is below the floor:
+  3. That commit is at or above the floor:
 
      ```bash
-     git merge-base --is-ancestor 3b6b4a50 <that commit>   # exits 1: not 3b6b4a50 or a descendant
+     git merge-base --is-ancestor 3b6b4a50 <that commit>   # exits 0: 3b6b4a50 or a descendant, so allowed
      ```
 
-     That is exactly the test the floor applies, so a real `rollback --release rmwkxlbvy-b5fa92` would be refused. The plan's output and the exit status go to `docs/evidence/c5d/activation/`.
-  4. **After Step 34's step 1:** `npm run rollback -- api --release <step 1's release id> --plan` prints `restoreTraffic` `{ "api-rmwkxlbvy-b5fa92": 100 }`, whose commit is `3b6b4a50` itself (`git merge-base --is-ancestor 3b6b4a50 3b6b4a50` exits 0): allowed.
+     That is exactly the test the floor applies. On 2026-12-03 it exits 0 for both `f1ab6bb6` (serving) and `a723ef6e` (its target). If it ever exits 1, the floor would refuse that rollback: stop and decide before merging. The plan's output and the exit status go to `docs/evidence/c5d/activation/`.
+  4. **After Step 34's step 1:** `npm run rollback -- api --release <step 1's release id> --plan` prints `restoreTraffic` naming the api that served before step 1, whose commit passes the same test: allowed.
 - **Rollback:** revert #443. Nothing has activated yet, so no artifact depends on registry 9.
 
-### Step 34: activation (C5d slice 4, five ordered steps) [HELD: drafts #445 and #444]
+### Step 34: activation (C5d slice 4, five ordered steps) [HELD: drafts #445, #444 and graffiticode-app#172, refreshed 2026-12-03]
 
-Each step needs its own approval, after Steps 32 and 33. Before step 1:
-- the drive passed (`scripts/c5d-drive.js --phase judge` exits 0, evidence merged, Step 32 torn down);
-- `canary.js --snap` (#441) and the catch-up (#440) are merged;
-- the console PR (step 5) is reviewed;
-- a final read-only `--phase verify` of C5b's copy passes.
+Each step needs its own approval, after Steps 32a and 33. Before step 1 (state read 2026-12-03 in brackets):
+- **the drive passed:** Step 32a's fresh drive, 82 checks across 18 phases, evidence in `docs/evidence/c5d/step32a/`, infrastructure torn down;
+- **merged:** `canary.js --snap` (#441) and the catch-up (#440) [both merged];
+- **Policy and Broker carry C5d's fixes:**
+  - Policy at or above `C5d-hold` (#467, floor #470) [`policy-rmx3pefwb-877fd6`, `bb505218`];
+  - Broker at or above `C5d-refusal` (#466, floor #469) [`broker-rmx5dlwyy-7ea432`, `2068e398`];
+  - `release-check policy` and `release-check broker` pass [passed 2026-12-03];
+- **the legacy command is still quarantined,** read right before step 1, read-only:
+  - `node scripts/command-hold.js status c:f54ea9f1fc642d8d6007c75bf9945ad118eef093a2a209b0af4adc6b5407133f` reports the hold applied 2026-11-23 (§10.2, `docs/evidence/c5d/hold/`) and the command still `pending`;
+  - it is a production read, approved with step 1. With `COMMAND_SCOPES=on`, the production sweeper lists v3 commands, and only the hold keeps this one out;
+  - **activation never lifts the hold;**
+- **the console PR (step 5),** graffiticode-app#172, is reviewed but not merged;
+- **a final read-only `--phase verify`** of C5b's copy passes.
 
 1. **The api: held draft #445** (stacked on #443). It drops `COMMAND_SCOPES` from the api's `removeEnv` and adds `COMMANDS_L0013=on`, `COMMAND_SCOPES=on`, `INTERPRETER_L0013=on` and `COMPILE_GENERATION_L0013=c5d-1`, with `BRIDGE_L0013` unset (on).
    - **Staged, never released directly.** From #445's merge commit:
@@ -3187,21 +3195,25 @@ Each step needs its own approval, after Steps 32 and 33. Before step 1:
      - the canary 36/36;
      - `canary.js --snap` on production;
      - the bridge observed on a console "Generate thumbnail" of a canary-owned item.
-   - **Rollback:** `npm run rollback -- api --release <this release's id>`, to `api-rmwkxlbvy-b5fa92`, which the floor allows.
-2. **`l0013r` without `THUMBNAIL_BUCKET`: held draft #444.** It moves the variable into `removeEnv` and `forbiddenEnv`, followed by a configuration release of the approved commit (`npm run deploy -- l0013r`), recorded approved at `[3]`.
-   - **Then retire,** one at a time, in this order:
-     1. `l0013r-rmwjzlgz6-2882e6`;
-     2. `l0013r-rmwl2casf-31e8b9`;
-     3. `l0013r-rmwmhjmoi-17a112`.
+   - **Rollback:** `npm run rollback -- api --release <this release's id>`, to the api that served before step 1 (on 2026-12-03, `api-rmx7yp0uu-0e6535` at `f1ab6bb6`). The floor allows it.
+2. **`l0013r` without `THUMBNAIL_BUCKET`: held draft #444.** It moves the variable into `removeEnv` and `forbiddenEnv`. Then `npm run deploy -- l0013r` releases #444's merge commit, recorded approved (`l0013r` is pinnable).
+   - **What the release carries:** a code release of `main` at the merge, not a configuration release of an older commit. Review its `languages/l0013` and kernel diff since the serving revision's commit (`340bfe7f` on 2026-12-03) before releasing.
+   - **Then retire every older revision that carries the variable,** one at a time, oldest first. On 2026-12-03 there are four, all approved and tagged, and `release-check l0013r` on #444's branch names exactly these:
+     1. `l0013r-rmwjzlgz6-2882e6` (`6918feca`);
+     2. `l0013r-rmwl2casf-31e8b9` (`58adb430`);
+     3. `l0013r-rmwmhjmoi-17a112` (`6124cf96`);
+     4. `l0013r-rmx7z424s-cb82a1` (`340bfe7f`), the revision serving until step 2. From step 1 on, new snap commands pin it, so it is the one likely to report pinned plans.
 
-     Each with `node scripts/revisions.js retire l0013r --release <its release id>`. A non-empty report cancels it: wait for the sweeper to finish the commands pinned to it, then retry. `--confirm-unrecoverable` only by the owner's decision for a named plan.
+     Re-list them right before step 2: `gcloud run services describe l0013r` and `node scripts/revisions.js status l0013r`. Any revision added since is retired too.
+
+     Retire each with `node scripts/revisions.js retire l0013r --release <its release id>`. A non-empty report cancels the retirement: wait for the sweeper to finish the commands pinned to it, then retry. Use `--confirm-unrecoverable` only by the owner's decision for a named plan.
    - **Read-back:**
      - `/egress` reports `thumbnailBucket: null`;
      - a direct `POST /compile` of a snap is refused before rendering;
      - `gcloud run services describe l0013r` lists no tag and no traffic but the new revision's;
      - every former tag URL answers 404;
      - `release-check l0013r` passes;
-     - `revisions.js status l0013r` shows the three retired.
+     - `revisions.js status l0013r` shows every older revision retired, four on 2026-12-03.
    - **No rollback** (`forbiddenEnv`); roll forward only.
 3. **Drain,** from the moment the last upload-capable endpoint became unreachable (the later of step 2's promotion and the last tag's removal):
    - **Wait** 300 s.
@@ -3215,7 +3227,9 @@ Each step needs its own approval, after Steps 32 and 33. Before step 1:
    ```
 
    The run stops on `source-changed`, `destination-differs` or `failed`, and any amended run needs review.
-5. **The console:** graffiticode-app's `BUILT_IN_THUMBNAILS` becomes `https://storage.googleapis.com/graffiticode-thumbnails`, released by its own process.
+5. **The console: held draft graffiticode-app#172.** `BUILT_IN_THUMBNAILS` becomes `https://storage.googleapis.com/graffiticode-thumbnails`, where Broker publishes `{item}.png`.
+   - **Release:** merge it, then release the console from `main` by its own process (`npm run deploy -- deploy console`).
+   - **Installations:** the `graffiticode` installation profile sets no `hosts.thumbnails`, so the built-in applies. Re-check any other installation profile before the release.
    - **Read-back:** the thumbnail grid loads from the new bucket, and a fresh "Generate thumbnail" shows the new capture.
    - **Rollback:** revert its release; the old bucket is frozen, stale and not wrong.
 
