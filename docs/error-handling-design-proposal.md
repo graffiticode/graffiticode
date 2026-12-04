@@ -1,6 +1,6 @@
 # Graffiticode Error Handling Design Proposal
 
-**Status:** Runtime implementation delivered and released (2026-12-04); data backfill and external blockers remain open. Originally proposed November 25, 2026; the decision history below is unchanged.
+**Status:** Delivered and released (2026-12-04), including the 4e data backfill. ChatGPT optional OAuth is tracked separately (graffiticode-app#173). Originally proposed November 25, 2026; the decision history below is unchanged.
 
 **Date:** November 25, 2026
 
@@ -8,7 +8,7 @@
 
 ## Status (2026-12-04)
 
-The implemented runtime changes in steps 1–4 are merged and released; the 4e production backfill is still awaiting approval. [error-handling-closeout.md](error-handling-closeout.md) maps every acceptance criterion to its tests and to production evidence, and lists what remains.
+The implemented runtime changes in steps 1–4 are merged and released; the 4e production backfill was applied on 2026-12-04 (7 records updated; 103 unresolved records keep conservative handling). [error-handling-closeout.md](error-handling-closeout.md) maps every acceptance criterion to its tests and to production evidence, and lists what remains.
 
 - **Step 1:** gc#490, gc#512, gc#492.
 - **Step 2:** gc#495, gc#497, gc#498, gc#500 (Rust), gc#501, gc#502, gc#504, gc#505.
