@@ -111,10 +111,25 @@ Test paths were checked on each repository's `main`. Anything not verified is ma
 ## Compatibility adapters still in place
 
 - **Legacy write reader** (app `packages/core/src/lib/write-errors.ts`, `legacyWriteProblem`): records with no valid outcome and no recovery are read from the message. Unknown messages offer no Retry; recognized `policy-unavailable` and `preflight-unavailable` messages still use their shared retry rule. Partial and uncertain messages offer no same-key Retry. These compatibility heuristics are not authoritative execution evidence; missing idempotency keys cannot be backfilled or reconciled.
-- **Legacy generation-error reader:** items with `generationError` but no `generationFailure`.
+- **Legacy generation-error reader:** items with `generationError` but no `generationFailure`. After the 4e backfill, 100 such items remain, all without a generation-job reference, so no authoritative evidence can resolve them.
 - **The app's vendored failure table** (`packages/core/src/failure-table/`): pinned to gc `b111c5bb` and refreshed by its vendor script. It is a mirror, not a second source.
 
-## External blockers and pending approvals
+## 4e backfill: applied (2026-12-04)
+
+- **Approval:** the owner approved seven conditional updates against manifest sha256 `e7fb39fc2d3067f983d610e43c430d98c90718fce36aaa730cc9542b9401741a`. A final read-only check found 7 eligible and 0 changed.
+- **Run:** `gc-step4e-backfill.mts --apply`, pinned to graffiticode-app `2013ccc4`, at 2026-12-04T15:34:15Z.
+  - Each update ran in a transaction that re-checked the item and its generation job.
+  - Each wrote only `generationFailure`, built by the app's `generationFailureOf`.
+  - **7/7 updated**, and the script's read-back verification passed.
+  - The report is `.gc-deploy/step4e/applied.json` in the app release worktree.
+  - Of the 7: 4 are `generation_failed`, with reason `generation-failed`. 3 are historical `out_of_scope` codes, with no registered reason. All have recovery `none` and `retryable: false`.
+- **Independent read-only re-scan after the run:**
+  - Items with `generationError` but no `generationFailure`: 107 → 100. None of the 100 has a job reference.
+  - Items with `generationFailure`: 0 → 7.
+  - Failed `lastWrite` records: still 3. All are message-only with no idempotency key, and untouched.
+- **Unresolved:** 103 records (100 generation errors and 3 writes) stay unchanged. The legacy readers handle them conservatively.
+
+## External blockers
 
 - **App authentication (blocked on OpenAI):**
   - The portal shows the server's Authentication as "No authentication". Reconnect only rescans.
@@ -122,10 +137,6 @@ Test paths were checked on each repository's `main`. Anything not verified is ma
   - Reconnect guidance (`OAUTH_RECONNECT_ENABLED`) stays off.
   - Anonymous ChatGPT use was tested and passed. A signed-in test is blocked until optional authentication is enabled.
   - Discovery, PKCE, scope `graffiticode` and the 401 challenge were verified. There is no public revocation endpoint; tokens are revoked in the store.
-- **4e backfill (awaiting production-write approval):**
-  - Read-only dry run, 2026-12-03: 11,948 items scanned.
-  - 7 eligible `generationFailure` backfills, derived from existing generation jobs.
-  - 103 unresolved, which stay unchanged with the legacy readers: 100 generation errors without a job reference, and 3 message-only failed writes with no idempotency key.
 - **C4:** retired in work by another session (gc#506 and related PRs). It is not covered here.
 
 ## Excluded
