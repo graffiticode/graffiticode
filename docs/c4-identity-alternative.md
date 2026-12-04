@@ -8,7 +8,7 @@ This document supersedes the stateful design: the assignment plan, the runtime l
 
 ## 1. Where L0182 starts
 
-Production still routes L0182 to l0182r through the legacy adapter, under `COMPILE_GENERATION_L0182=rust-1`. The serving revision predates the pure-draw change. No interpreter activation or new generation is approved here.
+*Historical (as of 2026-12-01).* Production then routed L0182 to l0182r through the legacy adapter, under `COMPILE_GENERATION_L0182=rust-1`, on a revision that predated the pure-draw change. Since 2026-12-03 the api serves L0182 interpreted (`INTERPRETER_L0182=on`, `COMPILE_GENERATION_L0182=interp-1`); see the interpreter plan, C4.
 
 - Survey content is compiled into the binary from `languages/l0182/packages/core/data/<id>-<n>.json`.
 - A response is code. Revising an answer makes a new immutable task; a read adds no answer.
