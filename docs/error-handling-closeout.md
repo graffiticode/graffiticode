@@ -101,12 +101,12 @@ Test paths were checked on each repository's `main`. Anything not verified is ma
 - the app's failure table generated from common's `failures.json`, pinned and parity-tested (app#170, refreshed from gc#526);
 - generation failures carry canonical reasons through explicit aliases, with public codes, messages and `retryable` unchanged.
 
-**Not delivered, follow-ups:**
-- The api error envelope (`routes/utils.js`) stays separate, because its wire shape differs from `common/http`'s.
-- Typed `getSpec` errors, after which openapi's `console.ts` message adapters can go. This changes MCP `get_spec` error output, so it needs its own review.
-- `artifact-storage-unavailable`'s recovery still lives in `data.js`, not in the shared table.
-- **Pre-existing:** a malformed JSON body on the general body parser (for example `POST /compile`) answers 500, not 400. The request is still named. Seen on the last four API revisions.
-- Historical generation code `out_of_scope` has no canonical reason.
+**Follow-ups, resolved (2026-12-04):**
+- **The api error envelope** (`routes/utils.js`) stays separate by decision, because its wire shape differs from `common/http`'s. Only the semantics are shared. No change is planned.
+- **Typed `getSpec` errors:** resolved in graffiticode-app (the companion PR). Core throws typed errors, openapi maps them from their extensions instead of the message, and MCP `get_spec` errors gain the structured reason line and `_meta`.
+- **`artifact-storage-unavailable`'s recovery** is now in the shared table (`retry-same-key`). `data.js` reads it through `recoveryFor`, still only with an idempotency key.
+- **Pre-existing: a malformed JSON body** on the general body parser (for example `POST /compile`) now answers 400 `body must be JSON` (malformed), not 500. A body over the limit is 413, and other parser client errors keep their own status.
+- **Historical generation code `out_of_scope`** now has a canonical reason, `out-of-scope` (malformed, no recovery). graffiticode-app maps the code to it. The 3 records backfilled in 4e keep no reason; they are unchanged.
 
 ## Compatibility adapters still in place
 

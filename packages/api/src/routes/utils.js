@@ -162,3 +162,18 @@ export const parseIdempotencyKey = (value, { connectionId = null, connectionless
   }
   return value;
 };
+
+// The general body parser's refusals (app.js), answered as the request's own
+// error rather than the app's final 500: a body that isn't JSON is 400, one
+// over the limit is 413, and any other client error the parser raised (an
+// unsupported encoding or charset) keeps its status. Each is malformed, names
+// the request, and is never cached. Anything else goes on to the next handler.
+export const bodyParseRefusal = (err, req, res, next) => {
+  const status = Number(err?.status ?? err?.statusCode);
+  if (!err?.type || !(status >= 400 && status < 500)) return next(err);
+  const message = err.type === "entity.parse.failed" ? "body must be JSON"
+    : status === 413 ? "body is too large"
+      : err.expose ? String(err.message) : "body can't be read";
+  setNoStoreCacheHeaders(res);
+  res.status(status).json(createErrorResponse({ ...createError(status, message), category: "malformed" }));
+};

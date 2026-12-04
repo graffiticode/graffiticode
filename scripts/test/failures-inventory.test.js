@@ -101,7 +101,7 @@ test("every category in the table is one of the five", () => {
 // read: graffiticode-app's generation jobs (error handling step 4, owner
 // decision 4; app packages/core/src/lib/generation-reasons.ts maps its codes
 // to these). Each is still registered, categorized and fixture-tested here.
-const EMITTED_ELSEWHERE = new Set(["credentials-refused", "generation-failed", "compiler-output-invalid", "verification-failed"]);
+const EMITTED_ELSEWHERE = new Set(["credentials-refused", "generation-failed", "compiler-output-invalid", "verification-failed", "out-of-scope"]);
 
 test("the table has no stale reasons the code no longer emits", () => {
   const found = emitted();

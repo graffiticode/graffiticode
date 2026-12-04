@@ -774,6 +774,48 @@
         },
         "retryable": false
       }
+    },
+    {
+      "name": "a request that fits no language is malformed, with no automatic recovery",
+      "error": {
+        "code": "out-of-scope",
+        "message": "This request doesn't fit any available Graffiticode language."
+      },
+      "options": {
+        "operation": "write"
+      },
+      "expected": {
+        "version": 1,
+        "reason": "out-of-scope",
+        "category": "malformed",
+        "message": "The request isn't valid.",
+        "recovery": {
+          "action": "none",
+          "operation": "write"
+        },
+        "retryable": false
+      }
+    },
+    {
+      "name": "an artifact not stored after its compile's effects may be sent again with the same key",
+      "error": {
+        "code": "artifact-storage-unavailable",
+        "message": "The artifact wasn't stored."
+      },
+      "options": {
+        "operation": "write"
+      },
+      "expected": {
+        "version": 1,
+        "reason": "artifact-storage-unavailable",
+        "category": "unavailable",
+        "message": "The service couldn't handle the request now.",
+        "recovery": {
+          "action": "retry-same-key",
+          "operation": "write"
+        },
+        "retryable": true
+      }
     }
   ]
 }

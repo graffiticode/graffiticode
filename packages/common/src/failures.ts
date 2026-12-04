@@ -86,6 +86,9 @@ export const REASON_CATEGORIES: Readonly<Record<string, FailureCategory>> = Obje
   // generation_failed: the generated program didn't compile and named no
   // diagnostic code; the program is wrong, nothing temporary.
   ...cat("malformed", ["generation-failed"]),
+  // out_of_scope: the request fits none of the installation's languages, so
+  // nothing was generated. The request is what has to change.
+  ...cat("malformed", ["out-of-scope"]),
   // compiler-output-invalid: repair stopped because the compiler's own output
   // failed its schema; verification-failed: repair stopped on a failure that
   // isn't the program's, with no diagnostic code. Neither is the caller's.
@@ -286,6 +289,11 @@ const SPEC_EXTRAS: Readonly<Record<string, Omit<Partial<FailureSpec>, "category"
   "compile-not-sent": { recovery: "retry-same-key" },
   // A refusal from a stage that could have acted (PR 1c): its receipts say.
   "compile-refused": { recovery: { read: "none", write: "reconcile" } },
+  // A compile whose effects happened but whose artifact wasn't stored (spec
+  // RECOVER-01, api data.js): the same request with the same idempotency key
+  // replays the receipts and stores it, writing nothing again. Without a key
+  // a retry is a new invocation, so the caller offers none (data.js).
+  "artifact-storage-unavailable": { recovery: "retry-same-key" },
   "command-not-found": { status: 404 },
 });
 

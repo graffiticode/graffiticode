@@ -77,7 +77,8 @@
     },
     "artifact-storage-unavailable": {
       "category": "unavailable",
-      "status": 503
+      "status": 503,
+      "recovery": "retry-same-key"
     },
     "auth-unreachable": {
       "category": "unavailable",
@@ -499,6 +500,10 @@
       "status": 403
     },
     "operation-not-in-invocation": {
+      "category": "malformed",
+      "status": 400
+    },
+    "out-of-scope": {
       "category": "malformed",
       "status": 400
     },

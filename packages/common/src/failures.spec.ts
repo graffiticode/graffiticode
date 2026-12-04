@@ -187,7 +187,7 @@ describe("isRecordableReason", () => {
 // an automatic retry: a terminal generation is never retried, and starting
 // another one is a separate action.
 describe("generation failure reasons", () => {
-  const REASONS = { "credentials-refused": "authentication", "generation-failed": "malformed", "compiler-output-invalid": "unavailable", "verification-failed": "unavailable" };
+  const REASONS = { "credentials-refused": "authentication", "generation-failed": "malformed", "compiler-output-invalid": "unavailable", "verification-failed": "unavailable", "out-of-scope": "malformed" };
 
   it("are registered with their categories", () => {
     for (const [reason, category] of Object.entries(REASONS)) expect([reason, classify(reason)]).toEqual([reason, { category, classified: true }]);
