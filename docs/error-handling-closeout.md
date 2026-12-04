@@ -106,7 +106,7 @@ Test paths were checked on each repository's `main`. Anything not verified is ma
 - **Typed `getSpec` errors:** resolved in graffiticode-app (the companion PR). Core throws typed errors, openapi maps them from their extensions instead of the message, and MCP `get_spec` errors gain the structured reason line and `_meta`.
 - **`artifact-storage-unavailable`'s recovery** is now in the shared table (`retry-same-key`). `data.js` reads it through `recoveryFor`, still only with an idempotency key.
 - **Pre-existing: a malformed JSON body** on the general body parser (for example `POST /compile`) now answers 400 `body must be JSON` (malformed), not 500. A body over the limit is 413, and other parser client errors keep their own status.
-- **Historical generation code `out_of_scope`** now has a canonical reason, `out-of-scope` (malformed, no recovery). graffiticode-app maps the code to it. The 3 records backfilled in 4e keep no reason; they are unchanged.
+- **Historical generation code `out_of_scope`** now has a canonical reason, `out-of-scope` (malformed, no recovery). graffiticode-app maps the code to it. The 3 `out_of_scope` records backfilled in 4e were given the reason on 2026-12-04 at 21:19:51Z. The run was a guarded, transactional update pinned to graffiticode-app `85903df`. It wrote only `generationFailure.reason` and required each record to match exactly what 4e wrote. It reported 3/3 updated, and its read-back verification passed. The report is `.gc-deploy/step4e-oos/applied.json` in the app checkout.
 
 ## Compatibility adapters still in place
 
