@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "service": "api",
+  "release": "rmx98ugtb-50c118",
+  "revision": "api-rmx98ugtb-50c118",
+  "networkHash": null,
+  "reviewer": "Codex (review of local staged receipt, source comparison and operator-produced canary and IAM-cleanup records; no independent live probes)",
+  "reviewedAt": "2026-12-04T18:07:27.998Z",
+  "corpus": {
+    "ranAt": "2026-12-04T17:24:52Z",
+    "tasks": 36,
+    "failures": 0
+  },
+  "refusals": [],
+  "sourceCommit": "1bc35fc3ba17fa84d84390e17f2f67c4500b5402",
+  "image": "us-central1-docker.pkg.dev/graffiticode/services/api@sha256:9bb38dc2038c4e309ab49fe716ea458f3af3c1f04a02d023dfe35e91f865f20d",
+  "rollbackTarget": "api-rmx88rwh1-fbf8ef",
+  "notes": {
+    "canaryJob": {
+      "execution": "canary-4zdnp",
+      "apiUrl": "https://rmx98ugtb-50c118---api-sja7fatcta-uc.a.run.app",
+      "args": "--chain-admission --after-cutover --command --l0185-tail",
+      "checks": 36,
+      "failed": 0,
+      "operatorReportedStartedAt": "2026-12-04T17:24:52Z",
+      "operatorReportedFinishedAt": "2026-12-04T17:31:49Z"
+    },
+    "snap": {
+      "apiUrl": "https://rmx98ugtb-50c118---api-sja7fatcta-uc.a.run.app",
+      "commandId": "c:a62e7ddff68098cfc8d1f4a9c4316319604a8131eb90f6453cef429f4ff070d8",
+      "runId": "69e79377",
+      "checks": 5,
+      "failed": 0,
+      "operatorReportedStartedAt": "2026-12-04T17:59:27Z",
+      "operatorReportedFinishedAt": "2026-12-04T17:59:36Z",
+      "reservationCount": 1,
+      "captureSequence": 27,
+      "objectGeneration": "1796405556436424",
+      "nextCaptureSequence": 28,
+      "sameCommandReused": true,
+      "objectRecordUnchanged": true,
+      "counterRecordUnchanged": true,
+      "initialAttempt": "Capture completed, then result readback failed because the operator could not mint api-run ID tokens. The authorized retry reused the recovered original key and completed command, with no additional capture."
+    },
+    "preflight": {
+      "legacyCommand": "Operator reports pending/admitted at generation 11, held under act 1 with no lift; no independent live read by Codex.",
+      "c5bCopy": "Operator reports all 33 existing manifest entries verified by metadata and anonymous PNG digest, anonymous listing denied, sources unchanged; no copy was performed."
+    },
+    "temporaryIAM": {
+      "resource": "api-run@graffiticode.iam.gserviceaccount.com",
+      "role": "roles/iam.serviceAccountOpenIdTokenCreator",
+      "operatorReportedCreatedAt": "2026-12-04T17:54:43Z",
+      "expiresAt": "2026-12-04T18:24:43Z",
+      "operatorReportedRemovedAt": "2026-12-04T17:59:48Z",
+      "policyComparison": {
+        "removedBindings": 1,
+        "addedBindings": 0,
+        "otherBindingsUnchanged": true,
+        "remainingBindingsAtSameRole": 8
+      },
+      "mintRefusal": "Operator reports fresh generateIdToken requests refused with HTTP 403 at 18:01:25Z and 18:02:03Z. Codex reviewed policy files but made no independent token or IAM requests."
+    }
+  },
+  "reviewScope": {
+    "independentLiveProbes": false,
+    "independentCloudStateReadback": false,
+    "basis": [
+      "Local staged receipt, exact source and image pins",
+      "Previously reviewed #445 at b1c959b2 and its deployment tests",
+      "Operator-produced canary job and snapshot retry logs",
+      "Recovered key binding checked against the completed canary command id without displaying uid/key",
+      "Semantic comparisons of before/after object and counter records, including timestamps",
+      "Semantic comparison of IAM bindings before and after removal"
+    ],
+    "runtimeComparison": {
+      "reportedServingCommit": "c9ed8ed6",
+      "candidateCommit": "1bc35fc3ba17fa84d84390e17f2f67c4500b5402",
+      "apiAndSharedRuntimeSourceIdentical": true,
+      "packageAndBuildInputsIdentical": true,
+      "remainingDifferences": "Deployment configuration, documentation and tests."
+    },
+    "refusalReviewLimitation": "No unexpected destination refusals were reported; Codex did not query production proxy or service logs."
+  },
+  "localEvidenceSha256": {
+    "canary-4zdnp.txt": "331213984529391444e8e4e1e55f3dff8c3ffbbca1b8ee39a27a442adf159bd7",
+    "snap-retry.txt": "38e3baac604577ac189082d1f0349b79c6e0c370c180703df6dcee94add84c68",
+    "snapcmd.json": "c380cbf404c28502b9590d1b27dea7562d110a669c9d22201ceefdab6a2d481b",
+    "before-object.json": "e4204241af6a1540d167c60761779ca319d9300ac1305a857b59159b81e3eb58",
+    "after-object.json": "e4204241af6a1540d167c60761779ca319d9300ac1305a857b59159b81e3eb58",
+    "before-captures.json": "e0829ac3b0bcaa09fcb4d9e13be32d810bc1e1f0795229243e519d1f7cf447ae",
+    "after-captures.json": "984e87cb11c9d09c3a0f300ec2b3992097adb56c9d568616d8fe327121df9a7d",
+    "grant-policy.json": "3a89113012066a9a28771f2fc70e75acdb7db4e31e4705da26a14697c4d528aa",
+    "after-remove-policy.json": "a8b81f4cf8318d79f103b82190dba0d2e76853484a980af0cd7fe990a5c1e6ef"
+  },
+  "approvalBoundary": "Supports Step 1 promotion of this exact staged API revision/image through normal candidate and drift checks, without rebuild or bypass. Does not approve Step 2, revision retirement, catch-up copy, console switch, IAM changes or lifting the legacy command hold."
+}

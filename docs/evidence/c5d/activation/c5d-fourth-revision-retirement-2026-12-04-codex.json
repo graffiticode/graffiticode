@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "kind": "operator-execution",
+  "operator": "Codex using existing operator credentials",
+  "at": "2026-12-04T21:14:00.747894+00:00",
+  "revision": "l0013r-rmx7z424s-cb82a1",
+  "instruction": "User: do #4; then remove tag now",
+  "recoveryReportEmpty": true,
+  "recoveryWaiverUsed": false,
+  "ownerDirectedEarlyTagRemoval": true,
+  "proofWaitSatisfied": false,
+  "immediateRemoval": {
+    "at": "2026-12-04T21:13:03.209Z",
+    "revision": "l0013r-rmx7z424s-cb82a1",
+    "tag": "rmx7z424s-cb82a1",
+    "instruction": "User: remove tag now; revision #4",
+    "skippedWaitMs": 229546,
+    "originalRetiredAt": "2026-12-04T21:01:49.423Z",
+    "originalRetirementId": "7e7488e5-bf40-449d-ae14-f5f5850a9627",
+    "outcome": "retired",
+    "report": []
+  },
+  "verification": {
+    "at": "2026-12-04T21:13:41.648Z",
+    "revision": "l0013r-rmx7z424s-cb82a1",
+    "retiredAt": "2026-12-04T21:01:49.423Z",
+    "tagRemovedAt": "2026-12-04T21:13:02.822Z",
+    "formerTagHttpStatus": 404,
+    "skippedWaitMs": 229546,
+    "proofWaitMet": false,
+    "checks": {
+      "revisionRetired": true,
+      "noRecoveryWaiver": true,
+      "tagAbsent": true,
+      "targetHasNoTraffic": true,
+      "formerTagReturns404": true,
+      "actualRemovalTimeRecorded": true,
+      "ownerExceptionRecorded": true
+    },
+    "ok": true
+  },
+  "scriptSha256": {
+    "remove-tag-now.mjs": "5567bdf651e1360cc59ec95fcdb78e9d1b4f3e357dca28f1e83407d129c13802",
+    "verify.mjs": "5bbcccefe8ba724ed5b49b2fdf21f14836fd69ff9899bf66bdb3a482afa15107"
+  },
+  "scope": "Only revision #4. Its tag is removed, its record remains retired, and it has no traffic. No IAM, command outcomes, or serving traffic allocation changed. Adds to earlier #2/#3 operator evidence, which records their state before #4 was retired."
+}
