@@ -327,4 +327,23 @@ describe("render grants", () => {
   it("never logs a credential's value", () => {
     expect(loggableHeaders({ Authorization: "Bearer t", [RENDER_GRANT_HEADER]: "g", Cookie: "c", host: "h" })).toEqual({ Authorization: "[redacted]", [RENDER_GRANT_HEADER]: "[redacted]", Cookie: "[redacted]", host: "h" });
   });
+
+  // Review blocker 2: the HTTPS redirect line (app.js) logs these headers
+  // beside its redacted URL; a Referer carries the page's token in its query.
+  it("redacts a token in a Referer, and a credential header in any case", () => {
+    const token = "synthetic-opaque-credential-0123456789";
+    const out = loggableHeaders({
+      referer: `https://console.example/items?id=i1&access_token=${token}`,
+      "X-Api-Key": token,
+      "x-serverless-authorization": `Bearer ${token}`,
+      host: "api.example",
+    });
+    expect(JSON.stringify(out).includes(token)).toBe(false);
+    expect(out).toEqual({
+      referer: "https://console.example/items?id=i1&access_token=[redacted]",
+      "X-Api-Key": "[redacted]",
+      "x-serverless-authorization": "[redacted]",
+      host: "api.example",
+    });
+  });
 });

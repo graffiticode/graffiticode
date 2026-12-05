@@ -1,5 +1,6 @@
 import { InvalidArgumentError } from "@graffiticode/common/errors";
 import { buildHttpHandler, sendSuccessResponse } from "@graffiticode/common/http";
+import { redactError } from "@graffiticode/common/redact";
 import { isNonEmptyString } from "@graffiticode/common/utils";
 import { Router } from "express";
 
@@ -74,8 +75,7 @@ const buildVerifyHandler = ({ authService }) => buildHttpHandler(async (req, res
 
     sendSuccessResponse(res, { uid: token.uid, token });
   } catch (error) {
-    console.log(error);
-    console.log(error.stack);
+    console.log(redactError(error));
     throw error;
   }
 });
