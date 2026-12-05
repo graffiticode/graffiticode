@@ -3,7 +3,7 @@ import request from "supertest";
 import { Writable } from "node:stream";
 import { describe, expect, it, jest } from "@jest/globals";
 
-import { REDACTED, accessLog, redactError, redactText, redactUrl } from "./redact.js";
+import { REDACTED, accessLog, redactError, redactHeaders, redactText, redactUrl, redactValue } from "./redact.js";
 import { createHttpApp, errorHandler } from "./http.js";
 
 // Synthetic credentials only: built here, never a real token.
@@ -74,6 +74,70 @@ describe("redactError", () => {
   it("handles a thrown non-Error", () => {
     expect(leaks(redactError({ detail: `Bearer ${OPAQUE}` }))).toBe(false);
     expect(leaks(redactError(`token=${OPAQUE}`))).toBe(false);
+  });
+});
+
+describe("redactError: credential fields (review blocker 1)", () => {
+  it("removes an attached opaque access_token, a nested refresh_token, and keeps the rest", () => {
+    const err = Object.assign(new Error("issue failed"), {
+      access_token: OPAQUE,
+      status: 401,
+      code: "auth/expired",
+      meta: { session: { refresh_token: `${OPAQUE}-r`, method: "api-key" }, items: [{ apiKey: `${OPAQUE}-k` }] },
+    });
+    const out = redactError(err);
+    expect(out.includes(OPAQUE)).toBe(false);
+    expect(out).toContain("\"access_token\":\"[redacted]\"");
+    expect(out).toContain("\"refresh_token\":\"[redacted]\"");
+    expect(out).toContain("\"apiKey\":\"[redacted]\"");
+    expect(out).toContain("\"status\":401");
+    expect(out).toContain("\"code\":\"auth/expired\"");
+    expect(out).toContain("\"method\":\"api-key\"");
+  });
+
+  it("removes credential fields from a thrown non-Error, and from a cause", () => {
+    const thrown = redactError(Object.fromEntries([["api_key", OPAQUE], ["detail", "quota"], ["nested", { clientSecret: `${OPAQUE}-s` }]]));
+    expect(thrown.includes(OPAQUE)).toBe(false);
+    expect(thrown).toContain("\"detail\":\"quota\"");
+    const caused = redactError(new Error("outer", { cause: Object.assign(new Error("inner"), { token: OPAQUE }) }));
+    expect(caused.includes(OPAQUE)).toBe(false);
+    expect(caused).toContain("inner");
+  });
+
+  it("removes a known secret wherever it appears, including an opaque one in a message", () => {
+    const out = redactError(new Error(`delete of ${OPAQUE} failed`), { secrets: [OPAQUE] });
+    expect(out.includes(OPAQUE)).toBe(false);
+    expect(out).toContain(`delete of ${REDACTED} failed`);
+  });
+
+  it("survives a cycle", () => {
+    const a: any = { name: "a" };
+    a.self = a;
+    a.password = OPAQUE;
+    expect(redactError(a).includes(OPAQUE)).toBe(false);
+    expect(redactValue(a)).toMatchObject({ name: "a", self: "[circular]", password: REDACTED });
+  });
+});
+
+describe("redactHeaders (review blocker 2)", () => {
+  it("removes credential headers and redacts token-bearing URLs in the others", () => {
+    const out = redactHeaders({
+      host: "api.example",
+      referer: `https://console.example/items?access_token=${OPAQUE}&tab=1`,
+      authorization: `Bearer ${OPAQUE}`,
+      cookie: `session=${OPAQUE}`,
+      "x-api-key": OPAQUE,
+      "user-agent": "synthetic-agent",
+    });
+    expect(JSON.stringify(out).includes(OPAQUE)).toBe(false);
+    expect(out).toEqual({
+      host: "api.example",
+      referer: `https://console.example/items?access_token=${REDACTED}&tab=1`,
+      authorization: REDACTED,
+      cookie: REDACTED,
+      "x-api-key": REDACTED,
+      "user-agent": "synthetic-agent",
+    });
   });
 });
 

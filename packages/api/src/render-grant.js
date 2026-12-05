@@ -23,6 +23,7 @@
 // - Every answer under a grant is no-store, and the grant is never logged:
 //   only its id (`jti`).
 
+import { REDACTED, redactHeaders } from "@graffiticode/common/redact";
 import { createLocalJWKSet } from "jose";
 import { verifyToken } from "@graffiticode/policy/tokens";
 import { HttpError } from "./errors/http.js";
@@ -171,6 +172,13 @@ export const renderGrantMiddleware = ({ verify, log = line => console.log(line) 
 export const renderReadAuth = grant => ({ uid: grant.sub, render: grant.jti });
 
 // Headers safe to log: never a credential.
-export const loggableHeaders = headers => Object.fromEntries(
-  Object.entries(headers ?? {}).map(([name, value]) => [name, ["authorization", RENDER_GRANT_HEADER, "cookie"].includes(name.toLowerCase()) ? "[redacted]" : value]),
-);
+// A credential header's value is removed; every other value is redacted too
+// (common/redact), so a Referer or Location carrying a token in its URL
+// doesn't leak it.
+export const loggableHeaders = headers => {
+  const out = redactHeaders(headers);
+  for (const name of Object.keys(out)) {
+    if (name.toLowerCase() === RENDER_GRANT_HEADER.toLowerCase()) out[name] = REDACTED;
+  }
+  return out;
+};

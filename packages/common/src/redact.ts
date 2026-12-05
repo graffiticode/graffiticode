@@ -9,7 +9,10 @@
 //                       does), Bearer credentials, and JWT-shaped strings
 //   redactUrl(url)      the same, for a URL or a request path
 //   redactError(err)    an error as console.error would show it (its stack,
-//                       or its message), redacted
+//                       or its message, then its fields), redacted, with
+//                       every sensitive field's value removed recursively
+//   redactValue(v)      a copy with sensitive fields removed, recursively
+//   redactHeaders(h)    request headers fit to log
 //   accessLog(format)   morgan's `combined` or `dev` line, with the URL and
 //                       the referrer redacted
 //
@@ -49,21 +52,55 @@ export const redactText = (text: unknown): string => {
 
 export const redactUrl = (url: unknown): string => redactText(url);
 
+// A field whose name says it holds a credential: its value is never logged,
+// whatever it looks like (an opaque refresh token matches no text pattern).
+const SENSITIVE_KEY_RE = /^(?:access_?token|id_?token|refresh_?token|token|auth|authorization|proxy-authorization|cookie|set-cookie|api[_-]?key|apikey|key|secret|client_?secret|password|passwd|grant|signature|sig|credentials?|x-api-key|x-internal-api-key|x-caller-identity|x-serverless-authorization|x-render-grant)$|(?:token|secret|password|credential|api[_-]?key)s?$/i;
+export const isSensitiveKey = (name: string): boolean => SENSITIVE_KEY_RE.test(name);
+
+type Options = { secrets?: Array<string | null | undefined> };
+// Values the caller knows are credentials (an opaque token it holds), removed
+// wherever they appear, before the patterns.
+const withoutSecrets = (text: string, secrets: Options["secrets"]): string =>
+  (secrets ?? []).reduce<string>((t, s) => (typeof s === "string" && s.length >= 8 ? t.split(s).join(REDACTED) : t), text);
+
+// A copy of a value with every sensitive field's value replaced, recursively
+// (arrays, plain objects, nested errors), and every string redacted. Cycles
+// and depth are bounded.
+export const redactValue = (value: unknown, options: Options = {}, seen = new WeakSet<object>(), depth = 0): unknown => {
+  if (typeof value === "string") return redactText(withoutSecrets(value, options.secrets));
+  if (value === null || typeof value !== "object") return value;
+  if (seen.has(value)) return "[circular]";
+  if (depth > 8) return "[depth]";
+  seen.add(value);
+  if (Array.isArray(value)) return value.map(v => redactValue(v, options, seen, depth + 1));
+  const source: Record<string, unknown> = value instanceof Error
+    ? { name: value.name, message: value.message, ...Object.fromEntries(Object.entries(value)), ...(value.cause !== undefined ? { cause: value.cause } : {}) }
+    : Object.fromEntries(Object.entries(value));
+  return Object.fromEntries(Object.entries(source).map(([k, v]) => [k, isSensitiveKey(k) ? REDACTED : redactValue(v, options, seen, depth + 1)]));
+};
+
 // What console.error(err) would have shown, as one redacted string: the
-// stack (which starts with the message) or the message, and an error's own
-// enumerable fields a caller attached.
-export const redactError = (err: unknown): string => {
+// stack (which starts with the message) or the message, then the error's own
+// fields and cause, each sensitive field's value removed before serializing.
+// `secrets`: credential values the caller holds, removed wherever they appear.
+export const redactError = (err: unknown, options: Options = {}): string => {
   if (err instanceof Error) {
     const own = Object.fromEntries(Object.entries(err).filter(([k]) => k !== "stack" && k !== "message"));
-    const extra = Object.keys(own).length ? ` ${safeJson(own)}` : "";
-    return redactText(`${err.stack ?? `${err.name}: ${err.message}`}${extra}`);
+    if (err.cause !== undefined) own.cause = err.cause;
+    const extra = Object.keys(own).length ? ` ${safeJson(redactValue(own, options))}` : "";
+    return redactText(withoutSecrets(`${err.stack ?? `${err.name}: ${err.message}`}${extra}`, options.secrets));
   }
-  return redactText(typeof err === "string" ? err : safeJson(err));
+  return typeof err === "string" ? redactText(withoutSecrets(err, options.secrets)) : safeJson(redactValue(err, options));
 };
+
+// Request headers fit to log: a credential header's value removed, and every
+// other value (a Referer or Location carrying a token in its URL) redacted.
+export const redactHeaders = (headers: Record<string, unknown> | undefined | null): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(headers ?? {}).map(([name, value]) => [name, isSensitiveKey(name) ? REDACTED : redactValue(value)]));
 
 const safeJson = (value: unknown): string => {
   try {
-    return JSON.stringify(value);
+    return JSON.stringify(value) ?? String(value);
   } catch {
     return String(value);
   }

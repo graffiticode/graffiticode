@@ -83,7 +83,7 @@ const buildGenerateFirebaseCustomToken = ({ getRefreshToken, createFirebaseCusto
   return createFirebaseCustomToken({ uid, additionalClaims });
 };
 
-const buildGenerateTokens = ({ refreshTokenStorer, generateRefreshToken, createAccessToken, createFirebaseCustomToken }) => async ({ uid, additionalClaims, meta }) => {
+export const buildGenerateTokens = ({ refreshTokenStorer, generateRefreshToken, createAccessToken, createFirebaseCustomToken }) => async ({ uid, additionalClaims, meta }) => {
   // meta ({ method, userAgent }) describes the session for the sessions page; it isn't a claim.
   const refreshToken = await generateRefreshToken({ uid, additionalClaims, meta });
 
@@ -94,10 +94,12 @@ const buildGenerateTokens = ({ refreshTokenStorer, generateRefreshToken, createA
     ]);
     return { refreshToken, accessToken, firebaseCustomToken };
   } catch (err) {
-    console.log(redactError(err));
+    // The refresh token is opaque: no pattern recognizes it, so it is named
+    // as a secret to remove, and never put in a message.
+    console.log(redactError(err, { secrets: [refreshToken] }));
     console.warn("Failed to generate ephemeral tokens, removing refreshToken");
     refreshTokenStorer.deleteRefreshToken(refreshToken)
-      .catch(err => console.error(`Failed to remove refreshToken ${refreshToken}: ${err.message}`));
+      .catch(cleanupErr => console.error(`Failed to remove the new refreshToken: ${redactError(cleanupErr, { secrets: [refreshToken] })}`));
     throw err;
   }
 };
