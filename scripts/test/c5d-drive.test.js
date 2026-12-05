@@ -965,7 +965,8 @@ test("Step 34 stages the api with --stage and promotes it only with the canary's
   assert.match(step33, /npm run rollback -- api --release <the serving api's release id> --plan/);
   assert.match(step33, /git merge-base --is-ancestor 3b6b4a50 <that commit>/);
   assert.match(step33, /refus/);
-  for (const step of [step33, step34]) assert.match(step, /HELD/);
+  // Applied 2026-12-04 (closeout: docs/evidence/c5d/activation/README.md).
+  for (const step of [step33, step34]) assert.match(step.split("\n")[0], /\[APPLIED/);
   // Step 32 keeps both deletions.
   const step32 = doc.slice(doc.indexOf("### Step 32:"), doc.indexOf("### Step 33:"));
   assert.equal((step32.match(/gcloud storage rm 'gs:\/\/graffiticode-command-staging\//g) ?? []).length, 2);

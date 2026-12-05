@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+  "recordedAt": "2026-12-04T21:33:18.974027+00:00",
+  "scope": "Step 34 step 2 retirement decisions and operator verification only. Does not mark Step 34 complete.",
+  "operator": "Codex, using existing operator credentials. These are execution records, not independent review.",
+  "namedOwnerDecisions": [
+    {
+      "revision": "l0013r-rmwl2casf-31e8b9",
+      "planDigest": "f8c85a8676ada07e20bbb2ef24979b829bb474640cd65c76838f5f3ee2ee1527",
+      "ownerInstruction": "run it",
+      "reason": "Owner-approved C5a 13th anonymous capture, deliberately finished failed after rate-limited reserve; missing artifact only.",
+      "proofWaitSatisfied": true
+    },
+    {
+      "revision": "l0013r-rmwmhjmoi-17a112",
+      "planDigest": "f50251eff18ee4cb2797ed864c4cc779d88866370b75eeb7c8c66a4e65e3f779",
+      "ownerInstruction": "i approve #3",
+      "reason": "C5a passed run r36074e: 13th anonymous quota command, deliberately finished failed with result unavailable and no publication; missing artifact only.",
+      "proofWaitSatisfied": false,
+      "earlyTagRemovalInstruction": "remove tags now; applied to #3"
+    }
+  ],
+  "fourth": {
+    "revision": "l0013r-rmx7z424s-cb82a1",
+    "ownerInstructions": [
+      "do #4",
+      "remove tag now"
+    ],
+    "recoveryReportEmpty": true,
+    "recoveryWaiverUsed": false,
+    "proofWaitSatisfied": false
+  },
+  "otherScope": "Neither waiver covers any other plan. No command outcome, IAM grant, or legacy-command hold was changed.",
+  "files": [
+    {
+      "file": "c5d-revision-retirements-2026-12-04-codex.json",
+      "sha256": "53aac159ef145c4ff45a4c308daaf2827c0f3fbf861c15ba2d4a56eb3db82581"
+    },
+    {
+      "file": "c5d-fourth-revision-retirement-2026-12-04-codex.json",
+      "sha256": "8df5e9b9713e5f2c89ed554d85315475c557e4fff2a829fca514ebd1ac0a9a34"
+    }
+  ]
+}

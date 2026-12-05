@@ -3097,7 +3097,7 @@ Stop the drive, run no further phase, and go to §10 from the earliest step that
      - It would be drafted as a runner phase, with tests, for review before use. Without it, #468's coverage is its own tests (`packages/policy/src/bind-http.spec.ts`).
 2. **The template: decided (2026-11-23).** Reuse `egress-proxy-9a1404b049a2` only if all of §4.2's checks pass, including the full logical user-data digest. Otherwise build a new template.
 
-### Step 33: the api's rollback floor, `C5d-v9` [HELD: draft #443, refreshed 2026-12-03]
+### Step 33: the api's rollback floor, `C5d-v9` [APPLIED: #443 merged `e9f44bff`, 2026-12-04]
 
 Decision 4: before activation, an api baseline at `3b6b4a50` marked `floor: true` (milestone `C5d-v9`). The first activated api binds snap chains' artifacts to registry 9, which a registry-8 api can't read.
 
@@ -3127,7 +3127,23 @@ Decision 4: before activation, an api baseline at `3b6b4a50` marked `floor: true
   4. **After Step 34's step 1:** `npm run rollback -- api --release <step 1's release id> --plan` prints `restoreTraffic` naming the api that served before step 1, whose commit passes the same test: allowed.
 - **Rollback:** revert #443. Nothing has activated yet, so no artifact depends on registry 9.
 
-### Step 34: activation (C5d slice 4, five ordered steps) [HELD: drafts #445, #444 and graffiticode-app#172, refreshed 2026-12-03]
+### Step 34: activation (C5d slice 4, five ordered steps) [APPLIED: complete 2026-12-04, accepted 2026-12-05]
+
+**Closeout:** [`docs/evidence/c5d/activation/README.md`](evidence/c5d/activation/README.md).
+- Step 1: `api-rmx98ugtb-50c118`, #445.
+- Step 2: `l0013r-rmx9dz7zh-6be9bb`, #444. All four upload-capable revisions are retired, with two owner-named recovery waivers and two owner-directed early tag removals.
+- Step 3: drain clean.
+- Step 4: catch-up selected 0.
+- Step 5: `console-rmx9i5sbp-2cc2b5`, graffiticode-app#172.
+- L0187 follow-up: `PUBLIC_URL_L0187` and `l0187.graffiticode.org` on l0013r's egress allowlist (#543).
+  - Proxy template `egress-proxy-235d5d625526`, config `b86f2bdf…`.
+  - Secret `egress-proxy-cert-l0187-graffiticode-org`, readable only by `egress-proxy@` (its one secret-level binding).
+  - api `api-rmx9qc4gs-0ff85c`.
+  - A canary L0187 capture passed.
+  - Unlisted-host refusal for the l0013 class is configuration-verified, not live-probed.
+
+The legacy command `c:f54ea9f1…` stays held. The plan below is kept as written.
+
 
 Each step needs its own approval, after Steps 32a and 33. Before step 1 (state read 2026-12-03 in brackets):
 - **the drive passed:** Step 32a's fresh drive, 82 checks across 18 phases, evidence in `docs/evidence/c5d/step32a/`, infrastructure torn down;

@@ -1,0 +1,225 @@
+{
+  "$comment": "Operator verification (Claude, the release operator), not independent review. Results only: no credentials or synthetic values.",
+  "step1PostPromotionPostCompileBridge": {
+    "key": "canary:56cdd56a:snap",
+    "commandId": "c:d19a2638bea37da7776210a79e08ad7c83cdf9a3b4c7a40780fe4308aebf58ff",
+    "item": "7vwaCAIyMNCJEzgIfyYY",
+    "results": [
+      {
+        "name": "bridge command",
+        "ok": true,
+        "detail": "HTTP 200; command c:d19a2638bea37da7776210a79e08ad7c83cdf9a3b4c7a40780fe4308aebf58ff completed (= recorded key's); errors []"
+      },
+      {
+        "name": "bridge url",
+        "ok": true,
+        "detail": "https://storage.googleapis.com/graffiticode-thumbnails/7vwaCAIyMNCJEzgIfyYY.png?v=fa3bbbd8cb299ee5"
+      },
+      {
+        "name": "stored result",
+        "ok": true,
+        "detail": "record completed, key matches, stored url = returned"
+      },
+      {
+        "name": "published sequence",
+        "ok": true,
+        "detail": "1 reservation(s), reserved 29, published 29 at generation 1796411846518777"
+      },
+      {
+        "name": "object metadata",
+        "ok": true,
+        "detail": "commandId = command; generation 1796411211472026 -> 1796411846518777; metadata keys captureSequence,commandId,item,sha256"
+      },
+      {
+        "name": "replay",
+        "ok": true,
+        "detail": "same command and outcome (effects replayed); one reservation; generation 1796411846518777 and next 30 unchanged"
+      }
+    ],
+    "before": {
+      "generation": "1796411211472026",
+      "next": 29
+    },
+    "after": {
+      "generation": "1796411846518777",
+      "captureSequence": "29",
+      "next": 30
+    }
+  },
+  "step2BeforeRetirementBridge": {
+    "key": "canary:e6f655ae:snap",
+    "commandId": "c:25292f9dde08a3b2c94409f19ecd3260e0207c5e4e14f1ea6bafaf4342e3684d",
+    "item": "7vwaCAIyMNCJEzgIfyYY",
+    "results": [
+      {
+        "name": "bridge command",
+        "ok": true,
+        "detail": "HTTP 200; command c:25292f9dde08a3b2c94409f19ecd3260e0207c5e4e14f1ea6bafaf4342e3684d completed (= recorded key's); errors []"
+      },
+      {
+        "name": "bridge url",
+        "ok": true,
+        "detail": "https://storage.googleapis.com/graffiticode-thumbnails/7vwaCAIyMNCJEzgIfyYY.png?v=fa3bbbd8cb299ee5"
+      },
+      {
+        "name": "stored result",
+        "ok": true,
+        "detail": "record completed, key matches, stored url = returned"
+      },
+      {
+        "name": "published sequence",
+        "ok": true,
+        "detail": "1 reservation(s), reserved 30, published 30 at generation 1796414115693864"
+      },
+      {
+        "name": "object metadata",
+        "ok": true,
+        "detail": "commandId = command; generation 1796411846518777 -> 1796414115693864; metadata keys captureSequence,commandId,item,sha256"
+      },
+      {
+        "name": "replay",
+        "ok": true,
+        "detail": "same command and outcome (effects replayed); one reservation; generation 1796414115693864 and next 31 unchanged"
+      }
+    ],
+    "before": {
+      "generation": "1796411846518777",
+      "next": 30
+    },
+    "after": {
+      "generation": "1796414115693864",
+      "captureSequence": "30",
+      "next": 31
+    },
+    "pinnedRevision": "l0013r-rmx9dz7zh-6be9bb"
+  },
+  "step5ConsoleGenerateReplay": {
+    "thumbnailsBase": "https://storage.googleapis.com/graffiticode-thumbnails",
+    "snapItem": {
+      "id": "Jc3PbFb3BapRMkYxryLm",
+      "mark": 1,
+      "reused": false
+    },
+    "compile": {
+      "status": 200,
+      "command": {
+        "commandId": "c:a57483b83dcb6ac10e11e98d9924b81e103cbbe4ce1f30362d72647c24dc079e",
+        "outcome": "completed",
+        "statusUrl": "/command/c%3Aa57483b83dcb6ac10e11e98d9924b81e103cbbe4ce1f30362d72647c24dc079e"
+      },
+      "url": "https://storage.googleapis.com/graffiticode-thumbnails/7vwaCAIyMNCJEzgIfyYY.png?v=fa3bbbd8cb299ee5"
+    },
+    "checks": {
+      "configNewBucket": true,
+      "compileCompleted": true,
+      "urlUnderNewBucket": true,
+      "newCapture": true,
+      "tileLoads": true
+    },
+    "gallery": {
+      "snapItemMark": 1,
+      "shownInGallery": false
+    }
+  },
+  "l0187RolloutL0179Bridge": {
+    "key": "canary:4d653f9a:snap",
+    "commandId": "c:e66f13273e10b28ada6117c89a14e7765e64d14f0fac53776c9f19cd8f9d7e46",
+    "item": "7vwaCAIyMNCJEzgIfyYY",
+    "results": [
+      {
+        "name": "bridge command",
+        "ok": true,
+        "detail": "HTTP 200; command c:e66f13273e10b28ada6117c89a14e7765e64d14f0fac53776c9f19cd8f9d7e46 completed (= recorded key's); errors []"
+      },
+      {
+        "name": "bridge url",
+        "ok": true,
+        "detail": "https://storage.googleapis.com/graffiticode-thumbnails/7vwaCAIyMNCJEzgIfyYY.png?v=fa3bbbd8cb299ee5"
+      },
+      {
+        "name": "stored result",
+        "ok": true,
+        "detail": "record completed, key matches, stored url = returned"
+      },
+      {
+        "name": "published sequence",
+        "ok": true,
+        "detail": "1 reservation(s), reserved 32, published 32 at generation 1796433062848829"
+      },
+      {
+        "name": "object metadata",
+        "ok": true,
+        "detail": "commandId = command; generation 1796421599952849 -> 1796433062848829; metadata keys captureSequence,commandId,item,sha256"
+      },
+      {
+        "name": "replay",
+        "ok": true,
+        "detail": "same command and outcome (effects replayed); one reservation; generation 1796433062848829 and next 33 unchanged"
+      }
+    ],
+    "before": {
+      "generation": "1796421599952849",
+      "next": 32
+    },
+    "after": {
+      "generation": "1796433062848829",
+      "captureSequence": "32",
+      "next": 33
+    }
+  },
+  "l0187Capture": {
+    "key": "canary:83fe125b:snap",
+    "commandId": "c:c31bd4420300f28263d3d37cf63a5df7c4991840ca92cbf736440723b92c4509",
+    "item": "rEBxVJ7Zl7LMJtEFLbjc",
+    "results": [
+      {
+        "name": "bridge command",
+        "ok": true,
+        "detail": "HTTP 200; command c:c31bd4420300f28263d3d37cf63a5df7c4991840ca92cbf736440723b92c4509 completed; errors []"
+      },
+      {
+        "name": "url",
+        "ok": true,
+        "detail": "https://storage.googleapis.com/graffiticode-thumbnails/rEBxVJ7Zl7LMJtEFLbjc.png?v=8cbdc1b69e1643ea"
+      },
+      {
+        "name": "pin",
+        "ok": false,
+        "detail": "revisions null"
+      },
+      {
+        "name": "published sequence",
+        "ok": true,
+        "detail": "1 reservation(s), reserved 1, published 1 at generation 1796434974413927"
+      },
+      {
+        "name": "object metadata",
+        "ok": true,
+        "detail": "commandId = command; generation none -> 1796434974413927"
+      },
+      {
+        "name": "replay",
+        "ok": true,
+        "detail": "same command and outcome (effects replayed); one reservation; generation 1796434974413927 and next 2 unchanged"
+      },
+      {
+        "name": "tile",
+        "ok": true,
+        "detail": "200 image/png 60934 bytes"
+      }
+    ],
+    "before": {
+      "generation": null,
+      "next": null
+    },
+    "after": {
+      "generation": "1796434974413927",
+      "captureSequence": "1",
+      "next": 2
+    },
+    "created": true,
+    "pinnedRevision": "l0013r-rmx9dz7zh-6be9bb",
+    "pinField": "admission.stages.s0.revision",
+    "note": "The script first reported pin FAIL, reading command.revisions (null); the pin is admission.stages.s0.revision, read back separately."
+  }
+}

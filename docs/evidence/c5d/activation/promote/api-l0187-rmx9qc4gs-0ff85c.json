@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "service": "api",
+  "release": "rmx9qc4gs-0ff85c",
+  "revision": "api-rmx9qc4gs-0ff85c",
+  "networkHash": null,
+  "reviewer": "Operator verification (Claude, the release operator), not independent review: candidate checks by the deploy CLI plus two tag probes",
+  "reviewedAt": "2026-12-05T01:36:52.612Z",
+  "corpus": {
+    "ranAt": "2026-12-05T01:36:30.992Z",
+    "tasks": 2,
+    "failures": 0
+  },
+  "refusals": [],
+  "sourceCommit": "394083af9ef6c2cb97537aa66d0c6be0d3424e3b",
+  "image": "us-central1-docker.pkg.dev/graffiticode/services/api@sha256:af28c9b04f79d14e5c94b9086490ccff35de5648b8951c55b2ec27928cafa135",
+  "rollbackTarget": "api-rmx9ex84l-4791eb",
+  "notes": {
+    "contents": "vs serving 61026183: #544 (log redaction) and #543 (PUBLIC_URL_L0187) only",
+    "tagChecks": [
+      {
+        "name": "L0187 /form redirect",
+        "status": 302,
+        "location": "l0187.graffiticode.org/form",
+        "ok": true
+      },
+      {
+        "name": "access log redacts access_token on a 4xx",
+        "status": 400,
+        "at": "2026-12-05T01:36:30.992Z",
+        "logLine": "\"GET /data?id=probe-no-such-task&access_token=[redacted] HTTP/1.1\" 400 316 \"-\" \"c5d-l0187-redaction-probe\"",
+        "syntheticPresent": false,
+        "syntheticSha256Prefix": "38c89fb810ee9607"
+      }
+    ],
+    "precedingPhases": {
+      "proxy": "egress-proxy-235d5d625526 (b86f2bdf), verify-rollout match on both VMs, canary-k8npk 36/36, L0179 bridge capture 6/6",
+      "certificate": "egress-proxy-cert-l0187-graffiticode-org v1, one secretAccessor binding (egress-proxy@)"
+    }
+  }
+}

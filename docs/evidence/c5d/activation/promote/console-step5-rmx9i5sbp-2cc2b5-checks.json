@@ -1,0 +1,44 @@
+{
+  "ranAt": "2026-12-04T21:52:22.588Z",
+  "finishedAt": "2026-12-04T21:52:22.793Z",
+  "revision": "console-rmx9i5sbp-2cc2b5",
+  "results": [
+    {
+      "name": "candidate homepage",
+      "method": "GET",
+      "status": 200,
+      "at": "2026-12-04T21:52:22.793Z",
+      "bytes": 1800,
+      "sha256": "fd54b3fb76638ad9fe52d590f85053379d9487637682d223366faf1ef6ba33e9",
+      "ok": true
+    },
+    {
+      "name": "candidate shallow health and profile",
+      "method": "GET",
+      "status": 200,
+      "at": "2026-12-04T21:52:22.786Z",
+      "bytes": 332,
+      "sha256": "750c7e1b4993e7aece687904cdb38a2d032337b93c6b39f2a54d92d6805b1780",
+      "ok": true
+    },
+    {
+      "name": "candidate thumbnail configuration",
+      "method": "GET",
+      "status": 200,
+      "at": "2026-12-04T21:52:22.790Z",
+      "bytes": 30569,
+      "sha256": "f2b8b02d843054db2fd283b7733e57e94af3cdf4168c488e0da7068c046eb9bf",
+      "ok": true
+    },
+    {
+      "name": "existing canary thumbnail",
+      "method": "GET",
+      "status": 200,
+      "at": "2026-12-04T21:52:22.791Z",
+      "bytes": 18516,
+      "sha256": "fa3bbbd8cb299ee58b769594f7e6f3c66eb6a51229ede24e84cba26ea9c5c3ba",
+      "ok": true
+    }
+  ],
+  "failures": 0
+}

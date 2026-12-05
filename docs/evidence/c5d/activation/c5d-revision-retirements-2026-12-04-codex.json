@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "kind": "operator-execution",
+  "operator": "Codex using existing operator credentials",
+  "at": "2026-12-04T21:00:29.623052+00:00",
+  "second": {
+    "approval": {
+      "release": "rmwl2casf-31e8b9",
+      "revision": "l0013r-rmwl2casf-31e8b9",
+      "planDigest": "f8c85a8676ada07e20bbb2ef24979b829bb474640cd65c76838f5f3ee2ee1527",
+      "invocationId": "inv-9efc9673-28e0-408e-9be3-7b87211e3631",
+      "commandId": "c:399e8095f07904917f3de189a3ab0655610e48120267b2a45211471a46857457",
+      "reason": "Owner-approved C5a 13th anonymous capture, deliberately finished failed after rate-limited reserve; missing artifact only."
+    },
+    "verification": {
+      "at": "2026-12-04T20:45:45.002Z",
+      "revision": "l0013r-rmwl2casf-31e8b9",
+      "retiredAt": "2026-12-04T20:28:52.197Z",
+      "tagRemovedAt": "2026-12-04T20:45:20.274Z",
+      "formerTagHttpStatus": 404,
+      "checks": {
+        "revisionRetired": true,
+        "onlyApprovedPlanWaived": true,
+        "tagAbsent": true,
+        "targetHasNoTraffic": true,
+        "formerTagReturns404": true,
+        "quotaCommandStillFailed": true,
+        "quotaCommandHasNoResultOrPublication": true
+      },
+      "ok": true
+    },
+    "proofWaitSatisfied": true,
+    "completionNote": "The original runner stopped at a receipt.id versus legacy receipt.release mismatch. After verifying the tag-to-revision mapping, standard CLI --resume completed only tag removal."
+  },
+  "third": {
+    "approval": {
+      "release": "rmwmhjmoi-17a112",
+      "revision": "l0013r-rmwmhjmoi-17a112",
+      "planDigest": "f50251eff18ee4cb2797ed864c4cc779d88866370b75eeb7c8c66a4e65e3f779",
+      "invocationId": "inv-7e765c51-3def-4410-8472-de8f8e717a84",
+      "commandId": "c:9f5ec63dea0ef5e52cffe8bac68af9c4fb30ffd101d74d0c216049c34e58bde5",
+      "reason": "C5a passed run r36074e: 13th anonymous quota command, deliberately finished failed with result unavailable and no publication; missing artifact only."
+    },
+    "verification": {
+      "at": "2026-12-04T20:59:43.952Z",
+      "revision": "l0013r-rmwmhjmoi-17a112",
+      "retiredAt": "2026-12-04T20:53:03.081Z",
+      "tagRemovedAt": "2026-12-04T20:59:21.477Z",
+      "formerTagHttpStatus": 404,
+      "checks": {
+        "revisionRetired": true,
+        "onlyApprovedPlanWaived": true,
+        "tagAbsent": true,
+        "targetHasNoTraffic": true,
+        "formerTagReturns404": true,
+        "quotaCommandStillFailed": true,
+        "quotaCommandHasNoResultOrPublication": true
+      },
+      "ok": true
+    },
+    "proofWaitSatisfied": false,
+    "ownerDirectedEarlyTagRemoval": true,
+    "instruction": "User: remove tags now; applied only to #3",
+    "immediateRemoval": {
+      "at": "2026-12-04T20:59:21.941Z",
+      "revision": "l0013r-rmwmhjmoi-17a112",
+      "tag": "rmwmhjmoi-17a112",
+      "instruction": "User: remove tags now; limited to #3",
+      "skippedWaitMs": 526138,
+      "originalRetiredAt": "2026-12-04T20:53:03.081Z",
+      "originalRetirementId": "6c3abdfe-ff06-4f80-b0f5-ad132e48b364",
+      "outcome": "retired",
+      "report": []
+    }
+  },
+  "scope": "Only #2 and #3 were retired by this operator. #4 was not retired or untagged. No IAM or command-outcome changes were made."
+}

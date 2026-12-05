@@ -254,6 +254,8 @@ leaves that machine.
     - the first five host certificates (2026-10-18): 2027-11-19;
     - `storage.googleapis.com`, `app.graffiticode.org` and the language hosts (2026-10-20):
       2027-11-21;
+    - `l0187.graffiticode.org` (2026-12-05; C5d's L0187 follow-up, template
+      `egress-proxy-235d5d625526`): 2028-01-06;
     - the CA: 2036-10-15.
 
     Rotate the hosts by 2027-10-20.
