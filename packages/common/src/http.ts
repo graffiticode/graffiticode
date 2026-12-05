@@ -1,7 +1,7 @@
 import cors from "cors";
 import express from "express";
 import type { Express, NextFunction, Request, Response } from "express";
-import morgan from "morgan";
+import { accessLog, redactError } from "./redact.js";
 import {
   ConflictError,
   DeadlineExceededError,
@@ -94,7 +94,7 @@ export const buildHttpHandler = (handler: (req: any, res: any, next: NextFunctio
 // error came from outside it (a body the parser rejected).
 export const errorHandler = (err: Error, req: Request, res: Response, next: NextFunction): void => {
   if (res.headersSent) {
-    console.error(err);
+    console.error(redactError(err));
   } else {
     requestContextMiddleware(req, res, () => handleError(err, res));
   }
@@ -104,9 +104,9 @@ export const createHttpApp = (addRoutesFn: (app: Express) => void): Express => {
   const app = express();
 
   if (process.env.NODE_ENV === "production") {
-    app.use(morgan("combined"));
+    app.use(accessLog("combined"));
   } else {
-    app.use(morgan("dev"));
+    app.use(accessLog("dev"));
   }
   // Each request's id (request-context.ts), first, so every response names
   // it: a CORS preflight's, and a rejected body's. The parser's continuation

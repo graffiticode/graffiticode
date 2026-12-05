@@ -1,4 +1,5 @@
 import { NotFoundError, UnauthenticatedError } from "@graffiticode/common/errors";
+import { redactError } from "@graffiticode/common/redact";
 import { createLocalJWKSet, importJWK, jwtVerify, SignJWT } from "jose";
 
 const ISSUER = "urn:graffiticode:auth";
@@ -93,8 +94,7 @@ const buildGenerateTokens = ({ refreshTokenStorer, generateRefreshToken, createA
     ]);
     return { refreshToken, accessToken, firebaseCustomToken };
   } catch (err) {
-    console.log(err);
-    console.log(err.stack);
+    console.log(redactError(err));
     console.warn("Failed to generate ephemeral tokens, removing refreshToken");
     refreshTokenStorer.deleteRefreshToken(refreshToken)
       .catch(err => console.error(`Failed to remove refreshToken ${refreshToken}: ${err.message}`));

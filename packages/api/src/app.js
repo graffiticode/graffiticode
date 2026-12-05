@@ -5,7 +5,7 @@ import express from "express";
 import { randomUUID } from "node:crypto";
 import methodOverride from "method-override";
 import { createRequire } from "module";
-import morgan from "morgan";
+import { accessLog, redactError, redactText, redactUrl } from "@graffiticode/common/redact";
 import cors from "cors";
 import { buildValidateToken } from "./auth.js";
 import { buildModelCache, parseModelCacheConfig } from "./model-cache.js";
@@ -136,7 +136,7 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
   app.all("*", (req, res, next) => {
     if (req.headers.host.match(/^localhost/) === null) {
       if (req.headers["x-forwarded-proto"] !== "https" && env === "production") {
-        console.log("app.all redirecting headers=" + JSON.stringify(loggableHeaders(req.headers), null, 2) + " url=" + req.url);
+        console.log("app.all redirecting headers=" + JSON.stringify(loggableHeaders(req.headers), null, 2) + " url=" + redactUrl(req.url));
         res.redirect(["https://", req.headers.host, req.url].join(""));
       } else {
         next();
@@ -147,10 +147,10 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
   });
 
   if (["development", "test"].includes(env)) {
-    app.use(morgan("dev"));
+    app.use(accessLog("dev"));
     app.use(errorHandler({ dumpExceptions: true, showStack: true }));
   } else {
-    app.use(morgan("combined", {
+    app.use(accessLog("combined", {
       skip: (req, res) => res.statusCode < 400
     }));
   }
@@ -227,7 +227,7 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
       try {
         res.status(200).json({ status: "success", data: await sweep(), error: null });
       } catch (e) {
-        console.log(`ERROR command sweep: ${e?.message}`);
+        console.log(`ERROR command sweep: ${redactText(e?.message)}`);
         res.status(503).json({ status: "error", error: { code: 503, message: "sweep failed; the next one continues" }, data: null });
       }
     });
@@ -265,7 +265,7 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
 
   // Error handling
   app.use((err, req, res, next) => runInRequestContext(req, () => {
-    console.error(err);
+    console.error(redactError(err));
     res.set("Cache-Control", "no-store");
     res.sendStatus(500);
   }));
