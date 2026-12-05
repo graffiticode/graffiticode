@@ -11,7 +11,8 @@ Plan: [`docs/c5d-snapshot-commands-plan.md`](../../../c5d-snapshot-commands-plan
 **Attribution.** Unless a file says otherwise, everything here is **operator verification**, not independent review:
 - Claude ran steps 1, 3 to 5, and the L0187 rollout, and ran revision `rmwjzlgz6`'s retirement in step 2.
 - Codex ran the other three step 2 retirements, under the owner's named decisions. The `*-codex.json` files are Codex's own execution records.
-- The two `promote/` files with a "Codex" reviewer are Codex's reviews of operator-produced records, with no independent live probes. Each file records its own scope.
+- For step 1's API promotion, Codex reviewed local records and made no independent live probes.
+- For step 5's console promotion, Codex reviewed the source and local records and made four independent anonymous public GET checks. It performed no browser grid check or new capture. Each `promote/` file records its own scope.
 
 The legacy command `c:f54ea9f1…` **stays held** throughout (pending/admitted, generation 11, act 1, no lift). Activation never lifts it.
 
@@ -27,7 +28,7 @@ The legacy command `c:f54ea9f1…` **stays held** throughout (pending/admitted, 
 - **Promoted** with [`promote/api-step1-rmx98ugtb-50c118.json`](promote/api-step1-rmx98ugtb-50c118.json).
 - **After promotion:**
   - `canary-slzfr` 36/36;
-  - one canary bridge capture through `POST /command` (5/5). Its result was read from Policy's database (accepted by the owner);
+  - one canary capture through `POST /command` (5/5). Its result was read from Policy's database (accepted by the owner);
   - one canary capture through the legacy `POST /compile` bridge, plus a replay (6/6, [`captures.json`](captures.json)). That closed the bridge coverage gap.
 - **Later release:** a separate release by another session (`api-rmx9ex84l-4791eb`, `61026183`, #541 and #540) replaced the step-1 revision with the step-1 env intact. That made step 1's original rollback target unusable; the owner set a forward `INTERPRETER_L0013=off` release as step 1's rollback path.
 
