@@ -72,7 +72,7 @@ const safeJson = (value: unknown): string => {
 // morgan's own formats with :url and :referrer replaced (morgan 1.10), so the
 // line is otherwise exactly what it was. `dev` is its uncoloured form.
 const FORMATS = {
-  combined: ':remote-addr - :remote-user [:date[clf]] ":method :gc-redacted-url HTTP/:http-version" :status :res[content-length] ":gc-redacted-referrer" ":user-agent"',
+  combined: ":remote-addr - :remote-user [:date[clf]] \":method :gc-redacted-url HTTP/:http-version\" :status :res[content-length] \":gc-redacted-referrer\" \":user-agent\"",
   dev: ":method :gc-redacted-url :status :response-time ms - :res[content-length]",
 } as const;
 

@@ -94,7 +94,7 @@ describe("accessLog", () => {
       .set("User-Agent", "synthetic-agent");
     expect(lines).toHaveLength(1);
     expect(leaks(lines[0])).toBe(false);
-    expect(lines[0]).toMatch(new RegExp(`"GET /data\\?id=probe&access_token=\\[redacted\\] HTTP/1\\.1" 400 \\d+ "https://console\\.example/items\\?access_token=\\[redacted\\]" "synthetic-agent"`));
+    expect(lines[0]).toMatch(/"GET \/data\?id=probe&access_token=\[redacted\] HTTP\/1\.1" 400 \d+ "https:\/\/console\.example\/items\?access_token=\[redacted\]" "synthetic-agent"/);
   });
 
   it("redacts the request line of a redirect, whose Location it never logs", async () => {
