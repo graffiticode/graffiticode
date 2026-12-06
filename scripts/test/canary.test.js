@@ -218,6 +218,20 @@ const world = async ({ tweak = {} } = {}) => {
           body = { ...body, id: `${body.id}+${encodeChainId([dataTask])}` };
         }
         const withId = res => ({ ...res, json: { ...res.json, id: body.id } });
+        // C5d (`snap`): a compile of a capture. Retired (D4, BRIDGE_L0013=off)
+        // it starts nothing; on, the bridge captures under a fresh key.
+        const snapTaskOf = decodeChainId(body.id).map(t => tasks.get(t)).find(t => t?.lang === "0013");
+        if (snapTaskOf) {
+          if (tweak.snapBridgeRetired) {
+            return withId(ok({ errors: [{ message: "Error: saves through POST /compile are retired for L0013, send them as POST /command", code: "bridge-retired" }] }));
+          }
+          const item = snapTaskOf.code[1].elts[0];
+          const captures = snaps.itemCaptures.get(item) ?? { item, nextCaptureSequence: 1 };
+          snaps.itemCaptures.set(item, { ...captures, nextCaptureSequence: captures.nextCaptureSequence + 1 });
+          const prior = snaps.objects.get(`${item}.png`);
+          snaps.objects.set(`${item}.png`, { ...prior, generation: String(Number(prior?.generation ?? 1000) + 1) });
+          return withId(ok({ data: { url: `https://storage.googleapis.com/${snaps.bucket}/${item}.png?v=bridged` }, errors: [] }));
+        }
         const saving = decodeChainId(body.id).some(t => (tasks.get(t).code.src ?? "").includes("save-to-itembank"));
         // `commands` (C6, COMMANDS_L0176=on): the bridge runs a save as a
         // command. Its key is then the command's: Policy's legacy route
@@ -1133,6 +1147,24 @@ test("a domain route names the service its mapping serves; the env is the deploy
 const SNAP_ITEM = "7vwaCAIyMNCJEzgIfyYY";
 const SNAP_CHECKS = ["snap command", "snap url", "snap sequence", "snap command id", "snap retry"];
 const snapRun = (w, over = {}, opts = {}) => run(w, { snap: SNAP_ITEM, snapOnly: true, connectionId: null, ...over }, opts);
+
+test("--snap with L0013's bridge retired (D4): a compile of the capture is refused bridge-retired and captures nothing", async () => {
+  const w = await world({ tweak: { snapBridgeRetired: true } });
+  const { ok, results } = await snapRun(w, { snapBridgeRetired: true });
+  assert.equal(ok, true, JSON.stringify(results));
+  assert.deepEqual(results.map(r => r.name), [...SNAP_CHECKS, "snap compile: bridge retired"]);
+  assert.equal(w.snaps.itemCaptures.get(SNAP_ITEM).nextCaptureSequence, 2, "only the command captured");
+  // An api whose bridge still captures fails the check.
+  const live = await world();
+  const out = await snapRun(live, { snapBridgeRetired: true });
+  assert.equal(out.ok, false);
+  const failed = out.results.filter(r => !r.ok);
+  assert.deepEqual(failed.map(r => r.name), ["snap compile: bridge retired"]);
+  assert.match(failed[0].detail, /next capture sequence 2 -> 3/);
+  // Without the option, no compile is sent.
+  const plain = await world({ tweak: { snapBridgeRetired: true } });
+  assert.deepEqual((await snapRun(plain)).results.map(r => r.name), SNAP_CHECKS);
+});
 
 test("--snap: captures the item through a connectionless command, published with its reserved sequence and command id, once per key", async () => {
   const w = await world();

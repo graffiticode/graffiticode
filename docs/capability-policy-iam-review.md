@@ -3249,6 +3249,48 @@ Each step needs its own approval, after Steps 32a and 33. Before step 1 (state r
    - **Read-back:** the thumbnail grid loads from the new bucket, and a fresh "Generate thumbnail" shows the new capture.
    - **Rollback:** revert its release; the old bucket is frozen, stale and not wrong.
 
+### Step 35: D4 with C5c, L0013's bridge off and the old bucket's grants [HELD: drafted; nothing applied]
+
+**Decision (owner, 2026-12-05):** new captures require sign-in. Public thumbnails stay anonymous to view, and signed-in users may still capture public items they don't own. Usage, coverage limits and the proposed notice: [`docs/evidence/c5/d4/README.md`](evidence/c5/d4/README.md).
+
+**Live state, read 2026-12-06:**
+- `gs://graffiticode.appspot.com` (fine-grained, etag `CAQ=`): `roles/storage.objectAdmin` names exactly `l0013-run` and `l0013r-run`. Its other bindings are `firebase-storage@system` (`storage.admin`) and the project's legacy owner, editor and viewer roles.
+- No object under `thumbnails/` carries a per-object ACL entry for either account (33 objects read).
+- `gs://graffiticode-thumbnails`: neither account holds a role.
+- The project: neither account holds a role.
+- Policy Troubleshooter: `l0013r-run` has `storage.objects.create` on the old bucket through `objectAdmin`, and through nothing else.
+- Outside C5c: `l0013r-run` also holds `objectAdmin` on `gs://graffiticode-l0013-evidence`. It is unchanged here and listed for a separate decision.
+
+**Order.** Each step needs its own approval; stop on any failure.
+0. **Preconditions.**
+   - The bridge-usage window is read again after 2026-12-07T03:23Z, with the same query.
+   - The owner accepts it and the transition notice.
+   - The PR is merged, pinned to its reviewed head.
+1. **The api** (`BRIDGE_L0013=off`, with the bridge change), from that merge commit.
+   - **Stage:** `npm run deploy -- api --stage`. On the tag URL:
+     - The canary job with its standard args: 36/36.
+     - `node scripts/canary.js --uid <canary> --snap 7vwaCAIyMNCJEzgIfyYY --snap-only --api-url <tag URL>`: the five snap checks and `snap compile: bridge retired` pass, so the capture runs through `POST /command` and the same capture as a compile is refused and captures nothing.
+     - One anonymous `POST /compile` of the snap task answers `bridge-retired`, with the sign-in message, and Policy records no command.
+   - **Promote** with operator evidence, then run the same three checks on production.
+   - **Rollback:** `npm run rollback -- api --env production --release <id>` restores the previous revision, and with it the bridge (and anonymous capture). That would need its own announcement.
+2. **C5c**, after step 1 is promoted and verified. Read, edit and write once, under the read's etag:
+   ```
+   gcloud storage buckets get-iam-policy gs://graffiticode.appspot.com --project=graffiticode --format=json > old-before.json
+   node scripts/c5c/old-bucket-grants.js edit old-before.json > old-intended.json   # review the diff
+   gcloud storage buckets set-iam-policy gs://graffiticode.appspot.com old-intended.json --project=graffiticode
+   gcloud storage buckets get-iam-policy gs://graffiticode.appspot.com --project=graffiticode --format=json > old-after.json
+   gcloud storage buckets get-iam-policy gs://graffiticode-thumbnails --project=graffiticode --format=json > new-after.json
+   node scripts/c5c/old-bucket-grants.js check old-after.json new-after.json            # exits 1 on any L0013 binding
+   ```
+   - **The check (plan test 8):** for each account, each bucket, and `storage.objects.create` and `storage.objects.delete`:
+     - run `gcloud policy-intelligence troubleshoot-policy iam //storage.googleapis.com/projects/_/buckets/<bucket> --principal-email=<account> --permission=<permission> --project=graffiticode`;
+     - its `allowPolicyExplanation.allowAccessState` must be `ALLOW_ACCESS_STATE_NOT_GRANTED`.
+   - **The plan's denied test write** would need a token for each account, which is a new grant, so the Troubleshooter stands in for it. An actual write as each account needs its own approval and a time-limited window.
+   - **Rollback:** `gcloud storage buckets add-iam-policy-binding gs://graffiticode.appspot.com --member=serviceAccount:<account> --role=roles/storage.objectAdmin` for each account restores the old grants. `l0013r` refuses to upload regardless (`snap runs only as a command`, C5d step 2).
+3. **Evidence** in `docs/evidence/c5/d4/`: the release receipts, the canary results, the four policies (before, intended and after for the old bucket, and after for the new one), the check's output and the eight Troubleshooter results.
+
+**Unchanged:** the legacy command `c:f54ea9f1…` stays held; Broker's `objectUser` on the new bucket; public read of the new bucket; the old bucket's objects (deleting them is out of scope).
+
 ## 4. Verification (read-only)
 
 | After step | Check | Expected |

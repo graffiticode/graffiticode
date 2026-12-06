@@ -236,6 +236,7 @@ An intent's `scope` becomes `{ kind: "connection", id }` or `{ kind: "item", id 
 - **Anonymous callers** are admitted only through the D2 bridge, as provenance **`anonymous`** with subject `anonymous`. Each compile gets a fresh key, as today. `POST /command` keeps requiring sign-in.
 - **The rate limit** is 12 public-exception captures per item per hour, across all non-owner callers, counted in Policy (`item-captures/{item}`). Owners have no per-item limit.
 - **Ending the exception** is a separate, announced decision after D3. Because anonymous capture is bridge-only, **L0013's D4 waits for it**.
+- **Decided 2026-12-05 (owner):** the exception ends for anonymous callers. New captures require sign-in; thumbnails stay public to view; signed-in non-owners keep the public-item capture above. D4 (`BRIDGE_L0013=off`) is what ends it, announced with the notice in [`docs/evidence/c5/d4/README.md`](evidence/c5/d4/README.md).
 
 ### 5. Broker matches credential to scope
 
@@ -746,7 +747,7 @@ Also:
 ## 6. Out of scope
 
 - Repair and materialization for L0013.
-- Ending the public-capture exception.
+- Ending the public-capture exception. (Since decided for anonymous callers, 2026-12-05: §2 decision 4.)
 - Retiring registry 8 (its own gate, decision 2).
 - Deleting old thumbnails from `graffiticode.appspot.com`.
 - Anonymous `POST /command`.

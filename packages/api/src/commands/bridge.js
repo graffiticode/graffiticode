@@ -9,11 +9,12 @@
 //     first such stage's language.
 //
 //   BRIDGE_LNNNN (D4): the bridge is on unless set to "off". Off, a compile
-//   that reaches that language's write starts nothing: a key that already
-//   holds a command is answered from its record, and anything else is refused
-//   `bridge-retired`, naming POST /command. Every bridged compile logs one
-//   `bridge` line (language, outcome, key kind, user agent), the telemetry D4
-//   waits on.
+//   that reaches a write in that language (any of the chain's writes, not
+//   only the first) starts nothing: a key that already holds a command is
+//   answered from its record, and anything else is refused `bridge-retired`,
+//   naming POST /command (and, to an anonymous caller, sign-in: POST /command
+//   has no anonymous form). Every bridged compile logs one `bridge` line
+//   (language, outcome, key kind, user agent), the telemetry D4 waited on.
 //
 //   runCommand({ ... }) -> { protocol: "legacy" | "none" } | { protocol: "command", state, reused }
 //     Allocates (or finds) the key's command and runs it when this request
@@ -34,7 +35,10 @@
 //     a capture) is refused `connection-required` without a connection.
 //   - An anonymous compile (no user) runs as an anonymous command through
 //     this bridge only, never through POST /command; Policy allows it only as
-//     a public capture (decision 4).
+//     a public capture (decision 4). With BRIDGE_L0013=off (D4) there is no
+//     anonymous capture: the public-capture exception for anonymous callers
+//     ended (owner decision 2026-12-05). Signed-in non-owners may still
+//     capture a public item through POST /command.
 //   - A chain in a language whose function writes outside command control
 //     (L0013's legacy upload, `writesOutsideCommands`) never falls back to the
 //     legacy compile once that language's commands are on: what would have
@@ -280,7 +284,9 @@ export const buildCommandBridge = ({ eligible, getRunner, compileEnvelope, newKe
         ? refusal("Error: this chain writes through a connection; select one", "connection-required")
         : refusal(`Error: permission denied (${restricted})`, restricted);
     }
-    if (!bridgeEnabled(lang, env)) {
+    // Retired if any write's language is (C6's rule names only the first).
+    const retired = (verdict.writes?.map(w => w.lang) ?? [lang]).find(l => !bridgeEnabled(l, env));
+    if (retired) {
       // Retired (D4): nothing new starts from a compile. A key that already
       // holds a command is answered from its record.
       if (idempotencyKey && !anonymous) {
@@ -292,12 +298,15 @@ export const buildCommandBridge = ({ eligible, getRunner, compileEnvelope, newKe
           held = null;
         }
         if (held?.protocol === "command") {
-          await note("retired-served", lang);
+          await note("retired-served", retired);
           return compileEnvelope(held);
         }
       }
-      await note("retired-refused", lang);
-      return { errors: [failure(`Error: saves through POST /compile are retired for L${normalizeLang(lang)}, send them as POST /command`, "bridge-retired")] };
+      await note("retired-refused", retired);
+      const message = anonymous
+        ? `Error: anonymous writes through POST /compile are retired for L${normalizeLang(retired)}; sign in and send them as POST /command`
+        : `Error: saves through POST /compile are retired for L${normalizeLang(retired)}, send them as POST /command`;
+      return { errors: [failure(message, "bridge-retired")] };
     }
     let ran;
     try {

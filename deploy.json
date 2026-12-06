@@ -186,7 +186,8 @@
         "SYSTEM_SIGNING_STAGES_BURST": "10",
         "COMMANDS_L0013": "on",
         "COMMAND_SCOPES": "on",
-        "INTERPRETER_L0013": "on"
+        "INTERPRETER_L0013": "on",
+        "BRIDGE_L0013": "off"
       },
       "smoke": [
         {
