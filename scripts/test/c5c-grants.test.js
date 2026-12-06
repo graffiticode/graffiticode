@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { grantsCheck, L0013_ACCOUNTS, removeOldBucketGrants } from "../lib/c5c-grants.js";
+import { grantsCheck, L0013_ACCOUNTS, NEW_BUCKET, OLD_BUCKET, removeOldBucketGrants } from "../lib/c5c-grants.js";
 
 // The old bucket's policy as read live on 2026-12-06 (etag CAQ=).
 const OLD = {
@@ -32,7 +32,7 @@ test("the edit drops exactly objectAdmin's two L0013 members, keeps the etag and
   const next = removeOldBucketGrants(OLD);
   assert.equal(next.etag, "CAQ=");
   assert.deepEqual(next.bindings, OLD.bindings.slice(0, 3));
-  assert.equal(grantsCheck({ old: next, new: NEW }).ok, true);
+  assert.equal(grantsCheck({ [OLD_BUCKET]: next, [NEW_BUCKET]: NEW }).ok, true);
 });
 
 test("the edit keeps any other member of the objectAdmin binding", () => {
@@ -53,8 +53,37 @@ test("the check fails while either bucket names an L0013 account", () => {
   const today = grantsCheck({ "graffiticode.appspot.com": OLD, "graffiticode-thumbnails": NEW });
   assert.equal(today.ok, false);
   assert.equal(today.problems.length, 2);
-  const onNew = grantsCheck({ old: removeOldBucketGrants(OLD), new: { ...NEW, bindings: [...NEW.bindings, { role: "roles/storage.objectViewer", members: [L0013_ACCOUNTS[0]] }] } });
-  assert.deepEqual(onNew.problems, [`new: ${L0013_ACCOUNTS[0]} holds roles/storage.objectViewer`]);
+  const onNew = grantsCheck({ [OLD_BUCKET]: removeOldBucketGrants(OLD), [NEW_BUCKET]: { ...NEW, bindings: [...NEW.bindings, { role: "roles/storage.objectViewer", members: [L0013_ACCOUNTS[0]] }] } });
+  assert.deepEqual(onNew.problems, [`${NEW_BUCKET}: ${L0013_ACCOUNTS[0]} holds roles/storage.objectViewer`]);
+});
+
+test("the check fails on missing, extra or malformed readbacks: evidence, not an absence of findings", () => {
+  const cleared = removeOldBucketGrants(OLD);
+  const fails = (policies, pattern) => {
+    const r = grantsCheck(policies);
+    assert.equal(r.ok, false, JSON.stringify(policies));
+    assert.ok(r.problems.some(p => pattern.test(p)), `${pattern} in ${JSON.stringify(r.problems)}`);
+  };
+  fails(undefined, /no bucket readbacks/);
+  fails(null, /no bucket readbacks/);
+  fails([], /no bucket readbacks/);
+  fails({}, new RegExp(`${OLD_BUCKET}: no readback`));
+  fails({ [OLD_BUCKET]: cleared }, new RegExp(`${NEW_BUCKET}: no readback`));
+  fails({ old: cleared, new: NEW }, /no readback/);
+  fails({ [OLD_BUCKET]: cleared, [NEW_BUCKET]: NEW, other: NEW }, /other: not a thumbnails bucket/);
+  fails({ [OLD_BUCKET]: {}, [NEW_BUCKET]: {} }, /no etag/);
+  fails({ [OLD_BUCKET]: {}, [NEW_BUCKET]: {} }, /no bindings/);
+  fails({ [OLD_BUCKET]: cleared, [NEW_BUCKET]: null }, /not a policy object/);
+  fails({ [OLD_BUCKET]: cleared, [NEW_BUCKET]: "CAI=" }, /not a policy object/);
+  fails({ [OLD_BUCKET]: cleared, [NEW_BUCKET]: { etag: "CAI=", bindings: [] } }, /no bindings/);
+  fails({ [OLD_BUCKET]: cleared, [NEW_BUCKET]: { etag: "CAI=", bindings: {} } }, /no bindings/);
+  fails({ [OLD_BUCKET]: cleared, [NEW_BUCKET]: { bindings: NEW.bindings } }, /no etag/);
+  fails({ [OLD_BUCKET]: cleared, [NEW_BUCKET]: { ...NEW, bindings: [null] } }, /binding 0 is not an object/);
+  fails({ [OLD_BUCKET]: cleared, [NEW_BUCKET]: { ...NEW, bindings: [{ members: ["allUsers"] }] } }, /binding 0 has no role/);
+  fails({ [OLD_BUCKET]: cleared, [NEW_BUCKET]: { ...NEW, bindings: [{ role: "roles/storage.objectViewer" }] } }, /binding 0 has no valid members/);
+  fails({ [OLD_BUCKET]: cleared, [NEW_BUCKET]: { ...NEW, bindings: [{ role: "roles/storage.objectViewer", members: [] }] } }, /no valid members/);
+  fails({ [OLD_BUCKET]: cleared, [NEW_BUCKET]: { ...NEW, bindings: [{ role: "roles/storage.objectViewer", members: [42] }] } }, /no valid members/);
+  assert.equal(grantsCheck({ [OLD_BUCKET]: cleared, [NEW_BUCKET]: NEW }).ok, true);
 });
 
 test("old-bucket-grants.js: edit prints the intended policy; check exits 1 until both buckets are clear", () => {
@@ -69,4 +98,24 @@ test("old-bucket-grants.js: edit prints the intended policy; check exits 1 until
   assert.throws(() => execFileSync("node", [CLI, "check", oldFile, newFile], { stdio: "pipe" }), e => e.status === 1);
   assert.equal(JSON.parse(execFileSync("node", [CLI, "check", intended, newFile], { encoding: "utf8" })).ok, true);
   assert.throws(() => execFileSync("node", [CLI, "edit"], { stdio: "pipe" }), e => e.status === 2);
+});
+
+test("old-bucket-grants.js check exits 1 on empty, malformed, unparseable or missing readbacks", () => {
+  const CLI = new URL("../c5c/old-bucket-grants.js", import.meta.url).pathname;
+  const dir = mkdtempSync(join(tmpdir(), "c5c-"));
+  const file = (name, text) => { const f = join(dir, name); writeFileSync(f, text); return f; };
+  const intended = file("intended.json", JSON.stringify(removeOldBucketGrants(OLD)));
+  const fresh = file("new.json", JSON.stringify(NEW));
+  const failsWith = (args, pattern) => assert.throws(
+    () => execFileSync("node", [CLI, "check", ...args], { stdio: "pipe", encoding: "utf8" }),
+    e => e.status === 1 && JSON.parse(e.stdout).ok === false && JSON.parse(e.stdout).problems.some(p => pattern.test(p)),
+  );
+  const empty = file("empty.json", "{}");
+  failsWith([empty, empty], /no etag/);
+  failsWith([intended, file("null.json", "null")], /not a policy object/);
+  failsWith([intended, file("nobindings.json", JSON.stringify({ etag: "CAI=", bindings: [] }))], /no bindings/);
+  failsWith([intended, file("truncated.json", JSON.stringify(NEW).slice(0, 40))], /unreadable readback \(SyntaxError\)/);
+  failsWith([intended, file("blank.json", "")], /unreadable readback/);
+  failsWith([intended, join(dir, "missing.json")], /unreadable readback \(ENOENT\)/);
+  assert.equal(JSON.parse(execFileSync("node", [CLI, "check", intended, fresh], { encoding: "utf8" })).ok, true);
 });

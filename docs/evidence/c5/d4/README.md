@@ -53,8 +53,9 @@ No tokens, URLs, user ids or raw user agents are recorded.
 - **Unlogged compiles:** the bridge writes no line for a compile it hands back before deciding (a
   preflight refusal or outage, no runner, `worker-unsupported`). None of those starts a command.
 - **Client family** comes from the caller-controlled User-Agent.
-- **The after window was read at about 20 minutes.** Read it again after 2026-12-07T03:23Z, with the
-  same query, before the release.
+- **The after window was read at about 20 minutes.** Read it again through 2026-12-07T03:23:56Z (24
+  hours after the latest possible promotion time), with the same query, before the release. It gates
+  the release, not the merge.
 
 ## Proposed transition notice
 
@@ -69,6 +70,17 @@ To publish before the api release, wherever API changes are announced:
 > they don't own, subject to the per-item rate limit. A compile retried with a key that already
 > holds a capture is still answered from that capture's record.
 
-Observed usage suggests no outside client depends on the bridge, so the notice can go out on the day
-of the release, rather than with a deprecation period. If the second read of the window shows other
-callers, the notice should go out first, with a date at least a week out.
+**Owner, 2026-12-06:** approved for the day of the release, with no deprecation period, provided the
+completed observation window finds no unexplained callers. If it does, the release waits, and the
+notice goes out first, with a date at least a week out.
+
+## C5c verification (owner, 2026-12-06)
+
+C5c is checked by **configuration verification**, not an observed denial:
+- **The two policy readbacks:** `check` requires both, well formed. Missing or malformed evidence fails.
+- **Policy Troubleshooter:** each account, each bucket, create and delete, must answer
+  `ALLOW_ACCESS_STATE_NOT_GRANTED`. An unknown or incomplete result stops the rollout.
+- **ACLs, read separately:** the Troubleshooter doesn't evaluate Cloud Storage ACLs.
+
+`l0013r-run`'s `objectAdmin` on `gs://graffiticode-l0013-evidence` stays unchanged; it doesn't block
+C5c.

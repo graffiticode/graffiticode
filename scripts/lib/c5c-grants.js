@@ -32,15 +32,46 @@ export const removeOldBucketGrants = policy => {
   return { ...policy, bindings: next };
 };
 
-// The check, for each bucket's policy after the change: no binding names
+// The check, on both buckets' policies as read back after the change. It is
+// evidence, so it needs exactly the two expected readbacks, each shaped like a
+// get-iam-policy answer (an etag, and a non-empty list of bindings, each with a
+// role and a non-empty list of members); anything missing, extra or malformed
+// fails rather than passing as "names neither account". Then: no binding names
 // either account, and no conditional binding anywhere.
-export const grantsCheck = policies => {
+export const policyShapeProblems = (bucket, policy) => {
+  if (policy === null || typeof policy !== "object" || Array.isArray(policy)) return [`${bucket}: the readback is not a policy object`];
   const problems = [];
-  for (const [bucket, policy] of Object.entries(policies)) {
-    for (const b of policy.bindings ?? []) {
+  if (typeof policy.etag !== "string" || policy.etag === "") problems.push(`${bucket}: the readback has no etag`);
+  if (!Array.isArray(policy.bindings) || policy.bindings.length === 0) return [...problems, `${bucket}: the readback has no bindings`];
+  policy.bindings.forEach((b, i) => {
+    if (b === null || typeof b !== "object" || Array.isArray(b)) return problems.push(`${bucket}: binding ${i} is not an object`);
+    if (typeof b.role !== "string" || !b.role.startsWith("roles/")) problems.push(`${bucket}: binding ${i} has no role`);
+    if (!Array.isArray(b.members) || b.members.length === 0 || b.members.some(m => typeof m !== "string" || m === "")) {
+      problems.push(`${bucket}: binding ${i} has no valid members`);
+    }
+  });
+  return problems;
+};
+
+export const grantsCheck = policies => {
+  const expected = [OLD_BUCKET, NEW_BUCKET];
+  if (policies === null || typeof policies !== "object" || Array.isArray(policies)) {
+    return { ok: false, buckets: [], problems: ["no bucket readbacks"] };
+  }
+  const given = Object.keys(policies);
+  const problems = [
+    ...expected.filter(b => !given.includes(b)).map(b => `${b}: no readback`),
+    ...given.filter(b => !expected.includes(b)).map(b => `${b}: not a thumbnails bucket`),
+  ];
+  for (const bucket of expected.filter(b => given.includes(b))) {
+    const policy = policies[bucket];
+    const shape = policyShapeProblems(bucket, policy);
+    problems.push(...shape);
+    if (shape.length) continue;
+    for (const b of policy.bindings) {
       if (b.condition) problems.push(`${bucket}: a conditional binding for ${b.role}`);
       for (const m of b.members.filter(x => L0013_ACCOUNTS.includes(x))) problems.push(`${bucket}: ${m} holds ${b.role}`);
     }
   }
-  return { ok: problems.length === 0, buckets: Object.keys(policies), problems };
+  return { ok: problems.length === 0, buckets: given, problems };
 };

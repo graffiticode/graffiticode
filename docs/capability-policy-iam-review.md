@@ -3259,12 +3259,12 @@ Each step needs its own approval, after Steps 32a and 33. Before step 1 (state r
 - `gs://graffiticode-thumbnails`: neither account holds a role.
 - The project: neither account holds a role.
 - Policy Troubleshooter: `l0013r-run` has `storage.objects.create` on the old bucket through `objectAdmin`, and through nothing else.
-- Outside C5c: `l0013r-run` also holds `objectAdmin` on `gs://graffiticode-l0013-evidence`. It is unchanged here and listed for a separate decision.
+- Outside C5c: `l0013r-run` also holds `objectAdmin` on `gs://graffiticode-l0013-evidence`. **Owner, 2026-12-06:** it stays unchanged and doesn't block C5c.
 
 **Order.** Each step needs its own approval; stop on any failure.
 0. **Preconditions.**
-   - The bridge-usage window is read again after 2026-12-07T03:23Z, with the same query.
-   - The owner accepts it and the transition notice.
+   - **The observation window is complete:** the bridge-usage query is read again through 2026-12-07T03:23:56Z, 24 hours after the latest possible promotion time, and finds no unexplained callers. That gates the release, not the merge.
+   - **The notice (owner, 2026-12-06):** with that result, it goes out on the release day, with no deprecation period. If the window shows unexplained callers, the release waits, and the notice goes out first with a date at least a week out.
    - The PR is merged, pinned to its reviewed head.
 1. **The api** (`BRIDGE_L0013=off`, with the bridge change), from that merge commit.
    - **Stage:** `npm run deploy -- api --stage`. On the tag URL:
@@ -3280,14 +3280,18 @@ Each step needs its own approval, after Steps 32a and 33. Before step 1 (state r
    gcloud storage buckets set-iam-policy gs://graffiticode.appspot.com old-intended.json --project=graffiticode
    gcloud storage buckets get-iam-policy gs://graffiticode.appspot.com --project=graffiticode --format=json > old-after.json
    gcloud storage buckets get-iam-policy gs://graffiticode-thumbnails --project=graffiticode --format=json > new-after.json
-   node scripts/c5c/old-bucket-grants.js check old-after.json new-after.json            # exits 1 on any L0013 binding
+   node scripts/c5c/old-bucket-grants.js check old-after.json new-after.json            # exits 1 on any L0013 binding,
+                                                                                        # or a missing or malformed readback
    ```
+   - **The readbacks are evidence:** `check` needs both, each with an etag and its bindings. An empty, unparseable or missing file fails it, as an L0013 binding does.
    - **The check (plan test 8):** for each account, each bucket, and `storage.objects.create` and `storage.objects.delete`:
      - run `gcloud policy-intelligence troubleshoot-policy iam //storage.googleapis.com/projects/_/buckets/<bucket> --principal-email=<account> --permission=<permission> --project=graffiticode`;
      - its `allowPolicyExplanation.allowAccessState` must be `ALLOW_ACCESS_STATE_NOT_GRANTED`.
-   - **The plan's denied test write** would need a token for each account, which is a new grant, so the Troubleshooter stands in for it. An actual write as each account needs its own approval and a time-limited window.
+     - **Anything else stops the rollout:** `GRANTED`, `UNKNOWN_INFO`, an unspecified or missing state, an error, or fewer than eight results. Hold at that point and report; the rollback below is for a confirmed fault, not an unknown.
+   - **The ACL check:** the Troubleshooter doesn't evaluate Cloud Storage ACLs, and the old bucket uses fine-grained access, so read the ACLs again: the bucket's ACL and default object ACL, and every object under `thumbnails/`, must name neither account.
+   - **What this proves (owner, 2026-12-06):** it is **configuration verification** (the IAM policies, the Troubleshooter's allow-policy answers and the ACLs), recorded as such. It replaces the plan's denied test write, which would need a token for each account, a new grant. It is not an observed denial.
    - **Rollback:** `gcloud storage buckets add-iam-policy-binding gs://graffiticode.appspot.com --member=serviceAccount:<account> --role=roles/storage.objectAdmin` for each account restores the old grants. `l0013r` refuses to upload regardless (`snap runs only as a command`, C5d step 2).
-3. **Evidence** in `docs/evidence/c5/d4/`: the release receipts, the canary results, the four policies (before, intended and after for the old bucket, and after for the new one), the check's output and the eight Troubleshooter results.
+3. **Evidence** in `docs/evidence/c5/d4/`: the release receipts, the canary results, the four policies (before, intended and after for the old bucket, and after for the new one), the check's output, the eight Troubleshooter results and the ACL readback, recorded as configuration verification.
 
 **Unchanged:** the legacy command `c:f54ea9f1…` stays held; Broker's `objectUser` on the new bucket; public read of the new bucket; the old bucket's objects (deleting them is out of scope).
 
