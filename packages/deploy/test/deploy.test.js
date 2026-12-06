@@ -580,12 +580,13 @@ test("every api entry in the repository's deploy.json sets COMMAND_SCOPES or rem
     if (s.env?.COMMANDS_L0013 === "on") assert.equal(s.env.COMMAND_SCOPES, "on", `${name}: COMMANDS_L0013=on needs COMMAND_SCOPES=on`);
   }
   // C5d activation step 1 (docs/c5d-snapshot-commands-plan.md): production's L0013 commands
-  // come on together with scopes, the interpreter and its compile generation, the bridge
-  // left on, and only above the C5d-v9 floor (decision 4).
+  // come on together with scopes, the interpreter and its compile generation, and only above
+  // the C5d-v9 floor (decision 4). D4 (owner decision 2026-12-05, Step 35) then turns L0013's
+  // compile bridge off: captures only through POST /command, signed in.
   const api = raw.services.api;
   assert.deepEqual(
     [api.env.COMMANDS_L0013, api.env.COMMAND_SCOPES, api.env.INTERPRETER_L0013, api.env.COMPILE_GENERATION_L0013, api.env.BRIDGE_L0013],
-    ["on", "on", "on", "c5d-1", undefined]);
+    ["on", "on", "on", "c5d-1", "off"]);
   assert.equal(api.removeEnv, undefined);
   assert.ok(api.baselines.some(b => b.milestone === "C5d-v9" && b.commit === "3b6b4a50d25d5d7ed8f510c51b68483c71202f78" && b.floor === true),
     "the api's L0013 commands need the C5d-v9 floor");

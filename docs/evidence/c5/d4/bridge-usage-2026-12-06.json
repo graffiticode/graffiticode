@@ -1,0 +1,210 @@
+{
+  "generated": "2026-12-06",
+  "source": "api stdout `bridge {...}` lines (packages/api/src/commands/bridge.js note()), Cloud Logging _Default (30-day retention, no exclusion on api stdout); cross-checked against Policy's L0013 command documents and l0013r request logs",
+  "promotion": {
+    "console": "console-rmxb8i6wy-bcda8a",
+    "trafficMovedBetween": [
+      "2026-12-06T03:22:31Z",
+      "2026-12-06T03:23:56Z"
+    ]
+  },
+  "windows": {
+    "before": [
+      "2026-11-29T03:23:00Z",
+      "2026-12-06T03:23:00Z"
+    ],
+    "after": [
+      "2026-12-06T03:23:00Z",
+      "2026-12-07T03:23:00Z"
+    ]
+  },
+  "lines": {
+    "read": 48,
+    "unparsed": 0,
+    "limit": 200000
+  },
+  "L0013": {
+    "before": {
+      "known-canary": {
+        "events": 9,
+        "byHour": {
+          "2026-12-04T19:00Z": 4,
+          "2026-12-04T22:00Z": 1,
+          "2026-12-05T01:00Z": 4
+        },
+        "byCaller": {
+          "signed-in": 9
+        },
+        "byOutcome": {
+          "completed": 4,
+          "held-served": 4,
+          "pending": 1
+        },
+        "byClientFamily": {
+          "node": 9
+        },
+        "byKeyKind": {
+          "canary": 8,
+          "generated": 1
+        }
+      },
+      "other": {
+        "events": 6,
+        "byHour": {
+          "2026-12-04T22:00Z": 6
+        },
+        "byCaller": {
+          "signed-in": 6
+        },
+        "byOutcome": {
+          "failed": 6
+        },
+        "byClientFamily": {
+          "browser": 2,
+          "none": 4
+        },
+        "byKeyKind": {
+          "generated": 6
+        }
+      }
+    },
+    "after": {
+      "known-canary": {
+        "events": 0,
+        "byHour": {},
+        "byCaller": {},
+        "byOutcome": {},
+        "byClientFamily": {},
+        "byKeyKind": {}
+      },
+      "other": {
+        "events": 0,
+        "byHour": {},
+        "byCaller": {},
+        "byOutcome": {},
+        "byClientFamily": {},
+        "byKeyKind": {}
+      }
+    }
+  },
+  "L0176": {
+    "before": {
+      "known-canary": {
+        "events": 33,
+        "byHour": {
+          "2026-11-29T06:00Z": 1,
+          "2026-11-29T12:00Z": 1,
+          "2026-11-29T18:00Z": 1,
+          "2026-11-30T00:00Z": 1,
+          "2026-11-30T06:00Z": 1,
+          "2026-11-30T12:00Z": 1,
+          "2026-11-30T18:00Z": 1,
+          "2026-12-01T00:00Z": 1,
+          "2026-12-01T06:00Z": 1,
+          "2026-12-01T12:00Z": 1,
+          "2026-12-01T18:00Z": 1,
+          "2026-12-02T00:00Z": 1,
+          "2026-12-02T06:00Z": 1,
+          "2026-12-02T12:00Z": 1,
+          "2026-12-02T18:00Z": 1,
+          "2026-12-03T00:00Z": 1,
+          "2026-12-03T06:00Z": 1,
+          "2026-12-03T12:00Z": 1,
+          "2026-12-03T18:00Z": 1,
+          "2026-12-04T00:00Z": 1,
+          "2026-12-04T06:00Z": 1,
+          "2026-12-04T12:00Z": 1,
+          "2026-12-04T17:00Z": 1,
+          "2026-12-04T18:00Z": 1,
+          "2026-12-04T19:00Z": 1,
+          "2026-12-04T21:00Z": 1,
+          "2026-12-05T00:00Z": 1,
+          "2026-12-05T01:00Z": 2,
+          "2026-12-05T06:00Z": 1,
+          "2026-12-05T12:00Z": 1,
+          "2026-12-05T18:00Z": 1,
+          "2026-12-06T00:00Z": 1
+        },
+        "byCaller": {
+          "signed-in": 33
+        },
+        "byOutcome": {
+          "retired-refused": 33
+        },
+        "byClientFamily": {
+          "node": 33
+        },
+        "byKeyKind": {
+          "canary": 33
+        }
+      },
+      "other": {
+        "events": 0,
+        "byHour": {},
+        "byCaller": {},
+        "byOutcome": {},
+        "byClientFamily": {},
+        "byKeyKind": {}
+      }
+    },
+    "after": {
+      "known-canary": {
+        "events": 0,
+        "byHour": {},
+        "byCaller": {},
+        "byOutcome": {},
+        "byClientFamily": {},
+        "byKeyKind": {}
+      },
+      "other": {
+        "events": 0,
+        "byHour": {},
+        "byCaller": {},
+        "byOutcome": {},
+        "byClientFamily": {},
+        "byKeyKind": {}
+      }
+    }
+  },
+  "policyCrossCheck": {
+    "L0013CommandsInBeforeWindow": {
+      "canary": 7,
+      "otherSignedInUsers": {
+        "users": 1,
+        "commands": 6,
+        "keys": "bridge-generated",
+        "outcome": "failed",
+        "when": "2026-12-04T22:00:23Z..22:02:42Z",
+        "note": "the L0187 capture failures reported on 2026-12-04 (c:16cd9900... among them), fixed by #543"
+      },
+      "anonymous": 0
+    },
+    "anonymousL0013CommandsEver": {
+      "count": 41,
+      "between": [
+        "2026-11-18",
+        "2026-11-24"
+      ],
+      "note": "C5a gate and C5d staged-drive runs; none since"
+    }
+  },
+  "l0013rCompileRequests": {
+    "before": {
+      "total": 16,
+      "preActivation": 2,
+      "note": "2026-12-03T23:41Z and 2026-12-04T00:34Z, before C5d step 1; caller not attributable (api calls l0013r as its service account)"
+    },
+    "after": {
+      "total": 1,
+      "note": "the post-promotion canary capture through POST /command"
+    }
+  },
+  "coverage": [
+    "L0013 bridge lines exist only from C5d activation step 1 (2026-12-04, COMMANDS_L0013=on). Before it, L0013 compiles went to the legacy upload and wrote no bridge line: the 7-day window covers about 34 hours of L0013 bridge use. l0013r's request log bounds the rest: 2 compiles before activation.",
+    "The bridge writes no line for a compile it hands back before deciding: no runner (policy-unavailable), a preflight refusal or outage, worker-unsupported. Those compiles started no command.",
+    "The client family is the caller's User-Agent, classified (browser, node, none, ...); raw values are not recorded here. It is caller-controlled.",
+    "Canary separation: canary key kinds, plus one operator run as the canary with a generated key (2026-12-04T22:00:02Z), confirmed by Policy's owner field.",
+    "The after window was read at 2026-12-06T03:45Z, about 20 minutes in: it must be read again after 2026-12-07T03:23Z before D4.",
+    "No truncation: 48 lines read under a 200000 limit; every line parsed."
+  ]
+}

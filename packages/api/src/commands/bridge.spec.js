@@ -353,6 +353,52 @@ describe("the bridge (C5)", () => {
     expect(allocations.filter(a => a.connectionId === null)).toEqual([]);
   });
 
+  describe("retired (D4, BRIDGE_L0013=off)", () => {
+    const OFF = { ...C5_ENV, BRIDGE_L0013: "off" };
+    const retiredBridge = (over = {}) => bridge({ eligible: buildChainEligibility({ preflight, baseUrlFor, env: OFF }), env: OFF, ...over });
+    const parse = lines => lines.map(l => JSON.parse(l.replace(/^bridge /, "")));
+
+    it("refuses an anonymous capture, naming sign-in, and allocates nothing", async () => {
+      const lines = [];
+      const envelope = await retiredBridge({ log: l => lines.push(l) })({ tasks: [SNAP], id: "chain", auth: null, authToken: null, connectionId: null, options: {}, idempotencyKey: null });
+      expect(envelope.errors[0]).toMatchObject({ code: "bridge-retired" });
+      expect(envelope.errors[0].message).toMatch(/sign in/);
+      expect(envelope.errors[0].message).toMatch(/POST \/command/);
+      expect(allocations).toEqual([]);
+      expect(parse(lines)).toEqual([expect.objectContaining({ lang: "0013", outcome: "retired-refused", anonymous: true, connection: "none" })]);
+    });
+
+    it("refuses a signed-in capture with a new key, after looking it up; never creates", async () => {
+      const envelope = await retiredBridge()({ tasks: [DATA, SNAP], id: "chain", auth: OWNER, authToken: "t", connectionId: null, options: {}, idempotencyKey: "snap:new" });
+      expect(envelope.errors[0].code).toBe("bridge-retired");
+      expect(envelope.errors[0].message).not.toMatch(/sign in/);
+      // Looked up (C5's first lookup, then the retired branch's), never created.
+      expect(allocations.length).toBeGreaterThan(0);
+      expect(allocations.every(a => a.create === false)).toBe(true);
+    });
+
+    it("answers a key that already holds a capture from its record", async () => {
+      const held = { protocol: "command", commandId: "c:held", generation: 1, owned: false, reused: true, status: "completed" };
+      const served = await retiredBridge({ getRunner: () => runner({ allocate: async a => { allocations.push(a); return held; } }) })({ tasks: [SNAP], id: "chain", auth: OWNER, authToken: "t", connectionId: null, options: {}, idempotencyKey: "snap:held" });
+      expect(served.ran.state).toMatchObject({ commandId: "c:held" });
+      expect(allocations.map(a => a.create)).toEqual([false]);
+    });
+
+    it("is retired when any write's language is, not only the first's", async () => {
+      // L0176's bridge on, L0013's off: a chain saving through L0176 beside a capture is refused.
+      const lines = [];
+      const envelope = await retiredBridge({ log: l => lines.push(l) })({ tasks: [SAVE, SNAP], id: "chain", auth: OWNER, authToken: "t", connectionId: "conn-1", options: {}, idempotencyKey: null });
+      expect(envelope.errors[0].code).toBe("bridge-retired");
+      expect(envelope.errors[0].message).toMatch(/L0013/);
+      expect(allocations).toEqual([]);
+      expect(parse(lines)).toEqual([expect.objectContaining({ lang: "0013", outcome: "retired-refused" })]);
+    });
+
+    it("leaves a chain that captures nothing to compile as today", async () => {
+      expect(await retiredBridge()({ tasks: [RENDER], id: "chain", auth: null, authToken: null, connectionId: null, options: {}, idempotencyKey: null })).toBeNull();
+    });
+  });
+
   it("leaves an L0013 chain that captures nothing to compile as today", async () => {
     expect(await bridge()({ tasks: [RENDER], id: "chain", auth: null, authToken: null, connectionId: null, options: {}, idempotencyKey: null })).toBeNull();
     expect(allocations).toEqual([]);

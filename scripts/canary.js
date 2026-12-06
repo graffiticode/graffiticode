@@ -217,6 +217,9 @@ const config = {
   auditCheck: !args.includes("--no-audit-check"),
   snap,
   snapOnly,
+  // D4 for L0013: the api under test has retired L0013's compile-to-command
+  // bridge, so a compile of a capture is refused.
+  snapBridgeRetired: apiEnv?.BRIDGE_L0013 === "off",
   thumbnailBucket,
   apiInvoker,
   apiAudience,

@@ -117,6 +117,12 @@
 //                  no second reservation (the command's reservations and the
 //                  item's next capture sequence unchanged) and no second
 //                  capture (the object's generation unchanged)
+// With L0013's bridge retired (`snapBridgeRetired`, D4: the api under test has
+// BRIDGE_L0013=off; scripts/canary.js reads it from the deployed revision):
+//   snap compile: bridge retired  a compile of the same capture, under a new
+//                  key, is refused `bridge-retired` and captures nothing (the
+//                  item's next capture sequence and the object's generation
+//                  unchanged)
 // `apiInvoker` (any run): an account whose ID token for the api's URL goes in
 // X-Serverless-Authorization on every api request, for a private api (a
 // drive's), as the console invokes it.
@@ -337,7 +343,7 @@ export const runCanary = async ({ http: send, archiveDrafts = null, auditEvents 
     apiUrl, policyUrl, brokerUrl, gatewayAccount, compilerAccount, consoleAccount, connectionId, revocationProbe = true,
     chainAdmission = false, afterCutover = false, languageUrl = null, reconcile = false, provider = null,
     savedRead = false, auditCheck = true, command = false, bridgeRetired = false, l0185Tail = false,
-    snap = null, snapOnly = false, thumbnailBucket = DEFAULT_THUMBNAIL_BUCKET, apiInvoker = null, apiAudience = null
+    snap = null, snapOnly = false, snapBridgeRetired = false, thumbnailBucket = DEFAULT_THUMBNAIL_BUCKET, apiInvoker = null, apiAudience = null
   } = config;
   const results = [];
   // Every response passes through here, so the run knows each draft it saved.
@@ -549,6 +555,18 @@ export const runCanary = async ({ http: send, archiveDrafts = null, auditEvents 
     record("snap retry", problems.length === 0, problems.length === 0
       ? `the same command and outcome for the same key; one reservation, next capture sequence ${nextAfter ?? "none"} and generation ${objectAfter?.generation ?? "none"} unchanged`
       : problems.join("; "));
+
+    // D4: the same capture as a compile is refused, and captures nothing.
+    if (snapBridgeRetired) {
+      const refused = await compile(taskId, `${key}:compile`);
+      const codes = errorsOf(refused).map(e => e?.code ?? e?.message);
+      const objectRefused = await snapReads.object(thumbnailBucket, name);
+      const capturesRefused = await snapReads.itemCaptures(snap);
+      const nextRefused = capturesRefused?.nextCaptureSequence ?? null;
+      const unchanged = validNext(nextRefused) && nextRefused === nextAfter && validGeneration(objectRefused?.generation ?? null) && objectRefused.generation === genAfter;
+      record("snap compile: bridge retired", refused.status === 200 && codes.includes("bridge-retired") && unchanged,
+        `${refused.status} ${JSON.stringify(codes)}; next capture sequence ${nextAfter ?? "none"} -> ${nextRefused ?? "none"}, generation ${genAfter ?? "none"} -> ${objectRefused?.generation ?? "none"}`);
+    }
   });
   if (snapOnly) {
     if (!snap) throw new Error("snapOnly needs config.snap");
