@@ -11,7 +11,7 @@
 
 **Relation to the interpreter plan.** This is a separate workstream (Track N in [graffiticode-interpreter-plan.md](graffiticode-interpreter-plan.md)). It depends on interpreter execution, because fetches move into `/interpret` (C3) and durable runs (Track E) resume across deployments. It doesn't redesign any Track C upgrade:
 - C4 uses ordinary identity interpretation (`docs/c4-identity-alternative.md`, corrected 2026-12-01): L0182 makes no public fetch or respondent-authority call, and uses no assignment store.
-- C5d keeps its own release gates and stays held. Its Broker-mediated, item-scoped snapshot capability never acquires a public-domain opt-in (decision 8).
+- C5d is active (2026-12-04). Its remaining steps keep their own release gates, and its Broker-mediated, item-scoped snapshot capability never acquires a public-domain opt-in (decision 8).
 
 ## 1. Where we start
 
@@ -137,7 +137,7 @@ Every decision is **open** until the owner chooses. Each says what is proposed a
      An account's own retained results stay readable through its own publications and artifacts.
 8. **The capability path is preserved, not re-gated.**
    - Capability-authorized operations keep going through Policy and the Broker: L0176's Learnosity operations, and L0013's item-scoped snapshot with the Broker's service credential (C5a/C5b/C5d). They never consult an account's public allowlist.
-   - C5d keeps its existing release gates and stays held. Nothing in this workstream adds a public-domain opt-in to its snapshot capability.
+   - C5d is active (2026-12-04), and its remaining steps keep their release gates. Nothing in this workstream adds a public-domain opt-in to its snapshot capability.
    - **Test both paths together** (§5): a capability operation succeeds with an empty public allowlist; a public fetch with the same execution context can't reach a capability destination (`*.learnosity.com`, the thumbnails bucket); and a capability credential is never available to the fetch service.
 9. **Platform endpoints are a separate, documented class of authority.** The api, auth, Policy, Broker, Google's certificate endpoint and Cloud Storage for the Broker are reached under service identities and the strict classes. They are not account-controlled retrieval. The api's Firestore and item-authority calls (C4 §8 is an example) belong here.
    - The plan's inventory lists them, so that enforcement keeps them reachable and never routes them through public retrieval.
