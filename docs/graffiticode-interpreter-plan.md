@@ -443,7 +443,7 @@ Activation is API env, like the switch: `INTERPRETER_LNNNN=on` (and, for C5 and 
      - Preservation comparisons, revision pinning, pause records and operator tooling are removed as rollout prerequisites.
      - Published candidate membership stays immutable, because changing it can remap existing sessions.
      - Normal interpreter verification and the corpus ping remain.
-     - The l0182r release and activation each still need separate approval, and C5d stays held.
+     - The l0182r release and activation each still needed separate approval. (C5d was held at the time; it was activated on 2026-12-04, see C5 below.)
      - Details are in [c4-identity-alternative.md](c4-identity-alternative.md), sections 3 and 6.
    - **C4 is done (2026-12-03).** The l0182r pure-draw release (`l0182r-rmx7r5kkl-3e2d58`) and the API activation (`api-rmx7wkbul-9336a3`, `INTERPRETER_L0182=on`, `COMPILE_GENERATION_L0182=interp-1`) are live. The retired stateful design (assignment store and exchange, freeze, respondent authority, continuations, the console's continuation, claim and transfer orchestration and destination hiding, their harnesses and documents) was then removed from the API, kernel and console, at the owner's direction.
 5. **C5 L0013 snapshots become brokered commands** (plan: `docs/c5-l0013-commands-plan.md`). Today `l0013r` uploads directly with its own service account, `l0013r-run` (`languages/l0013/crates/capture/src/storage.rs:88`, `predefinedAcl=publicRead`); the TypeScript `l0013` service was retired at A7. There is no Policy invocation, broker receipt or fencing, so nothing exists to adopt or replay. C5 builds that path first:
@@ -494,6 +494,19 @@ Activation is API env, like the switch: `INTERPRETER_LNNNN=on` (and, for C5 and 
      - D2a's legacy-receipt guarantees don't apply to snapshots made before C5.
 
    C5 needs B5, D2b's floor, P1b and the IAM review.
+   - **As built.**
+     - **C5a complete 2026-11-18. C5b complete 2026-11-19:** `gs://graffiticode-thumbnails` is live, and Broker publishes there.
+     - **C5d activated 2026-12-04 and accepted 2026-12-05.** Closeout: [`docs/evidence/c5d/activation/README.md`](evidence/c5d/activation/README.md).
+       - The api runs L0013 snapshots as commands (`COMMANDS_L0013=on`, `COMMAND_SCOPES=on`, `INTERPRETER_L0013=on`, `COMPILE_GENERATION_L0013=c5d-1`).
+       - l0013r has no `THUMBNAIL_BUCKET`, and every upload-capable revision is retired.
+       - The old bucket is drained and frozen.
+       - The console reads `graffiticode-thumbnails`.
+       - The quarantined legacy command `c:f54ea9f1…` stays held, and activation never lifts it.
+       - There is no C5d gate left to clear.
+     - **Remaining, in order, each with its own approval:**
+       1. **D3:** the console's Generate thumbnail calls `POST /command` with a stable key reused across retries (graffiticode-app#178). The bridge stays on.
+       2. **The public-capture decision:** whether anonymous public captures (bridge-only today) stay supported. Then measure the bridge's remaining use over an agreed window.
+       3. **D4 with C5c:** `BRIDGE_L0013=off`, and in the same release both `l0013-run` and `l0013r-run` lose `objectAdmin` on the old bucket. The check: neither can write either bucket, and commands still capture.
    - **Tests:**
      - The first capture of an item publishes.
      - An older capture that finishes after a newer one publishes leaves the newer one published (the object and its `captureSequence`).
@@ -615,7 +628,7 @@ The proposed brief [network-egress-authorization-design-brief.md](network-egress
   - replayed observations (B5, B6) make no request.
 - **Leaves Track C's gates as they are:**
   - C4 uses ordinary identity interpretation ([c4-identity-alternative.md](c4-identity-alternative.md)): L0182 makes no public fetch or respondent-authority call;
-  - C5d keeps its own release gates and stays held, and its Broker-mediated, item-scoped snapshot capability never acquires a public-domain opt-in;
+  - C5d's Broker-mediated, item-scoped snapshot capability never acquires a public-domain opt-in. C5d itself is active (2026-12-04); its remaining steps, D3 to D4 and C5c, keep their own release gates;
   - C7 stays last within Track C.
 - **Keeps this plan's compatibility invariant:** the open-class languages (L0185, and the legacy L0137 and L0170) are inventoried, and every affected chain is named and migrated, before any enforcement refuses one.
 
