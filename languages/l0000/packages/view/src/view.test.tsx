@@ -736,3 +736,238 @@ describe("View", () => {
     });
   });
 });
+
+/**
+ * Host protocol v2: what a host can tell from the messages alone. Each test asserts on the
+ * posted messages, since those are the whole contract with the host.
+ */
+describe("host protocol v2", () => {
+  let posted: any[];
+  let postSpy: { mockRestore: () => void };
+
+  beforeEach(() => {
+    posted = [];
+    postSpy = vi.spyOn(window.parent, "postMessage").mockImplementation((m: any) => { posted.push(m); });
+    setSearch("?id=abc123&origin=" + encodeURIComponent(window.location.origin));
+  });
+  afterEach(() => postSpy.mockRestore());
+
+  const of = (type: string, extra: (m: any) => boolean = () => true) =>
+    posted.filter((m) => m?.type === type && extra(m));
+  const statuses = () => of("view-status").map((m) => m.phase);
+  const results = () => of("update-result");
+
+  /**
+   * `load` is the /data body. `respond` builds each /compile body from the posted data and
+   * the request number, or throws to fail the request. With `gated`, each compile waits for
+   * `release()`, so a test decides when (and in which batch) it lands.
+   */
+  function stubProtocol({
+    load,
+    respond = (posted: any) => ({ status: "success", data: posted }),
+    gated = false,
+  }: {
+    load: any;
+    respond?: (posted: any, n: number) => any;
+    gated?: boolean;
+  }) {
+    const compilePosts: any[] = [];
+    const gates: Array<() => void> = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: any) => {
+      if (String(url).includes("/compile")) {
+        const body = JSON.parse(init.body);
+        const n = compilePosts.push(body.data);
+        if (gated) await new Promise<void>((r) => gates.push(r));
+        const out = respond(body.data, n);
+        return { json: async () => out };
+      }
+      return { json: async () => load };
+    }) as any);
+    return { compilePosts, release: () => gates.shift()?.() };
+  }
+
+  const mount = async () => {
+    const View = await loadView();
+    render(<Wrapper><View Form={CountingForm} /></Wrapper>);
+  };
+
+  test("a load posts loading, then loaded once with the committed data and editSeq 0", async () => {
+    stubProtocol({ load: { status: "success", data: { a: 1 } } });
+    await mount();
+    await waitFor(() => expect(statuses()).toContain("loaded"));
+    await tick(20);
+    expect(statuses()).toEqual(["loading", "loaded"]);
+    expect(of("view-status", (m) => m.phase === "loaded")[0]).toMatchObject({ v: 2, editSeq: 0, data: { a: 1 }, errors: [] });
+  });
+
+  test("successful {} and null loads each post loaded once", async () => {
+    for (const value of [{}, null]) {
+      posted.length = 0;
+      cleanup();
+      stubProtocol({ load: { status: "success", data: value } });
+      await mount();
+      await waitFor(() => expect(statuses()).toContain("loaded"));
+      await tick(20);
+      const loaded = of("view-status", (m) => m.phase === "loaded");
+      expect(loaded, `load ${JSON.stringify(value)}`).toHaveLength(1);
+      // The committed model: a null load leaves the empty model in place.
+      expect(loaded[0].data).toEqual({});
+      expect(loaded[0].editSeq).toBe(0);
+    }
+  });
+
+  test("a load with a blocking diagnostic posts load-diagnostics and accepts nothing", async () => {
+    const errors = [{ message: "Error in HD operation", from: 3, to: 5 }];
+    stubProtocol({ load: { status: "success", data: { data: null, errors } } });
+    await mount();
+    await waitFor(() => expect(statuses()).toContain("load-diagnostics"));
+    await tick(20);
+    expect(statuses()).toEqual(["loading", "load-diagnostics"]);
+    expect(of("view-status", (m) => m.phase === "load-diagnostics")[0]).toEqual({ type: "view-status", v: 2, phase: "load-diagnostics", errors });
+    expect(results()).toHaveLength(0);
+  });
+
+  test("a warning-only load is loaded, with the warnings", async () => {
+    const errors = [{ message: "unused column", severity: "warning", from: -1, to: -1 }];
+    stubProtocol({ load: { status: "success", data: { data: { a: 1 }, errors } } });
+    await mount();
+    await waitFor(() => expect(statuses()).toContain("loaded"));
+    expect(of("view-status", (m) => m.phase === "loaded")[0]).toMatchObject({ data: { a: 1 }, errors });
+  });
+
+  test("a failed load posts load-failed with the reason", async () => {
+    stubProtocol({ load: { status: "error", error: { message: "token expired" } } });
+    await mount();
+    await waitFor(() => expect(statuses()).toContain("load-failed"));
+    expect(statuses()).toEqual(["loading", "load-failed"]);
+    expect(of("view-status", (m) => m.phase === "load-failed")[0].reason).toMatch(/token expired/);
+  });
+
+  test("data-updated tells the initial empty model, the load and an edit apart", async () => {
+    stubProtocol({ load: { status: "success", data: { a: 1 } }, gated: true });
+    await mount();
+    await waitFor(() => expect(statuses()).toContain("loaded"));
+    await act(async () => { apply({ type: "update", args: { b: 2 } }); });
+    const updates = of("data-updated");
+    expect(updates[0]).toMatchObject({ v: 2, data: {}, version: 0, editSeq: 0, source: "initial", phase: "loading" });
+    expect(updates[1]).toMatchObject({ data: { a: 1 }, version: 1, editSeq: 0, source: "load", phase: "loaded" });
+    expect(updates[2]).toMatchObject({ data: { a: 1, b: 2 }, version: 2, editSeq: 1, source: "edit" });
+  });
+
+  test("an accepted compile posts the MERGED data, keeping fields the response left out", async () => {
+    // The compiler answers with only what it produced.
+    stubProtocol({ load: { status: "success", data: { a: 1, b: 2 } }, respond: () => ({ status: "success", data: { c: 9 } }) });
+    await mount();
+    await waitFor(() => expect(statuses()).toContain("loaded"));
+    await act(async () => { apply({ type: "update", args: { b: 3 } }); });
+    await waitFor(() => expect(results()).toHaveLength(1));
+    expect(results()[0]).toEqual({ type: "update-result", v: 2, outcome: "accepted", editSeq: 1, data: { a: 1, b: 3, c: 9 }, errors: [] });
+  });
+
+  test("a compile that changes nothing is still reported accepted", async () => {
+    // The default compiler echoes the edited model exactly.
+    const { release } = stubProtocol({ load: { status: "success", data: { a: 1 } }, gated: true });
+    await mount();
+    await waitFor(() => expect(statuses()).toContain("loaded"));
+    await act(async () => { apply({ type: "update", args: { a: 2 } }); });
+    await tick(10);
+    const updatesBefore = of("data-updated").length;
+    await act(async () => { release(); });
+    await waitFor(() => expect(results()).toHaveLength(1));
+    expect(results()[0]).toMatchObject({ outcome: "accepted", editSeq: 1, data: { a: 2 } });
+    expect(of("data-updated"), "no data change, so no data-updated").toHaveLength(updatesBefore);
+  });
+
+  test("an acceptance batched with the next edit reports only the accepted edit's data", async () => {
+    // [U2] Edit 1's compile lands, and edit 2 is applied in the same batch, after it.
+    const { release } = stubProtocol({ load: { status: "success", data: { a: 1 } }, gated: true });
+    await mount();
+    await waitFor(() => expect(statuses()).toContain("loaded"));
+    await act(async () => { apply({ type: "update", args: { a: 2 } }); });
+    await tick(10);
+    await act(async () => {
+      release();
+      // Let the compile's continuation dispatch `compiled`, still inside this batch.
+      await new Promise((r) => setTimeout(r, 0));
+      apply({ type: "update", args: { b: 5 } });
+    });
+    await tick(10);
+    expect(results()[0]).toEqual({ type: "update-result", v: 2, outcome: "accepted", editSeq: 1, data: { a: 2 }, errors: [] });
+    expect(of("data-updated").at(-1)).toMatchObject({ data: { a: 2, b: 5 }, editSeq: 2, source: "edit" });
+  });
+
+  test("an acknowledgement dispatched after a later edit is rejected by the reducer", async () => {
+    // [U2] Edit 2 lands first in the batch; edit 1's compile arrives behind it.
+    const { release } = stubProtocol({ load: { status: "success", data: { a: 1 } }, gated: true });
+    await mount();
+    await waitFor(() => expect(statuses()).toContain("loaded"));
+    await act(async () => { apply({ type: "update", args: { a: 2 } }); });
+    await tick(10);
+    // The request counter still names edit 1's request (edit 2's effect hasn't run), so only
+    // the reducer's edit-count check can refuse it.
+    await act(async () => {
+      apply({ type: "update", args: { b: 5 } });
+      release();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await tick(10);
+    expect(results().filter((m) => m.editSeq === 1), "edit 1 reported after edit 2").toHaveLength(0);
+    expect(lastData).toEqual({ a: 2, b: 5 });
+  });
+
+  test("two edits batched together make one request, answered as edit 2", async () => {
+    // [V1] The captured editSeq is the edit count (2), not the request counter (1).
+    const responders = {
+      accepted: (p: any) => ({ status: "success", data: p }),
+      diagnostics: () => ({ status: "success", data: { data: null, errors: [{ message: "bad" }] } }),
+      failed: () => { throw new Error("network down"); },
+    };
+    for (const [outcome, respond] of Object.entries(responders)) {
+      posted.length = 0;
+      cleanup();
+      const { compilePosts } = stubProtocol({ load: { status: "success", data: { a: 1 } }, respond });
+      await mount();
+      await waitFor(() => expect(statuses()).toContain("loaded"));
+      await act(async () => {
+        apply({ type: "update", args: { a: 2 } });
+        apply({ type: "update", args: { b: 3 } });
+      });
+      await waitFor(() => expect(results()).toHaveLength(1));
+      expect(compilePosts, outcome).toHaveLength(1);
+      expect(results()[0], outcome).toMatchObject({ outcome, editSeq: 2 });
+      if (outcome === "accepted") expect(results()[0].data).toEqual({ a: 2, b: 3 });
+    }
+  });
+
+  test("an edit's blocking diagnostics and a failed request are each posted with its editSeq", async () => {
+    stubProtocol({
+      load: { status: "success", data: { a: 1 } },
+      respond: (_p, n) => {
+        if (n === 1) return { status: "success", data: { data: null, errors: [{ message: "bad" }] } };
+        throw new Error("network down");
+      },
+    });
+    await mount();
+    await waitFor(() => expect(statuses()).toContain("loaded"));
+    await act(async () => { apply({ type: "update", args: { a: 2 } }); });
+    await waitFor(() => expect(results()).toHaveLength(1));
+    expect(results()[0]).toEqual({ type: "update-result", v: 2, outcome: "diagnostics", editSeq: 1, errors: [{ message: "bad" }] });
+    await act(async () => { apply({ type: "update", args: { a: 3 } }); });
+    await waitFor(() => expect(results()).toHaveLength(2));
+    expect(results()[1]).toMatchObject({ type: "update-result", v: 2, outcome: "failed", editSeq: 2 });
+    expect(results()[1].reason).toMatch(/network down/);
+    expect(results().some((m) => m.outcome === "accepted")).toBe(false);
+  });
+
+  test("a superseded compile posts nothing; only the latest edit's outcome is reported", async () => {
+    const { release } = stubProtocol({ load: { status: "success", data: { a: 1 } }, gated: true });
+    await mount();
+    await waitFor(() => expect(statuses()).toContain("loaded"));
+    await act(async () => { apply({ type: "update", args: { a: 2 } }); });
+    await act(async () => { apply({ type: "update", args: { a: 3 } }); });
+    await act(async () => { release(); release(); });
+    await tick(20);
+    expect(results().map((m) => [m.outcome, m.editSeq])).toEqual([["accepted", 2]]);
+    expect(results()[0].data).toEqual({ a: 3 });
+  });
+});
