@@ -1,0 +1,355 @@
+// The C7 drive (docs/c7-l0000-interpreter-plan.md §6, §11 B): the same synthetic chains
+// through `c7-off` (production, L0000 compiled) and `c7-on` (the staged candidate, L0000
+// interpreted), as the verify account, within a budget that counts every call, under one
+// deadline that bounds every operation.
+//
+// A sample counts only with attributable evidence: the api's per-request
+// `?evidence=generations` (its `cache` and per-stage `stages`, api #558). Every reply
+// (warm-up included) must carry its shape's expected value and no diagnostics, and every
+// c7-on reply must equal c7-off's for the same chain. The acceptance gates are enforced,
+// not just reported. The output is counts and latencies only: no ids, tokens or programs.
+//
+// Everything that talks to the world is injected, so it is all tested offline
+// (scripts/test/c7-drive.test.js).
+
+import { randomUUID } from "node:crypto";
+
+// The plan's budget (§11 B). A call that would exceed a line is refused before it starts.
+//   requests:off / requests:on  every api request to that tag (posts go to c7-off)
+//   apiTotal                    every api request
+//   posts                       chain posts (also on requests:off)
+//   isolation                   the off -> on -> off requests (also on requests:<tag>)
+//   l0002                       requests whose chain has an L0002 stage
+//   verificationDocs            documents fetched to check cache isolation (two per chain)
+//   auth                        verify key exchanges
+export const BUDGET = Object.freeze({
+  "requests:off": 3150,
+  "requests:on": 2300,
+  apiTotal: 5500,
+  posts: 1000,
+  isolation: 200,
+  l0002: 650,
+  verificationDocs: 150,
+  auth: 5,
+});
+export const SAMPLES = Object.freeze({
+  warmup: 300,
+  warmupChainsPerShape: 5,
+  internal: { cold: 200, warm: 200 }, // shapes 1, 2, 5, 6
+  external: { cold: 70, warm: 70 }, // shapes 3, 4 (L0002)
+  isolationPerShape: 10,
+});
+// The gates (§6): warm p95(on) <= 1.5 x p95(off) + 100 ms per shape (and per hit/miss class
+// when both tags have at least `minClassSamples`); exempt shapes within 10% and with the same
+// warm hit rate.
+export const GATES = Object.freeze({ ratio: 1.5, slackMs: 100, exemptTolerance: 0.1, minClassSamples: 20 });
+export const LIMITS = Object.freeze({ concurrency: 16, minutes: 60, maxServerErrorRate: 0.01 });
+
+export class BudgetExceeded extends Error {}
+export class DriveFailed extends Error {}
+export class DeadlinePassed extends Error {}
+const DEADLINE = Symbol("deadline");
+
+export const budget = (caps = BUDGET) => {
+  const used = {};
+  return {
+    used,
+    spend(lines, n = 1) {
+      for (const line of lines) if ((used[line] ?? 0) + n > caps[line]) throw new BudgetExceeded(`${line}: ${used[line] ?? 0} + ${n} > ${caps[line]}`);
+      for (const line of lines) used[line] = (used[line] ?? 0) + n;
+    },
+  };
+};
+
+// Programs, as the parser writes them. A program's value is its last expression.
+const node = (tag, elts) => ({ tag, elts });
+export const programs = {
+  // `{n: "<nonce>" v: add 1 2}..`: authored, constant (a plan, D1b). Value { n, v: 3 }.
+  authored: n => ({ 1: node("TAG", ["n"]), 2: node("STR", [n]), 3: node("BINDING", [1, 2]), 4: node("TAG", ["v"]), 5: node("NUM", ["1"]), 6: node("NUM", ["2"]), 7: node("ADD", [5, 6]), 8: node("BINDING", [4, 7]), 9: node("RECORD", [3, 8]), 10: node("EXPRS", [9]), 11: node("PROG", [10]), root: 11 }),
+  // `data {n: "<nonce>"}..`: authored, reads its input. Value: { n } with a bound record
+  // input laid over it, or { n } alone when the input is unbound.
+  reader: n => ({ 1: node("TAG", ["n"]), 2: node("STR", [n]), 3: node("BINDING", [1, 2]), 4: node("RECORD", [3]), 5: node("DATA", [4]), 6: node("EXPRS", [5]), 7: node("PROG", [6]), root: 7 }),
+  // `"<nonce>" data use "0179"..`: exempt (D4). Value: `data use`'s, {} for an unbound input.
+  withUse: n => ({ 1: node("STR", [n]), 3: node("STR", ["0179"]), 5: node("USE", [3]), 7: node("DATA", [5]), 9: node("EXPRS", [1, 7]), 10: node("PROG", [9]), root: 10 }),
+  // The JSON data-task shape (exempt, D1).
+  dataTask: data => ({ 1: node("STR", [JSON.stringify(data)]), 2: node("JSON", [1]), root: 2 }),
+  // L0002's pure fixture, `hello "<nonce>"..`: { ...input, hello } (../l0002 compiler.js).
+  l0002: n => ({ 1: node("STR", [n]), 2: node("HELLO", [1]), 3: node("EXPRS", [2]), 4: node("PROG", [3]), root: 4 }),
+};
+
+// The L0179 fixture: a conformance item with no input of its own and a clean expected value.
+// Its PROG lays its upstream data (less `errors`) over its value (crates/core/src/lib.rs, prog).
+export const selectL0179Fixture = cases => {
+  const c = cases.find(x => x && Object.keys(x.data ?? {}).length === 0 && typeof x.expect?.text === "string" &&
+    !/error/i.test(x.expect.text) && JSON.stringify(x.ast).length < 600);
+  if (!c) return null;
+  const base = JSON.parse(c.expect.text);
+  if (!base || typeof base !== "object" || Array.isArray(base)) return null;
+  return { ast: c.ast, base };
+};
+const overlay = (base, upstream) => {
+  const { errors: _e, ...rest } = upstream ?? {};
+  return { ...base, ...rest };
+};
+
+// Each shape: its chain (head first), the L0000 stages it has (by position), whether those
+// are exempt, its expected value, and how its request is sent.
+export const SHAPES = {
+  1: { tasks: (n) => [{ lang: "0000", code: programs.authored(n) }, { lang: "0000", code: programs.dataTask({ c7: n }) }], expected: n => ({ n, v: 3 }) },
+  2: { tasks: (n, f) => [{ lang: "0179", code: f.ast }, { lang: "0000", code: programs.reader(n) }], expected: (n, f) => overlay(f.base, { n }) },
+  3: { external: true, tasks: n => [{ lang: "0000", code: programs.reader(n) }, { lang: "0002", code: programs.l0002(n) }], expected: n => ({ n, hello: n }) },
+  4: { external: true, exempt: true, tasks: n => [{ lang: "0002", code: programs.l0002(n) }, { lang: "0000", code: programs.dataTask({ c7: n }) }], expected: n => ({ c7: n, hello: n }) },
+  5: { view: true, tasks: (n, f) => [{ lang: "0179", code: f.ast }], expected: (n, f) => overlay(f.base, { c7: n }) },
+  6: { exempt: true, tasks: n => [{ lang: "0000", code: programs.withUse(n) }], expected: () => ({}) },
+};
+const SHAPE_IDS = Object.keys(SHAPES).map(Number);
+// Which L0000 stages are authored (interpreted on c7-on) vs exempt (legacy on both tags).
+const l0000Run = (tag, task) => {
+  const code = task.code;
+  const exempt = code?.[code.root]?.tag === "JSON" || Object.values(code).some(x => x?.tag === "USE");
+  return tag === "on" && !exempt ? "interpret" : "legacy";
+};
+
+// Key-order-insensitive equality, for expected values (c7-on vs c7-off compares exact text).
+const canon = v => (Array.isArray(v) ? v.map(canon) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canon(v[k])])) : v);
+const sameValue = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
+
+const percentile = (xs, p) => {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.ceil((p / 100) * s.length) - 1)];
+};
+const stats = xs => ({ n: xs.length, p50: percentile(xs, 50), p95: percentile(xs, 95) });
+
+// io (each call gets the deadline's { signal } as its last argument):
+//   authenticate({ signal }) -> token
+//   http({ tag, method, path, body, token, signal }) -> { status, json, ms }
+//   isolationDocs(ids, { signal }) -> [{ rust1, interp1 }]   (two documents per id)
+export const runDrive = async ({ io, fixture, samples = SAMPLES, caps = BUDGET, gates = GATES, limits = LIMITS, now = Date.now, nonce = randomUUID, deadlineMs = limits.minutes * 60 * 1000 }) => {
+  if (!fixture) throw new DriveFailed("no L0179 fixture");
+  const b = budget(caps);
+  const started = now();
+  const controller = new AbortController();
+  const expired = new Promise(resolve => controller.signal.addEventListener("abort", () => resolve(DEADLINE), { once: true }));
+  const timer = setTimeout(() => controller.abort(), deadlineMs);
+  // Every operation runs under the deadline: none starts after it, and one still pending when
+  // it passes is abandoned (its signal aborted) and fails the drive.
+  const bounded = async fn => {
+    if (controller.signal.aborted) throw new DeadlinePassed("the drive's deadline passed");
+    const result = await Promise.race([fn(controller.signal), expired]);
+    if (result === DEADLINE) throw new DeadlinePassed("the drive's deadline passed with an operation pending");
+    return result;
+  };
+  try {
+    return await drive();
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+
+  async function drive() {
+    b.spend(["auth"]);
+    const token = await bounded(signal => io.authenticate({ signal }));
+    const errors = { requests: 0, server: 0 };
+    const latency = {};
+    const cold = { attributed: 0 };
+    const failures = [];
+
+    const call = async (tag, req, lines) => {
+      b.spend(["apiTotal", `requests:${tag}`, ...lines]);
+      const r = await bounded(signal => io.http({ tag, ...req, token, signal }));
+      errors.requests += 1;
+      if (r.status >= 500) errors.server += 1;
+      if (errors.requests >= 100 && errors.server / errors.requests > limits.maxServerErrorRate) {
+        throw new DriveFailed(`more than ${limits.maxServerErrorRate * 100}% of requests answered 5xx`);
+      }
+      return r;
+    };
+    const request = (c, data) => (c.view
+      ? { method: "POST", path: "/compile?evidence=generations", body: { item: { lang: "0179", code: c.tasks[0].code, data: data ?? { c7: c.n } } } }
+      : { method: "GET", path: `/data?id=${encodeURIComponent(c.id)}&evidence=generations` });
+    const make = async (shape, kind) => {
+      const n = `c7-${kind}-${shape}-${nonce()}`;
+      const s = SHAPES[shape];
+      const tasks = s.view ? [s.tasks(n, fixture)[0], { lang: "0000", code: programs.dataTask({ c7: n }) }] : s.tasks(n, fixture);
+      if (s.view) return { shape, n, view: true, tasks };
+      const r = await call("off", { method: "POST", path: "/task", body: { task: tasks } }, ["posts"]);
+      // POST /task stores each task and answers its id, or an array of them for several;
+      // the chain's id is them joined with "+", head first (routes/tasks.js, getIdFromIds).
+      const ids = r.json?.data?.id;
+      const id = Array.isArray(ids) && ids.length === tasks.length && ids.every(x => typeof x === "string") ? ids.join("+") : tasks.length === 1 && typeof ids === "string" ? ids : null;
+      if (r.status !== 200 || !id) throw new DriveFailed(`shape ${shape}: posting a chain answered ${r.status} without its ids`);
+      return { shape, n, id, tasks };
+    };
+    const sizes = shape => (SHAPES[shape].external ? samples.external : samples.internal);
+
+    // What a reply must be: 200, its shape's expected value, no diagnostics.
+    const validate = (c, r, data) => {
+      const envelope = r.json?.data;
+      const expected = c.view && data ? overlay(fixture.base, data) : SHAPES[c.shape].expected(c.n, fixture);
+      if (r.status !== 200) return `answered ${r.status}`;
+      if (!envelope || typeof envelope !== "object" || !("data" in envelope)) return "no data envelope";
+      if (!Array.isArray(envelope.errors) || envelope.errors.length) return `diagnostics: ${envelope.errors?.length ?? "none listed"}`;
+      if (!sameValue(envelope.data, expected)) return "not its expected value";
+      return null;
+    };
+    // The request's own evidence: was it a cold miss, and which stages ran how.
+    const attribute = (tag, c, r) => {
+      const e = r.json?.evidence?.[0];
+      if (!e || e.source !== "compile") return { ok: false, why: "no compile evidence" };
+      if (e.cache === "hit") return { ok: true, hit: true, wholeHit: true };
+      if (!Array.isArray(e.stages) || e.stages.length !== c.tasks.length) return { ok: false, why: "no per-stage evidence" };
+      for (const [i, task] of c.tasks.entries()) {
+        const st = e.stages.find(s => s.stage === `s${i}`);
+        const run = task.lang === "0000" ? l0000Run(tag, task) : task.lang === "0179" ? "interpret" : "legacy";
+        if (!st || st.run !== run) return { ok: false, why: `s${i} ran ${st?.run ?? "unreported"}, expected ${run}` };
+      }
+      const interpreted = e.stages.filter(s => s.run === "interpret");
+      // Cold: every interpreted L0000 stage missed; another interpreted language's stage
+      // missed too on the first tag (c7-off). On c7-on it may hit the entry c7-off just wrote
+      // for the same chain: L0179 is the same revision and generation on both tags, and its
+      // stage key doesn't involve L0000's generation.
+      const cold = interpreted.every(s => s.cache === "miss" || (tag === "on" && s.lang !== "0000" && s.cache === "hit"));
+      return { ok: true, hit: interpreted.length > 0 && interpreted.every(s => s.cache === "hit"), wholeHit: false, cold };
+    };
+
+    const answers = { off: new Map(), on: new Map() };
+    const hitCounts = {};
+    const ask = async (tag, c, phase) => {
+      const external = Boolean(SHAPES[c.shape].external);
+      const r = await call(tag, request(c), external ? ["l0002"] : []);
+      const bad = validate(c, r);
+      if (bad) failures.push(`${tag} shape ${c.shape} ${phase}: ${bad}`);
+      const a = attribute(tag, c, r);
+      if (!a.ok) failures.push(`${tag} shape ${c.shape} ${phase}: unattributable (${a.why})`);
+      if (phase === "cold") {
+        if (a.ok && !a.wholeHit && a.cold) cold.attributed += 1;
+        else failures.push(`${tag} shape ${c.shape} cold: not an attributed cold miss`);
+      }
+      if (phase === "warm") {
+        const k = `${tag}:${c.shape}`;
+        hitCounts[k] ??= { hit: 0, n: 0 };
+        hitCounts[k].n += 1;
+        if (a.hit) hitCounts[k].hit += 1;
+      }
+      (latency[`${tag}:${c.shape}:${phase}:${a.hit ? "hit" : "miss"}`] ??= []).push(r.ms);
+      const text = JSON.stringify({ status: r.status, data: r.json?.data ?? null });
+      // c7-on must equal c7-off for the same chain, cold and warm.
+      if (tag === "off" && phase === "cold") answers.off.set(c, text);
+      else if (answers.off.has(c) && answers.off.get(c) !== text) failures.push(`${tag} shape ${c.shape} ${phase}: differs from c7-off`);
+      if (failures.length) throw new DriveFailed(failures[0]);
+    };
+    const pool = async (fns, limit) => {
+      let next = 0;
+      let failure = null;
+      await Promise.all(Array.from({ length: Math.min(limit, fns.length) }, async () => {
+        while (next < fns.length && !failure) {
+          const i = next++;
+          try { await fns[i](); } catch (e) { failure ??= e; }
+        }
+      }));
+      if (failure) throw failure;
+    };
+
+    const chains = [];
+    for (const shape of SHAPE_IDS) for (let i = 0; i < sizes(shape).cold; i++) chains.push(await make(shape, "c"));
+    const warmups = [];
+    for (const shape of SHAPE_IDS.filter(s => !SHAPES[s].external)) {
+      for (let i = 0; i < samples.warmupChainsPerShape; i++) warmups.push(await make(shape, "w"));
+    }
+    for (const tag of ["off", "on"]) {
+      // Warm-up: unmeasured, but every reply is still validated.
+      await pool(Array.from({ length: samples.warmup }, (_, i) => async () => {
+        const c = warmups[i % warmups.length];
+        const data = c.view ? { warm: i % 7 } : undefined;
+        const r = await call(tag, request(c, data), []);
+        const bad = validate(c, r, data);
+        if (bad) throw new DriveFailed(`${tag} warm-up shape ${c.shape}: ${bad}`);
+      }), limits.concurrency);
+      await pool(chains.map(c => () => ask(tag, c, "cold")), limits.concurrency);
+      const warm = SHAPE_IDS.flatMap(shape => chains.filter(c => c.shape === shape).slice(0, sizes(shape).warm));
+      await pool(warm.map(c => () => ask(tag, c, "warm")), limits.concurrency);
+    }
+
+    // The gates (§6), on warm latency.
+    const gateFailures = [];
+    const p95 = (tag, shape, cls) => percentile(Object.entries(latency).filter(([k]) => k.startsWith(`${tag}:${shape}:warm:`) && (!cls || k.endsWith(`:${cls}`))).flatMap(([, xs]) => xs), 95);
+    const count = (tag, shape, cls) => (latency[`${tag}:${shape}:warm:${cls}`] ?? []).length;
+    for (const shape of SHAPE_IDS) {
+      const on = p95("on", shape);
+      const off = p95("off", shape);
+      if (on === null || off === null) { gateFailures.push(`shape ${shape}: no warm samples`); continue; }
+      if (SHAPES[shape].exempt) {
+        if (Math.abs(on - off) > gates.exemptTolerance * off) gateFailures.push(`shape ${shape} (exempt): p95 ${on} ms vs ${off} ms, more than ${gates.exemptTolerance * 100}% apart`);
+        const h = hitCounts[`on:${shape}`];
+        const g = hitCounts[`off:${shape}`];
+        if (!h || !g || h.hit / h.n !== g.hit / g.n) gateFailures.push(`shape ${shape} (exempt): warm hit rate changed`);
+      } else if (on > gates.ratio * off + gates.slackMs) {
+        gateFailures.push(`shape ${shape}: p95 ${on} ms > ${gates.ratio} x ${off} ms + ${gates.slackMs} ms`);
+      }
+      for (const cls of ["hit", "miss"]) {
+        if (count("on", shape, cls) >= gates.minClassSamples && count("off", shape, cls) >= gates.minClassSamples && !SHAPES[shape].exempt) {
+          const a = p95("on", shape, cls);
+          const z = p95("off", shape, cls);
+          if (a > gates.ratio * z + gates.slackMs) gateFailures.push(`shape ${shape} ${cls}: p95 ${a} ms > ${gates.ratio} x ${z} ms + ${gates.slackMs} ms`);
+        }
+      }
+    }
+    if (gateFailures.length) throw new DriveFailed(`latency gates failed: ${gateFailures.join("; ")}`);
+
+    // Cache isolation, off -> on -> off, on fresh chains: a cache and rollback-path check.
+    const iso = [];
+    for (const shape of SHAPE_IDS) for (let i = 0; i < samples.isolationPerShape; i++) iso.push(await make(shape, "i"));
+    const isolation = { chains: iso.length, onFirstMissed: 0, onFirstExpected: 0, offSecondHit: 0, offSecondExpected: 0 };
+    for (const c of iso) {
+      const lines = ["isolation", ...(SHAPES[c.shape].external ? ["l0002"] : [])];
+      const reads = [];
+      for (const tag of ["off", "on", "off"]) {
+        const r = await call(tag, request(c), lines);
+        const bad = validate(c, r);
+        if (bad) throw new DriveFailed(`isolation ${tag} shape ${c.shape}: ${bad}`);
+        const a = attribute(tag, c, r);
+        if (!a.ok) throw new DriveFailed(`isolation ${tag} shape ${c.shape}: unattributable (${a.why})`);
+        reads.push({ r, a });
+      }
+      const texts = reads.map(({ r }) => JSON.stringify(r.json?.data ?? null));
+      if (new Set(texts).size !== 1) throw new DriveFailed(`isolation shape ${c.shape}: the three reads differ`);
+      // Every chain with an L0000 stage: c7-on's first read can't be served from c7-off's
+      // caches (the whole-chain key has L0000's generation; L0000 runs interpreted only on
+      // c7-on). Shape 5 has no L0000 stage the caches separate.
+      if (c.tasks.some(t => t.lang === "0000") && !c.view) {
+        isolation.onFirstExpected += 1;
+        if (!reads[1].a.hit) isolation.onFirstMissed += 1;
+      }
+      // On c7-off an all-legacy chain's second read is its own store entry.
+      const allLegacyOff = c.tasks.every(t => t.lang !== "0179");
+      if (allLegacyOff) {
+        isolation.offSecondExpected += 1;
+        if (reads[2].a.hit) isolation.offSecondHit += 1;
+      }
+    }
+    const exempt = iso.filter(c => SHAPES[c.shape].exempt);
+    b.spend(["verificationDocs"], 2 * exempt.length);
+    const docs = await bounded(signal => io.isolationDocs(exempt.map(c => c.id), { signal }));
+    isolation.docsChecked = docs.length;
+    isolation.docsSeparate = docs.filter(d => d.rust1 && d.interp1).length;
+    if (isolation.onFirstMissed !== isolation.onFirstExpected || isolation.offSecondHit !== isolation.offSecondExpected || isolation.docsSeparate !== exempt.length) {
+      throw new DriveFailed(`cache isolation not shown: ${JSON.stringify(isolation)}`);
+    }
+
+    const latencyStats = {};
+    for (const [key, xs] of Object.entries(latency)) latencyStats[key] = stats(xs);
+    return {
+      elapsedMs: now() - started,
+      chains: chains.length,
+      warmupChains: warmups.length,
+      cold,
+      warmHitRates: hitCounts,
+      latency: latencyStats,
+      isolation,
+      errors,
+      gates: "passed",
+      budget: { caps, used: { ...b.used } },
+    };
+  }
+};

@@ -172,19 +172,25 @@ The B5 budget compares a request on the interpreted path with **the same request
   - **Warm-up:** 300 requests on shapes 1, 2, 5 and 6 only (never L0002), excluded from the statistics.
   - **Shapes 1, 2, 5 and 6:** 200 cold and 200 warm each.
   - **Shapes 3 and 4:** 70 cold and 70 warm each.
-- **Cold, confirmed by telemetry (D3):** a cold request is a chain's first request on that tag, for a chain posted fresh by the drive with a nonce. That chain is new in either namespace. A cold sample counts only when telemetry confirms the miss:
-  - `?evidence=generations` reports no whole-chain `cache: "hit"`;
-  - on `c7-on`, the api's `stage` records for its interpreted stages say `cache: "miss"`. These are read afterwards from the candidate revision's logs, as counts only.
+- **Cold, confirmed by attributable evidence (D3):** a cold request is a chain's first request on that tag, for a chain posted fresh by the drive with a nonce. That chain is new in either namespace. Every sample carries its own request's evidence: `?evidence=generations` on `GET /data` and on `POST /compile`, with per-stage `stages` (api #558, which must reach production before the drive). The api's `stage` log lines carry no request id, so they aren't used. A cold sample counts only when its evidence shows:
+  - no whole-chain `cache: "hit"`;
+  - each stage run as expected for the tag;
+  - every interpreted L0000 stage `cache: "miss"`;
+  - L0179's stage a miss on `c7-off`. On `c7-on` it may hit the entry `c7-off` just wrote for the same chain: L0179 is the same revision and generation on both tags, and its stage key doesn't involve L0000's generation.
+
+  Any sample without that evidence fails the drive.
 
   Cold latency is reported, not budgeted.
 - **Warm:** repeats of the same chains. Budgeted.
-- **Acceptance (warm):**
+- **Acceptance (warm), enforced. An unmet gate fails the drive:**
   - Per shape, hits and misses reported separately: p95(on) ≤ 1.5 × p95(off) + 100 ms. This is B5's rule with this baseline.
   - Shapes 4 and 6, and every chain whose only L0000 stages are exempt: the on and off p95 within 10% of each other, and the whole-chain store's hit rate on repeats unchanged.
   - The direct `l0000r /compile` p95 and the `ms.{model,cache,interpret}` split are reported, not budgeted.
-- **Correctness, failing the drive:**
-  - every `c7-on` response equals the `c7-off` response for the same chain. A mismatch stops the drive and fails it. D2's bare-`null` case is the one allowance; no drive shape produces it, and its tests cover it;
-  - every L0002 answer equals the fixture's expected value;
+- **Correctness, failing the drive.** Every reply, including warm-up, every warm repeat and all three isolation reads, must:
+  - answer 200 with its shape's expected value (computed from the fixtures and the L0179 corpus item);
+  - carry no diagnostics.
+
+  Every `c7-on` reply, cold or warm, must equal the `c7-off` reply for the same chain. D2's bare-`null` case is the one allowance; no drive shape produces it, and its tests cover it.
   - plus `node scripts/lang-parity.js --lang 0000 --interpreted --rust <l0000r URL>` over the conformance corpus, with no allowance beyond D2.
 - **Cache isolation, off → on → off** (a cache and rollback-path check, not an executed traffic rollback). For 60 chains (10 of each shape) that the drive has made:
   1. request each on `c7-off`;
@@ -192,7 +198,8 @@ The B5 budget compares a request on the interpreted path with **the same request
   3. then on `c7-off` again.
 
   Isolation is verified from the caches themselves, not only from generation labels:
-  - Each chain's first `c7-on` request misses the whole-chain store and the stage cache, as `evidence` and the `stage` records show, though `c7-off` has just stored its `rust-1` result.
+  - Each chain with an L0000 stage misses on its first `c7-on` request, as that request's own evidence shows (the whole-chain store, and the stage cache for interpreted L0000), though `c7-off` has just stored its `rust-1` result. Shape 5 has no L0000 stage the caches separate.
+  - All three reads equal the shape's expected value, with no diagnostics.
   - The second `c7-off` request is served from its own `rust-1` entry.
   - The synthetic chains' `compiles/{id}@…L0000=rust-1` and `…=interp-1` documents are read directly, by their known ids and with field masks, and are separate, each written only by its own tag.
   - Since switching between these two revisions is what a rollback does, this checks the rollback path's caches. No traffic moves.
@@ -278,18 +285,19 @@ Two requests, each needing its own approval. Neither needs another inventory rea
 - **The `deploy.json` PR, and the drive:**
   - `deploy.json`: api `INTERPRETER_L0000="on"` and `COMPILE_GENERATION_L0000="interp-1"`, and the deploy test's pin. It is merged, pinned, after its CI passes.
   - The driver is `scripts/c7-drive.js`, run as the verify account on synthetic tasks, with §6's shapes, samples, telemetry and isolation check.
-- **Budget.** Every call counts. The driver refuses to start a call that would exceed its line, and stops.
+- **Budget.** Every call counts. The driver refuses to start a call that would exceed any of its lines, and stops. One deadline (60 minutes) bounds every operation: authentication, each request and its body read, the gcloud subprocess and the verification reads. Nothing starts after it, and anything still pending is abandoned and fails the drive.
 
 | Line | Calls | Cap |
 |---|---|---|
-| Authentication (verify key exchange) | 1 per process; 3 processes | 5 |
-| Task posts (fresh chains, shared by both tags: shape 2 × 200, shape 3 × 70, plus the data, L0002 and `use` tasks the chains need) | ≤ 900 | 1,000 |
-| api requests per tag (warm-up 300; shapes 1, 2, 5 and 6 at 400 each; shapes 3 and 4 at 140 each) | 2,180 | 2,200 |
-| Cache-isolation requests (60 chains × 3, two on `c7-off`, one on `c7-on`) | 180 | 200 |
-| api requests in all (2 × 2,180 + 900 + 180) | 5,440 | 5,500 |
-| Calls that may reach L0002 (every request of shapes 3 and 4 on both tags, plus 20 isolation chains × 3; store hits make the real number smaller) | 2 × 280 + 60 = 620 | 650 |
+| Verify key exchange | 1 | 5 |
+| Chain posts (shapes 1, 2 and 6 × 200, shapes 3 and 4 × 70, 15 warm-up chains, 50 isolation chains) | 805 | 1,000 |
+| Requests to `c7-off`: the posts, the 300 warm-up, 940 cold, 940 warm, and 120 isolation reads | 3,105 | 3,150 |
+| Requests to `c7-on`: 300 warm-up, 940 cold, 940 warm, and 60 isolation reads | 2,240 | 2,300 |
+| Isolation requests (60 chains × 3, also counted on their tag) | 180 | 200 |
+| api requests in all | 5,345 | 5,500 |
+| Requests whose chain has an L0002 stage (2 tags × 280, plus 20 isolation chains × 3; store hits make the real number smaller) | 620 | 650 |
+| Isolation documents fetched (20 exempt chains × 2, by id with a field mask) | 40 | 150 |
 | Parity: direct `l0000r` calls (L0000 corpus, compile, model and interpret in two modes) | ≤ 1,900 | 2,000 |
-| Verification reads: log queries for `stage` records (counts only), and the isolation documents read by id with field masks | ≤ 10 log queries, 120 documents | 10 / 150 |
 | The standard canary job on the tag | 1 execution | 1 |
 
 - **Limits:** concurrency of at most 16, and at most 60 minutes. The drive stops if more than 1% of requests answer 5xx. Any correctness mismatch fails the drive.
@@ -299,6 +307,7 @@ Two requests, each needing its own approval. Neither needs another inventory rea
   - stage-cache entries, which expire by their TTL.
 
   No user data is read.
-- **Output:** counts, latency percentiles per shape (cold and warm, hits and misses), the telemetry confirmation counts, mismatches, the isolation result and each budget line's use. No ids or tokens.
+- **Output:** counts, latency percentiles per shape (cold and warm, hits and misses), the attributed cold count, warm hit rates, the isolation result and each budget line's use. No ids or tokens.
+- **Preconditions:** the evidence change (api #558) has been released to production by its own approval, and `c7-on` is staged from a commit that includes it.
 - **Not requested:** promoting `c7-on`. That approval would come with the drive's evidence, and then the Cloudflare `/form` purge.
 - **The tag** stays until that decision. If B is abandoned, `retire-tags` removes it.
