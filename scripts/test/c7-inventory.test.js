@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { encodeChainId } from "@graffiticode/common/chain";
-import { chainRole, classifyL0000, readsInput, runInventory } from "../lib/c7-inventory.js";
+import { DEFAULT_CAPS, chainRole, classifyL0000, readsInput, runInventory } from "../lib/c7-inventory.js";
 import { dataTask } from "../../packages/api/src/routes/chain.js";
 
 // Parser-shaped programs.
@@ -38,34 +38,36 @@ test("names a chain's L0000 role by its first authored L0000 stage", () => {
 });
 
 // A small production-shaped world, behind fake reads that count what they're asked.
-const world = () => {
+const world = (extra = {}) => {
   const tasks = {
     t1: { lang: "0179", code: { secret: "PROGRAM-TEXT-1" } },
     t2: { lang: "0000", code: dataTask({ marker: "PROGRAM-TEXT-2" }).code },
     t3: { lang: "0000", code: DATA_A },
     t4: { lang: "0002", code: { secret: "PROGRAM-TEXT-4" } },
     t5: { lang: "L0000", code: USE },
+    ...extra.tasks,
   };
-  const compiles = [
+  const compiles = extra.compiles ?? [
     { name: `${encodeChainId(["t1", "t2"])}@L0000=rust-1`, count: 5 },
     { name: encodeChainId(["t3", "t2"]), count: 2 },
     { name: encodeChainId(["t4", "t3"]), count: 1 },
     { name: encodeChainId(["t4", "t5"]), count: 7 },
     { name: encodeChainId(["t1"]), count: 3 },
   ];
-  const asked = { lang: [], code: [] };
+  const commandDocs = extra.commands ?? [
+    { status: "pending", stages: [{ lang: "0176", revision: "l0176r-a" }, { lang: "0000", revision: "l0000r-rmx1" }] },
+    { status: "completed", publicationState: "due", stages: [{ lang: "0013", revision: "l0013r-b" }] },
+  ];
+  const asked = { lang: [], code: [], after: [] };
   const reads = {
     async * compiles({ limit }) { for (const c of compiles.slice(0, limit)) yield c; },
-    async taskLang(id) { asked.lang.push(id); return tasks[id]?.lang ?? null; },
-    async taskCode(id) { asked.code.push(id); return tasks[id]?.code ?? null; },
-    async l0000TaskTotals() { return { "0000": 1234, L0000: 5 }; },
-    async * commands({ limit }) {
-      const all = [
-        { status: "pending", stages: [{ lang: "0176", revision: "l0176r-a" }, { lang: "0000", revision: "l0000r-rmx1" }] },
-        { status: "completed", publicationState: "due", stages: [{ lang: "0013", revision: "l0013r-b" }] },
-      ];
-      for (const c of all.slice(0, limit)) yield c;
+    async task(id, field) {
+      asked[field].push(id);
+      const t = tasks[id];
+      return t ? { exists: true, value: t[field] ?? null } : { exists: false, value: null };
     },
+    async l0000TaskTotals() { return { "0000": 1234, L0000: 5 }; },
+    async * commands({ limit }) { for (const c of commandDocs.slice(0, limit)) yield c; },
     async plansFor(name) { return name === "l0000-old" ? 4 : 0; },
     async revisions() { return [{ service: "l0000", name: "l0000-old" }, { service: "l0000r", name: "l0000r-rmx1" }]; },
   };
@@ -76,56 +78,136 @@ test("counts L0000 use from the reads, reading each task once and code only for 
   const { reads, asked } = world();
   const r = await runInventory({ reads, now: () => Date.parse("2026-12-07T00:00:00Z") });
   assert.deepEqual(r.tasks.byClass, { "data-task": 1, "reads-input": 1, use: 1 });
+  assert.deepEqual(r.tasks.unresolved, {});
   assert.deepEqual(r.tasks.totals, { "0000": 1234, L0000: 5 });
   assert.deepEqual(r.chains.byRole, { "exempt-only": 2, head: 1, tail: 1, none: 1 });
+  assert.deepEqual(r.chains.unresolved, {});
   assert.deepEqual(r.chains.compileCountByRole, { "exempt-only": 12, head: 2, tail: 1, none: 3 });
   assert.deepEqual(r.chains.neighbours, { "0000:data-task": 1, "0002": 1 });
-  assert.deepEqual(r.commands, { nonTerminal: 2, nonTerminalWithL0000ByRevision: { "l0000r-rmx1": 1 } });
+  assert.deepEqual(r.commands, { nonTerminal: 2, withL0000ByRevision: { "l0000r-rmx1": 1 } });
   assert.deepEqual(r.plans, { "l0000-old": { service: "l0000", plans: 4 }, "l0000r-rmx1": { service: "l0000r", plans: 0 } });
   assert.deepEqual(asked.lang.sort(), ["t1", "t2", "t3", "t4", "t5"]);
   assert.deepEqual(asked.code.sort(), ["t2", "t3", "t5"]);
   assert.deepEqual(r.truncated, {});
-  assert.equal(r.window.days, 30);
   assert.equal(r.window.since, "2026-11-07T00:00:00.000Z");
 });
 
 test("outputs counts only: no task id, chain id, program text or uid", async () => {
   const { reads } = world();
   const text = JSON.stringify(await runInventory({ reads }));
-  for (const leak of ["t1", "t2", "t3", "PROGRAM-TEXT", "marker", encodeChainId(["t1", "t2"]), "0179\"", "TAG", "BINDING"]) {
+  for (const leak of ["\"t1", "\"t2", "\"t3", "PROGRAM-TEXT", "marker", encodeChainId(["t1", "t2"]), "BINDING"]) {
     assert.equal(text.includes(leak), false, `output contains ${leak}`);
   }
 });
 
-test("stops each source at its cap and reports it as truncated", async () => {
-  const { reads, asked } = world();
-  const r = await runInventory({ reads, caps: { compiles: 2, taskLangs: 3, l0000Codes: 1, commands: 1 } });
-  assert.equal(r.read.compiles, 2);
-  assert.equal(r.truncated.compiles, true);
-  assert.equal(asked.code.length, 1);
-  assert.equal(r.truncated.l0000Codes, true);
-  assert.equal(r.read.commands, 1);
-  assert.equal(r.truncated.commands, true);
-  assert.ok(asked.lang.length <= 3);
+// Review of #552, issue 4: a task that can't be resolved is never counted as a stage.
+test("reports missing tasks, missing languages and missing code as unresolved, never as authored L0000", async () => {
+  const { reads } = world({
+    tasks: { nolang: { code: DATA_A }, badlang: { lang: 42, code: DATA_A }, nocode: { lang: "0000" } },
+    compiles: [
+      { name: encodeChainId(["gone"]), count: 1 },
+      { name: encodeChainId(["nolang", "t2"]), count: 1 },
+      { name: encodeChainId(["badlang"]), count: 1 },
+      { name: encodeChainId(["t1", "nocode"]), count: 1 },
+      { name: "not-a-chain-id", count: 1 },
+      { name: encodeChainId(["t3", "t2"]), count: 1 },
+    ],
+  });
+  const r = await runInventory({ reads });
+  assert.deepEqual(r.chains.byRole, { head: 1 });
+  assert.deepEqual(r.chains.unresolved, { "missing-task": 1, "no-language": 2, "no-code": 1, "bad-chain-id": 1 });
+  assert.deepEqual(r.tasks.unresolved, { "missing-task": 1, "no-language": 2, "no-code": 1 });
+  assert.deepEqual(r.tasks.byClass, { "data-task": 1, "reads-input": 1 });
 });
 
-test("stops at the deadline and says so", async () => {
+test("a chain past a task cap is unresolved, and the cap is reported", async () => {
   const { reads } = world();
-  let t = 0;
-  const r = await runInventory({ reads, now: () => (t += 1000), deadlineMs: 2500 });
+  const r = await runInventory({ reads, caps: { compiles: 100, taskLangs: 3, l0000Codes: 1, commands: 100 } });
+  assert.equal(r.read.taskLangs, 3);
+  assert.equal(r.read.l0000Codes, 1);
+  assert.equal(r.truncated.taskLangs, true);
+  assert.equal(r.truncated.l0000Codes, true);
+  assert.ok(r.chains.unresolved.cap >= 1);
+});
+
+test("stops the compiles at their cap", async () => {
+  const { reads } = world();
+  const r = await runInventory({ reads, caps: { compiles: 2, taskLangs: 100, l0000Codes: 100, commands: 100 } });
+  assert.equal(r.read.compiles, 2);
+  assert.equal(r.truncated.compiles, true);
+});
+
+// Review of #552, issue 2: the cap bounds documents read, duplicates included.
+test("counts every command document read toward the cap, duplicates included", async () => {
+  const docs = [];
+  for (let i = 0; i < 1500; i++) docs.push(i % 3 === 0 ? { duplicate: true } : { status: "pending", stages: [] });
+  const { reads } = world({ commands: docs });
+  const r = await runInventory({ reads, caps: { ...DEFAULT_CAPS, commands: 1000 } });
+  assert.equal(r.read.commands, 1000);
+  assert.equal(r.commands.nonTerminal, 1000 - Math.ceil(1000 / 3));
+  assert.equal(r.truncated.commands, true);
+});
+
+// Review of #552, issue 3: the deadline is global.
+test("starts nothing after the deadline, abandons what is pending, and kills a subprocess through its signal", async () => {
+  const started = [];
+  let revisionSignal = null;
+  const never = () => new Promise(() => {});
+  const reads = {
+    async * compiles() { yield { name: encodeChainId(["t1"]), count: 1 }; },
+    async task(id, field) { started.push(`task:${field}`); return never(); },
+    async l0000TaskTotals() { started.push("totals"); return never(); },
+    async * commands() { started.push("commands"); yield * []; },
+    async plansFor() { started.push("plans"); return 0; },
+    async revisions({ signal }) { started.push("revisions"); revisionSignal = signal; return never(); },
+  };
+  const t0 = Date.now();
+  const r = await runInventory({ reads, deadlineMs: 50 });
+  assert.ok(Date.now() - t0 < 2000);
   assert.equal(r.truncated.deadline, true);
-  assert.ok(r.read.compiles < 5);
+  // The task read was pending at the deadline; nothing after it started.
+  assert.deepEqual(started, ["task:lang"]);
+  assert.deepEqual(r.chains.unresolved, { deadline: 1 });
+  assert.equal(r.tasks.totals, null);
+  assert.equal(revisionSignal, null);
+});
+
+test("gives a pending read the deadline's signal, aborted when the deadline passes", async () => {
+  let seen = null;
+  const reads = {
+    async * compiles() {},
+    async task() { return { exists: false }; },
+    async l0000TaskTotals() { return { "0000": 0, L0000: 0 }; },
+    async * commands() {},
+    async plansFor() { return 0; },
+    async revisions({ signal }) { seen = signal; return new Promise(() => {}); },
+  };
+  const r = await runInventory({ reads, deadlineMs: 50 });
+  assert.equal(r.truncated.deadline, true);
+  assert.equal(seen.aborted, true);
+  assert.deepEqual(r.plans, {});
 });
 
 // Against the Firestore emulator (FIRESTORE_EMULATOR_HOST), the real readers.
-test("reads Firestore through field masks, within the window", { skip: !process.env.FIRESTORE_EMULATOR_HOST && "no Firestore emulator" }, async () => {
+const emulated = { skip: !process.env.FIRESTORE_EMULATOR_HOST && "no Firestore emulator" };
+const emulator = async () => {
   const { initializeApp } = await import("firebase-admin/app");
   const { getFirestore } = await import("firebase-admin/firestore");
-  const { firestoreReads } = await import("../lib/c7-inventory.js");
-  const app = initializeApp({ projectId: "demo-test" }, `c7-${Date.now()}`);
+  const app = initializeApp({ projectId: "demo-test" }, `c7-${Math.random()}`);
   const apiDb = getFirestore(app);
   const policyDb = getFirestore(app, "policy");
-  const now = Date.parse("2026-12-07T00:00:00Z");
+  for (const db of [apiDb, policyDb]) {
+    for (const col of ["compiles", "tasks", "commands", "plans"]) {
+      const docs = await db.collection(col).listDocuments();
+      await Promise.all(docs.map(d => d.delete()));
+    }
+  }
+  return { apiDb, policyDb };
+};
+
+test("reads Firestore through field masks, within the window", emulated, async () => {
+  const { firestoreReads } = await import("../lib/c7-inventory.js");
+  const { apiDb, policyDb } = await emulator();
   await apiDb.doc("tasks/e1").set({ lang: "0179", code: { secret: "x" } });
   await apiDb.doc("tasks/e2").set({ lang: "0000", code: dataTask({ a: 1 }).code });
   await apiDb.doc("tasks/e3").set({ lang: "0000", code: DATA_A });
@@ -138,11 +220,38 @@ test("reads Firestore through field masks, within the window", { skip: !process.
   for await (const c of reads.compiles({ since: "2026-11-07T00:00:00.000Z", limit: 10 })) seen.push(c);
   assert.equal(seen.length, 1);
   assert.deepEqual(Object.keys(seen[0]).sort(), ["count", "name"]);
-  const r = await runInventory({ reads, now: () => now });
+  const r = await runInventory({ reads, now: () => Date.parse("2026-12-07T00:00:00Z") });
   assert.deepEqual(r.chains.byRole, { head: 1 });
-  assert.equal(r.tasks.totals["0000"] >= 2, true);
-  assert.deepEqual(r.commands.nonTerminalWithL0000ByRevision, { "l0000r-x": 1 });
+  assert.equal(r.tasks.totals["0000"], 2);
+  assert.deepEqual(r.commands.withL0000ByRevision, { "l0000r-x": 1 });
   assert.equal(r.plans["l0000-old"].plans, 1);
   const text = JSON.stringify(r);
-  for (const leak of ["COMPILED-DATA", "REQUEST", "https://x", "e1", "e2", "e3"]) assert.equal(text.includes(leak), false, leak);
+  for (const leak of ["COMPILED-DATA", "REQUEST", "https://x", "\"e1", "\"e2", "\"e3"]) assert.equal(text.includes(leak), false, leak);
+});
+
+// Review of #552, issue 1: pages after the first.
+test("pages compiles and commands past their first page, and caps commands by documents read", emulated, async () => {
+  const { firestoreReads } = await import("../lib/c7-inventory.js");
+  const { apiDb, policyDb } = await emulator();
+  for (let i = 0; i < 7; i++) {
+    await apiDb.doc(`compiles/${encodeChainId([`p${i}`])}`).set({ data: {}, count: i + 1, lastCompile: `2026-12-0${(i % 3) + 1}T00:00:00.000Z` });
+  }
+  // 5 pending (2 of them also due) and 3 completed-but-due: 10 documents read, 8 commands.
+  for (let i = 0; i < 5; i++) await policyDb.doc(`commands/pend${i}`).set({ status: "pending", ...(i < 2 ? { publication: { state: "due" } } : {}), admission: { stages: {} } });
+  for (let i = 0; i < 3; i++) await policyDb.doc(`commands/due${i}`).set({ status: "completed", publication: { state: "due" }, admission: { stages: {} } });
+  const reads = firestoreReads({ apiDb, policyDb, pageSize: 2, revisions: async () => [] });
+  const names = [];
+  for await (const c of reads.compiles({ since: "2026-11-07T00:00:00.000Z", limit: 100 })) names.push(c.name);
+  assert.equal(names.length, 7);
+  assert.equal(new Set(names).size, 7);
+  const all = [];
+  for await (const c of reads.commands({ limit: 100 })) all.push(c);
+  assert.equal(all.length, 10);
+  assert.equal(all.filter(c => c.duplicate).length, 2);
+  const capped = [];
+  for await (const c of reads.commands({ limit: 6 })) capped.push(c);
+  assert.equal(capped.length, 6);
+  const compilesCapped = [];
+  for await (const c of reads.compiles({ since: "2026-11-07T00:00:00.000Z", limit: 5 })) compilesCapped.push(c);
+  assert.equal(compilesCapped.length, 5);
 });

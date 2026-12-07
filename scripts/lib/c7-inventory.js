@@ -7,6 +7,7 @@
 // dropped: nothing derived from it but a class leaves this module. No task id,
 // chain id, uid or URL is returned.
 
+import { FieldPath } from "firebase-admin/firestore";
 import { decodeChainId } from "@graffiticode/common/chain";
 import { hasUseNode } from "../../packages/api/src/interpret.js";
 import { isGeneratedDataTask } from "../../packages/api/src/generation.js";
@@ -20,8 +21,14 @@ export const DEFAULT_CAPS = Object.freeze({
 export const DEFAULT_DEADLINE_MS = 30 * 60 * 1000;
 export const DEFAULT_WINDOW_DAYS = 30;
 
-const isL0000 = lang => String(lang ?? "").replace(/^L/i, "").padStart(4, "0") === "0000";
-const normalizeLang = lang => String(lang ?? "").replace(/^L/i, "").padStart(4, "0");
+// A task's language, normalized, or null when it isn't one (missing, not a
+// string, not a language id): never defaulted to L0000.
+const LANG_RE = /^L?(\d{1,4})$/i;
+export const langOf = lang => {
+  const m = typeof lang === "string" ? LANG_RE.exec(lang.trim()) : null;
+  return m ? m[1].padStart(4, "0") : null;
+};
+const isL0000 = lang => lang === "0000";
 
 // Whether a program can read its input, as the kernel decides it
 // (crates/core/src/ast.rs, Ast::reads_input): a reachable DATA form, or a
@@ -68,151 +75,197 @@ export const chainRole = stages => {
 };
 
 const bump = (counts, key, by = 1) => { counts[key] = (counts[key] ?? 0) + by; };
+const EXPIRED = Symbol("deadline");
 
-// reads: {
-//   compiles({ since, limit, deadline }) -> async iterable of { name, count }
-//     (the document name, i.e. the chain id with its generation suffix, and
-//     the compile count; never `data`)
-//   taskLang(taskId) -> lang | null           (field mask: lang)
-//   taskCode(taskId) -> code | null           (field mask: code; L0000 only)
-//   l0000TaskTotals() -> { "0000": n, "L0000": n }   (count aggregations)
-//   commands({ limit }) -> async iterable of { status, publicationState, stages: [{ lang, revision }] }
-//   plansFor(revision) -> n                   (count aggregation)
-//   revisions() -> [{ service, name }]        (gcloud run revisions list)
-// }
+// reads (each takes a final { signal }, aborted at the deadline):
+//   compiles({ since, limit }) -> async iterable of { name, count }: the
+//     document name (chain id and generation suffix) and its compile count,
+//     never `data`; at most `limit` documents read
+//   task(taskId, "lang" | "code") -> { exists, value }   (that field only)
+//   l0000TaskTotals() -> { "0000": n, "L0000": n }      (count aggregations)
+//   commands({ limit }) -> async iterable, one item per document read (at
+//     most `limit`): { duplicate: true } for one already counted, else
+//     { status, publicationState, stages: [{ lang, revision }] }
+//   plansFor(revision) -> n                              (count aggregation)
+//   revisions() -> [{ service, name }]                   (gcloud, metadata)
+//
+// The deadline is global: no read starts after it, and a read still pending
+// when it passes is abandoned (its signal aborted) and reported as truncation.
 export const runInventory = async ({ reads, now = Date.now, windowDays = DEFAULT_WINDOW_DAYS, caps = DEFAULT_CAPS, deadlineMs = DEFAULT_DEADLINE_MS }) => {
   const started = now();
   const deadline = started + deadlineMs;
-  const late = () => now() >= deadline;
   const since = new Date(started - windowDays * 24 * 60 * 60 * 1000).toISOString();
   const truncated = {};
   const read = { compiles: 0, taskLangs: 0, l0000Codes: 0, commands: 0 };
-
-  // Each task once: its language, and for L0000 its class (content dropped).
-  const langs = new Map();
-  const classes = new Map();
-  const classOf = async taskId => {
-    if (!langs.has(taskId)) {
-      if (read.taskLangs >= caps.taskLangs) { truncated.taskLangs = true; return null; }
-      if (late()) { truncated.deadline = true; return null; }
-      read.taskLangs += 1;
-      langs.set(taskId, await reads.taskLang(taskId));
+  const controller = new AbortController();
+  const expired = new Promise(resolve => controller.signal.addEventListener("abort", () => resolve(EXPIRED), { once: true }));
+  const timer = setTimeout(() => controller.abort(), Math.max(0, deadline - now()));
+  const late = () => controller.signal.aborted || now() >= deadline;
+  // Runs one read, unless the deadline has passed; abandons it when it passes.
+  const bounded = async fn => {
+    if (late()) { controller.abort(); truncated.deadline = true; return EXPIRED; }
+    const result = await Promise.race([fn(controller.signal), expired]);
+    if (result === EXPIRED) truncated.deadline = true;
+    return result;
+  };
+  const each = async function * (iterable) {
+    const it = iterable[Symbol.asyncIterator]();
+    for (;;) {
+      const step = await bounded(() => it.next());
+      if (step === EXPIRED) { it.return?.().catch(() => {}); return; }
+      if (step.done) return;
+      yield step.value;
     }
-    const lang = langs.get(taskId);
-    if (!isL0000(lang)) return { lang: normalizeLang(lang), class: null };
-    if (!classes.has(taskId)) {
-      if (read.l0000Codes >= caps.l0000Codes) { truncated.l0000Codes = true; return { lang: "0000", class: "unread" }; }
-      read.l0000Codes += 1;
-      const code = await reads.taskCode(taskId);
-      classes.set(taskId, code ? classifyL0000({ lang, code }) : "unread");
-    }
-    return { lang: "0000", class: classes.get(taskId) };
   };
 
-  const chains = { byRole: {}, compileCountByRole: {}, neighbours: {}, incomplete: 0 };
-  for await (const doc of reads.compiles({ since, limit: caps.compiles, deadline })) {
-    if (late()) { truncated.deadline = true; break; }
-    read.compiles += 1;
-    const chainId = String(doc.name).split("@")[0];
-    let taskIds;
-    try { taskIds = decodeChainId(chainId); } catch { chains.incomplete += 1; continue; }
-    const stages = [];
-    for (const taskId of taskIds) {
-      const stage = await classOf(taskId);
-      if (!stage) break;
-      stages.push(stage);
+  try {
+    // Each task once: its language, and for an L0000 task its class (its code
+    // is classified here and dropped). One that can't be resolved (missing, no
+    // language, no code, or past a cap or the deadline) says why, and a chain
+    // with one is counted as unresolved, never as a role.
+    const stagesById = new Map();
+    const stageOf = async taskId => {
+      if (stagesById.has(taskId)) return stagesById.get(taskId);
+      let stage;
+      if (read.taskLangs >= caps.taskLangs) {
+        truncated.taskLangs = true;
+        return { unresolved: "cap" };
+      }
+      const got = await bounded(signal => { read.taskLangs += 1; return reads.task(taskId, "lang", { signal }); });
+      if (got === EXPIRED) return { unresolved: "deadline" };
+      const lang = got?.exists ? langOf(got.value) : null;
+      if (!got?.exists) stage = { unresolved: "missing-task" };
+      else if (!lang) stage = { unresolved: "no-language" };
+      else if (!isL0000(lang)) stage = { lang };
+      else if (read.l0000Codes >= caps.l0000Codes) {
+        truncated.l0000Codes = true;
+        return { unresolved: "cap" };
+      } else {
+        const code = await bounded(signal => { read.l0000Codes += 1; return reads.task(taskId, "code", { signal }); });
+        if (code === EXPIRED) return { unresolved: "deadline" };
+        stage = code?.exists && code.value && typeof code.value === "object"
+          ? { lang, class: classifyL0000({ lang, code: code.value }) }
+          : { unresolved: "no-code" };
+      }
+      stagesById.set(taskId, stage);
+      return stage;
+    };
+
+    const chains = { byRole: {}, compileCountByRole: {}, neighbours: {}, unresolved: {} };
+    for await (const doc of each(reads.compiles({ since, limit: caps.compiles }, { signal: controller.signal }))) {
+      read.compiles += 1;
+      let taskIds;
+      try { taskIds = decodeChainId(String(doc.name).split("@")[0]); } catch { bump(chains.unresolved, "bad-chain-id"); continue; }
+      const stages = [];
+      let unresolved = null;
+      for (const taskId of taskIds) {
+        const stage = await stageOf(taskId);
+        if (stage.unresolved) { unresolved = stage.unresolved; break; }
+        stages.push(stage);
+      }
+      if (unresolved) { bump(chains.unresolved, unresolved); if (unresolved === "deadline") break; continue; }
+      const role = chainRole(stages);
+      bump(chains.byRole, role);
+      bump(chains.compileCountByRole, role, Number(doc.count) || 1);
+      if (role === "head" || role === "middle" || role === "tail") {
+        stages.forEach((s, i) => {
+          if (!isL0000(s.lang) || EXEMPT.has(s.class)) return;
+          for (const j of [i - 1, i + 1]) if (stages[j]) bump(chains.neighbours, isL0000(stages[j].lang) ? `0000:${stages[j].class}` : stages[j].lang);
+        });
+      }
     }
-    if (stages.length !== taskIds.length) { chains.incomplete += 1; continue; }
-    const role = chainRole(stages);
-    bump(chains.byRole, role);
-    bump(chains.compileCountByRole, role, Number(doc.count) || 1);
-    if (role === "head" || role === "middle" || role === "tail") {
-      stages.forEach((s, i) => {
-        if (!isL0000(s.lang) || EXEMPT.has(s.class)) return;
-        for (const j of [i - 1, i + 1]) if (stages[j]) bump(chains.neighbours, isL0000(stages[j].lang) ? `0000:${stages[j].class}` : stages[j].lang);
-      });
+    if (read.compiles >= caps.compiles) truncated.compiles = true;
+
+    const tasks = { byClass: {}, unresolved: {} };
+    for (const s of stagesById.values()) {
+      if (s.unresolved) bump(tasks.unresolved, s.unresolved);
+      else if (isL0000(s.lang)) bump(tasks.byClass, s.class);
     }
+    const totals = await bounded(signal => reads.l0000TaskTotals({ signal }));
+    tasks.totals = totals === EXPIRED ? null : totals;
+
+    const commands = { nonTerminal: 0, withL0000ByRevision: {} };
+    for await (const c of each(reads.commands({ limit: caps.commands }, { signal: controller.signal }))) {
+      read.commands += 1;
+      if (c.duplicate) continue;
+      commands.nonTerminal += 1;
+      for (const s of c.stages ?? []) if (langOf(s.lang) === "0000") bump(commands.withL0000ByRevision, s.revision ?? "unknown");
+    }
+    if (read.commands >= caps.commands) truncated.commands = true;
+
+    const plans = {};
+    const revisions = await bounded(signal => reads.revisions({ signal }));
+    if (revisions !== EXPIRED) {
+      for (const { service, name } of revisions) {
+        const n = await bounded(signal => reads.plansFor(name, { signal }));
+        if (n === EXPIRED) break;
+        plans[name] = { service, plans: n };
+      }
+    }
+
+    return {
+      window: { since, until: new Date(started).toISOString(), days: windowDays },
+      caps,
+      deadlineMs,
+      read,
+      truncated,
+      elapsedMs: now() - started,
+      tasks,
+      chains,
+      commands,
+      plans,
+    };
+  } finally {
+    clearTimeout(timer);
   }
-  if (read.compiles >= caps.compiles) truncated.compiles = true;
-
-  const tasks = { byClass: {} };
-  for (const c of classes.values()) bump(tasks.byClass, c);
-  tasks.totals = await reads.l0000TaskTotals();
-
-  const commands = { nonTerminalWithL0000ByRevision: {}, nonTerminal: 0 };
-  for await (const c of reads.commands({ limit: caps.commands })) {
-    if (late()) { truncated.deadline = true; break; }
-    read.commands += 1;
-    commands.nonTerminal += 1;
-    for (const s of c.stages ?? []) if (isL0000(s.lang)) bump(commands.nonTerminalWithL0000ByRevision, s.revision ?? "unknown");
-  }
-  if (read.commands >= caps.commands) truncated.commands = true;
-
-  const plans = {};
-  for (const { service, name } of await reads.revisions()) {
-    if (late()) { truncated.deadline = true; break; }
-    plans[name] = { service, plans: await reads.plansFor(name) };
-  }
-
-  return {
-    window: { since, until: new Date(started).toISOString(), days: windowDays },
-    caps,
-    deadlineMs,
-    read,
-    truncated,
-    elapsedMs: now() - started,
-    tasks,
-    chains,
-    commands,
-    plans,
-  };
 };
 
 // The reads, over Firestore (firebase-admin), each with a field mask: no read
-// asks for a field the inventory doesn't count. `revisions` is injected (the
-// CLI lists them with gcloud, metadata only).
-const PAGE = 500;
-export const firestoreReads = ({ apiDb, policyDb, revisions }) => ({
+// asks for a field the inventory doesn't count. A paginated query orders by
+// what its cursor names and selects those fields, so a page's last document
+// can start the next. `revisions` is injected (the CLI lists them with
+// gcloud). `pageSize` is for tests.
+export const firestoreReads = ({ apiDb, policyDb, revisions, pageSize = 500, documentId = () => FieldPath.documentId() }) => ({
   async * compiles({ since, limit }) {
     let last = null;
     let n = 0;
     while (n < limit) {
-      let q = apiDb.collection("compiles").where("lastCompile", ">=", since).orderBy("lastCompile").select("count").limit(Math.min(PAGE, limit - n));
+      let q = apiDb.collection("compiles").where("lastCompile", ">=", since)
+        .orderBy("lastCompile").orderBy(documentId())
+        .select("count", "lastCompile").limit(Math.min(pageSize, limit - n));
       if (last) q = q.startAfter(last);
       const page = await q.get();
       for (const doc of page.docs) { n += 1; yield { name: doc.id, count: doc.get("count") }; }
-      if (page.size < PAGE) return;
+      if (page.size < pageSize || !page.size) return;
       last = page.docs[page.docs.length - 1];
     }
   },
-  async taskLang(taskId) {
-    const [doc] = await apiDb.getAll(apiDb.doc(`tasks/${taskId}`), { fieldMask: ["lang"] });
-    return doc.exists ? doc.get("lang") ?? null : null;
-  },
-  async taskCode(taskId) {
-    const [doc] = await apiDb.getAll(apiDb.doc(`tasks/${taskId}`), { fieldMask: ["code"] });
-    return doc.exists ? doc.get("code") ?? null : null;
+  async task(taskId, field) {
+    const [doc] = await apiDb.getAll(apiDb.doc(`tasks/${taskId}`), { fieldMask: [field] });
+    return { exists: doc.exists, value: doc.exists ? doc.get(field) ?? null : null };
   },
   async l0000TaskTotals() {
     const count = async lang => (await apiDb.collection("tasks").where("lang", "==", lang).count().get()).data().count;
     return { "0000": await count("0000"), L0000: await count("L0000") };
   },
+  // One item per document read, so the cap bounds reads: a command that is
+  // both pending and due is read twice and counted once.
   async * commands({ limit }) {
     let n = 0;
     for (const [field, value] of [["status", "pending"], ["publication.state", "due"]]) {
       let last = null;
       while (n < limit) {
-        let q = policyDb.collection("commands").where(field, "==", value).select("status", "publication.state", "admission.stages").limit(Math.min(PAGE, limit - n));
+        let q = policyDb.collection("commands").where(field, "==", value).orderBy(documentId())
+          .select("status", "publication.state", "admission.stages").limit(Math.min(pageSize, limit - n));
         if (last) q = q.startAfter(last);
         const page = await q.get();
         for (const doc of page.docs) {
-          // A pending command that is also due is counted once, under status.
-          if (field !== "status" && doc.get("status") === "pending") continue;
           n += 1;
-          const stages = Object.values(doc.get("admission.stages") ?? {}).map(s => ({ lang: s?.lang ?? null, revision: s?.revision ?? null }));
+          if (field !== "status" && doc.get("status") === "pending") { yield { duplicate: true }; continue; }
+          const stages = Object.values(doc.get("admission.stages") ?? {}).map(st => ({ lang: st?.lang ?? null, revision: st?.revision ?? null }));
           yield { status: doc.get("status"), publicationState: doc.get("publication.state") ?? null, stages };
         }
-        if (page.size < PAGE) break;
+        if (page.size < pageSize || !page.size) break;
         last = page.docs[page.docs.length - 1];
       }
     }

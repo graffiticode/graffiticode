@@ -13,7 +13,8 @@
 // logs. Writes the counts to --out (default .gc-deploy/inventory/c7-inventory-<date>.json)
 // and prints them.
 
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { initializeApp, applicationDefault } from "firebase-admin/app";
@@ -41,9 +42,17 @@ const policyDatabase = deploy.policy?.env?.POLICY_FIRESTORE_DB;
 if (!policyDatabase) fail("deploy.json names no POLICY_FIRESTORE_DB for policy");
 const out = flag("--out") ?? path.join(ROOT, ".gc-deploy", "inventory", `c7-inventory-${new Date().toISOString().slice(0, 10)}.json`);
 
-const revisions = async () => ["l0000", "l0000r"].flatMap(service =>
-  execFileSync("gcloud", ["run", "revisions", "list", `--service=${service}`, `--region=${region}`, `--project=${project}`, "--format=value(metadata.name)"], { encoding: "utf8" })
-    .split("\n").map(s => s.trim()).filter(Boolean).map(name => ({ service, name })));
+// The revision names (metadata only), each listing a child process the
+// deadline's signal kills, and never longer than two minutes.
+const run = promisify(execFile);
+const revisions = async ({ signal }) => {
+  const out = [];
+  for (const service of ["l0000", "l0000r"]) {
+    const { stdout } = await run("gcloud", ["run", "revisions", "list", `--service=${service}`, `--region=${region}`, `--project=${project}`, "--format=value(metadata.name)"], { encoding: "utf8", signal, timeout: 120_000 });
+    out.push(...stdout.split("\n").map(s => s.trim()).filter(Boolean).map(name => ({ service, name })));
+  }
+  return out;
+};
 
 const app = initializeApp({ credential: applicationDefault(), projectId: project });
 const result = await runInventory({
@@ -54,3 +63,5 @@ await mkdir(path.dirname(out), { recursive: true });
 await writeFile(out, `${JSON.stringify({ project, ...result }, null, 2)}\n`);
 console.log(JSON.stringify({ project, ...result }, null, 2));
 console.log(`written to ${out}`);
+// Reads the deadline abandoned may still be pending: stop here.
+process.exit(0);
