@@ -6,8 +6,10 @@ import express from "express";
 import request from "supertest";
 import { canonicalDigest } from "@graffiticode/common/canonical";
 import { INTERPRETER_DECLARATIONS } from "@graffiticode/common/interpreter-manifest";
+import { buildInterpreter } from "../comp.js";
 import { buildDataApi } from "../data.js";
 import { getInterpreterLanguages } from "../interpret.js";
+import { buildCompile as buildLangCompile } from "../lang/compile.js";
 import { buildModelCache } from "../model-cache.js";
 import { buildMemoryStageResultStorer } from "../storage/stage-results.js";
 import buildDataRoute from "./data.js";
@@ -42,10 +44,10 @@ const KIND = { "0184": "value", "0185": "plan" };
 const modelOf = (lang, code) => ({ lang, kind: KIND[lang], digest: canonicalDigest({ lang, code }), program: code });
 
 /** @param {any} [opts] */
-const setup = ({ modelReply, modelCache = null } = {}) => {
+const setup = ({ modelReply, modelCache = null, interpreter: given = null } = {}) => {
   const compile = /** @type {any} */ (jest.fn(async ({ lang }) => ({ data: { by: lang }, errors: [] })));
   /** @type {any} */
-  const interpreter = {
+  const interpreter = given ?? {
     model: jest.fn(async ({ lang, code }) => modelReply?.({ lang, code }) ?? { model: modelOf(lang, code), errors: [], revision: "r1" }),
     interpret: jest.fn(async ({ lang, input }) => ({ data: { by: lang, from: input }, errors: [], revision: "r1" })),
   };
@@ -208,5 +210,36 @@ describe("GET /model", () => {
     await request(t.app).get("/model").query({ id }).expect(200);
     await request(t.app).get("/model").query({ id }).expect(200);
     expect(t.interpreter.model).toHaveBeenCalledTimes(2);
+  });
+
+  // A refusal (a 4xx the language service answered) is about the call, never
+  // the program: it fails the request with its status, reason and category,
+  // and is never reported as the source's diagnostics. Through the real
+  // language client, so the refusal is the one a language service gives.
+  describe("a language service that refuses the model call", () => {
+    const refusing = (status, error) => {
+      const fetch = /** @type {any} */ (jest.fn(async () => new Response(JSON.stringify({ error }), { status, headers: { "Content-Type": "application/json" } })));
+      const langCompile = buildLangCompile({ getBaseUrlForLanguage: async () => "http://lang.test", fetch, log: () => {} });
+      return { fetch, interpreter: buildInterpreter({ langCompile }) };
+    };
+
+    it.each([
+      ["401, with a reason", 401, { reason: "bad-token", message: "token rejected" }, { reason: "bad-token", category: "authentication" }],
+      ["403, with none", 403, { message: "not allowed" }, { category: "permission" }],
+    ])("%s: the request fails with its status, never a 200 with diagnostics", async (_name, status, error, expected) => {
+      const { fetch, interpreter } = refusing(status, error);
+      const t = setup({ interpreter, modelCache: buildModelCache() });
+      const id = await t.chain([task("0184")]);
+      const res = await request(t.app).get("/model").query({ id }).expect(status);
+      expect(res.headers["cache-control"]).toBe("no-store");
+      expect(res.body.status).toBe("error");
+      expect(res.body.error).toMatchObject({ code: status, ...expected });
+      expect(res.body.error.message).toContain(`Language server refused the call (${status}`);
+      expect(res.body).not.toHaveProperty("data");
+      // Never cached: the next request asks the language again.
+      await request(t.app).get("/model").query({ id }).expect(status);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(t.compile).not.toHaveBeenCalled();
+    });
   });
 });

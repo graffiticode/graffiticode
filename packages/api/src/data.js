@@ -1,6 +1,6 @@
 import { taskRequiresProtected, artifactRegistryVersion } from "@graffiticode/common/protected-registry";
 import { commandOnlyChain, scopesEnabled } from "./commands/bridge.js";
-import { InvalidArgumentError, NotFoundError, UnavailableError } from "./errors/http.js";
+import { HttpError, InvalidArgumentError, NotFoundError, UnavailableError } from "./errors/http.js";
 import { InvocationRefused } from "./invocations.js";
 import { buildReadArtifact, buildReadPublished } from "./read.js";
 import { ArtifactConflict } from "./storage/artifacts.js";
@@ -96,6 +96,18 @@ const buildInspectModel = ({ interpreter, modelCache, langOverrideStorer, getLan
       overriding: hasBindings(override),
     });
     if (compiled?.notSent || compiled?.responseLost) throw new UnavailableError(`stage s${stage}'s compiler didn't answer`);
+    // A refusal (a 4xx the language answered: the caller's token, a malformed
+    // request) says nothing about the program, so it is never reported as its
+    // diagnostics: the request fails with the refusal's status and reason, and
+    // so its category (lang/compile.js refusalEnvelope).
+    if (compiled?.refused) {
+      const refusal = Array.isArray(compiled.errors) ? compiled.errors[0] ?? {} : {};
+      throw new HttpError({
+        code: Number.isInteger(refusal.status) ? refusal.status : 502,
+        message: typeof refusal.message === "string" ? refusal.message : `stage s${stage}'s compiler refused the call`,
+        reason: typeof refusal.code === "string" ? refusal.code : undefined,
+      });
+    }
     const errors = Array.isArray(compiled?.errors) ? compiled.errors : [];
     const revision = typeof compiled?.revision === "string" ? compiled.revision : null;
     if (hasBlockingError(compiled)) {
