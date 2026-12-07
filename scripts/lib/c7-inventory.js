@@ -96,7 +96,28 @@ export const runInventory = async ({ reads, now = Date.now, windowDays = DEFAULT
   const deadline = started + deadlineMs;
   const since = new Date(started - windowDays * 24 * 60 * 60 * 1000).toISOString();
   const truncated = {};
+  // `processed`: records the inventory used. `fetched`: documents the reads
+  // brought back (a page counts in full, even if the deadline stopped its
+  // processing). `inFlight`: the most a request still pending at the report
+  // may fetch (its limit). Counts are aggregation queries started.
   const read = { compiles: 0, taskLangs: 0, l0000Codes: 0, commands: 0 };
+  const fetched = { compiles: 0, tasks: 0, commands: 0 };
+  const inFlight = { compiles: 0, tasks: 0, commands: 0 };
+  const queries = { counts: 0 };
+  const meter = source => ({
+    // A request for up to `limit` documents; returns its completion.
+    start(limit) {
+      inFlight[source] += limit;
+      let settled = false;
+      return n => {
+        if (settled) return;
+        settled = true;
+        inFlight[source] -= limit;
+        fetched[source] += n;
+      };
+    },
+  });
+  const countMeter = { start() { queries.counts += 1; return () => {}; } };
   const controller = new AbortController();
   const expired = new Promise(resolve => controller.signal.addEventListener("abort", () => resolve(EXPIRED), { once: true }));
   const timer = setTimeout(() => controller.abort(), Math.max(0, deadline - now()));
@@ -131,7 +152,7 @@ export const runInventory = async ({ reads, now = Date.now, windowDays = DEFAULT
         truncated.taskLangs = true;
         return { unresolved: "cap" };
       }
-      const got = await bounded(signal => { read.taskLangs += 1; return reads.task(taskId, "lang", { signal }); });
+      const got = await bounded(signal => { read.taskLangs += 1; return reads.task(taskId, "lang", { signal, meter: meter("tasks") }); });
       if (got === EXPIRED) return { unresolved: "deadline" };
       const lang = got?.exists ? langOf(got.value) : null;
       if (!got?.exists) stage = { unresolved: "missing-task" };
@@ -141,7 +162,7 @@ export const runInventory = async ({ reads, now = Date.now, windowDays = DEFAULT
         truncated.l0000Codes = true;
         return { unresolved: "cap" };
       } else {
-        const code = await bounded(signal => { read.l0000Codes += 1; return reads.task(taskId, "code", { signal }); });
+        const code = await bounded(signal => { read.l0000Codes += 1; return reads.task(taskId, "code", { signal, meter: meter("tasks") }); });
         if (code === EXPIRED) return { unresolved: "deadline" };
         stage = code?.exists && code.value && typeof code.value === "object"
           ? { lang, class: classifyL0000({ lang, code: code.value }) }
@@ -152,7 +173,7 @@ export const runInventory = async ({ reads, now = Date.now, windowDays = DEFAULT
     };
 
     const chains = { byRole: {}, compileCountByRole: {}, neighbours: {}, unresolved: {} };
-    for await (const doc of each(reads.compiles({ since, limit: caps.compiles }, { signal: controller.signal }))) {
+    for await (const doc of each(reads.compiles({ since, limit: caps.compiles }, { signal: controller.signal, meter: meter("compiles") }))) {
       read.compiles += 1;
       let taskIds;
       try { taskIds = decodeChainId(String(doc.name).split("@")[0]); } catch { bump(chains.unresolved, "bad-chain-id"); continue; }
@@ -174,30 +195,30 @@ export const runInventory = async ({ reads, now = Date.now, windowDays = DEFAULT
         });
       }
     }
-    if (read.compiles >= caps.compiles) truncated.compiles = true;
+    if (fetched.compiles >= caps.compiles) truncated.compiles = true;
 
     const tasks = { byClass: {}, unresolved: {} };
     for (const s of stagesById.values()) {
       if (s.unresolved) bump(tasks.unresolved, s.unresolved);
       else if (isL0000(s.lang)) bump(tasks.byClass, s.class);
     }
-    const totals = await bounded(signal => reads.l0000TaskTotals({ signal }));
+    const totals = await bounded(signal => reads.l0000TaskTotals({ signal, meter: countMeter }));
     tasks.totals = totals === EXPIRED ? null : totals;
 
     const commands = { nonTerminal: 0, withL0000ByRevision: {} };
-    for await (const c of each(reads.commands({ limit: caps.commands }, { signal: controller.signal }))) {
+    for await (const c of each(reads.commands({ limit: caps.commands }, { signal: controller.signal, meter: meter("commands") }))) {
       read.commands += 1;
       if (c.duplicate) continue;
       commands.nonTerminal += 1;
       for (const s of c.stages ?? []) if (langOf(s.lang) === "0000") bump(commands.withL0000ByRevision, s.revision ?? "unknown");
     }
-    if (read.commands >= caps.commands) truncated.commands = true;
+    if (fetched.commands >= caps.commands) truncated.commands = true;
 
     const plans = {};
     const revisions = await bounded(signal => reads.revisions({ signal }));
     if (revisions !== EXPIRED) {
       for (const { service, name } of revisions) {
-        const n = await bounded(signal => reads.plansFor(name, { signal }));
+        const n = await bounded(signal => reads.plansFor(name, { signal, meter: countMeter }));
         if (n === EXPIRED) break;
         plans[name] = { service, plans: n };
       }
@@ -207,7 +228,10 @@ export const runInventory = async ({ reads, now = Date.now, windowDays = DEFAULT
       window: { since, until: new Date(started).toISOString(), days: windowDays },
       caps,
       deadlineMs,
-      read,
+      fetched,
+      inFlight: { ...inFlight },
+      queries,
+      processed: read,
       truncated,
       elapsedMs: now() - started,
       tasks,
@@ -223,55 +247,74 @@ export const runInventory = async ({ reads, now = Date.now, windowDays = DEFAULT
 // The reads, over Firestore (firebase-admin), each with a field mask: no read
 // asks for a field the inventory doesn't count. A paginated query orders by
 // what its cursor names and selects those fields, so a page's last document
-// can start the next. `revisions` is injected (the CLI lists them with
+// can start the next. Every request checks the deadline's signal before it
+// starts (a read that finishes late never starts another) and is metered:
+// the documents it brought back are counted when it returns, whatever the
+// inventory then processes. `revisions` is injected (the CLI lists them with
 // gcloud). `pageSize` is for tests.
+const stopped = signal => Boolean(signal?.aborted);
+const metered = async (meter, limit, request, countOf) => {
+  const done = meter?.start(limit) ?? (() => {});
+  const result = await request();
+  done(countOf(result));
+  return result;
+};
 export const firestoreReads = ({ apiDb, policyDb, revisions, pageSize = 500, documentId = () => FieldPath.documentId() }) => ({
-  async * compiles({ since, limit }) {
+  async * compiles({ since, limit }, { signal, meter } = {}) {
     let last = null;
     let n = 0;
-    while (n < limit) {
+    while (n < limit && !stopped(signal)) {
+      const size = Math.min(pageSize, limit - n);
       let q = apiDb.collection("compiles").where("lastCompile", ">=", since)
         .orderBy("lastCompile").orderBy(documentId())
-        .select("count", "lastCompile").limit(Math.min(pageSize, limit - n));
+        .select("count", "lastCompile").limit(size);
       if (last) q = q.startAfter(last);
-      const page = await q.get();
-      for (const doc of page.docs) { n += 1; yield { name: doc.id, count: doc.get("count") }; }
-      if (page.size < pageSize || !page.size) return;
+      const page = await metered(meter, size, () => q.get(), p => p.size);
+      n += page.size;
+      for (const doc of page.docs) yield { name: doc.id, count: doc.get("count") };
+      if (page.size < size || !page.size) return;
       last = page.docs[page.docs.length - 1];
     }
   },
-  async task(taskId, field) {
-    const [doc] = await apiDb.getAll(apiDb.doc(`tasks/${taskId}`), { fieldMask: [field] });
+  async task(taskId, field, { signal, meter } = {}) {
+    if (stopped(signal)) return { exists: false, value: null, aborted: true };
+    const [doc] = await metered(meter, 1, () => apiDb.getAll(apiDb.doc(`tasks/${taskId}`), { fieldMask: [field] }), () => 1);
     return { exists: doc.exists, value: doc.exists ? doc.get(field) ?? null : null };
   },
-  async l0000TaskTotals() {
-    const count = async lang => (await apiDb.collection("tasks").where("lang", "==", lang).count().get()).data().count;
-    return { "0000": await count("0000"), L0000: await count("L0000") };
+  async l0000TaskTotals({ signal, meter } = {}) {
+    const totals = {};
+    for (const lang of ["0000", "L0000"]) {
+      if (stopped(signal)) return null;
+      totals[lang] = (await metered(meter, 0, () => apiDb.collection("tasks").where("lang", "==", lang).count().get(), () => 0)).data().count;
+    }
+    return totals;
   },
-  // One item per document read, so the cap bounds reads: a command that is
-  // both pending and due is read twice and counted once.
-  async * commands({ limit }) {
+  // One item per document fetched, so the cap bounds documents: a command
+  // that is both pending and due is fetched twice and counted once.
+  async * commands({ limit }, { signal, meter } = {}) {
     let n = 0;
     for (const [field, value] of [["status", "pending"], ["publication.state", "due"]]) {
       let last = null;
-      while (n < limit) {
+      while (n < limit && !stopped(signal)) {
+        const size = Math.min(pageSize, limit - n);
         let q = policyDb.collection("commands").where(field, "==", value).orderBy(documentId())
-          .select("status", "publication.state", "admission.stages").limit(Math.min(pageSize, limit - n));
+          .select("status", "publication.state", "admission.stages").limit(size);
         if (last) q = q.startAfter(last);
-        const page = await q.get();
+        const page = await metered(meter, size, () => q.get(), p => p.size);
+        n += page.size;
         for (const doc of page.docs) {
-          n += 1;
           if (field !== "status" && doc.get("status") === "pending") { yield { duplicate: true }; continue; }
           const stages = Object.values(doc.get("admission.stages") ?? {}).map(st => ({ lang: st?.lang ?? null, revision: st?.revision ?? null }));
           yield { status: doc.get("status"), publicationState: doc.get("publication.state") ?? null, stages };
         }
-        if (page.size < pageSize || !page.size) break;
+        if (page.size < size || !page.size) break;
         last = page.docs[page.docs.length - 1];
       }
     }
   },
-  async plansFor(revision) {
-    return (await policyDb.collection("plans").where("revisions", "array-contains", revision).count().get()).data().count;
+  async plansFor(revision, { signal, meter } = {}) {
+    if (stopped(signal)) return null;
+    return (await metered(meter, 0, () => policyDb.collection("plans").where("revisions", "array-contains", revision).count().get(), () => 0)).data().count;
   },
   revisions,
 });

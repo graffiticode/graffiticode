@@ -60,14 +60,23 @@ const world = (extra = {}) => {
   ];
   const asked = { lang: [], code: [], after: [] };
   const reads = {
-    async * compiles({ limit }) { for (const c of compiles.slice(0, limit)) yield c; },
-    async task(id, field) {
+    async * compiles({ limit }, { meter } = {}) {
+      const page = compiles.slice(0, limit);
+      meter?.start(limit)(page.length);
+      for (const c of page) yield c;
+    },
+    async task(id, field, { meter } = {}) {
+      meter?.start(1)(1);
       asked[field].push(id);
       const t = tasks[id];
       return t ? { exists: true, value: t[field] ?? null } : { exists: false, value: null };
     },
     async l0000TaskTotals() { return { "0000": 1234, L0000: 5 }; },
-    async * commands({ limit }) { for (const c of commandDocs.slice(0, limit)) yield c; },
+    async * commands({ limit }, { meter } = {}) {
+      const page = commandDocs.slice(0, limit);
+      meter?.start(limit)(page.length);
+      for (const c of page) yield c;
+    },
     async plansFor(name) { return name === "l0000-old" ? 4 : 0; },
     async revisions() { return [{ service: "l0000", name: "l0000-old" }, { service: "l0000r", name: "l0000r-rmx1" }]; },
   };
@@ -89,6 +98,9 @@ test("counts L0000 use from the reads, reading each task once and code only for 
   assert.deepEqual(asked.lang.sort(), ["t1", "t2", "t3", "t4", "t5"]);
   assert.deepEqual(asked.code.sort(), ["t2", "t3", "t5"]);
   assert.deepEqual(r.truncated, {});
+  assert.deepEqual(r.fetched, { compiles: 5, tasks: 8, commands: 2 });
+  assert.deepEqual(r.inFlight, { compiles: 0, tasks: 0, commands: 0 });
+  assert.equal(r.queries.counts, 0);
   assert.equal(r.window.since, "2026-11-07T00:00:00.000Z");
 });
 
@@ -123,8 +135,9 @@ test("reports missing tasks, missing languages and missing code as unresolved, n
 test("a chain past a task cap is unresolved, and the cap is reported", async () => {
   const { reads } = world();
   const r = await runInventory({ reads, caps: { compiles: 100, taskLangs: 3, l0000Codes: 1, commands: 100 } });
-  assert.equal(r.read.taskLangs, 3);
-  assert.equal(r.read.l0000Codes, 1);
+  assert.equal(r.processed.taskLangs, 3);
+  assert.equal(r.processed.l0000Codes, 1);
+  assert.equal(r.fetched.tasks, 4);
   assert.equal(r.truncated.taskLangs, true);
   assert.equal(r.truncated.l0000Codes, true);
   assert.ok(r.chains.unresolved.cap >= 1);
@@ -133,7 +146,8 @@ test("a chain past a task cap is unresolved, and the cap is reported", async () 
 test("stops the compiles at their cap", async () => {
   const { reads } = world();
   const r = await runInventory({ reads, caps: { compiles: 2, taskLangs: 100, l0000Codes: 100, commands: 100 } });
-  assert.equal(r.read.compiles, 2);
+  assert.equal(r.fetched.compiles, 2);
+  assert.equal(r.processed.compiles, 2);
   assert.equal(r.truncated.compiles, true);
 });
 
@@ -143,7 +157,8 @@ test("counts every command document read toward the cap, duplicates included", a
   for (let i = 0; i < 1500; i++) docs.push(i % 3 === 0 ? { duplicate: true } : { status: "pending", stages: [] });
   const { reads } = world({ commands: docs });
   const r = await runInventory({ reads, caps: { ...DEFAULT_CAPS, commands: 1000 } });
-  assert.equal(r.read.commands, 1000);
+  assert.equal(r.fetched.commands, 1000);
+  assert.equal(r.processed.commands, 1000);
   assert.equal(r.commands.nonTerminal, 1000 - Math.ceil(1000 / 3));
   assert.equal(r.truncated.commands, true);
 });
@@ -186,6 +201,88 @@ test("gives a pending read the deadline's signal, aborted when the deadline pass
   assert.equal(r.truncated.deadline, true);
   assert.equal(seen.aborted, true);
   assert.deepEqual(r.plans, {});
+});
+
+// The real Firestore adapter over a fake database: each query records when it
+// started, and its result arrives when the test releases it.
+const fakeFirestore = ({ pages = {} } = {}) => {
+  const started = [];
+  const pending = [];
+  const answer = value => new Promise(resolve => pending.push(() => resolve(value)));
+  const query = (collection, filters = []) => ({
+    where: (f, op, v) => query(collection, [...filters, `${f}${op}${v}`]),
+    orderBy: () => query(collection, filters),
+    select: () => query(collection, filters),
+    startAfter: () => query(collection, filters),
+    limit: n => ({
+      ...query(collection, filters),
+      get: () => {
+        started.push(`${collection}:page:${n}`);
+        const docs = pages[collection]?.shift() ?? [];
+        return Promise.resolve({ size: docs.length, docs });
+      },
+    }),
+    count: () => ({ get: () => { started.push(`${collection}:count:${filters.join(",")}`); return answer({ data: () => ({ count: 7 }) }); } }),
+  });
+  const db = {
+    collection: name => query(name),
+    doc: path => ({ path }),
+    // A task lookup never answers.
+    getAll: ref => { started.push(`get:${ref.path}`); return new Promise(() => {}); },
+  };
+  return { db, started, release: () => pending.shift()?.() };
+};
+
+// Review of #552 (after 956da173): a count that finishes after the deadline
+// never starts the next one.
+test("the Firestore adapter starts no count after its signal aborts", async () => {
+  const { firestoreReads } = await import("../lib/c7-inventory.js");
+  const f = fakeFirestore();
+  const reads = firestoreReads({ apiDb: f.db, policyDb: f.db, revisions: async () => [], documentId: () => "__name__" });
+  const controller = new AbortController();
+  const totals = reads.l0000TaskTotals({ signal: controller.signal });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.started, ["tasks:count:lang==0000"]);
+  controller.abort();
+  f.release();
+  assert.equal(await totals, null);
+  assert.deepEqual(f.started, ["tasks:count:lang==0000"]);
+  // And none starts at all once aborted.
+  assert.equal(await reads.plansFor("r", { signal: controller.signal }), null);
+  assert.deepEqual((await reads.task("t", "lang", { signal: controller.signal })).aborted, true);
+  assert.deepEqual(f.started, ["tasks:count:lang==0000"]);
+});
+
+test("through the inventory, a late count reports truncation and starts nothing after it", async () => {
+  const { firestoreReads } = await import("../lib/c7-inventory.js");
+  const f = fakeFirestore();
+  const base = firestoreReads({ apiDb: f.db, policyDb: f.db, revisions: async () => [], documentId: () => "__name__" });
+  const reads = { ...base, async * compiles() {}, async * commands() {} };
+  const run = runInventory({ reads, deadlineMs: 50 });
+  await new Promise(resolve => setTimeout(resolve, 80));
+  f.release();
+  const r = await run;
+  assert.equal(r.truncated.deadline, true);
+  assert.equal(r.tasks.totals, null);
+  assert.deepEqual(f.started, ["tasks:count:lang==0000"]);
+  assert.equal(r.queries.counts, 1);
+});
+
+// Review of #552 (after 956da173): a page fetched in full counts in full, even
+// when the deadline stops its processing after one record.
+test("reports a page's documents as fetched when the deadline stops processing mid-page", async () => {
+  const { firestoreReads } = await import("../lib/c7-inventory.js");
+  const page = Array.from({ length: 500 }, (_, i) => ({ id: encodeChainId([`m${i}`]), get: field => (field === "count" ? 1 : "2026-12-06") }));
+  const f = fakeFirestore({ pages: { compiles: [page] } });
+  const reads = firestoreReads({ apiDb: f.db, policyDb: f.db, revisions: async () => [], documentId: () => "__name__" });
+  const r = await runInventory({ reads, deadlineMs: 50 });
+  assert.equal(r.truncated.deadline, true);
+  assert.equal(r.fetched.compiles, 500);
+  assert.equal(r.processed.compiles, 1);
+  // The task lookup was requested and never returned: in flight, not fetched.
+  assert.equal(r.fetched.tasks, 0);
+  assert.equal(r.inFlight.tasks, 1);
+  assert.deepEqual(f.started, ["compiles:page:500", "get:tasks/m0"]);
 });
 
 // Against the Firestore emulator (FIRESTORE_EMULATOR_HOST), the real readers.
