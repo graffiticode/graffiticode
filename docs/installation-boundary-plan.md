@@ -1,6 +1,6 @@
 # Installation boundary: the backend's half of P5
 
-**Status:** draft, revised after the owner's first review (2026-11-19). Implementation not started.
+**Status:** draft, revised after the owner's first review (2026-11-19). Refreshed against main at `6f2d4d5a` on 2026-12-07 (see [Status against main](#status-against-main-2026-12-07)): the inert slices I1 and I5a and the deploy profile binding have shipped. No enforcing slice has started, and the next one is I2.1 (Policy).
 
 **Owner's review of the first draft (2026-11-19).** Three findings and four decisions, each resolved below:
 1. **Broker's shared item resources are isolated** (I-4, "Shared item resources"):
@@ -23,6 +23,78 @@ Decisions:
 2. **Non-Graffiticode item counters get their own collection hierarchy** (I-4). Item ids may contain `:` (`ITEM_ID_RE`), so a prefix inside `item-captures` could collide with a Graffiticode item.
 **Spans:** `graffiticode` (this repo: common, api, policy, auth, deploy) and `graffiticode-app` (the frontends' servers).
 **Source:** graffiticode-app `docs/installations-plan.md`, P5, "Installation context, carried end to end", and decision D-I3. This plan details it against [`execution-observation-plan.md`](execution-observation-plan.md) (D-3) and [`c5-l0013-commands-plan.md`](c5-l0013-commands-plan.md) (C5a and its order).
+
+## Status against main (2026-12-07)
+
+This section surveys `6f2d4d5a`, 342 commits after the original survey at `78621ec8`. The plan's decisions (I-1 to I-8) still stand. What follows records what has shipped, what changed underneath the plan, and the slice that comes next. Where it disagrees with "Where we start", this section is the current one.
+
+### Shipped
+
+| Slice | PR | Merged | State on main |
+| --- | --- | --- | --- |
+| I0 | `7b9da3ac`, `159ad4ba` | 2026-11-19 | This plan, with the I5a amendment |
+| I1 | #448 (`87500229`) | 2026-11-19 | `packages/common/src/installations.ts`, plus act-as v2 in `act-as.ts`. Inert: nothing outside its specs imports it |
+| I5a | #450 (`d6525e76`) | 2026-11-19 | `packages/common/src/installation-auth.ts`. Inert in the same way |
+| (P5, D-I4) | #459 (`6cfa87d7`) | 2026-11-20 | gc-deploy binds each frontend revision to its pinned installation profile (`packages/deploy/src/profile.js`, `GC_PROFILE_INSTALLATION`). This is the frontends' side, not an I-slice |
+
+**Not started:** I2, I2b, I3, I4, I5, I6 and I7. Nothing on main reads a registry, attests an installation, or tags a record. The `installation-registry` secret isn't referenced in `deploy.json`. gc-deploy doesn't yet have the registry-version check (I-1) or the `PINNED_SECRETS` writer (decision A). It does have `forbiddenEnv`, which I6 uses.
+
+**The gate has cleared.** I2 waited for C5d activation step 5. C5d activation completed on 2026-12-04, and D4/C5c on 2026-12-07 (#549). The owner's sequence for 2026-12-05 puts the installation boundary after C7, in the order Policy → Broker → API/frontend attestation → auth → strict enforcement, which is I2, I2b, I3/I4, I5, I6. Preparing I2 can overlap C7: C7's code is in the API (`data.js`, the interpreter path), and I2's is in Policy and common.
+
+### What still holds from the original survey
+
+- **Key derivations are unchanged:** `commandIdFor` / `keyDigest` (`policy/src/commands.ts:82-83`), and `idempotency-keys` and `invocation-sequences` (`policy/src/firestore.ts:47-48`, `:79`, `:130-131`). I1's `installationCommandId` and `installationKeyDigest` reproduce them byte for byte for `graffiticode`.
+- **The admission binding** is still `{ connectionId, taskId, inputDigest }` (`commands.ts:130`, `:249`).
+- **The capability marker mechanism (`ownableBy`)** is unchanged in shape. C5d added `!command.hold`, so `installations: 1` slots in beside `scopes: 1` as I-7 planned.
+- **Item resources:** `item-captures/{item}` (`command-records.ts:531`, `firestore.ts:208`); Broker's `{item}.png` and the narrower `ITEM_RE` (`broker/src/gcs.ts:65`, `:99`). Policy's `ITEM_ID_RE` is now defined twice, in `policy/src/item-authority.ts:23` and in common's `installations.ts:32`, with the same pattern. I2 should import common's.
+- **Item authority** is still one endpoint (`policy/src/main.ts:95-96`).
+- **Auth:** little has changed since `78621ec8` (4 files, the redaction work). `requireInternalAuth` and `requireCleanupAuth` are as I5a describes, and `ACT_AS_CALLERS`' `role` is still parsed and never checked (`auth/src/act-as-config.js:24`).
+- **Frontends:** graffiticode-app (`5f27d64`) sends `X-Caller-Identity` to Policy and to act-as, but not to the API. I4 hasn't started.
+
+### What changed underneath the plan
+
+1. **The command bridge is off for both write languages.** `BRIDGE_L0176=off` and `BRIDGE_L0013=off` (`deploy.json:117`, `:190`; `api/src/commands/bridge.js:62`). A `/compile` or `/data` chain that reaches a write is answered from its existing record or refused `bridge-retired`. It no longer allocates a command. I-8 still lists the bridge, because the code path remains and the flag is per environment.
+2. **`/data` still allocates invocations.** A connection read (READ-01) calls `POST /v1/invocations` (`api/src/data.js:405-413`), and so does an artifact read (`api/src/read.js:86`). So I-8's "`GET /data` … that reaches the command bridge" is too narrow: `GET /data` with a `connectionId` is protected whether or not a bridge is involved. I-8's mechanical rule, a check where the API asks Policy, already covers this. The wording should say so.
+3. **Anonymous commands are unreachable in production but still in the code.** Policy's `allocateCommand` accepts `anonymous: true` from the bridge only (`policy/src/policy.ts:344-351`, subject `anonymous`, `provenance.ts:26`). With both bridges off, no production path sends it. On 2026-12-06 the owner decided that new captures require sign-in. I-3's "the anonymous namespace is per installation" is now a choice between building a namespace no caller uses and refusing anonymous for non-Graffiticode installations (open decision 1).
+4. **New Policy records the plan doesn't list.**
+   - **Publications** (`publications/{publicationId}`, `policy/src/publications.ts`): `{ publisherUid, ownerUid, connectionId, lang, taskId, artifactInvocationId }`. They are created by `POST /v1/publications` (gateway + user) and viewed by `POST /v1/publications/:id/view` (gateway, no user). A view mints under the publication, never the viewer. A publication should inherit its connection's installation. Whether another installation's frontend may serve a view of it is open (open decision 2).
+   - **Holds** (`commands/{id}.hold`, `commands/{id}/holds/{actId}`, `policy/src/holds.ts`). Operator-only, and no Policy route reaches them. They inherit the command's installation and need no check of their own.
+   - **Plans** (`plans/{planDigest}`), **admission leases** and **revisions** are keyed by content digest or by language revision. They are operational and shared by design, and need no installation.
+   - **Artifacts** (the API's `artifacts/{invocationId}`) are keyed by an invocation, so they inherit its installation.
+5. **Token profiles.** Policy now issues six profiles (`policy/src/tokens.ts:97-170`): `invocation`, `session`, `execution`, `replay`, `render` and `admission`. The plan names only the execution token's installation claim (for Broker, I2b). The rule should be: every token that names a record either carries the installation, or is checked against its record's installation wherever it is verified.
+   - `execution` and `replay` need the claim, because Broker verifies them without Policy's records.
+   - For `invocation`, `session` and `admission`, which Policy verifies itself (`policy.ts:905`, `:1154`, `:1299`, `:1511`, `:1769`), I2 decides per profile between a claim and a record check.
+   - `render` is verified by the API (`api/src/render-grant.js`), and reads tasks under its `sub`'s ACLs. Tasks and uids aren't per installation, so it needs no claim for isolation. It can carry one for audit.
+6. **Compiler-role routes.** `/v1/snapshot`, `/v1/mint`, `/v1/command-occurrences` and `/v1/command-observations` are called by language servers, which belong to no installation. They take the installation from the session or invocation token's record, never from the compiler. `/v1/preview-session` has **no user and no invocation**: it is the system account's preview signing (L0176), on Graffiticode's system connection. A non-Graffiticode installation has no system connection, so this is refused for it until one is decided (open decision 3).
+7. **Console routes that list or claim.** `GET /v1/connections`, `GET /v1/shared` and `POST /v1/grants/claim` (claiming pending grants by email hash) must filter by the caller's installation, not only refuse on access. Otherwise one installation lists another's connections, or claims a grant made there. I-4 covers this in principle ("refuses a connection, or a grant, from another installation"). I2.1's tests name these three routes explicitly.
+8. **Dead code.** `api/src/l0182-compat-*.js` remains on main, though C4 was retired on 2026-12-03 and nothing in `app.js` wires it. It needs no installation work. It can be deleted separately.
+9. **The API's outbound caller identity.** The API already sends `X-Caller-Identity` with audience `urn:graffiticode:0176` on its own compiles to L0176 (`api/src/caller-identity.js`). I3's inbound header is the same name with audience `urn:graffiticode:api`, on the opposite direction. The two must stay separate verifiers with distinct audiences, and I3's tests should include a token minted for `urn:graffiticode:0176` being refused at the API.
+
+### The first remaining slice: I2.1, Policy enforcement for commands, invocations and connections
+
+I2 as tabled below is Policy's whole share. It is large, and it now has more surfaces (items 4–7 above). The proposal is to land it in two Policy slices under one floor milestone. The first:
+
+**I2.1 (policy, common), no behavior change for Graffiticode.**
+- **Registry:** Policy mounts `installation-registry:N` (listing only Graffiticode), parses it with I1's `parseInstallationRegistry`, refuses to start on an invalid one, and reports `revision` on its health route. Creating the secret's first version is an operator step before release (not before merge).
+- **Attestation intake:** an `installation` field accepted only from the `gateway` role, and absent means Graffiticode (I-3). For `console` routes it comes from the caller's registry entry (I-2). Any other source is ignored. An unknown installation is refused.
+- **Tagging and derivation:** new commands, key allocations, invocation sequences, invocations and connections carry `installationTag`. Keys go through `installationKeyDigest` and `installationCommandId`, so Graffiticode's stay byte-identical.
+- **Checks:** the binding gains `installation`. `getCommand`, `commandRead`, `allocateRepair`, `reconcile`, materialize, admit, session and lease compare `belongsTo`, and a mismatch reads as `command-not-found`. `accessFor` refuses cross-installation connections and grants. `GET /v1/connections`, `GET /v1/shared` and `POST /v1/grants/claim` filter by installation.
+- **Marker:** `installations: 1` on non-Graffiticode command records, and the worker capability in `ownableBy` / `listDue`.
+- **Refused for non-Graffiticode until their own slice** (`unavailable`, one reason each): item-scoped intents (`item-scope-unavailable`, as I-4 says), publications, preview sessions and anonymous allocation.
+- **Common:** Policy imports `ITEM_ID_RE` from common and drops its own copy.
+- **Tests:** the cross-installation suite's key, read, connection and grant cases, plus the three listing/claim routes and the refusals above, against two test installations with the same uid. Also the "Graffiticode keys are unchanged" cases, including the retry of a pre-change save key returning the same command id with zero provider writes.
+- **Floor:** Policy `I-installations` at I2.1's merge commit.
+
+**I2.2 (policy)** then adds per-installation item authority, the per-installation capture hierarchy (`installation-item-captures/...`, ready for I2b), publications scoped by their connection's installation, and the token claims from item 5. Policy keeps refusing item-scoped intents for others until Broker's I2b ships.
+
+Neither slice changes anything for Graffiticode. Neither needs an API release: without attestation every gateway call is Graffiticode's, which is today's behavior.
+
+### Open decisions for the owner
+
+1. **Anonymous outside Graffiticode:** refuse it (recommended, since captures now require sign-in and no production path sends it), or build the per-installation anonymous namespace I-3 describes.
+2. **Publication views across installations:** a view served only through the publishing installation's frontend (recommended), or by any registered installation.
+3. **System preview signing outside Graffiticode:** refused (recommended), until an installation registers its own system connection.
+4. **The I2 split:** I2.1 then I2.2 as above, or one I2 as originally tabled.
 
 ## Why
 
@@ -193,7 +265,7 @@ The survey was taken at `78621ec8`, with the claims below spot-checked.
 ## Sequencing
 
 This fits the backend's existing order. It doesn't disturb C5:
-- C5d's staged drive and activation change Policy's command allocation. The boundary's Policy slices (I2) land after C5d activation step 5. Until then, only the inert slices (I1, I5a) and documentation proceed.
+- C5d's staged drive and activation change Policy's command allocation. The boundary's Policy slices (I2) land after C5d activation step 5. Until then, only the inert slices (I1, I5a) and documentation proceed. *(2026-12-07: that gate has cleared; see [Status against main](#status-against-main-2026-12-07).)*
 - D-3 (W1) builds on the registry. Its "registered client identity" is the installation's registered caller (I-2). So the boundary's I1–I3 come before D-3's scope work, as W1's first step, and D-3's binding adds the scope digest beside the installation.
 
 | Slice | Repo | Contents | Behavior change | Gate |
