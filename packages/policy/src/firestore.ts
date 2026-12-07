@@ -2,15 +2,18 @@
 // (only the policy service account can reach it). Connection records carry no
 // secret — the broker holds that.
 
-import { createHash } from "node:crypto";
 import { InvocationConflict, ProtocolMismatch, newInvocationId, sameInvocationBinding, AdmissionRefused } from "./invocations.js";
-import { COMMAND_LEASE_MS, CommandRefused, commandIdFor, newCommandRecord, ownableBy, renewedLease, takenOverLease } from "./commands.js";
+import { COMMAND_LEASE_MS, CommandRefused, commandIdIn, newCommandRecord, ownableBy, renewedLease, takenOverLease } from "./commands.js";
 import { leaseRef, leaseIsActive } from "./revisions.js";
+import { GRAFFITICODE, installationKeyDigest, installationTag } from "@graffiticode/common/installations";
 
 // How many due commands one read takes when some may be skipped (listDue).
 const DUE_PAGE = 100;
 
-const hashId = parts => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+// Document ids for keys and sequences. Graffiticode's are exactly
+// hashId(parts) as before (I-3); every other installation's are derived from
+// parts prefixed with its id (I2.1).
+const keyId = (installation, parts) => installationKeyDigest(installation, parts);
 
 // A document as of `readTime` (one consistent view for an admission), or now.
 const readAt = async (db, ref, readTime) => (readTime
@@ -25,8 +28,10 @@ export const createFirestoreConnectionStore = db => {
       const snap = await readAt(db, ref(connectionId), readTime);
       return snap.exists ? { connectionId, ...snap.data() } : null;
     },
-    async put({ connectionId, ownerUid, backend, status, label = null, ownerPermissions = null }) {
-      await ref(connectionId).set({ ownerUid, backend, status, label, ownerPermissions, updatedAt: new Date().toISOString() });
+    // `installation` is written when the record has one (I2.1): a new
+    // connection's, and an existing one's, kept through every update.
+    async put({ connectionId, ownerUid, backend, status, label = null, ownerPermissions = null, installation = undefined }) {
+      await ref(connectionId).set({ ownerUid, backend, status, label, ownerPermissions, ...(installation !== undefined ? { installation } : {}), updatedAt: new Date().toISOString() });
     },
     async delete(connectionId) {
       await ref(connectionId).delete();
@@ -42,10 +47,11 @@ export const createFirestoreConnectionStore = db => {
 // record and the sequence counter and writes both with the new invocation, so
 // two concurrent requests with the same key get one invocation.
 export const createFirestoreInvocationStore = db => ({
-  async allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey = null, admission = false }) {
+  async allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey = null, admission = false, installation = GRAFFITICODE }) {
     const binding = { connectionId, taskId, inputDigest };
-    const keyRef = idempotencyKey ? db.collection("idempotency-keys").doc(hashId([uid, idempotencyKey])) : null;
-    const seqRef = db.collection("invocation-sequences").doc(hashId([uid, taskId, connectionId]));
+    const tag = installationTag(installation);
+    const keyRef = idempotencyKey ? db.collection("idempotency-keys").doc(keyId(installation, [uid, idempotencyKey])) : null;
+    const seqRef = db.collection("invocation-sequences").doc(keyId(installation, [uid, taskId, connectionId]));
     return db.runTransaction(async tx => {
       const keySnap = keyRef ? await tx.get(keyRef) : null;
       if (keySnap?.exists) {
@@ -62,9 +68,9 @@ export const createFirestoreInvocationStore = db => ({
       const invocationId = newInvocationId();
       const now = new Date().toISOString();
       const contract = admission ? 2 : 1;
-      tx.set(seqRef, { seq, updatedAt: now });
-      tx.set(db.collection("invocations").doc(invocationId), { uid, ...binding, seq, contract, protocol: "legacy", createdAt: now });
-      if (keyRef) tx.set(keyRef, { binding, invocationId, seq, protocol: "legacy", createdAt: now });
+      tx.set(seqRef, { seq, ...tag, updatedAt: now });
+      tx.set(db.collection("invocations").doc(invocationId), { uid, ...binding, seq, contract, protocol: "legacy", ...tag, createdAt: now });
+      if (keyRef) tx.set(keyRef, { binding, invocationId, seq, protocol: "legacy", ...tag, createdAt: now });
       return { invocationId, seq, reused: false, contract, planDigest: null, protocol: "legacy" };
     });
   },
@@ -75,8 +81,8 @@ export const createFirestoreInvocationStore = db => ({
     return { invocationId, ...data, contract: data.contract ?? 1, planDigest: data.planDigest ?? null };
   },
   // The invocation a user's idempotency key named, if any (reconciliation).
-  async findByKey(uid, idempotencyKey) {
-    const key = await db.collection("idempotency-keys").doc(hashId([uid, idempotencyKey])).get();
+  async findByKey(uid, idempotencyKey, installation = GRAFFITICODE) {
+    const key = await db.collection("idempotency-keys").doc(keyId(installation, [uid, idempotencyKey])).get();
     return key.exists ? this.get(key.data().invocationId) : null;
   },
   async getPlan(planDigest) {
@@ -125,10 +131,11 @@ export const createFirestoreCommandStore = (db, { duePage = DUE_PAGE } = {}) => 
     return next;
   });
   return {
-    async allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey, lang, request, worker, now, leaseMs = COMMAND_LEASE_MS, create = true, repair = null, scopes = 0 }) {
+    async allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey, lang, request, worker, now, leaseMs = COMMAND_LEASE_MS, create = true, repair = null, scopes = 0, installation = GRAFFITICODE }) {
       const binding = { connectionId, taskId, inputDigest };
-      const keyRef = db.collection("idempotency-keys").doc(hashId([uid, idempotencyKey]));
-      const seqRef = db.collection("invocation-sequences").doc(hashId([uid, taskId, connectionId]));
+      const tag = installationTag(installation);
+      const keyRef = db.collection("idempotency-keys").doc(keyId(installation, [uid, idempotencyKey]));
+      const seqRef = db.collection("invocation-sequences").doc(keyId(installation, [uid, taskId, connectionId]));
       return db.runTransaction(async tx => {
         const keySnap = await tx.get(keyRef);
         if (keySnap.exists) {
@@ -142,12 +149,12 @@ export const createFirestoreCommandStore = (db, { duePage = DUE_PAGE } = {}) => 
         const seqSnap = await tx.get(seqRef);
         const seq = (seqSnap.exists ? seqSnap.data().seq : 0) + 1;
         const invocationId = newInvocationId();
-        const commandId = commandIdFor(uid, idempotencyKey);
+        const commandId = commandIdIn(installation, uid, idempotencyKey);
         const at = new Date(now).toISOString();
-        const command = newCommandRecord({ commandId, uid, idempotencyKey, invocationId, seq, lang, connectionId, taskId, inputDigest, worker, now, leaseMs, repair, scopes });
-        tx.set(seqRef, { seq, updatedAt: at });
-        tx.set(db.collection("invocations").doc(invocationId), { uid, ...binding, seq, contract: 2, protocol: "command", commandId, createdAt: at });
-        tx.set(keyRef, { binding, invocationId, seq, protocol: "command", commandId, createdAt: at });
+        const command = newCommandRecord({ commandId, uid, idempotencyKey, invocationId, seq, lang, connectionId, taskId, inputDigest, worker, now, leaseMs, repair, scopes, installation });
+        tx.set(seqRef, { seq, ...tag, updatedAt: at });
+        tx.set(db.collection("invocations").doc(invocationId), { uid, ...binding, seq, contract: 2, protocol: "command", commandId, ...tag, createdAt: at });
+        tx.set(keyRef, { binding, invocationId, seq, protocol: "command", commandId, ...tag, createdAt: at });
         tx.set(commandRef(commandId), command);
         // The request's exact text, never re-serialized (decision 2).
         tx.set(requestRef(commandId), { text: request });
@@ -162,11 +169,11 @@ export const createFirestoreCommandStore = (db, { duePage = DUE_PAGE } = {}) => 
       const snap = await requestRef(commandId).get();
       return snap.exists ? snap.data().text : null;
     },
-    async renewLease({ commandId, worker, generation, now, leaseMs = COMMAND_LEASE_MS, recording = 0, repairs = 0, scopes = 0 }) {
-      return change(commandId, c => renewedLease(c, { worker, generation, now, leaseMs, recording, repairs, scopes }));
+    async renewLease({ commandId, worker, generation, now, leaseMs = COMMAND_LEASE_MS, recording = 0, repairs = 0, scopes = 0, installations = 0 }) {
+      return change(commandId, c => renewedLease(c, { worker, generation, now, leaseMs, recording, repairs, scopes, installations }));
     },
-    async takeOver({ commandId, worker, expectedGeneration, now, leaseMs = COMMAND_LEASE_MS, recording = 0, repairs = 0, scopes = 0 }) {
-      return change(commandId, c => takenOverLease(c, { worker, expectedGeneration, now, leaseMs, recording, repairs, scopes }));
+    async takeOver({ commandId, worker, expectedGeneration, now, leaseMs = COMMAND_LEASE_MS, recording = 0, repairs = 0, scopes = 0, installations = 0 }) {
+      return change(commandId, c => takenOverLease(c, { worker, expectedGeneration, now, leaseMs, recording, repairs, scopes, installations }));
     },
     // Two queries, each on its composite index in the policy database
     // (configs/firestore-policy-indexes.json): pending, and publication due,
@@ -177,9 +184,10 @@ export const createFirestoreCommandStore = (db, { duePage = DUE_PAGE } = {}) => 
     // page at a time, until `limit` it may own are found: commands it can't
     // own never fill its sweep and hide ones it can. Only such a worker (a
     // staged or rolled-back api) ever skips any.
-    async listDue({ now, limit, recording = 0, repairs = 0, scopes = 0 }) {
-      const caps = { recording, repairs, scopes };
-      const page = recording === 1 && repairs === 1 && scopes === 1 ? limit : Math.max(limit, duePage);
+    // I2.1: nor one that doesn't know installations another installation's.
+    async listDue({ now, limit, recording = 0, repairs = 0, scopes = 0, installations = 0 }) {
+      const caps = { recording, repairs, scopes, installations };
+      const page = recording === 1 && repairs === 1 && scopes === 1 && installations === 1 ? limit : Math.max(limit, duePage);
       const scan = async (field, value) => {
         const found = [];
         let after = null;

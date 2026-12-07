@@ -19,6 +19,9 @@
 //                           (C5 decision 9, staging.js), written as this service's
 //                           account (objectCreator and objectViewer there only).
 //                           Absent: staging is refused unavailable.
+//   INSTALLATION_REGISTRY   the installation registry (I2.1, installations.js), a pinned
+//                           Secret Manager document; missing or invalid stops startup.
+//                           Its Policy callers must match POLICY_CALLERS' roles.
 //   PROTECTED_EXECUTION     optional; "disabled" hard-disables protected execution.
 //                           Otherwise controls/protected-execution in this database
 //                           decides, and a missing flag means off (see maintenance.js)
@@ -56,6 +59,7 @@ import {
 } from "./index.js";
 import { requireEnv, parseCallers, parseSystemConnections, refuseRemovedSettings, parseMinContractVersion, parseSystemSigningLimits, auditSink, createIdTokenSource } from "./config.js";
 import { createFirestoreApprovals, createFirestoreLeaseFence } from "./revisions.js";
+import { checkRegistryCallers, createInstallations, loadInstallationRegistry } from "./installations.js";
 
 const env = process.env;
 const keyVersionName = requireEnv(env, "POLICY_KMS_KEY_VERSION");
@@ -69,6 +73,11 @@ refuseRemovedSettings(env);
 // Contract v2 (W4): 1 until the cutover raises it.
 const minContractVersion = parseMinContractVersion(env.POLICY_MIN_CONTRACT_VERSION);
 const systemSigning = parseSystemSigningLimits(env);
+// I2.1: the registry this instance runs under; nothing starts without it.
+const registry = loadInstallationRegistry(env);
+checkRegistryCallers(registry, callers);
+const installations = createInstallations(registry);
+console.log(JSON.stringify({ event: "installation-registry", revision: registry.revision, installations: Object.keys(registry.installations) }));
 
 const app = admin.apps.length ? admin.app() : admin.initializeApp();
 const db = getFirestore(app, env.POLICY_FIRESTORE_DB || "policy");
@@ -139,7 +148,8 @@ const server = createPolicyApp({
   identifyCaller: createCallerIdentity({ verifyIdToken, audience: "urn:graffiticode:policy", callers }),
   verifyUser,
   publicJwks,
-  audit
+  audit,
+  installations
 });
 const port = Number(env.PORT || 8080);
 server.listen(port, () => console.log(`policy listening on ${port}`));

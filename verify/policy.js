@@ -19,6 +19,12 @@ export default async ctx => {
   check(["kty", "crv", "x", "y"].every(k => key[k] === expected[k]), "/v1/jwks: key does not match the KMS public key");
   log(`  /v1/jwks: ${key.kid} matches ${config.env.POLICY_KMS_KEY_VERSION}`);
 
+  // I2.1: the installation registry this candidate loaded (it doesn't start
+  // without one).
+  const installations = await request({ fetch, base, path: "/v1/installations", headers });
+  check(installations.status === 200 && Number.isInteger(installations.json?.revision), `/v1/installations: expected a registry revision, got ${installations.status}`);
+  log(`  /v1/installations: registry revision ${installations.json.revision}`);
+
   await protectedExecutionState(ctx);
   await callerDenials(ctx, { path: "/v1/snapshot", audience: "urn:graffiticode:policy", body: {} });
   // Broker's route (W2): the same identity checks guard it.

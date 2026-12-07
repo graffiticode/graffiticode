@@ -30,12 +30,19 @@
 //   shared       a recipient lists connections shared with them
 //   leave        a recipient drops a grant
 //   claim        a recipient turns pending grants for their emails into grants
+//
+// Installations (I2.1, I-4): every call acts for the console caller's
+// installation (from its registry entry; createPolicyApp). A connection
+// belongs to the installation that created it, and its grants with it: a
+// connection, grant or pending grant of another installation is never
+// listed, claimed or changed, and reads as not found.
 
 import { randomUUID } from "node:crypto";
 import { PROTECTED_FUNCTIONS, connectionBackends, credentialOf } from "@graffiticode/common/protected-registry";
 import { PolicyDenied } from "./policy.js";
 import { grantIdFor, isExpired } from "./grants.js";
 import { BrokerConflict } from "./broker-admin.js";
+import { GRAFFITICODE, belongsTo, installationTag } from "@graffiticode/common/installations";
 
 // Only backends a connection acts through: a service backend (gcs, C5) can
 // never be created, granted or listed as a connection.
@@ -97,17 +104,17 @@ export const createConnectionManager = ({ connections, brokerAdmin, audit, grant
   const isSystemConnection = connectionId => Object.values(systemConnections).includes(connectionId);
   const requireConsole = (caller, record) =>
     caller?.role !== "console" ? deny("caller-not-entry-point", record) : null;
-  const owned = async (user, connectionId, record) => {
+  const owned = async (user, connectionId, record, installation) => {
     const connection = typeof connectionId === "string" ? await connections.get(connectionId) : null;
-    if (!connection) return deny("connection-not-found", record);
+    if (!connection || !belongsTo(connection, installation)) return deny("connection-not-found", record);
     if (connection.ownerUid !== user.uid) return deny("not-owner", { ...record, ownerUid: connection.ownerUid });
     return connection;
   };
 
   return {
-    async list({ caller, user }) {
+    async list({ caller, user, installation = GRAFFITICODE }) {
       await requireConsole(caller, { event: "connection-list", uid: user?.uid });
-      const rows = await connections.listByOwner(user.uid);
+      const rows = (await connections.listByOwner(user.uid)).filter(c => belongsTo(c, installation));
       // system marks a configured system connection: it signs system previews
       // only and is refused for invocations, so the console must not offer it
       // as a connection to save through.
@@ -117,7 +124,7 @@ export const createConnectionManager = ({ connections, brokerAdmin, audit, grant
         ({ connectionId, backend, status, label, system: isSystemConnection(connectionId), ownerPermissions }));
     },
 
-    async create({ caller, user, backend, label = null, credential }) {
+    async create({ caller, user, backend, label = null, credential, installation = GRAFFITICODE }) {
       const record = { event: "connection-create", uid: user?.uid };
       await requireConsole(caller, record);
       if (!BACKENDS.has(backend)) return deny("unknown-backend", record);
@@ -126,7 +133,7 @@ export const createConnectionManager = ({ connections, brokerAdmin, audit, grant
       const connectionId = `conn-${randomUUID()}`;
       await brokerAdmin.createSecret(connectionId, { ownerUid: user.uid, backend, key: credential.key, secret: credential.secret });
       try {
-        await connections.put({ connectionId, ownerUid: user.uid, backend, status: "active", label, ownerPermissions: null });
+        await connections.put({ connectionId, ownerUid: user.uid, backend, status: "active", label, ownerPermissions: null, ...installationTag(installation) });
       } catch (e) {
         // The original error is what the caller sees; a failed cleanup or
         // audit must not replace it.
@@ -138,10 +145,10 @@ export const createConnectionManager = ({ connections, brokerAdmin, audit, grant
       return { connectionId, backend, status: "active", label, ownerPermissions: null };
     },
 
-    async rotate({ caller, user, connectionId, credential }) {
+    async rotate({ caller, user, connectionId, credential, installation = GRAFFITICODE }) {
       const record = { event: "connection-rotate", uid: user?.uid, connectionId };
       await requireConsole(caller, record);
-      const connection = await owned(user, connectionId, record);
+      const connection = await owned(user, connectionId, record, installation);
       if (!validCredential(credential)) return deny("bad-credential", record);
       try {
         await brokerAdmin.rotateSecret(connectionId, {
@@ -158,19 +165,19 @@ export const createConnectionManager = ({ connections, brokerAdmin, audit, grant
       return { connectionId };
     },
 
-    async disable({ caller, user, connectionId }) {
+    async disable({ caller, user, connectionId, installation = GRAFFITICODE }) {
       const record = { event: "connection-disable", uid: user?.uid, connectionId };
       await requireConsole(caller, record);
-      const connection = await owned(user, connectionId, record);
+      const connection = await owned(user, connectionId, record, installation);
       await connections.put({ ...connection, status: "disabled" });
       await audit({ ...record, ownerUid: user.uid, outcome: "allowed" });
       return { connectionId, status: "disabled" };
     },
 
-    async remove({ caller, user, connectionId }) {
+    async remove({ caller, user, connectionId, installation = GRAFFITICODE }) {
       const record = { event: "connection-delete", uid: user?.uid, connectionId };
       await requireConsole(caller, record);
-      await owned(user, connectionId, record);
+      await owned(user, connectionId, record, installation);
       await connections.delete(connectionId);
       if (grants) {
         for (const g of await grants.listByConnection(connectionId)) await grants.delete(g.grantId);
@@ -180,29 +187,29 @@ export const createConnectionManager = ({ connections, brokerAdmin, audit, grant
       return { connectionId, deleted: true };
     },
 
-    async shareable({ caller, user, connectionId }) {
+    async shareable({ caller, user, connectionId, installation = GRAFFITICODE }) {
       const record = { event: "grant-shareable", uid: user?.uid, connectionId };
       await requireConsole(caller, record);
-      const connection = await owned(user, connectionId, record);
+      const connection = await owned(user, connectionId, record, installation);
       return grantable(connection.backend).map(({ lang, fn, kind }) => ({ lang, fn, kind }));
     },
 
     // Every protected function on this connection's backend, by language: the
     // owner's list may name any of them, a grant the delegable ones.
-    async functions({ caller, user, connectionId }) {
+    async functions({ caller, user, connectionId, installation = GRAFFITICODE }) {
       const record = { event: "connection-functions", uid: user?.uid, connectionId };
       await requireConsole(caller, record);
-      const connection = await owned(user, connectionId, record);
+      const connection = await owned(user, connectionId, record, installation);
       return available(connection.backend);
     },
 
     // The owner narrows (or restores, with null) what they themselves may do
     // through their connection. Independent of grants: an owner may share a
     // function they don't use. Policy enforces it like a grant.
-    async setOwnerPermissions({ caller, user, connectionId, permissions = null }) {
+    async setOwnerPermissions({ caller, user, connectionId, permissions = null, installation = GRAFFITICODE }) {
       const record = { event: "connection-owner-permissions", uid: user?.uid, connectionId };
       await requireConsole(caller, record);
-      const connection = await owned(user, connectionId, record);
+      const connection = await owned(user, connectionId, record, installation);
       if (isSystemConnection(connectionId)) return deny("system-connection", record);
       let ownerPermissions = null;
       if (permissions !== null) {
@@ -216,12 +223,12 @@ export const createConnectionManager = ({ connections, brokerAdmin, audit, grant
 
     async share({
       caller, user, connectionId, recipientUid = null, recipientEmailHash = null, recipientLabel = null,
-      permissions = null, expiresAt = null
+      permissions = null, expiresAt = null, installation = GRAFFITICODE
     }) {
       const record = { event: "grant-create", uid: user?.uid, connectionId };
       await requireConsole(caller, record);
       if (!grants) return deny("unavailable", record);
-      const connection = await owned(user, connectionId, record);
+      const connection = await owned(user, connectionId, record, installation);
       if (isSystemConnection(connectionId)) return deny("system-connection", record);
       if (connection.status !== "active") return deny("connection-disabled", record);
       if ((recipientUid === null) === (recipientEmailHash === null)) return deny("bad-request", record);
@@ -242,25 +249,28 @@ export const createConnectionManager = ({ connections, brokerAdmin, audit, grant
         permissions: granted,
         expiresAt,
         createdAt: new Date().toISOString(),
+        // The connection's installation, so listing and claiming can scope
+        // pending grants without reading every connection (I2.1).
+        ...installationTag(installation),
       };
       await grants.put(grant);
       await audit({ ...record, ownerUid: user.uid, outcome: "allowed" });
       return grantView(grant);
     },
 
-    async grants({ caller, user, connectionId }) {
+    async grants({ caller, user, connectionId, installation = GRAFFITICODE }) {
       const record = { event: "grant-list", uid: user?.uid, connectionId };
       await requireConsole(caller, record);
       if (!grants) return [];
-      await owned(user, connectionId, record);
+      await owned(user, connectionId, record, installation);
       return (await grants.listByConnection(connectionId)).filter(g => !isExpired(g)).map(grantView);
     },
 
-    async update({ caller, user, connectionId, grantId, permissions = null, expiresAt = null }) {
+    async update({ caller, user, connectionId, grantId, permissions = null, expiresAt = null, installation = GRAFFITICODE }) {
       const record = { event: "grant-update", uid: user?.uid, connectionId };
       await requireConsole(caller, record);
       if (!grants) return deny("unavailable", record);
-      const connection = await owned(user, connectionId, record);
+      const connection = await owned(user, connectionId, record, installation);
       if (isSystemConnection(connectionId)) return deny("system-connection", record);
       const grant = typeof grantId === "string" ? await grants.get(grantId) : null;
       if (!grant || grant.connectionId !== connectionId) return deny("grant-not-found", record);
@@ -278,11 +288,11 @@ export const createConnectionManager = ({ connections, brokerAdmin, audit, grant
       return grantView(updated);
     },
 
-    async revoke({ caller, user, connectionId, grantId }) {
+    async revoke({ caller, user, connectionId, grantId, installation = GRAFFITICODE }) {
       const record = { event: "grant-revoke", uid: user?.uid, connectionId };
       await requireConsole(caller, record);
       if (!grants) return deny("unavailable", record);
-      await owned(user, connectionId, record);
+      await owned(user, connectionId, record, installation);
       const grant = typeof grantId === "string" ? await grants.get(grantId) : null;
       if (!grant || grant.connectionId !== connectionId) return deny("grant-not-found", record);
       await grants.delete(grantId);
@@ -290,14 +300,14 @@ export const createConnectionManager = ({ connections, brokerAdmin, audit, grant
       return { grantId, revoked: true };
     },
 
-    async shared({ caller, user }) {
+    async shared({ caller, user, installation = GRAFFITICODE }) {
       await requireConsole(caller, { event: "grant-shared", uid: user?.uid });
       if (!grants) return [];
       const rows = [];
       for (const g of await grants.listByRecipient(user.uid)) {
-        if (isExpired(g)) continue;
+        if (isExpired(g) || !belongsTo(g, installation)) continue;
         const c = await connections.get(g.connectionId);
-        if (!c || c.ownerUid !== g.ownerUid) continue;
+        if (!c || c.ownerUid !== g.ownerUid || !belongsTo(c, installation)) continue;
         rows.push({
           connectionId: c.connectionId,
           backend: c.backend,
@@ -314,12 +324,13 @@ export const createConnectionManager = ({ connections, brokerAdmin, audit, grant
       return rows;
     },
 
-    async leave({ caller, user, connectionId }) {
+    async leave({ caller, user, connectionId, installation = GRAFFITICODE }) {
       const record = { event: "grant-leave", uid: user?.uid, connectionId };
       await requireConsole(caller, record);
       if (!grants || typeof connectionId !== "string") return deny("bad-request", record);
       const grantId = grantIdFor({ connectionId, recipientUid: user.uid });
-      if (!(await grants.get(grantId))) return deny("grant-not-found", record);
+      const grant = await grants.get(grantId);
+      if (!grant || !belongsTo(grant, installation)) return deny("grant-not-found", record);
       await grants.delete(grantId);
       await audit({ ...record, outcome: "allowed" });
       return { connectionId, left: true };
@@ -327,7 +338,7 @@ export const createConnectionManager = ({ connections, brokerAdmin, audit, grant
 
     // The console reports the hashes of the caller's verified emails; pending
     // grants for them become grants to this account.
-    async claim({ caller, user, emailHashes }) {
+    async claim({ caller, user, emailHashes, installation = GRAFFITICODE }) {
       const record = { event: "grant-claim", uid: user?.uid };
       await requireConsole(caller, record);
       if (!grants) return { claimed: 0 };
@@ -336,6 +347,9 @@ export const createConnectionManager = ({ connections, brokerAdmin, audit, grant
       }
       let claimed = 0;
       for (const g of await grants.listPendingByEmailHash(emailHashes)) {
+        // Another installation's pending grant is left as it is: not
+        // claimed, and not removed (I2.1).
+        if (!belongsTo(g, installation)) continue;
         await grants.delete(g.grantId);
         if (g.ownerUid === user.uid || isExpired(g)) continue;
         await grants.put({

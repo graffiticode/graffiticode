@@ -88,6 +88,16 @@ I2 as tabled below is Policy's whole share. It is large, and it now has more sur
 
 The complete slice list after these two, with I3p, is in the Sequencing table.
 
+**I2.1 as built** (2026-12-08, `packages/policy/src/installations.ts`). Choices the plan left open:
+- **The attestation** is the header `X-Graffiticode-Installation`. It is read only from a `gateway` caller. Absent, the request is Graffiticode's; present, it must name a registered installation (`installation-unknown`). I3's API sends it.
+- **Reads without a user.** `getCommand` and `commandRead` check the installation when the request names a user or carries an attestation. The API's unattested internal reads (sweep, recovery) act on the record.
+- **Token-bound checks.** Snapshot and mint don't repeat the connection's installation check. Their token binds the connection, the token was issued only after the check, and a connection's installation never changes. Every other `accessFor` names the installation it acts for.
+- **Console callers.** A console caller's installation comes from the registry's `policy` callers. A caller the registry doesn't list is Graffiticode's only while the registry lists nothing else. At startup, every registry caller must be in `POLICY_CALLERS` with the same role.
+- **The worker capability** is `installations: 1`, sent like `scopes: 1` (allocation, repair, lease, `commands-due`). Another installation's command carries the marker `installations: 1`.
+- **Grants** are tagged with their connection's installation. A claim skips another installation's pending grant and leaves it in place.
+- **New reasons:** `connection-installation-mismatch`, `installation-unknown` and `anonymous-not-allowed` (permission); `item-scope-unavailable` (unavailable). The kernel's generated table (`languages/l0000/crates/core/src/failures.json`) is regenerated with them.
+- **Deployment.** `deploy.json` mounts `INSTALLATION_REGISTRY` from `installation-registry:1`, and `GET /v1/installations` reports the revision. Until that secret exists (a separate approval), no Policy release from main can start. The floor `I-installations` is added to `deploy.json` after merge, at the merge commit.
+
 **I2.2 (policy)** then adds per-installation item authority, the per-installation capture hierarchy (`installation-item-captures/...`, ready for I2b), publications scoped by their connection's installation, and the token claims from item 5. Publication views are served only through the publishing installation's frontend (decision 2). Policy keeps refusing item-scoped intents for others until Broker's I2b ships.
 
 **I2.2's floor (decision 6).** I2.2 gets its own Policy floor, `I-installations-2`, at its merge commit. A rollback below it would remove its item, publication and token enforcement while the I2.1 floor still allowed it. I-7 lists it, and I7 can't register a second installation until it is installed.
