@@ -506,7 +506,7 @@ Activation is API env, like the switch: `INTERPRETER_LNNNN=on` (and, for C5 and 
      - **Remaining, in order, each with its own approval:**
        1. **D3 (done 2026-12-06):** the console's Generate thumbnail calls `POST /command` with a stable key reused across retries (graffiticode-app#178, console `console-rmxb8i6wy-bcda8a`). The bridge stays on.
        2. **The public-capture decision (made 2026-12-05):** new captures require sign-in; thumbnails stay public to view; signed-in users may still capture public items they don't own. The bridge's use was measured for the 7 days before D3 ([`docs/evidence/c5/d4/README.md`](evidence/c5/d4/README.md)); the 24 hours after it are read again before D4.
-       3. **D4 with C5c** (drafted, held: [Step 35](capability-policy-iam-review.md#step-35-d4-with-c5c-l0013s-bridge-off-and-the-old-buckets-grants-held-drafted-nothing-applied)): `BRIDGE_L0013=off`, and in the same release both `l0013-run` and `l0013r-run` lose `objectAdmin` on the old bucket. The check: neither can write either bucket, and commands still capture.
+       3. **D4 with C5c** (D4 live 2026-12-06; C5c incomplete, object ACLs not yet read: [Step 35](capability-policy-iam-review.md#step-35-d4-with-c5c-l0013s-bridge-off-and-the-old-buckets-grants-d4-live-c5c-incomplete-object-acls-not-yet-read)): `BRIDGE_L0013=off`, and in the same release both `l0013-run` and `l0013r-run` lose `objectAdmin` on the old bucket. The check: neither can write either bucket, and commands still capture.
    - **Tests:**
      - The first capture of an item publishes.
      - An older capture that finishes after a newer one publishes leaves the newer one published (the object and its `captureSequence`).
