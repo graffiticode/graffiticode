@@ -82,6 +82,13 @@ Each statement below is marked **[confirmed]** (read in code or shown by a test 
 
   (a) and (b) lose the whole-chain store for almost every chain (§3). (d) is a cross-language cache change, out of scope.
 
+**D1c. The legacy fallback (owner, 2026-12-07, after the first complete drive).** In a chain with another legacy language and no other interpreted stage, L0000 stays on the legacy path too (`interpret.js` `l0000FallsBack`), so the chain keeps the whole-chain store.
+- **Why:** the drive measured an authored L0000 stage over L0002 at a warm p95 of 1,676 ms on `c7-on`, against 309 ms on `c7-off`. Interpreting L0000 made the chain an interpreted chain, so L0002 was compiled again on every request.
+- **What doesn't count:** L0000's own exempt stages (the JSON data-task shape, `use`) are never "another legacy language".
+- **What still interprets:** L0000-only chains, and chains another language already interprets.
+- **Unchanged:** connections and admitted-plan replay.
+- **Separate:** the cross-language whole-chain store redesign stays its own work (D1(d)).
+
 **D1b. Authored L0000 programs stay plans. Approved:** no value-model optimization in C7. `l0000r`'s `Dialect` is unchanged, so C7 needs no `l0000r` release.
 
 **D2. A bare `null` input is interpreted normally. Approved.**
@@ -164,7 +171,7 @@ The B5 budget compares a request on the interpreted path with **the same request
 - **Shapes:**
   1. an authored L0000 head over a data task (the data task exempt);
   2. L0179 over an authored L0000 stage;
-  3. an authored L0000 stage over L0002;
+  3. an authored L0000 stage over L0002 (on `c7-on` it falls back to the legacy path, D1c, so it's gated as an exempt shape);
   4. a data task over L0002, exempt-only (must not change);
   5. the View loop (`POST /compile` with form state) over an L0179 item;
   6. an authored L0000 program with `use` (exempt, D4; must not change).
@@ -181,10 +188,11 @@ The B5 budget compares a request on the interpreted path with **the same request
   Any sample without that evidence fails the drive.
 
   Cold latency is reported, not budgeted.
-- **Warm:** repeats of the same chains. Budgeted.
+- **Warm:** repeats of the same chains, budgeted. Both revisions are warmed up first. Cold requests then keep their order, all of `c7-off` before all of `c7-on`, which L0179's shared stage cache makes part of the cold rule. Warm samples are then **paired and interleaved**: each pair asks both tags for the same chain, one after the other, alternating which tag goes first.
 - **Acceptance (warm), enforced. An unmet gate fails the drive:**
   - Per shape, hits and misses reported separately: p95(on) ≤ 1.5 × p95(off) + 100 ms. This is B5's rule with this baseline.
-  - Shapes 4 and 6, and every chain whose only L0000 stages are exempt: the on and off p95 within 10% of each other, and the whole-chain store's hit rate on repeats unchanged.
+  - Shapes 3, 4 and 6, and every chain whose L0000 stages are exempt or fall back: the on and off p95 within 10% of each other, and the whole-chain store's hit rate on repeats unchanged.
+  - A failed gate still reports the percentiles, hit counts and pair counts it was judged on.
   - The direct `l0000r /compile` p95 and the `ms.{model,cache,interpret}` split are reported, not budgeted.
 - **Correctness, failing the drive.** Every reply, including warm-up, every warm repeat and all three isolation reads, must:
   - answer 200 with its shape's expected value (computed from the fixtures and the L0179 corpus item);
@@ -296,7 +304,7 @@ Two requests, each needing its own approval. Neither needs another inventory rea
 | Isolation requests (60 chains × 3, also counted on their tag) | 180 | 200 |
 | api requests in all | 5,345 | 5,500 |
 | Requests whose chain has an L0002 stage (2 tags × 280, plus 20 isolation chains × 3; store hits make the real number smaller) | 620 | 650 |
-| Isolation documents fetched (20 exempt chains × 2, by id with a field mask) | 40 | 150 |
+| Isolation documents fetched (30 exempt or fallback chains × 2, by id with a field mask) | 60 | 150 |
 | Parity: direct `l0000r` calls (L0000 corpus, compile, model and interpret in two modes) | ≤ 1,900 | 2,000 |
 | The standard canary job on the tag | 1 execution | 1 |
 
