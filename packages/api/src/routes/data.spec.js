@@ -356,7 +356,8 @@ describe("routes/data generation evidence", () => {
       { id: id2, source: "compile", generations: { "0000": "rust-1" }, ...extra },
     ];
     const miss = await request(app).get("/data").query({ id, evidence: "generations" }).expect(200);
-    expect(miss.body.evidence).toStrictEqual(expected({}));
+    // A miss also says what each stage did (here, one legacy compile each).
+    expect(miss.body.evidence).toStrictEqual(expected({ stages: [{ stage: "s0", lang: "0000", run: "legacy" }] }));
     expect(miss.headers["cache-control"]).toMatch(/no-store/);
     const hit = await request(app).get("/data").query({ id, evidence: "generations" }).expect(200);
     expect(hit.body.evidence).toStrictEqual(expected({ cache: "hit" }));

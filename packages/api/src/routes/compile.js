@@ -16,7 +16,7 @@ import { isNonNullObject } from "../util.js";
 import { scopesEnabled } from "../commands/bridge.js";
 import { InvalidArgumentError } from "../errors/http.js";
 import { countSigningStages, isSigningLang } from "../signing-limit.js";
-import { checkGeneration, getActiveGeneration, parseGenerationParam } from "../generation.js";
+import { checkGeneration, getActiveGeneration, parseEvidenceParam, parseGenerationParam } from "../generation.js";
 
 function getItemsFromRequest(req) {
   const { body } = req;
@@ -50,6 +50,10 @@ const buildPostCompileHandler = ({ taskStorer, compileStorer, dataApi, signingLi
     const auth = req.auth.context;
     const authToken = parseAuthTokenFromRequest(req);
     const items = getItemsFromRequest(req);
+    // ?evidence=generations (opt-in, as on GET /data): per item, the generations its
+    // compile ran under and what each stage did. The data is the same without it.
+    const wantsEvidence = parseEvidenceParam(req.query?.evidence);
+    const evidence = wantsEvidence ? items.map(() => null) : null;
     const connectionId = parseConnectionId(req.body?.connectionId, { auth });
     // C5: with COMMAND_SCOPES, a signed-in caller's key may name a command
     // with no connection (the bridge runs it).
@@ -86,7 +90,10 @@ const buildPostCompileHandler = ({ taskStorer, compileStorer, dataApi, signingLi
       ids.push(id);
       // One key per item, so a multi-item request's invocations stay distinct.
       const itemKey = idempotencyKey && items.length > 1 ? `${idempotencyKey}.${i}` : idempotencyKey;
-      return await getData({ auth, authToken, ids: [id], connectionId, idempotencyKey: itemKey, generation, generationDataTask, client: req.get("User-Agent")?.slice(0, 120) ?? null });
+      const itemEvidence = evidence ? [{ id }] : null;
+      const answer = await getData({ auth, authToken, ids: [id], connectionId, idempotencyKey: itemKey, generation, generationDataTask, client: req.get("User-Agent")?.slice(0, 120) ?? null, ...(itemEvidence ? { evidence: itemEvidence } : {}) });
+      if (evidence) evidence[i] = itemEvidence[0];
+      return answer;
     }));
     if (data.length === 1) {
       data = data[0];
@@ -107,7 +114,7 @@ const buildPostCompileHandler = ({ taskStorer, compileStorer, dataApi, signingLi
       return;
     }
 
-    res.status(200).json(createCompileSuccessResponse({ id, data }));
+    res.status(200).json({ ...createCompileSuccessResponse({ id, data }), ...(evidence ? { evidence } : {}) });
   });
 };
 

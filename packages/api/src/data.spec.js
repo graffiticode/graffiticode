@@ -243,7 +243,7 @@ describe("data", () => {
         await expect(api.get({ taskStorer, compileStorer, id, evidence })).resolves.toStrictEqual(DATA1);
       });
       expect(compile).toHaveBeenCalledTimes(1);
-      expect(evidence).toStrictEqual({ id, source: "compile", generations: { "0013": "g2" } });
+      expect(evidence).toStrictEqual({ id, source: "compile", generations: { "0013": "g2" }, stages: [{ stage: "s0", lang: "0013", run: "legacy" }] });
     });
 
     it("refuses an L0013 chain with its commands on and no bridge to run them", async () => {
@@ -961,7 +961,7 @@ describe("data", () => {
       mockCompileData(OLD);
       const miss = {};
       await expect(dataApi.get({ taskStorer, compileStorer, id, evidence: miss })).resolves.toStrictEqual(OLD);
-      expect(miss).toStrictEqual({ source: "compile", generations: { [lang]: "g1" } });
+      expect(miss).toStrictEqual({ source: "compile", generations: { [lang]: "g1" }, stages: [{ stage: "s0", lang, run: "legacy" }] });
       expect(await stored(`${id}@L${lang}=g1`)).toStrictEqual(OLD);
       const hit = {};
       await expect(dataApi.get({ taskStorer, compileStorer, id, evidence: hit })).resolves.toStrictEqual(OLD);
@@ -978,7 +978,7 @@ describe("data", () => {
       mockCompileData(OLD);
       const evidence = {};
       await dataApi.get({ taskStorer, compileStorer, id, evidence });
-      expect(evidence).toStrictEqual({ source: "compile", generations: {} });
+      expect(evidence).toStrictEqual({ source: "compile", generations: {}, stages: [{ stage: "s0", lang, run: "legacy" }] });
     });
 
     it("reports the generation a delayed request started with, not the one configured when it finished", async () => {
@@ -993,10 +993,10 @@ describe("data", () => {
       mockCompileData(NEW);
       const later = {};
       await expect(dataApi.get({ taskStorer, compileStorer, id, evidence: later })).resolves.toStrictEqual(NEW);
-      expect(later).toStrictEqual({ source: "compile", generations: { [lang]: "g2" } });
+      expect(later).toStrictEqual({ source: "compile", generations: { [lang]: "g2" }, stages: [{ stage: "s0", lang, run: "legacy" }] });
       held.resolve(OLD);
       await expect(request).resolves.toStrictEqual(OLD);
-      expect(evidence).toStrictEqual({ source: "compile", generations: { [lang]: "g1" } });
+      expect(evidence).toStrictEqual({ source: "compile", generations: { [lang]: "g1" }, stages: [{ stage: "s0", lang, run: "legacy" }] });
       // And each result sits under the generation its evidence names.
       expect(await stored(`${id}@L${lang}=g1`)).toStrictEqual(OLD);
       expect(await stored(`${id}@L${lang}=g2`)).toStrictEqual(NEW);

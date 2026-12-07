@@ -1176,3 +1176,55 @@ describe("L0000 interpreted (C7)", () => {
     });
   });
 });
+
+// ?evidence=generations, per stage (C7 drive, plan §6): what each stage of this request did,
+// so a cold or warm sample is attributable to the request that made it.
+describe("per-stage evidence", () => {
+  it("reports each stage's run, and an interpreted stage's cache outcome, without changing the data", async () => {
+    const t = setup();
+    const id = await t.chain([task("0900"), task("0000")]);
+    const first = {};
+    const data = await t.get(id, { evidence: first });
+    expect(first.stages).toEqual([
+      { stage: "s1", lang: "0000", run: "legacy" },
+      { stage: "s0", lang: "0900", run: "interpret", cache: "miss" },
+    ]);
+    const second = {};
+    await expect(t.get(id, { evidence: second })).resolves.toEqual(data);
+    expect(second.stages).toEqual([
+      { stage: "s1", lang: "0000", run: "legacy" },
+      { stage: "s0", lang: "0900", run: "interpret", cache: "hit" },
+    ]);
+    await expect(t.get(id)).resolves.toEqual(data);
+  });
+
+  it("reports no stages for a whole-chain store hit: nothing ran", async () => {
+    const t = setup({ env: {} });
+    const id = await t.chain([task("0900"), task("0000")]);
+    await t.get(id);
+    const evidence = {};
+    await t.get(id, { evidence });
+    expect(evidence.cache).toBe("hit");
+    expect(evidence.stages).toBeUndefined();
+  });
+
+  it("POST /compile?evidence=generations answers the same data, with each item's evidence", async () => {
+    const t = setup();
+    const app = express();
+    app.use(express.json());
+    app.use((/** @type {any} */ req, _res, next) => { req.auth = { context: null, token: null }; next(); });
+    app.use("/compile", buildCompileRoute({ taskStorer: t.taskStorer, compileStorer: t.compileStorer, dataApi: t.dataApi }));
+    const item = { lang: "0900", code: task("0900").code, data: { a: 1 } };
+    const withEvidence = await request(app).post("/compile").query({ evidence: "generations" }).send({ item }).expect(200);
+    expect(withEvidence.body.evidence).toHaveLength(1);
+    expect(withEvidence.body.evidence[0].source).toBe("compile");
+    expect(withEvidence.body.evidence[0].stages).toEqual([
+      { stage: "s1", lang: "0000", run: "legacy" },
+      { stage: "s0", lang: "0900", run: "interpret", cache: "miss" },
+    ]);
+    const plain = await request(app).post("/compile").send({ item }).expect(200);
+    expect(plain.body.evidence).toBeUndefined();
+    expect(plain.body.data).toEqual(withEvidence.body.data);
+    await request(app).post("/compile").query({ evidence: "all" }).send({ item }).expect(400);
+  });
+});
