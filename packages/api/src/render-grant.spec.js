@@ -114,6 +114,10 @@ describe("render grants", () => {
     await withGrant(request(app).post("/data").query({ id }), grant).expect(403);
     await withGrant(request(app).post("/command").send({ id }), grant).expect(403);
     await withGrant(request(app).post("/preview/sign").send({}), grant).expect(403);
+    // GET /form/origin shares /form's resolution but not its grant: the
+    // allowlist names /form and /data only.
+    const res = await withGrant(request(app).get("/form/origin").query({ id }), grant).expect(403);
+    expect(res.body.error.message).toBe("render-grant-not-allowed");
   });
 
   it("accepts only a valid render grant from Policy's keys", async () => {
