@@ -578,6 +578,26 @@ describe("withdrawal and older registries stop token- and record-driven work", (
     expect(await policyUnder(REGISTRY).leaseCommand({ caller: GATEWAY, commandId: a.commandId, worker: "new", generation: 1, takeOver: true, installations: 1 })).toMatchObject({ generation: 2 });
   });
 
+  // Review finding 3: eligibility is applied before the sweep's limit, so
+  // withdrawn commands can't fill it ahead of registered work.
+  it.each([["withdrawn", WITHDRAWN], ["older", OLDER]])("sweeps registered work past a full limit of alpha's commands under a %s registry", async (_label, registry) => {
+    // Twenty of alpha's commands, every one due before Graffiticode's.
+    const alphas = [];
+    for (let i = 0; i < 20; i++) alphas.push((await allocate(ALPHA, { idempotencyKey: `a-${i}` })).commandId);
+    clock = T0 + 1000;
+    const g = await allocate(GRAFFITICODE, { installations: 0, idempotencyKey: "g-late" });
+    clock = T0 + 1000 + COMMAND_LEASE_MS + 1;
+    const later = policyUnder(registry);
+    const sweep = async limit => (await later.dueCommands({ caller: GATEWAY, installations: 1, ...(limit ? { limit } : {}) })).commands.map(c => c.commandId);
+    // The default limit (20) and a limit of 1, repeated: always Graffiticode's.
+    for (let i = 0; i < 3; i++) {
+      expect(await sweep(undefined)).toEqual([g.commandId]);
+      expect(await sweep(1)).toEqual([g.commandId]);
+    }
+    // Registered, alpha's come first again, as their leases ended first.
+    expect(await (async () => (await policyUnder(REGISTRY).dueCommands({ caller: GATEWAY, installations: 1, limit: 20 })).commands.map(c => c.commandId))()).toEqual(alphas);
+  });
+
   it("refuses alpha's connection for a new invocation under a registry without alpha", async () => {
     await denied(policyUnder(WITHDRAWN).allocateInvocation({ caller: GATEWAY, user: { uid: USER }, connectionId: "conn-a", taskId: "task-1", inputDigest: digest("input"), installation: ALPHA }), "installation-unknown");
   });

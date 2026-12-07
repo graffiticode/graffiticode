@@ -51,7 +51,8 @@
 // owner that didn't, its lease ends at once (command-records.js), so that
 // owner's next request is refused `lease-expired`, which every worker,
 // however old, takes as lost ownership, and it never finishes the command.
-//   listDue({ now, limit, recording, repairs, scopes }) -> [command]   the commands recovery takes over (§7):
+//   listDue({ now, limit, recording, repairs, scopes, installations, eligible }) -> [command]
+//     (`eligible`, a predicate applied before the limit: I2.1's registry check)   the commands recovery takes over (§7):
 //     pending with an expired lease, or with a publication due and an expired lease,
 //     that a worker with these capabilities may own (ownableBy), chosen before the limit
 //
@@ -286,9 +287,9 @@ export const createMemoryCommandStore = ({ invocationStore }) => {
     async takeOver({ commandId, worker, expectedGeneration, now, leaseMs = COMMAND_LEASE_MS, recording = 0, repairs = 0, scopes = 0, installations = 0 }) {
       return update(commandId, c => takenOverLease(c, { worker, expectedGeneration, now, leaseMs, recording, repairs, scopes, installations }));
     },
-    async listDue({ now, limit, recording = 0, repairs = 0, scopes = 0, installations = 0 }) {
+    async listDue({ now, limit, recording = 0, repairs = 0, scopes = 0, installations = 0, eligible = (_c: unknown) => true }) {
       return [...commands.values()]
-        .filter(c => (c.status === "pending" || c.publication?.state === "due") && c.owner.leaseExpiresAt < now && ownableBy(c, { recording, repairs, scopes, installations }))
+        .filter(c => (c.status === "pending" || c.publication?.state === "due") && c.owner.leaseExpiresAt < now && ownableBy(c, { recording, repairs, scopes, installations }) && eligible(c))
         .sort((a, b) => a.owner.leaseExpiresAt - b.owner.leaseExpiresAt)
         .slice(0, limit)
         .map(c => structuredClone(c));

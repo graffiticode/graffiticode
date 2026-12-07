@@ -185,9 +185,12 @@ export const createFirestoreCommandStore = (db, { duePage = DUE_PAGE } = {}) => 
     // own never fill its sweep and hide ones it can. Only such a worker (a
     // staged or rolled-back api) ever skips any.
     // I2.1: nor one that doesn't know installations another installation's.
-    async listDue({ now, limit, recording = 0, repairs = 0, scopes = 0, installations = 0 }) {
+    // `eligible` is applied, like the worker's capabilities, before a record
+    // counts toward the limit, and the scan pages on past what it rejects:
+    // withdrawn commands (I2.1) can't fill a sweep ahead of eligible ones.
+    async listDue({ now, limit, recording = 0, repairs = 0, scopes = 0, installations = 0, eligible = null }: { now: number, limit: number, recording?: number, repairs?: number, scopes?: number, installations?: number, eligible?: ((c: unknown) => boolean) | null }) {
       const caps = { recording, repairs, scopes, installations };
-      const page = recording === 1 && repairs === 1 && scopes === 1 && installations === 1 ? limit : Math.max(limit, duePage);
+      const page = eligible === null && recording === 1 && repairs === 1 && scopes === 1 && installations === 1 ? limit : Math.max(limit, duePage);
       const scan = async (field, value) => {
         const found = [];
         let after = null;
@@ -195,7 +198,7 @@ export const createFirestoreCommandStore = (db, { duePage = DUE_PAGE } = {}) => 
           let query = db.collection("commands").where(field, "==", value).where("owner.leaseExpiresAt", "<", now).orderBy("owner.leaseExpiresAt");
           if (after) query = query.startAfter(after);
           const { docs } = await query.limit(page).get();
-          for (const d of docs) if (ownableBy(d.data(), caps)) found.push(d.data());
+          for (const d of docs) if (ownableBy(d.data(), caps) && (eligible === null || eligible(d.data()))) found.push(d.data());
           if (found.length >= limit || docs.length < page) return found.slice(0, limit);
           after = docs[docs.length - 1];
         }

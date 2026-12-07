@@ -1175,9 +1175,11 @@ export const createPolicy = ({
     if (repairs !== 0 && repairs !== 1) return deny("bad-request", record);
     if (scopes !== 0 && scopes !== 1) return deny("bad-request", record);
     if (workerInstallations !== 0 && workerInstallations !== 1) return deny("bad-request", record);
-    const due = (await commands.listDue({ now: now(), limit, recording, repairs, scopes, installations: workerInstallations }))
-      // Not a withdrawn installation's: it waits, unchanged (I2.1).
-      .filter(c => installations.registered(installationOf(c)));
+    // Not a withdrawn installation's: it waits, unchanged (I2.1). The store
+    // applies this before its limit, so withdrawn commands never crowd out
+    // registered ones.
+    const eligible = c => installations.registered(installationOf(c));
+    const due = await commands.listDue({ now: now(), limit, recording, repairs, scopes, installations: workerInstallations, eligible });
     return { commands: due.map(c => ({ commandId: c.commandId, generation: c.owner.generation, status: c.status, publication: c.publication?.state ?? "none" })) };
   };
 

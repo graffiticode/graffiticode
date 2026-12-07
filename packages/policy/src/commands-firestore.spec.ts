@@ -6,6 +6,7 @@
 import { randomUUID, createHash } from "node:crypto";
 import admin from "firebase-admin";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
+import { installationOf } from "@graffiticode/common/installations";
 import {
   createFirestoreCommandStore,
   createFirestoreCommandBackend,
@@ -563,6 +564,25 @@ run("command records in Firestore", () => {
       expect(await ids(0)).not.toContain(a.commandId);
       expect(await ids(1)).toContain(a.commandId);
       await expect(commands.takeOver({ commandId: a.commandId, worker: "old", expectedGeneration: 1, now: later })).rejects.toMatchObject({ reason: "worker-unsupported" });
+    });
+
+    // Review finding 3: an eligibility predicate (Policy's registry check) is
+    // applied before the limit, and the scan pages on past what it rejects.
+    it.each([["the default page", undefined], ["one-record pages", 1], ["two-record pages", 2]])("pages past withdrawn commands that fill the limit ahead of registered work, with %s", async (_label, duePage) => {
+      const store = duePage === undefined ? commands : createFirestoreCommandStore(db, { duePage });
+      // Their leases end before any other test's.
+      const start = T0 - (300 + (duePage ?? 0) * 10) * COMMAND_LEASE_MS;
+      const tag = `w${duePage ?? "d"}`;
+      for (let i = 0; i < 5; i++) await allocate({ idempotencyKey: `${tag}-a-${i}`, installation: "alpha", now: start + i });
+      const { command: g } = await allocate({ idempotencyKey: `${tag}-g`, now: start + 1000 });
+      const now = start + 1000 + COMMAND_LEASE_MS + 1;
+      const eligible = c => installationOf(c) !== "alpha";
+      for (const limit of [1, 3]) {
+        const ids = (await store.listDue({ now, limit, recording: 1, repairs: 1, scopes: 1, installations: 1, eligible })).map(c => c.commandId);
+        expect(ids).toEqual([g.commandId]);
+      }
+      // Without the predicate, alpha's fill a limit of 3.
+      expect((await store.listDue({ now, limit: 3, recording: 1, repairs: 1, scopes: 1, installations: 1 })).every(c => c.installation === "alpha")).toBe(true);
     });
   });
 });
