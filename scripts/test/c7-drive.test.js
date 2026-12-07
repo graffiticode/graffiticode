@@ -6,18 +6,31 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { BUDGET, BudgetExceeded, DeadlinePassed, DriveFailed, SAMPLES, runDrive, selectL0179Fixture } from "../lib/c7-drive.js";
+import { BUDGET, BudgetExceeded, DeadlinePassed, DriveFailed, SAMPLES, SHAPES, programs, runDrive, selectL0179Fixture } from "../lib/c7-drive.js";
 
 const FIXTURE = { ast: { 1: { tag: "STR", elts: ["sheet"] }, root: 1 }, base: { sheet: "s1", errors: null } };
 const SMALL = { warmup: 12, warmupChainsPerShape: 1, internal: { cold: 4, warm: 3 }, external: { cold: 3, warm: 2 }, isolationPerShape: 2 };
 
 const unbound = v => v === null || v === undefined || (typeof v === "object" && Object.keys(v).length === 0);
 const strOf = code => Object.values(code).find(x => x?.tag === "STR")?.elts?.[0];
-const evaluate = (task, input) => {
+// The api hands each stage its upstream stage's envelope ({ data, errors }); the tail gets {}.
+// Kernel languages (L0000, L0179) unwrap it; L0002, a legacy TypeScript language, doesn't.
+const isEnvelope = v => Boolean(v) && typeof v === "object" && "data" in v && Array.isArray(v.errors);
+const unwrap = v => (isEnvelope(v) ? v.data : v);
+// L0002's compile, as ../l0002/packages/api/src/compile.js and compiler.js define it:
+// HELLO gives { ...data, hello: data.hello ?? str }, PROG merges { ...val, ...data }, with
+// `data` the input exactly as received.
+export const l0002Contract = (input, str) => {
+  const data = input || {};
+  const val = { ...data, hello: data.hello !== undefined ? data.hello : str };
+  return { ...val, ...data };
+};
+const evaluate = (task, envelope) => {
   const { lang, code } = task;
   const root = code[code.root]?.tag;
+  const input = unwrap(envelope);
   if (lang === "0179") { const { errors: _e, ...rest } = unbound(input) ? {} : input; return { ...FIXTURE.base, ...rest }; }
-  if (lang === "0002") { const data = unbound(input) ? {} : input; const v = { ...data, hello: data.hello ?? strOf(code) }; return { ...v, ...data }; }
+  if (lang === "0002") return l0002Contract(envelope, strOf(code));
   if (root === "JSON") return JSON.parse(strOf(code));
   if (Object.values(code).some(x => x?.tag === "USE")) return unbound(input) ? {} : { ...input };
   if (Object.values(code).some(x => x?.tag === "DATA")) return unbound(input) ? { n: strOf(code) } : { n: strOf(code), ...input };
@@ -38,21 +51,23 @@ const world = (opts = {}) => {
   const isoReads = new Map();
   const run = (tag, chain, id) => {
     const stages = [];
-    let value = {};
+    let envelope = {};
     for (let i = chain.length - 1; i >= 0; i--) {
       const t = chain[i];
       const interpret = t.lang === "0179" || (tag === "on" && t.lang === "0000" && !exempt(t));
       if (interpret) {
-        const key = `${t.lang}|${t.lang === "0000" ? tag : ""}|${JSON.stringify(t.code)}|${JSON.stringify(value)}`;
+        const key = `${t.lang}|${t.lang === "0000" ? tag : ""}|${JSON.stringify(t.code)}|${JSON.stringify(envelope)}`;
         const hit = stageCache.has(key);
         stageCache.add(key);
         stages.push({ stage: `s${i}`, lang: t.lang, run: "interpret", cache: hit ? "hit" : "miss" });
       } else {
         stages.push({ stage: `s${i}`, lang: t.lang, run: "legacy" });
       }
-      value = evaluate(t, value);
+      let value = evaluate(t, envelope);
       if (wrongL0002 && t.lang === "0002") value = { ...value, hello: "wrong" };
+      envelope = { data: value, errors: [] };
     }
+    const value = envelope.data;
     const interpreted = stages.some(s => s.run === "interpret");
     const storeKey = `${id}@${tag === "off" ? "rust-1" : "interp-1"}`;
     if (!interpreted && store.has(storeKey)) return { data: store.get(storeKey), evidence: { source: "compile", cache: "hit" } };
@@ -200,4 +215,44 @@ test("posts each chain as its tasks' ids joined with +", async () => {
   await runDrive({ io, fixture: FIXTURE, samples: SMALL });
   assert.ok(seen.some(id => /^id\d+\+id\d+$/.test(id)), "a two-task chain is addressed as a+b");
   assert.ok(seen.every(id => !id.includes(",")));
+});
+
+// The live drive's first stop (2026-12-07): shape 4's expected value assumed L0002 unwraps its
+// upstream envelope. It doesn't: the data task's envelope gains `hello`.
+test("shape 4's expected value is L0002's contract applied to the data task's envelope", () => {
+  const n = "N";
+  const envelope = { data: { c7: n }, errors: [] };
+  assert.deepEqual(SHAPES[4].expected(n), l0002Contract(envelope, n));
+  assert.deepEqual(SHAPES[4].expected(n), { data: { c7: n }, errors: [], hello: n });
+  // Shape 3's L0002 is the tail, given {}; its reader unwraps L0002's envelope.
+  assert.deepEqual(l0002Contract({}, n), { hello: n });
+  assert.deepEqual(SHAPES[3].expected(n), { n, hello: n });
+});
+
+// The actual L0002 compiler, when its repository is checked out beside this one.
+const L0002 = new URL("../../../l0002/packages/api/src/compile.js", import.meta.url);
+const haveL0002 = await readFile(L0002).then(() => true, () => false);
+test("L0002's actual compiler gives shapes 3 and 4 their expected values", { skip: !haveL0002 && "../l0002 isn't checked out" }, async () => {
+  const { compile } = await import(L0002.href);
+  const n = "c7-nonce";
+  const shape4 = await compile({ code: programs.l0002(n), data: { data: { c7: n }, errors: [] } });
+  assert.deepEqual(shape4, { data: SHAPES[4].expected(n), errors: [] });
+  const tail = await compile({ code: programs.l0002(n), data: {} });
+  assert.deepEqual(tail, { data: { hello: n }, errors: [] });
+});
+
+// A failed drive reports how far it got and what it used, as counts only.
+test("a failed drive keeps its progress: attempted, answered and confirmed per tag, and the budget used", async () => {
+  const err = await runDrive({ io: world({ wrongL0002: true }).io, fixture: FIXTURE, samples: SMALL }).then(() => null, e => e);
+  assert.ok(err instanceof DriveFailed);
+  const p = err.progress;
+  assert.ok(p, "progress is attached");
+  assert.match(p.phase, /^cold off$/);
+  assert.ok(p.attempted.off > 0 && p.attempted.on === 0);
+  assert.ok(p.answered.off <= p.attempted.off);
+  assert.ok(p.confirmed.off < p.answered.off, "the failing reply was answered but not confirmed");
+  assert.equal(p.budgetUsed.apiTotal, p.attempted.off + p.attempted.on);
+  assert.equal(p.budgetUsed.auth, 1);
+  const text = JSON.stringify(p);
+  for (const leak of ["\"id", "c7-c-", "HELLO", "sheet"]) assert.equal(text.includes(leak), false, leak);
 });

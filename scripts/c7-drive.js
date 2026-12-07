@@ -68,7 +68,8 @@ let result;
 try {
   result = { ok: true, ...(await runDrive({ io: { authenticate, http, isolationDocs }, fixture })) };
 } catch (e) {
-  result = { ok: false, failure: `${e.name}: ${e.message}` };
+  // Counts only: the failure, how far it got, and the budget it used.
+  result = { ok: false, failure: `${e.name}: ${e.message}`, ...(e.progress ? { progress: e.progress } : {}) };
 }
 const report = { project, startedAt, ...result };
 await mkdir(path.dirname(out), { recursive: true });
