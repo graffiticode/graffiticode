@@ -1,6 +1,6 @@
 # C7: interpreting L0000
 
-**Status: DRAFT plan (2026-12-07; revised after the owner's review the same day).** Docs only. Nothing is released or activated by it. Every production read, release, staging and activation below needs its own approval.
+**Status: plan merged (#550, 2026-12-07). C7.2's code merged inert (#552); C7.1 done; the next step is requested in §11.** Docs only. Nothing is released or activated by it. Every production read, release, staging and activation below needs its own approval.
 
 C7 is the last Track C upgrade ([interpreter plan](graffiticode-interpreter-plan.md), Track C, item 7). It is last because L0000 is the kernel every other Rust language is built on, and because its data task is in almost every chain.
 
@@ -189,7 +189,7 @@ C7 touches at most two release surfaces, and never the npm kernel.
 Each slice has its own approval; nothing later starts before its predecessor's checks pass.
 
 - **C7.0: this plan.** Docs only.
-- **C7.1: the inventory** (§5a). A production read under its own approval. It provides the §4 pin check and the counts that size D4's follow-up. Its result is recorded in `docs/evidence/c7-plan/`.
+- **C7.1: the inventory** (§5a). **Done, 2026-12-07** ([evidence](evidence/c7-plan/README.md), including the record that it ran before its CI condition was met). It covers whole-chain store records only. It provided the §4 pin check: no non-terminal command has an L0000 stage, and admitted plans pin 3 `l0000` and 8 `l0000r` revisions, none of which C7 retires.
 - **C7.2: code, inert** (one PR; implementation, tests and the PR together):
   - **Manifest:** declare `0000` (D4), and bump `INTERPRETER_MANIFEST_VERSION`.
   - **`data.js`:** `isInterpreted` exempts L0000 tasks with the JSON data-task shape (D1) or a `USE` node (D4), so a chain whose only L0000 stages are exempt isn't an interpreted chain.
@@ -230,3 +230,49 @@ Each slice has its own approval; nothing later starts before its predecessor's c
 - A cross-language whole-chain cache change (D1(d)).
 - Dependency-aware caching for `use` (D4's follow-up). It applies to every kernel language and to the whole-chain store.
 - Track N's authorization of `use` schema fetches.
+
+## 11. Next step, as requested (2026-12-07)
+
+Two requests, each needing its own approval. Neither needs another inventory read. Production stays unchanged until A's promotion, and stays inactive until a later approval promotes B.
+
+### A. Release the inert code (C7.2's release)
+
+- **Stage** the api from `main` at a commit whose seven CI checks have passed (`6f2d4d5a` or later), with `deploy.json` unchanged: `INTERPRETER_L0000` unset, `COMPILE_GENERATION_L0000=rust-1`.
+- **On the tag:**
+  - the standard canary job: 36/36;
+  - the snap canary, through the database-read wrapper: 6/6;
+  - two C7 checks as the verify account, each answering exactly as production does, with `?evidence=generations` naming only `rust-1`:
+    - a data-task chain (`POST /compile` with form state over an L0179 item);
+    - an authored L0000 program.
+- **Promote** with operator evidence, then run the same checks on production.
+- **Rollback:** `npm run rollback -- api --env production --release <id>`, which restores `api-rmxca25fz-35bf7c`.
+- **Behavior change:** none. The manifest declares `0000`, but nothing turns it on.
+
+### B. Stage the activation candidate (C7.4), without promoting it
+
+- **A `deploy.json` PR:** api `INTERPRETER_L0000="on"` and `COMPILE_GENERATION_L0000="interp-1"`, and the deploy test's pin. It is merged, pinned, after its CI passes.
+- **Stage `c7-on`** from that merge, with no traffic. The baseline `c7-off` is A's promoted production revision: the same code with the flag off, reached by its own URL.
+- **Checks on `c7-on`:**
+  - the standard canary job, 36/36. It includes an admitted command and a connection compile, each on its pinned revision (§4);
+  - `node scripts/lang-parity.js --lang 0000 --interpreted --rust <production l0000r>` over the corpus, with no allowance beyond D2;
+  - the §6 drive.
+- **Drive bounds:**
+  - as the verify account, on synthetic tasks it posts with unique literals;
+  - §6's six shapes;
+  - per tag: a 300-request warm-up, then per shape 200 cold and 200 warm requests;
+  - concurrency of at most 16;
+  - at most 6,000 requests per tag and 12,000 in all;
+  - at most 60 minutes;
+  - it stops if more than 1% of requests answer 5xx;
+  - shapes 3 and 4 use one external legacy language, with at most 400 requests to it in all.
+- **Production writes it makes:**
+  - synthetic tasks owned by the verify account;
+  - whole-chain store entries for exempt chains (under `rust-1` on `c7-off`, `interp-1` on `c7-on`);
+  - stage-cache entries, which expire by their TTL.
+- **Output:** counts, latency percentiles per shape (cold and warm, hits and misses), and mismatches, with no ids.
+- **Two amendments to §6 and §8, for approval:**
+  1. **Cold** is each tag's first request for a chain it has never seen, posted fresh. That is cold in either namespace, so `c7-off` needs no `rust-2` generation, and no extra candidate is built.
+  2. **Instead of a staged flag flip** (which would need a third candidate), a cross-generation check. After the drive, the same chains answer on `c7-off` from `rust-1` and on `c7-on` from `interp-1`, each as `?evidence=generations` says, and neither tag serves the other's entries. Switching between those two revisions is exactly what a rollback does. A literal flip stays possible if preferred.
+- **Not requested:** promoting `c7-on`. That approval would come with the drive's evidence, and then the Cloudflare `/form` purge.
+- **The tag** stays until that decision. If B is abandoned, `retire-tags` removes it.
+
