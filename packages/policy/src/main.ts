@@ -11,10 +11,11 @@
 //   POLICY_SYSTEM_CONNECTIONS  optional backend -> system connection id (see config.js)
 //   SYSTEM_SIGNINGS_PER_MINUTE, SYSTEM_SIGNINGS_BURST  optional; this instance's bucket on
 //                           system preview mints (rate-limit.js; defaults 120 and 60)
-//   ITEM_AUTHORITY_URL      optional; the console's item-authority route (C5 decision 3,
-//                           item-authority.js), asked as this service's account with
-//                           an ID token for ITEM_AUTHORITY_AUDIENCE (default: the URL).
-//                           Absent: every item scope is refused item-authority-unavailable.
+//   ITEM_AUTHORITY_URL      required (I2.2); the console's item-authority route (C5
+//                           decision 3, item-authority.js), asked as this service's account
+//                           with an ID token for ITEM_AUTHORITY_AUDIENCE (default: the URL).
+//                           Both must be Graffiticode's registry itemAuthority, or this
+//                           service refuses to start (checkGraffiticodeItemAuthority).
 //   COMMAND_STAGING_BUCKET  optional; the bucket a capture's rendered PNG is staged in
 //                           (C5 decision 9, staging.js), written as this service's
 //                           account (objectCreator and objectViewer there only).

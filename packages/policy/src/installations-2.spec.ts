@@ -373,10 +373,15 @@ describe("item authority per installation", () => {
     expect(authorityFor("gamma")).toBeNull();
   });
 
-  it("refuses to start when ITEM_AUTHORITY_URL or its audience isn't Graffiticode's registry entry", () => {
+  it("refuses to start when ITEM_AUTHORITY_URL or its audience is missing, empty, or not Graffiticode's registry entry", () => {
     const { url, audience } = entry(GRAFFITICODE, 1).itemAuthority;
     expect(() => checkGraffiticodeItemAuthority(REGISTRY, { ITEM_AUTHORITY_URL: url, ITEM_AUTHORITY_AUDIENCE: audience })).not.toThrow();
-    expect(() => checkGraffiticodeItemAuthority(REGISTRY, {})).not.toThrow();
+    // Missing or empty: Graffiticode's item work would have no authority.
+    expect(() => checkGraffiticodeItemAuthority(REGISTRY, {})).toThrow(/required/);
+    expect(() => checkGraffiticodeItemAuthority(REGISTRY, { ITEM_AUTHORITY_URL: "" })).toThrow(/required/);
+    expect(() => checkGraffiticodeItemAuthority(REGISTRY, { ITEM_AUTHORITY_URL: "", ITEM_AUTHORITY_AUDIENCE: audience })).toThrow(/required/);
+    // An empty audience falls back to the URL, which isn't the registry's.
+    expect(() => checkGraffiticodeItemAuthority(REGISTRY, { ITEM_AUTHORITY_URL: url, ITEM_AUTHORITY_AUDIENCE: "" })).toThrow(/registry/);
     expect(() => checkGraffiticodeItemAuthority(REGISTRY, { ITEM_AUTHORITY_URL: "https://elsewhere.example/x", ITEM_AUTHORITY_AUDIENCE: audience })).toThrow(/registry/);
     expect(() => checkGraffiticodeItemAuthority(REGISTRY, { ITEM_AUTHORITY_URL: url })).toThrow(/registry/);
   });
