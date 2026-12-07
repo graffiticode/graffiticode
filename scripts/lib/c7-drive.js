@@ -174,8 +174,12 @@ export const runDrive = async ({ io, fixture, samples = SAMPLES, caps = BUDGET, 
       const tasks = s.view ? [s.tasks(n, fixture)[0], { lang: "0000", code: programs.dataTask({ c7: n }) }] : s.tasks(n, fixture);
       if (s.view) return { shape, n, view: true, tasks };
       const r = await call("off", { method: "POST", path: "/task", body: { task: tasks } }, ["posts"]);
-      if (r.status !== 200 || typeof r.json?.data?.id !== "string") throw new DriveFailed(`shape ${shape}: posting a chain answered ${r.status}`);
-      return { shape, n, id: r.json.data.id, tasks };
+      // POST /task stores each task and answers its id, or an array of them for several;
+      // the chain's id is them joined with "+", head first (routes/tasks.js, getIdFromIds).
+      const ids = r.json?.data?.id;
+      const id = Array.isArray(ids) && ids.length === tasks.length && ids.every(x => typeof x === "string") ? ids.join("+") : tasks.length === 1 && typeof ids === "string" ? ids : null;
+      if (r.status !== 200 || !id) throw new DriveFailed(`shape ${shape}: posting a chain answered ${r.status} without its ids`);
+      return { shape, n, id, tasks };
     };
     const sizes = shape => (SHAPES[shape].external ? samples.external : samples.internal);
 

@@ -64,9 +64,10 @@ const world = (opts = {}) => {
     calls += 1;
     if (calls > stallAfter) return new Promise(() => {});
     if (method === "POST" && path === "/task") {
-      const id = `id${ids++}`;
-      tasks.set(id, body.task);
-      return { status: 200, json: { data: { id } }, ms: 1 };
+      // As routes/tasks.js: each task stored on its own, one id or an array of them.
+      const list = Array.isArray(body.task) ? body.task : [body.task];
+      const posted = list.map(t => { const id = `id${ids++}`; tasks.set(id, t); return id; });
+      return { status: 200, json: { data: { id: posted.length === 1 ? posted[0] : posted } }, ms: 1 };
     }
     if (errorsLeft > 0) { errorsLeft -= 1; return { status: 503, json: null, ms: 1 }; }
     let chain;
@@ -76,7 +77,9 @@ const world = (opts = {}) => {
       id = `view:${JSON.stringify(body.item.data)}`;
     } else {
       id = decodeURIComponent(path.match(/id=([^&]+)/)[1]);
-      chain = tasks.get(id);
+      // A chain id is its tasks' ids joined with "+"; a comma would be two ids.
+      if (id.includes(",")) return { status: 200, json: { data: [], evidence: [] }, ms: 1 };
+      chain = id.split("+").map(x => tasks.get(x));
     }
     const n = (seen[tag].get(id) ?? 0) + 1;
     seen[tag].set(id, n);
@@ -186,4 +189,15 @@ test("its output carries no chain ids, nonces or programs", async () => {
   const r = await runDrive({ io: world().io, fixture: FIXTURE, samples: SMALL });
   const text = JSON.stringify(r);
   for (const leak of ["\"id0", "c7-c-", "c7-i-", "HELLO", "sheet"]) assert.equal(text.includes(leak), false, leak);
+});
+
+// A live finding before B (2026-12-07): POST /task answers an array of ids for a chain, and
+// the chain's id is them joined with "+". The drive once required a single id string.
+test("posts each chain as its tasks' ids joined with +", async () => {
+  const seen = [];
+  const w = world();
+  const io = { ...w.io, http: async req => { if (req.method === "GET") seen.push(decodeURIComponent(req.path.match(/id=([^&]+)/)[1])); return w.io.http(req); } };
+  await runDrive({ io, fixture: FIXTURE, samples: SMALL });
+  assert.ok(seen.some(id => /^id\d+\+id\d+$/.test(id)), "a two-task chain is addressed as a+b");
+  assert.ok(seen.every(id => !id.includes(",")));
 });
