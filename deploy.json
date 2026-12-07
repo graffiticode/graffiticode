@@ -615,6 +615,11 @@
           "milestone": "C5d-hold",
           "commit": "33d662d03b1a052ac6d4700914d5b0579537725b",
           "floor": true
+        },
+        {
+          "milestone": "I-installations",
+          "commit": "ba8f487d3610f6c79c2340b53a52f93f28c70de7",
+          "floor": true
         }
       ],
       "requires": [
