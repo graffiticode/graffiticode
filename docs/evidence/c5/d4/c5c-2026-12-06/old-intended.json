@@ -1,0 +1,24 @@
+{
+    "bindings": [
+        {
+            "members": [
+                "serviceAccount:firebase-storage@system.gserviceaccount.com"
+            ],
+            "role": "roles/storage.admin"
+        },
+        {
+            "members": [
+                "projectEditor:graffiticode",
+                "projectOwner:graffiticode"
+            ],
+            "role": "roles/storage.legacyBucketOwner"
+        },
+        {
+            "members": [
+                "projectViewer:graffiticode"
+            ],
+            "role": "roles/storage.legacyBucketReader"
+        }
+    ],
+    "etag": "CAQ="
+}

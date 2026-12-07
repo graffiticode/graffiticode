@@ -3249,13 +3249,13 @@ Each step needs its own approval, after Steps 32a and 33. Before step 1 (state r
    - **Read-back:** the thumbnail grid loads from the new bucket, and a fresh "Generate thumbnail" shows the new capture.
    - **Rollback:** revert its release; the old bucket is frozen, stale and not wrong.
 
-### Step 35: D4 with C5c, L0013's bridge off and the old bucket's grants [HELD: drafted; nothing applied]
+### Step 35: D4 with C5c, L0013's bridge off and the old bucket's grants [COMPLETE, with an accepted residual]
 
 **Decision (owner, 2026-12-05):** new captures require sign-in. Public thumbnails stay anonymous to view, and signed-in users may still capture public items they don't own. Usage, coverage limits and the proposed notice: [`docs/evidence/c5/d4/README.md`](evidence/c5/d4/README.md).
 
 **Live state, read 2026-12-06:**
 - `gs://graffiticode.appspot.com` (fine-grained, etag `CAQ=`): `roles/storage.objectAdmin` names exactly `l0013-run` and `l0013r-run`. Its other bindings are `firebase-storage@system` (`storage.admin`) and the project's legacy owner, editor and viewer roles.
-- No object under `thumbnails/` carries a per-object ACL entry for either account (33 objects read).
+- ~~No object under `thumbnails/` carries a per-object ACL entry for either account (33 objects read).~~ **Withdrawn (2026-12-06):** unsupported. The read used `objects.list` with `projection=full`, which omits `acl` and `owner` without an error for a caller without `storage.objects.getIamPolicy`; none of the 33 objects returned either field, so no object ACL was actually read. The object ACLs and owners are still unknown.
 - `gs://graffiticode-thumbnails`: neither account holds a role.
 - The project: neither account holds a role.
 - Policy Troubleshooter: `l0013r-run` has `storage.objects.create` on the old bucket through `objectAdmin`, and through nothing else.
@@ -3263,8 +3263,8 @@ Each step needs its own approval, after Steps 32a and 33. Before step 1 (state r
 
 **Order.** Each step needs its own approval; stop on any failure.
 0. **Preconditions.**
-   - **The observation window is complete:** the bridge-usage query is read again through 2026-12-07T03:23:56Z, 24 hours after the latest possible promotion time, and finds no unexplained callers. That gates the release, not the merge.
-   - **The notice (owner, 2026-12-06):** with that result, it goes out on the release day, with no deprecation period. If the window shows unexplained callers, the release waits, and the notice goes out first with a date at least a week out.
+   - **The observation window:** planned through 2026-12-07T03:23:56Z; **waived by the owner on 2026-12-06** (all observed use accounted for; the console's replacement path live and verified).
+   - **The notice (owner, 2026-12-06):** on the release day, with no deprecation period, before promotion. Published 20:40:08Z (discussion #548).
    - The PR is merged, pinned to its reviewed head.
 1. **The api** (`BRIDGE_L0013=off`, with the bridge change), from that merge commit.
    - **Stage:** `npm run deploy -- api --stage`. On the tag URL:
@@ -3292,6 +3292,20 @@ Each step needs its own approval, after Steps 32a and 33. Before step 1 (state r
    - **What this proves (owner, 2026-12-06):** it is **configuration verification** (the IAM policies, the Troubleshooter's allow-policy answers and the ACLs), recorded as such. It replaces the plan's denied test write, which would need a token for each account, a new grant. It is not an observed denial.
    - **Rollback:** `gcloud storage buckets add-iam-policy-binding gs://graffiticode.appspot.com --member=serviceAccount:<account> --role=roles/storage.objectAdmin` for each account restores the old grants. `l0013r` refuses to upload regardless (`snap runs only as a command`, C5d step 2).
 3. **Evidence** in `docs/evidence/c5/d4/`: the release receipts, the canary results, the four policies (before, intended and after for the old bucket, and after for the new one), the check's output, the eight Troubleshooter results and the ACL readback, recorded as configuration verification.
+
+**Applied, 2026-12-06** (operator verification, not independent review; evidence in [`evidence/c5/d4/c5c-2026-12-06/`](evidence/c5/d4/c5c-2026-12-06/)):
+- **Notice:** published 20:40:08Z, before promotion: https://github.com/orgs/graffiticode/discussions/548. The owner waived the rest of the observation window.
+- **Step 1:** api `rmxca25fz-35bf7c` (commit `17b14795`) promoted 20:40:46Z. On production: canary 36/36 (`canary-xrd8v`); snap 6/6 with `snap compile: bridge retired`, through the database-read wrapper; an anonymous snap compile refused `bridge-retired`. Rollback target `api-rmx9qc4gs-0ff85c`.
+- **Step 2:** the edit applied 20:46:42Z under etag `CAQ=` (now `CAU=`), removing exactly the two `objectAdmin` members. `check` on both readbacks: ok. Troubleshooter: 8 of 8 `ALLOW_ACCESS_STATE_NOT_GRANTED`. The old bucket's ACL and default object ACL (6 entries, project groups) name neither account; the new bucket is uniform.
+- **Object ACLs, read 2026-12-07** under the owner's bounded read: a temporary custom role with only `storage.objects.getIamPolicy`, bound on this bucket for 13 seconds, then removed and deleted, and cleanup verified ([evidence](evidence/c5/d4/c5c-2026-12-06/object-acls-2026-12-07.json)). All 33 were read:
+  - **6 objects are owned by the L0013 accounts** (4 `l0013-run`, 2 `l0013r-run`), each with its owner's `OWNER` entry.
+  - 27 are owned by a user principal, with that owner's `OWNER` entry.
+  - Every object also has `allUsers` `READER`. No other entries.
+
+**Result (owner, 2026-12-07): C5c complete, with an accepted residual.**
+- **Removed:** both accounts' create, overwrite and delete authority on both thumbnails buckets.
+- **Remains, accepted, on those six objects only:** object ownership, which keeps metadata and ACL authority. Either account could change those six objects' ACLs or metadata, which could affect their visibility or old thumbnail URLs. An ACL edit can't remove ownership, and no replacement, deletion or ACL cleanup is made.
+- This is configuration verification (IAM readbacks, Troubleshooter, ACL reads), not an observed denial.
 
 **Unchanged:** the legacy command `c:f54ea9f1…` stays held; Broker's `objectUser` on the new bucket; public read of the new bucket; the old bucket's objects (deleting them is out of scope).
 

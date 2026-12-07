@@ -1,8 +1,10 @@
 # C5 D4 with C5c: retiring L0013's compile bridge, and the old bucket's grants
 
-**Status: HELD.** Implementation and tests are in this PR. Merging, the api release and the grant
-removal each need the owner's approval, after the 24-hour usage window below has been read again.
-The runbook is [Step 35](../../../capability-policy-iam-review.md#step-35-d4-with-c5c-l0013s-bridge-off-and-the-old-buckets-grants-held-drafted-nothing-applied).
+**Status: complete.** D4 is live (2026-12-06, api `rmxca25fz-35bf7c`), after the transition notice
+(https://github.com/orgs/graffiticode/discussions/548); the owner waived the rest of the observation
+window. C5c is complete with an accepted residual: both L0013 accounts lost create, overwrite and delete
+authority on both thumbnails buckets, but they own six existing objects in the old bucket and keep
+metadata and ACL authority on those six. See [Step 35](../../../capability-policy-iam-review.md#step-35-d4-with-c5c-l0013s-bridge-off-and-the-old-buckets-grants-complete-with-an-accepted-residual).
 
 ## The decision (owner, 2026-12-05)
 
@@ -53,16 +55,17 @@ No tokens, URLs, user ids or raw user agents are recorded.
 - **Unlogged compiles:** the bridge writes no line for a compile it hands back before deciding (a
   preflight refusal or outage, no runner, `worker-unsupported`). None of those starts a command.
 - **Client family** comes from the caller-controlled User-Agent.
-- **The after window was read at about 20 minutes.** Read it again through 2026-12-07T03:23:56Z (24
-  hours after the latest possible promotion time), with the same query, before the release. It gates
-  the release, not the merge.
+- **The after window was read at about 20 minutes.** The plan was to read it again through
+  2026-12-07T03:23:56Z before the release. **The owner waived the rest of it on 2026-12-06:** at this
+  traffic level another quiet day adds little, all observed use was accounted for, and the console's
+  replacement path was live and verified.
 
-## Proposed transition notice
+## Transition notice
 
-To publish before the api release, wherever API changes are announced:
+Published 2026-12-06T20:40:08Z, before promotion, at https://github.com/orgs/graffiticode/discussions/548:
 
 > **L0013 thumbnail captures now go through POST /command and require sign-in.** From
-> &lt;date&gt;, a compile (`POST /compile` or `GET /data`) that would capture a thumbnail is refused
+> 2026-12-06, a compile (`POST /compile` or `GET /data`) that would capture a thumbnail is refused
 > with `bridge-retired` and starts nothing. Send the capture as `POST /command { id, data,
 > idempotencyKey }`, signed in, with one idempotency key per capture, reused for every retry of it.
 > The console's "Generate thumbnail" already does this. Anonymous captures are no longer accepted.
@@ -70,9 +73,8 @@ To publish before the api release, wherever API changes are announced:
 > they don't own, subject to the per-item rate limit. A compile retried with a key that already
 > holds a capture is still answered from that capture's record.
 
-**Owner, 2026-12-06:** approved for the day of the release, with no deprecation period, provided the
-completed observation window finds no unexplained callers. If it does, the release waits, and the
-notice goes out first, with a date at least a week out.
+**Owner, 2026-12-06:** approved for the day of the release, with no deprecation period. The
+condition on the completed observation window was dropped when the owner waived the rest of it.
 
 ## C5c verification (owner, 2026-12-06)
 

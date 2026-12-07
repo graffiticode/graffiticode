@@ -1,0 +1,31 @@
+{
+    "bindings": [
+        {
+            "members": [
+                "serviceAccount:firebase-storage@system.gserviceaccount.com"
+            ],
+            "role": "roles/storage.admin"
+        },
+        {
+            "members": [
+                "projectEditor:graffiticode",
+                "projectOwner:graffiticode"
+            ],
+            "role": "roles/storage.legacyBucketOwner"
+        },
+        {
+            "members": [
+                "projectViewer:graffiticode"
+            ],
+            "role": "roles/storage.legacyBucketReader"
+        },
+        {
+            "members": [
+                "serviceAccount:l0013-run@graffiticode.iam.gserviceaccount.com",
+                "serviceAccount:l0013r-run@graffiticode.iam.gserviceaccount.com"
+            ],
+            "role": "roles/storage.objectAdmin"
+        }
+    ],
+    "etag": "CAQ="
+}

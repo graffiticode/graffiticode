@@ -1,0 +1,18 @@
+{
+  "read": "2026-12-07T17:06Z, operator, under a temporary custom role (c5cObjectAclRead2: storage.objects.getIamPolicy only) bound on graffiticode.appspot.com 17:06:21Z-17:06:34Z; role created 17:05:42Z, deleted 17:06:35Z. Metadata only (owner, acl, generation); no object contents.",
+  "attempts": [
+    "2026-12-07T16:51Z: gcloud needed reauthentication; nothing was created.",
+    "2026-12-07T17:05Z: role c5cObjectAclRead created; binding refused (the new role had not propagated); role deleted 17:05:22Z, no binding left."
+  ],
+  "cleanup": "no binding for either temporary role on the bucket; both roles deleted (deleted: true); object ACL read answers 403 again after cleanup",
+  "objects": 33,
+  "readCompletely": 33,
+  "groups": [
+    { "objects": 27, "owner": "a user principal (not recorded)", "ownerAclEntries": ["that owner"], "otherEntries": ["allUsers READER"] },
+    { "objects": 4, "owner": "l0013-run", "ownerAclEntries": ["l0013-run"], "otherEntries": ["allUsers READER"] },
+    { "objects": 2, "owner": "l0013r-run", "ownerAclEntries": ["l0013r-run"], "otherEntries": ["allUsers READER"] }
+  ],
+  "l0013OwnerEntriesWithoutOwnership": 0,
+  "l0013OwnershipWithoutOwnerEntry": 0,
+  "attribution": "operator verification, not independent review"
+}

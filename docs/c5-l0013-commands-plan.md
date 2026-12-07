@@ -236,7 +236,7 @@ An intent's `scope` becomes `{ kind: "connection", id }` or `{ kind: "item", id 
 - **Anonymous callers** are admitted only through the D2 bridge, as provenance **`anonymous`** with subject `anonymous`. Each compile gets a fresh key, as today. `POST /command` keeps requiring sign-in.
 - **The rate limit** is 12 public-exception captures per item per hour, across all non-owner callers, counted in Policy (`item-captures/{item}`). Owners have no per-item limit.
 - **Ending the exception** is a separate, announced decision after D3. Because anonymous capture is bridge-only, **L0013's D4 waits for it**.
-- **Decided 2026-12-05 (owner):** the exception ends for anonymous callers. New captures require sign-in; thumbnails stay public to view; signed-in non-owners keep the public-item capture above. D4 (`BRIDGE_L0013=off`) is what ends it, announced with the notice in [`docs/evidence/c5/d4/README.md`](evidence/c5/d4/README.md).
+- **Decided 2026-12-05 (owner):** the exception ends for anonymous callers. New captures require sign-in; thumbnails stay public to view; signed-in non-owners keep the public-item capture above. D4 (`BRIDGE_L0013=off`) is what ends it, announced with the notice in [`docs/evidence/c5/d4/README.md`](evidence/c5/d4/README.md). **Ended 2026-12-06:** notice published (discussion #548), then api `rmxca25fz-35bf7c`.
 
 ### 5. Broker matches credential to scope
 
@@ -348,7 +348,7 @@ A mismatch in either direction is refused `credential-scope-mismatch`, before th
 
 **The old bucket.**
 - Once the console reads the new bucket, nothing reads `graffiticode.appspot.com/thumbnails/`.
-- Direct uploads there are disabled and drained at activation (§4). Both L0013 accounts' `objectAdmin` there is removed at D4 (C5c).
+- Direct uploads there are disabled and drained at activation (§4). Both L0013 accounts' `objectAdmin` there was removed at D4 (C5c, 2026-12-06). They still own six existing objects there, an accepted residual (§5, test 8).
 - Old objects are left in place.
 
 **The command's own artifact** keys on `[uid, taskId, connectionId-or-null]`, with `ownerUid` set to the caller. Under commands, `snap` isn't cacheable.
@@ -701,7 +701,8 @@ Each gets its own detailed slices after C5a.
   4. Switch Broker's `THUMBNAIL_BUCKET` from the gate bucket.
 - **C5c IAM handoff, at D4.**
   - Both `l0013-run` and `l0013r-run` lose `objectAdmin` on `graffiticode.appspot.com`, in one change.
-  - A check confirms that neither can write either bucket: `get-iam-policy` on both buckets, plus a denied test write.
+  - A check confirms that neither can create, overwrite or delete objects in either bucket: `get-iam-policy` on both buckets, plus a denied test write.
+  - **As done (2026-12-06), owner-accepted:** configuration verification replaced the test write (both policy readbacks, 8 Troubleshooter `NOT_GRANTED`, and the bucket and object ACLs read separately). The object ACL read found six objects the L0013 accounts own; see test 8.
   - Neither ever held a grant on `graffiticode-thumbnails`.
 - **C5d The snapshot as a command, and the switch** (detailed in [`c5d-snapshot-commands-plan.md`](c5d-snapshot-commands-plan.md): the L0013 interpreter declaration, direct uploads refused by configuration with `forbiddenEnv`, an isolated staged drive, the api's registry-9 floor, catch-up, and each step's verification and rollback).
   - **What ships** (the compiler side shipped in C5a slice 6):
@@ -735,7 +736,7 @@ The master plan's C5 tests, amended for decision 8, all passing, the last one af
 5. A public item without an owner token succeeds, rate-limited and recorded.
 6. Chains capturing two items, and chains mixing a snapshot with an L0176 save, are one invocation with a scope per intent. A mismatched credential or scope is refused.
 7. A service operation carrying a connection is refused.
-8. After D4, neither `l0013-run` nor `l0013r-run` can write either bucket. From C5d step 2 on, `l0013r` uploads nothing.
+8. After D4, neither `l0013-run` nor `l0013r-run` can create, overwrite or delete objects in either bucket. From C5d step 2 on, `l0013r` uploads nothing. **Passed 2026-12-06/07 with an accepted residual:** the two accounts own six existing objects in the old bucket (4 `l0013-run`, 2 `l0013r-run`), so they keep metadata and ACL authority on those six (which could change their visibility or old thumbnail URLs). Accepted by the owner 2026-12-07; no replacement, deletion or ACL cleanup.
 
 Also:
 - decision 9's crash, fencing and expiry tests;
@@ -756,6 +757,6 @@ Also:
 
 - **The console becomes a dependency of Policy for item scopes.** If the console is down, item captures are refused temporarily. L0176 is unaffected.
 - **Registry 9 needs an `l0176r` release.** The change is only the constant, it follows P1b with 8 kept, and it is gated by the staged canary and the repair round-trip.
-- **Narrowing capture to owners** could break a caller not yet seen. The bridge's audit shows it after activation, before D4.
+- **Narrowing capture to owners** could break a caller not yet seen. The bridge's audit shows it after activation, before D4. (Measured 2026-12-06: no unexplained callers; the owner waived the rest of the window.)
 - **Thumbnails made during activation** look stale only between C5d steps 1 and 5. The catch-up copy can't overwrite a newer capture, because of its generation precondition, and its log lists what it skipped.
 - **The gate's canary window** gives an operator token creation on two runtime accounts. It is time-limited and approved separately, as B6's was.

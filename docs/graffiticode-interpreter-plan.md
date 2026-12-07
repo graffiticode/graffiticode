@@ -482,7 +482,7 @@ Activation is API env, like the switch: `INTERPRETER_LNNNN=on` (and, for C5 and 
      - Two accounts can upload directly today or during migration:
        - `l0013-run` (TypeScript; its service is retired, but the account keeps its bucket grant);
        - `l0013r-run` (Rust, `deploy.json:837`), which already held production upload access when A1b switched to it.
-     - Neither ever gets access to the new bucket. Both keep `objectAdmin` on the old one until D4 retires legacy snapshots for L0013, although `l0013r` uploads nothing from C5d's disable step on. At D4 **both** lose it, in the same release, and a check confirms that neither can write either bucket.
+     - Neither ever gets access to the new bucket. Both keep `objectAdmin` on the old one until D4 retires legacy snapshots for L0013, although `l0013r` uploads nothing from C5d's disable step on. At D4 **both** lose it, in the same release, and a check confirms that neither can create, overwrite or delete objects in either bucket. (Done 2026-12-06, with one accepted residual: see As built.)
      - Record each grant and removal in `docs/capability-policy-iam-review.md`.
      - Give `l0013r` egress to Policy and Broker.
    - **C5d The snapshot as a command.**
@@ -505,8 +505,11 @@ Activation is API env, like the switch: `INTERPRETER_LNNNN=on` (and, for C5 and 
        - There is no C5d gate left to clear.
      - **Remaining, in order, each with its own approval:**
        1. **D3 (done 2026-12-06):** the console's Generate thumbnail calls `POST /command` with a stable key reused across retries (graffiticode-app#178, console `console-rmxb8i6wy-bcda8a`). The bridge stays on.
-       2. **The public-capture decision (made 2026-12-05):** new captures require sign-in; thumbnails stay public to view; signed-in users may still capture public items they don't own. The bridge's use was measured for the 7 days before D3 ([`docs/evidence/c5/d4/README.md`](evidence/c5/d4/README.md)); the 24 hours after it are read again before D4.
-       3. **D4 with C5c** (drafted, held: [Step 35](capability-policy-iam-review.md#step-35-d4-with-c5c-l0013s-bridge-off-and-the-old-buckets-grants-held-drafted-nothing-applied)): `BRIDGE_L0013=off`, and in the same release both `l0013-run` and `l0013r-run` lose `objectAdmin` on the old bucket. The check: neither can write either bucket, and commands still capture.
+       2. **The public-capture decision (made 2026-12-05):** new captures require sign-in; thumbnails stay public to view; signed-in users may still capture public items they don't own. The bridge's use was measured for the 7 days before D3 ([`docs/evidence/c5/d4/README.md`](evidence/c5/d4/README.md)); the owner waived the rest of the 24-hour window after D3 on 2026-12-06, since all observed use was accounted for and the console's replacement path was live and verified.
+       3. **D4 with C5c (done 2026-12-06; C5c closed 2026-12-07 with an accepted residual):** [Step 35](capability-policy-iam-review.md#step-35-d4-with-c5c-l0013s-bridge-off-and-the-old-buckets-grants-complete-with-an-accepted-residual).
+          - **D4:** api `rmxca25fz-35bf7c` with `BRIDGE_L0013=off`, after the transition notice (discussion #548). Commands still capture; compiles that would capture are refused `bridge-retired`.
+          - **C5c:** both `l0013-run` and `l0013r-run` lost `objectAdmin` on the old bucket. Neither can create, overwrite or delete objects in either bucket.
+          - **Accepted residual (owner, 2026-12-07):** the L0013 accounts own six existing objects in the old bucket (4 and 2). Object ownership keeps their metadata and ACL authority on those six, which could change their visibility or old thumbnail URLs. Nothing else.
    - **Tests:**
      - The first capture of an item publishes.
      - An older capture that finishes after a newer one publishes leaves the newer one published (the object and its `captureSequence`).
@@ -515,7 +518,7 @@ Activation is API env, like the switch: `INTERPRETER_LNNNN=on` (and, for C5 and 
      - A snapshot of a **public** item without an owner token succeeds as it does today, rate-limited and recorded as `anonymous` or as the caller.
      - A chain capturing two different items, and one mixing a snapshot with an L0176 save through a connection, is admitted with one invocation and a scope per intent. Each operation runs only under its own scope, and a mismatched credential and scope is refused.
      - A `credential: service` operation carrying a connection is refused.
-     - After D4, neither `l0013-run` nor `l0013r-run` can write either thumbnails bucket.
+     - After D4, neither `l0013-run` nor `l0013r-run` can create, overwrite or delete objects in either thumbnails bucket (residual: metadata and ACL authority on the six old objects they own).
 6. **C6 L0176:** saves as commands are planned in [c6-l0176-commands-plan.md](c6-l0176-commands-plan.md) (part 1); interpretation of reads is part 2.
    - Signing only in `present` mode, unsigned in `evaluate`.
    - Read-stage signing and `/preview/sign` become `get`.
@@ -651,7 +654,7 @@ The proposed brief [network-egress-authorization-design-brief.md](network-egress
 - **Reads and effects follow different flags.**
   - With `INTERPRETER_LNNNN` off, reads go through the legacy adapter.
   - **Protocol allocation follows `COMMANDS_LNNNN` alone** (D2a): new keys allocate as `command` while it is on, and as `legacy` only when it is off. Turning interpretation off doesn't change how effects run.
-- **After D4, `COMMANDS_LNNNN` can't be turned off for a language whose legacy effects used credentials D4 removed.** That means L0013: once neither `l0013-run` nor `l0013r-run` can write the bucket (C5c), a legacy compile's snapshot would fail.
+- **After D4, `COMMANDS_LNNNN` can't be turned off for a language whose legacy effects used credentials D4 removed.** That means L0013: once neither `l0013-run` nor `l0013r-run` can create objects in the bucket (C5c), a legacy compile's snapshot would fail.
   - Rollback for such a language turns off only `INTERPRETER_LNNNN`. Snapshots keep running as brokered commands, which never need the compiler's credentials.
   - **Rollback doesn't re-enable the bridge.** D4 has retired it (`BRIDGE_L0013` off), so after D4 fresh snapshots arrive only through `POST /command`. A legacy compile that reaches `snap` is refused with an error that names `POST /command`; it isn't executed. Re-enabling the bridge would be its own release and would need an announcement.
   - The deploy tool refuses a release that turns `COMMANDS_LNNNN` off for that language after its D4.
@@ -728,7 +731,8 @@ Today an effect runs as a side effect of `/compile`. An L0176 save runs on any c
   - The bridge is a third flag, separate from `INTERPRETER_LNNNN` and `COMMANDS_LNNNN`. No rollback of those two turns it back on.
   - Only once telemetry shows no legacy-triggered effects for an agreed period.
   - Announced as a compatibility change. Rollback is re-enabling the flag.
-  - For L0013, D4 is also when both runtime accounts lose direct write (C5c). From then on `COMMANDS_L0013` stays on (see "Rollback procedures").
+  - For L0013, D4 is also when both runtime accounts lose bucket-level write: create, overwrite and delete (C5c). From then on `COMMANDS_L0013` stays on (see "Rollback procedures").
+  - **L0013, as done (2026-12-06).** The owner waived the rest of the 24-hour post-D3 window: all observed use was the canary's or accounted for, and the console's `POST /command` path was live and verified. The notice went out on the release day (discussion #548), then `BRIDGE_L0013=off` (api `rmxca25fz-35bf7c`).
   - **L0176, as done (2026-11-11).**
     - **Telemetry:** the bridge logs one `bridge {lang, outcome, keyKind, client}` line per save it handles (#343).
     - **The window was shortened by the owner,** from the planned 7 days to about 18 hours. L0176 has a single internal user, its clients (console, REST) already used `POST /command`, and the telemetry showed only the canary's own writes. For the same reason no compatibility notice was needed.
@@ -748,7 +752,7 @@ The design doc's §5, §11, §12 and §14 are amended to match.
     - per-intent scopes (connection or item) within the chain's one invocation;
     - a dated public-capture exception, kept until an announced decision;
     - separate `nextCaptureSequence` and `publishedCaptureSequence` fields, with the capture's sequence bound into the upload;
-    - both runtime accounts lose direct write at D4.
+    - both runtime accounts lose bucket-level write (create, overwrite, delete) at D4; done 2026-12-06.
 - Track A and Track C have separate rollback procedures. Interpreter revisions that live commands name are retained and routed to by tag.
   - Track C uses separate `INTERPRETER_LNNNN` and `COMMANDS_LNNNN` flags, and each flag change moves the language's generation.
   - After D4 removes direct credentials, commands can't be turned off for that language.
