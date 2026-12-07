@@ -508,6 +508,22 @@ run("command records in Firestore", () => {
   // tag, today's document ids) are found exactly as before, and the same uid
   // and key in another installation are other documents.
   describe("installations", () => {
+    // I2.2: another installation's capture record lives in its own
+    // hierarchy; Graffiticode's stays at item-captures/{item}.
+    it("keeps another installation's capture record under installation-item-captures, and Graffiticode's where it was", async () => {
+      const backend = createFirestoreCommandBackend(db);
+      const item = `cap:${randomUUID()}`;
+      await backend.transaction(async tx => {
+        tx.set(["item-captures", item], { item, nextCaptureSequence: 4, publicCaptures: [] });
+        tx.set(["installation-item-captures", "alpha", "items", item], { item, nextCaptureSequence: 2, publicCaptures: [] });
+      });
+      expect((await db.collection("item-captures").doc(item).get()).data()).toMatchObject({ nextCaptureSequence: 4 });
+      expect((await db.collection("installation-item-captures").doc("alpha").collection("items").doc(item).get()).data()).toMatchObject({ nextCaptureSequence: 2 });
+      // Nothing under commands/alpha: the old mapping would have put it there.
+      expect((await db.collection("commands").doc("alpha").collection("items").doc(item).get()).exists).toBe(false);
+      expect(await backend.transaction(tx => tx.get(["installation-item-captures", "alpha", "items", item]))).toMatchObject({ nextCaptureSequence: 2 });
+    });
+
     const hashId = parts => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
     // A record as a release before installations wrote it.
     const untag = ref => ref.update({ installation: FieldValue.delete() });

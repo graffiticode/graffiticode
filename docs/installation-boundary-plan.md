@@ -100,6 +100,17 @@ The complete slice list after these two, with I3p, is in the Sequencing table.
 
 **I2.2 (policy)** then adds per-installation item authority, the per-installation capture hierarchy (`installation-item-captures/...`, ready for I2b), publications scoped by their connection's installation, and the token claims from item 5. Publication views are served only through the publishing installation's frontend (decision 2). Policy keeps refusing item-scoped intents for others until Broker's I2b ships.
 
+**I2.2 as built** (2026-12-08). Choices the plan left open:
+- **Token claim.** All six profiles accept an optional `ins` claim (`policy/src/tokens.ts`). It is another installation's id and never `graffiticode`, so Graffiticode's tokens carry the same claims as before. Policy issues it from the record's installation, and wherever Policy verifies a token it requires the claim to match that record, read now:
+  - the invocation, for `invocation` and `admission` tokens;
+  - the command, publication or connection, for `session`, `execution` and `replay` tokens.
+- **Refusals.** A token whose claim disagrees with its record is that profile's bad token (`bad-invocation`, `bad-session`, `bad-token`). A record whose installation isn't registered now is `installation-unknown`.
+- **Unchanged verifiers.** The API's render verifier and today's Broker don't read `ins`, which verification of unknown claims allows. Broker's use of it is I2b's.
+- **Publications.** A publication is tagged with its connection's installation, which must be the publishing installation's. Views and deletes from any other installation read as `publication-not-found`. A view's invocation is the publication's installation's. Untagged publications are Graffiticode's.
+- **Capture records.** Every other installation's capture record is at `installation-item-captures/{installation}/items/{item}`, and Graffiticode's stays at `item-captures/{item}`. Policy still refuses item-scoped work for other installations, so only the records layer reaches the new path until I2b.
+- **Item authority.** Graffiticode's stays `ITEM_AUTHORITY_URL`/`ITEM_AUTHORITY_AUDIENCE`, and Policy refuses to start unless those equal Graffiticode's registry `itemAuthority`. Every other installation's is built from its registry entry.
+- **New failure reasons:** none.
+
 **I2.2's floor (decision 6).** I2.2 gets its own Policy floor, `I-installations-2`, at its merge commit. A rollback below it would remove its item, publication and token enforcement while the I2.1 floor still allowed it. I-7 lists it, and I7 can't register a second installation until it is installed.
 
 Neither slice changes anything for Graffiticode. Neither needs an API release: without attestation every gateway call is Graffiticode's, which is today's behavior. Preparing I2.1 can overlap C7 while the production registry lists only Graffiticode. Creating the registry secret is a separate approval, needed before I2.1's release.

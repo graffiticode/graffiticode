@@ -59,7 +59,7 @@ import {
 } from "./index.js";
 import { requireEnv, parseCallers, parseSystemConnections, refuseRemovedSettings, parseMinContractVersion, parseSystemSigningLimits, auditSink, createIdTokenSource } from "./config.js";
 import { createFirestoreApprovals, createFirestoreLeaseFence } from "./revisions.js";
-import { checkRegistryCallers, createInstallations, loadInstallationRegistry } from "./installations.js";
+import { checkGraffiticodeItemAuthority, checkRegistryCallers, createInstallations, itemAuthoritiesFrom, loadInstallationRegistry } from "./installations.js";
 
 const env = process.env;
 const keyVersionName = requireEnv(env, "POLICY_KMS_KEY_VERSION");
@@ -76,6 +76,8 @@ const systemSigning = parseSystemSigningLimits(env);
 // I2.1: the registry this instance runs under; nothing starts without it.
 const registry = loadInstallationRegistry(env);
 checkRegistryCallers(registry, callers);
+// I2.2: Graffiticode's item authority is its registry entry's, exactly.
+checkGraffiticodeItemAuthority(registry, env);
 const installations = createInstallations(registry);
 console.log(JSON.stringify({ event: "installation-registry", revision: registry.revision, installations: Object.keys(registry.installations) }));
 
@@ -104,6 +106,8 @@ const brokerAdmin = createBrokerAdminClient({ brokerUrl, idToken });
 const itemAuthority = env.ITEM_AUTHORITY_URL
   ? buildItemAuthority({ url: env.ITEM_AUTHORITY_URL, audience: env.ITEM_AUTHORITY_AUDIENCE || env.ITEM_AUTHORITY_URL, idToken })
   : null;
+// I2.2: every other installation's item authority, from its registry entry.
+const itemAuthorities = itemAuthoritiesFrom(registry, ({ url, audience }) => buildItemAuthority({ url, audience, idToken }));
 const storageAuth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/devstorage.read_write"] });
 const staging = env.COMMAND_STAGING_BUCKET
   ? buildStagingStore({
@@ -119,6 +123,7 @@ const policy = createPolicy({
   // The same registry the routes resolve installations from (I2.1).
   installations,
   itemAuthority,
+  itemAuthorities,
   staging,
   brokerReconcile: brokerAdmin.reconcile,
   signer,

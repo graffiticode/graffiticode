@@ -39,7 +39,9 @@
 //     tx.get(path) -> doc | null      tx.set(path, doc)      tx.list(path) -> [doc]
 //   where a path is ["commands", id] or ["commands", id, collection, docId]
 //   (list takes ["commands", id, collection]), or ["item-captures", item]
-//   (C5: an item's capture sequence and its public captures this hour).
+//   (C5: an item's capture sequence and its public captures this hour), or
+//   for another installation's item ["installation-item-captures",
+//   installation, "items", item] (I2.2).
 
 import { createHash } from "node:crypto";
 import { CommandRefused, MAX_PAYLOAD_BYTES, ownerRefusal } from "./commands.js";
@@ -47,6 +49,7 @@ import { protectedFunctionsForLang, credentialOf } from "@graffiticode/common/pr
 import { canonicalDigest } from "@graffiticode/common/canonical";
 import { aggregateStatus, outcomeFromReceipt } from "./command-outcomes.js";
 import { FAILURE_CATEGORIES, isRecordableReason } from "@graffiticode/common/failures";
+import { GRAFFITICODE, ITEM_ID_RE, installationOf, itemCapturePath } from "@graffiticode/common/installations";
 
 export const sha256 = text => createHash("sha256").update(text, "utf8").digest("hex");
 const STAGE_RE = /^s\d{1,3}$/;
@@ -179,7 +182,8 @@ export const declaresItemScope = text => {
 };
 
 // C5: an intent whose scope is an item (stored normalized at admission).
-const ITEM_RE = /^[A-Za-z0-9_:.-]{1,200}$/;
+// Common's item id pattern (I-4), which itemCapturePath checks too.
+const ITEM_RE = ITEM_ID_RE;
 const isItemScoped = intent => Boolean(intent?.scope && typeof intent.scope === "object" && intent.scope.kind === "item");
 // The digest of the payload Broker publishes for a reserved and staged
 // capture (its argsDigest: @graffiticode/common/canonical).
@@ -528,7 +532,10 @@ export const createCommandRecords = ({ backend, now = () => Date.now() }) => {
       }
       const path = sub(commandId, "reservations", docKey(stage, occurrenceId));
       const existing = await tx.get(path);
-      const capturesPath = ["item-captures", item];
+      // I2.2: the capture record of the command's installation's item:
+      // Graffiticode's is today's `item-captures/{item}`, every other's its
+      // own hierarchy (common's itemCapturePath).
+      const capturesPath = itemCapturePath(installationOf(command), item);
       const captures = existing ? null : ((await tx.get(capturesPath)) ?? { item, nextCaptureSequence: 1, publicCaptures: [] });
       if (existing) {
         if (existing.item !== item || existing.intentId !== intentId) throw new CommandRefused("binding-mismatch");
@@ -584,8 +591,8 @@ export const createCommandRecords = ({ backend, now = () => Date.now() }) => {
     async getReservation(commandId, stage, occurrenceId) {
       return backend.transaction(tx => tx.get(sub(commandId, "reservations", docKey(stage, occurrenceId))));
     },
-    async getItemCaptures(item) {
-      return backend.transaction(tx => tx.get(["item-captures", item]));
+    async getItemCaptures(item, installation = GRAFFITICODE) {
+      return backend.transaction(tx => tx.get(itemCapturePath(installation, item)));
     },
 
     // §7: the issuance log, committed before a token leaves Policy.

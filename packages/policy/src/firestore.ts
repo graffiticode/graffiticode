@@ -213,11 +213,14 @@ export const createFirestoreCommandStore = (db, { duePage = DUE_PAGE } = {}) => 
 // The transaction interface command-records.js is written against, over
 // `commands/{id}` and its subcollections.
 // C5: also `item-captures/{item}`, an item's capture sequence and hourly
-// public captures.
+// public captures; I2.2: another installation's in
+// `installation-item-captures/{installation}/items/{item}`.
 export const createFirestoreCommandBackend = db => {
-  const ref = path => (path.length === 2
-    ? db.collection(path[0] === "item-captures" ? "item-captures" : "commands").doc(path[1])
-    : db.collection("commands").doc(path[1]).collection(path[2]).doc(path[3]));
+  const ref = path => {
+    if (path.length === 2) return db.collection(path[0] === "item-captures" ? "item-captures" : "commands").doc(path[1]);
+    const top = path[0] === "installation-item-captures" ? "installation-item-captures" : "commands";
+    return db.collection(top).doc(path[1]).collection(path[2]).doc(path[3]);
+  };
   return {
     transaction: fn => db.runTransaction(async t => fn({
       get: async path => {

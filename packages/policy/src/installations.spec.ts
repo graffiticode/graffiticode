@@ -357,12 +357,6 @@ describe("capabilities not yet scoped are refused outside Graffiticode", () => {
     await denied(allocate(ALPHA, { connectionId: null, scopes: 1, lang: "0013" }), "item-scope-unavailable");
     await denied(policy.reconcile({ caller: CONSOLE, user: { uid: USER }, itemId: "item-1", idempotencyKey: "k", installation: ALPHA }), "item-scope-unavailable");
   });
-
-  it("refuses publications: create, view and delete (until I2.2)", async () => {
-    await denied(policy.createPublication({ caller: GATEWAY, user: { uid: USER }, connectionId: "conn-a", taskId: "task-1", lang: "0176", artifactInvocationId: "inv-1", installation: ALPHA }), "publications-unavailable");
-    await denied(policy.authorizeView({ caller: GATEWAY, publicationId: "pub-1", installation: BETA }), "publications-unavailable");
-    await denied(policy.deletePublication({ caller: GATEWAY, user: { uid: USER }, publicationId: "pub-1", installation: BETA }), "publications-unavailable");
-  });
 });
 
 describe("Graffiticode's keys and retries are unchanged", () => {
