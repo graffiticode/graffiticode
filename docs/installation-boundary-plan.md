@@ -1,6 +1,6 @@
 # Installation boundary: the backend's half of P5
 
-**Status:** draft, revised after the owner's first review (2026-11-19). Refreshed against main at `6f2d4d5a` on 2026-12-07 (see [Status against main](#status-against-main-2026-12-07)): the inert slices I1 and I5a and the deploy profile binding have shipped. No enforcing slice has started, and the next one is I2.1 (Policy).
+**Status:** draft, revised after the owner's first review (2026-11-19). Refreshed against main at `6f2d4d5a` on 2026-12-07 (see [Status against main](#status-against-main-2026-12-07)): the inert slices I1 and I5a and the deploy profile binding have shipped. No enforcing slice has started. The owner accepted the refresh's four recommendations and two corrections on 2026-12-07 ([decisions](#decisions-taken-owner-2026-12-07)). The next slice is I2.1 (Policy).
 
 **Owner's review of the first draft (2026-11-19).** Three findings and four decisions, each resolved below:
 1. **Broker's shared item resources are isolated** (I-4, "Shared item resources"):
@@ -65,7 +65,7 @@ This section surveys `6f2d4d5a`, 342 commits after the original survey at `78621
    - `execution` and `replay` need the claim, because Broker verifies them without Policy's records.
    - For `invocation`, `session` and `admission`, which Policy verifies itself (`policy.ts:905`, `:1154`, `:1299`, `:1511`, `:1769`), I2 decides per profile between a claim and a record check.
    - `render` is verified by the API (`api/src/render-grant.js`), and reads tasks under its `sub`'s ACLs. Tasks and uids aren't per installation, so it needs no claim for isolation. It can carry one for audit.
-6. **Compiler-role routes.** `/v1/snapshot`, `/v1/mint`, `/v1/command-occurrences` and `/v1/command-observations` are called by language servers, which belong to no installation. They take the installation from the session or invocation token's record, never from the compiler. `/v1/preview-session` has **no user and no invocation**: it is the system account's preview signing (L0176), on Graffiticode's system connection. A non-Graffiticode installation has no system connection, so this is refused for it until one is decided (open decision 3).
+6. **Compiler-role routes.** `/v1/snapshot`, `/v1/mint`, `/v1/command-occurrences` and `/v1/command-observations` are called by language servers, which belong to no installation. They take the installation from the session or invocation token's record, never from the compiler. `/v1/preview-session` has **no user and no invocation**: it is the system account's preview signing (L0176), on Graffiticode's system connection. A non-Graffiticode installation has no system connection, so this is refused for it (decision 3). **Policy can't tell which installation a preview came from.** The route receives only the compiler's identity and `{ lang }`. The request reaches it as: frontend → API → L0176's `/compile` (the API's identity, audience `urn:graffiticode:0176`, verified by the kernel's gateway, `languages/l0000/crates/server/src/gateway.rs`) → the kernel's `policy_client.rs:308` → Policy. The refusal therefore needs the API's attested installation carried, authenticated, to Policy through the language server. That is its own slice, I3p (below), gated before I7.
 7. **Console routes that list or claim.** `GET /v1/connections`, `GET /v1/shared` and `POST /v1/grants/claim` (claiming pending grants by email hash) must filter by the caller's installation, not only refuse on access. Otherwise one installation lists another's connections, or claims a grant made there. I-4 covers this in principle ("refuses a connection, or a grant, from another installation"). I2.1's tests name these three routes explicitly.
 8. **Dead code.** `api/src/l0182-compat-*.js` remains on main, though C4 was retired on 2026-12-03 and nothing in `app.js` wires it. It needs no installation work. It can be deleted separately.
 9. **The API's outbound caller identity.** The API already sends `X-Caller-Identity` with audience `urn:graffiticode:0176` on its own compiles to L0176 (`api/src/caller-identity.js`). I3's inbound header is the same name with audience `urn:graffiticode:api`, on the opposite direction. The two must stay separate verifiers with distinct audiences, and I3's tests should include a token minted for `urn:graffiticode:0176` being refused at the API.
@@ -80,21 +80,28 @@ I2 as tabled below is Policy's whole share. It is large, and it now has more sur
 - **Tagging and derivation:** new commands, key allocations, invocation sequences, invocations and connections carry `installationTag`. Keys go through `installationKeyDigest` and `installationCommandId`, so Graffiticode's stay byte-identical.
 - **Checks:** the binding gains `installation`. `getCommand`, `commandRead`, `allocateRepair`, `reconcile`, materialize, admit, session and lease compare `belongsTo`, and a mismatch reads as `command-not-found`. `accessFor` refuses cross-installation connections and grants. `GET /v1/connections`, `GET /v1/shared` and `POST /v1/grants/claim` filter by installation.
 - **Marker:** `installations: 1` on non-Graffiticode command records, and the worker capability in `ownableBy` / `listDue`.
-- **Refused for non-Graffiticode until their own slice** (`unavailable`, one reason each): item-scoped intents (`item-scope-unavailable`, as I-4 says), publications, preview sessions and anonymous allocation.
+- **Refused for non-Graffiticode until their own slice** (`unavailable`, one reason each): item-scoped intents (`item-scope-unavailable`, as I-4 says) and publications. Anonymous allocation is refused for non-Graffiticode permanently (decision 1).
+- **Not enforced here:** preview sessions. Policy alone can't attribute one to an installation (item 6). I3p carries that context, and I7 waits for it. While the registry lists only Graffiticode, every preview session is Graffiticode's, which is correct.
 - **Common:** Policy imports `ITEM_ID_RE` from common and drops its own copy.
 - **Tests:** the cross-installation suite's key, read, connection and grant cases, plus the three listing/claim routes and the refusals above, against two test installations with the same uid. Also the "Graffiticode keys are unchanged" cases, including the retry of a pre-change save key returning the same command id with zero provider writes.
 - **Floor:** Policy `I-installations` at I2.1's merge commit.
 
-**I2.2 (policy)** then adds per-installation item authority, the per-installation capture hierarchy (`installation-item-captures/...`, ready for I2b), publications scoped by their connection's installation, and the token claims from item 5. Policy keeps refusing item-scoped intents for others until Broker's I2b ships.
+The complete slice list after these two, with I3p, is in the Sequencing table.
 
-Neither slice changes anything for Graffiticode. Neither needs an API release: without attestation every gateway call is Graffiticode's, which is today's behavior.
+**I2.2 (policy)** then adds per-installation item authority, the per-installation capture hierarchy (`installation-item-captures/...`, ready for I2b), publications scoped by their connection's installation, and the token claims from item 5. Publication views are served only through the publishing installation's frontend (decision 2). Policy keeps refusing item-scoped intents for others until Broker's I2b ships.
 
-### Open decisions for the owner
+**I2.2's floor (decision 6).** I2.2 gets its own Policy floor, `I-installations-2`, at its merge commit. A rollback below it would remove its item, publication and token enforcement while the I2.1 floor still allowed it. I-7 lists it, and I7 can't register a second installation until it is installed.
 
-1. **Anonymous outside Graffiticode:** refuse it (recommended, since captures now require sign-in and no production path sends it), or build the per-installation anonymous namespace I-3 describes.
-2. **Publication views across installations:** a view served only through the publishing installation's frontend (recommended), or by any registered installation.
-3. **System preview signing outside Graffiticode:** refused (recommended), until an installation registers its own system connection.
-4. **The I2 split:** I2.1 then I2.2 as above, or one I2 as originally tabled.
+Neither slice changes anything for Graffiticode. Neither needs an API release: without attestation every gateway call is Graffiticode's, which is today's behavior. Preparing I2.1 can overlap C7 while the production registry lists only Graffiticode. Creating the registry secret is a separate approval, needed before I2.1's release.
+
+### Decisions taken (owner, 2026-12-07)
+
+1. **Anonymous outside Graffiticode is refused.** No per-installation anonymous namespace is built. I-3's anonymous sentence applies only to Graffiticode.
+2. **A publication is viewed only through the publishing installation's frontend.** A view attested by any other installation is refused, like a missing publication.
+3. **System preview signing is refused outside Graffiticode,** until an installation registers its own system connection. Enforcing this needs I3p (correction 5).
+4. **I2 is split** into I2.1 and I2.2.
+5. *Correction:* **preview refusal needs authenticated request context.** Policy and common alone can't enforce decision 3, because `/v1/preview-session` sees only the compiler and `lang`. The context propagation is its own slice, I3p, gated before I7.
+6. *Correction:* **the completed boundary needs a rollback gate.** I2.1's floor doesn't cover I2.2, so I2.2 gets its own floor (`I-installations-2`), installed before activation.
 
 ## Why
 
@@ -231,8 +238,10 @@ The survey was taken at `78621ec8`, with the claims below spot-checked.
 **I-7. Rollout guard and floors (D-3's mechanism).**
 - **Marker.** A command record of a non-Graffiticode installation carries a required-capability marker, `installations: 1`. Workers declare the capability, and `ownableBy` and `listDue` refuse it to workers without it (`worker-unsupported`), exactly as `scopes: 1` works today. Graffiticode records carry no marker, so an older worker handles them as it does today.
 - **Floors.** Each enforcing service gets a floor baseline, `I-installations`, at its enforcing release's merge commit:
-  - Policy and the API;
+  - Policy, twice: `I-installations` at I2.1 and `I-installations-2` at I2.2, so no rollback removes I2.2's item, publication and token enforcement;
+  - the API (I3);
   - Broker, for item resources (I2b);
+  - the preview context path (I3p): the API, the L0000 kernel's release in L0176, and Policy;
   - auth, for act-as v2.
 
   `requires` makes the API depend on Policy's milestone. A rollback below a floor is refused.
@@ -272,14 +281,16 @@ This fits the backend's existing order. It doesn't disturb C5:
 | --- | --- | --- | --- | --- |
 | I0 | this repo | This plan. [`execution-observation-plan.md`](execution-observation-plan.md) now cross-references it: D-3's issuer is the installation's registered caller, and W1 starts with I1–I3 | none | owner's review |
 | I1 | common | Registry schema and parser, `installationOf`, installation-aware key helpers (Graffiticode's unchanged), act-as v2 types | none (inert) | unit tests: v1 and Graffiticode derivations byte-identical |
-| I2 | policy | Tagging, binding, read, repair and reconcile checks, connection scoping, item authority and item resources per installation (`item-scope-unavailable` for others until I2b), the installation claim in execution tokens, the `installations` marker and worker capability. The registry lists only Graffiticode | none for Graffiticode (proved below) | Policy floor `I-installations`; the cross-installation suite (below), run against two installations in tests |
+| I2.1 | policy, common | Registry mount, gateway attestation intake, tagging and derivation, command, invocation and connection checks (lists and claims included), the `installations` marker and worker capability. Item-scoped intents and publications refused for others. Anonymous refused for others. The registry lists only Graffiticode ([I2.1](#the-first-remaining-slice-i21-policy-enforcement-for-commands-invocations-and-connections)) | none for Graffiticode (proved below) | Policy floor `I-installations`; the cross-installation suite (below), run against two installations in tests; the registry secret's creation approved before release |
+| I2.2 | policy | Item authority and capture records per installation, publications scoped to the publishing installation, installation claims in the token profiles that need them (execution and replay at least) | none for Graffiticode | Policy floor `I-installations-2`; the item, publication and token tests |
 | I2b | broker | Object names and evidence per installation, from the token's claim (Graffiticode's unchanged). Item validation aligned with Policy's on one shared pattern (common). Policy then allows item-scoped intents for registered installations | Graffiticode items with `:` or `.` become publishable | Broker floor; the same-item and collision tests (below) |
 | I3 | api | Verify `X-Caller-Identity` against the registry, attest the installation to Policy, check `act` against it. A user-token-only request is treated as Graffiticode **while the registry lists only Graffiticode** | none | API floor plus `requires` |
+| I3p | api, languages/l0000 (kernel), l0176, policy | Preview context: the attested installation reaches `/v1/preview-session`, authenticated end to end, never from the compiler or a request body. Policy then refuses system preview signing for any installation but Graffiticode. Design to settle in the slice; one candidate is a short-lived Policy-minted preview-context token, requested by the API under its attestation, forwarded by L0176 and verified by Policy. Pinned L0176 revisions that don't forward it are read as Graffiticode only while leniency lasts | none for Graffiticode | the API, kernel/L0176 and Policy floors; a test that a preview attested as B is refused, and that context in a body or from the compiler is ignored |
 | I4 | graffiticode-app | The console, MCP, REST and app servers send `X-Caller-Identity` to the API (core's `identityToken`); their accounts are entered in the registry | none | the frontends' baseline; API logs show every command request attested |
 | I5a | common, auth | Unused helpers and their tests: credential loading, route authorization, grant compatibility ([I5a](#i5a-auths-preparation-inert)) | none (inert) | unit tests; nothing outside the specs imports them |
 | I5 | auth | act-as v2; internal keys per installation, authorized by route (legacy OAuth and migration Graffiticode-only); v1 is Graffiticode's only | none for Graffiticode | auth floor; the internal-key tests (below) |
 | I6 | operator | Backfill (I-6). Remove `INSTALLATION_IDENTITY_LENIENT` and add it to `removeEnv` and `forbiddenEnv` for api, policy and auth, then release them: every protected path (I-8), `/compile` and `/data` included, refuses a missing identity | the switch | backfill counts; `release-check` on every enforcing service (no lenient revision reachable); the registry check (I-1); the strict-identity and configuration-rollback tests (below) |
-| I7 | operator | Register the second installation (P6) | Artcompiler can call | everything above deployed; P6's own gate |
+| I7 | operator | Register the second installation (P6) | Artcompiler can call | everything above deployed, I2.2's and I3p's floors included; P6's own gate |
 
 ## I5a: auth's preparation (inert)
 
@@ -386,13 +397,15 @@ These run in Policy's and the API's suites against two registered test installat
 - **The registry across services:** `release-check` fails while api, policy and auth pin different registry versions. A service that doesn't know an installation refuses it.
 - **Untagged records:** a record written before the change is readable and replayable by Graffiticode, and invisible to B, before and after the backfill.
 - **Graffiticode keys are unchanged:** retrying a save key issued before the change returns the same command id and the same protocol (`legacy` or `command`), with zero provider writes. This covers a completed save, a failed one (retried only through its own path), and a queued `connection_write`.
-- **Rollout:** an older worker fails closed on a B record (`worker-unsupported`), and a rollback below `I-installations` is refused.
+- **Rollout:** an older worker fails closed on a B record (`worker-unsupported`), and a rollback below `I-installations`, or below `I-installations-2`, is refused.
+- **Preview context (I3p):** a system preview attested as B is refused, Graffiticode's still signs, and an installation named by the compiler or in a body is ignored.
+- **Anonymous and publications (decisions 1, 2):** an anonymous allocation attested as B is refused; B's view of A's publication is refused as `publication-not-found`.
 
 ## Rollback
 
 - **Before I6**, every slice can be rolled back by its receipt, down to its floor. While the registry lists only Graffiticode, nothing untagged-dependent has changed.
 - **After a second installation is registered (I7)**, two guards refuse a rollback before traffic moves:
-  - **Below the floor:** older code would serve B's records as Graffiticode's.
+  - **Below a floor** (`I-installations`, `I-installations-2`, or the API, Broker, I3p and auth floors): older code would serve B's records as Graffiticode's, or drop I2.2's item, publication and token checks.
   - **To a configuration that carries `INSTALLATION_IDENTITY_LENIENT`,** whatever its commit (`forbiddenEnv`, I-8). Rolling back to the same commit with an older registry stays strict, and only refuses the installations it doesn't know.
 - **To withdraw an installation,** remove it from the registry. Its records stay tagged and unreachable, never reassigned to Graffiticode.
 
