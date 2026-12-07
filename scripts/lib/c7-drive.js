@@ -98,7 +98,11 @@ export const SHAPES = {
   1: { tasks: (n) => [{ lang: "0000", code: programs.authored(n) }, { lang: "0000", code: programs.dataTask({ c7: n }) }], expected: n => ({ n, v: 3 }) },
   2: { tasks: (n, f) => [{ lang: "0179", code: f.ast }, { lang: "0000", code: programs.reader(n) }], expected: (n, f) => overlay(f.base, { n }) },
   3: { external: true, tasks: n => [{ lang: "0000", code: programs.reader(n) }, { lang: "0002", code: programs.l0002(n) }], expected: n => ({ n, hello: n }) },
-  4: { external: true, exempt: true, tasks: n => [{ lang: "0002", code: programs.l0002(n) }, { lang: "0000", code: programs.dataTask({ c7: n }) }], expected: n => ({ c7: n, hello: n }) },
+  // L0002 is a legacy TypeScript language: the api hands a stage its upstream envelope
+  // ({ data, errors }), and L0002's compile passes it to HELLO and PROG as it is, without
+  // unwrapping (../l0002/packages/api/src/compile.js). So the data task's envelope gains
+  // `hello`. (Kernel languages unwrap an envelope; shape 3's L0002 is the tail, given {}.)
+  4: { external: true, exempt: true, tasks: n => [{ lang: "0002", code: programs.l0002(n) }, { lang: "0000", code: programs.dataTask({ c7: n }) }], expected: n => ({ data: { c7: n }, errors: [], hello: n }) },
   5: { view: true, tasks: (n, f) => [{ lang: "0179", code: f.ast }], expected: (n, f) => overlay(f.base, { c7: n }) },
   6: { exempt: true, tasks: n => [{ lang: "0000", code: programs.withUse(n) }], expected: () => ({}) },
 };
@@ -140,8 +144,14 @@ export const runDrive = async ({ io, fixture, samples = SAMPLES, caps = BUDGET, 
     if (result === DEADLINE) throw new DeadlinePassed("the drive's deadline passed with an operation pending");
     return result;
   };
+  // Progress, kept on failure too: requests attempted (sent), answered (a response came
+  // back), and confirmed (answered and passed every check), per tag; and the phase reached.
+  const progress = { phase: "start", attempted: { off: 0, on: 0 }, answered: { off: 0, on: 0 }, confirmed: { off: 0, on: 0 }, coldAttributed: 0 };
   try {
     return await drive();
+  } catch (e) {
+    e.progress = { ...progress, budgetUsed: { ...b.used } };
+    throw e;
   } finally {
     clearTimeout(timer);
     controller.abort();
@@ -157,7 +167,9 @@ export const runDrive = async ({ io, fixture, samples = SAMPLES, caps = BUDGET, 
 
     const call = async (tag, req, lines) => {
       b.spend(["apiTotal", `requests:${tag}`, ...lines]);
+      progress.attempted[tag] += 1;
       const r = await bounded(signal => io.http({ tag, ...req, token, signal }));
+      progress.answered[tag] += 1;
       errors.requests += 1;
       if (r.status >= 500) errors.server += 1;
       if (errors.requests >= 100 && errors.server / errors.requests > limits.maxServerErrorRate) {
@@ -179,6 +191,7 @@ export const runDrive = async ({ io, fixture, samples = SAMPLES, caps = BUDGET, 
       const ids = r.json?.data?.id;
       const id = Array.isArray(ids) && ids.length === tasks.length && ids.every(x => typeof x === "string") ? ids.join("+") : tasks.length === 1 && typeof ids === "string" ? ids : null;
       if (r.status !== 200 || !id) throw new DriveFailed(`shape ${shape}: posting a chain answered ${r.status} without its ids`);
+      progress.confirmed.off += 1;
       return { shape, n, id, tasks };
     };
     const sizes = shape => (SHAPES[shape].external ? samples.external : samples.internal);
@@ -238,6 +251,8 @@ export const runDrive = async ({ io, fixture, samples = SAMPLES, caps = BUDGET, 
       if (tag === "off" && phase === "cold") answers.off.set(c, text);
       else if (answers.off.has(c) && answers.off.get(c) !== text) failures.push(`${tag} shape ${c.shape} ${phase}: differs from c7-off`);
       if (failures.length) throw new DriveFailed(failures[0]);
+      progress.confirmed[tag] += 1;
+      if (phase === "cold") progress.coldAttributed = cold.attributed;
     };
     const pool = async (fns, limit) => {
       let next = 0;
@@ -251,6 +266,7 @@ export const runDrive = async ({ io, fixture, samples = SAMPLES, caps = BUDGET, 
       if (failure) throw failure;
     };
 
+    progress.phase = "posting chains";
     const chains = [];
     for (const shape of SHAPE_IDS) for (let i = 0; i < sizes(shape).cold; i++) chains.push(await make(shape, "c"));
     const warmups = [];
@@ -258,6 +274,7 @@ export const runDrive = async ({ io, fixture, samples = SAMPLES, caps = BUDGET, 
       for (let i = 0; i < samples.warmupChainsPerShape; i++) warmups.push(await make(shape, "w"));
     }
     for (const tag of ["off", "on"]) {
+      progress.phase = `warm-up ${tag}`;
       // Warm-up: unmeasured, but every reply is still validated.
       await pool(Array.from({ length: samples.warmup }, (_, i) => async () => {
         const c = warmups[i % warmups.length];
@@ -265,12 +282,16 @@ export const runDrive = async ({ io, fixture, samples = SAMPLES, caps = BUDGET, 
         const r = await call(tag, request(c, data), []);
         const bad = validate(c, r, data);
         if (bad) throw new DriveFailed(`${tag} warm-up shape ${c.shape}: ${bad}`);
+        progress.confirmed[tag] += 1;
       }), limits.concurrency);
+      progress.phase = `cold ${tag}`;
       await pool(chains.map(c => () => ask(tag, c, "cold")), limits.concurrency);
+      progress.phase = `warm ${tag}`;
       const warm = SHAPE_IDS.flatMap(shape => chains.filter(c => c.shape === shape).slice(0, sizes(shape).warm));
       await pool(warm.map(c => () => ask(tag, c, "warm")), limits.concurrency);
     }
 
+    progress.phase = "gates";
     // The gates (§6), on warm latency.
     const gateFailures = [];
     const p95 = (tag, shape, cls) => percentile(Object.entries(latency).filter(([k]) => k.startsWith(`${tag}:${shape}:warm:`) && (!cls || k.endsWith(`:${cls}`))).flatMap(([, xs]) => xs), 95);
@@ -297,6 +318,7 @@ export const runDrive = async ({ io, fixture, samples = SAMPLES, caps = BUDGET, 
     }
     if (gateFailures.length) throw new DriveFailed(`latency gates failed: ${gateFailures.join("; ")}`);
 
+    progress.phase = "isolation";
     // Cache isolation, off -> on -> off, on fresh chains: a cache and rollback-path check.
     const iso = [];
     for (const shape of SHAPE_IDS) for (let i = 0; i < samples.isolationPerShape; i++) iso.push(await make(shape, "i"));
@@ -311,6 +333,7 @@ export const runDrive = async ({ io, fixture, samples = SAMPLES, caps = BUDGET, 
         const a = attribute(tag, c, r);
         if (!a.ok) throw new DriveFailed(`isolation ${tag} shape ${c.shape}: unattributable (${a.why})`);
         reads.push({ r, a });
+        progress.confirmed[tag] += 1;
       }
       const texts = reads.map(({ r }) => JSON.stringify(r.json?.data ?? null));
       if (new Set(texts).size !== 1) throw new DriveFailed(`isolation shape ${c.shape}: the three reads differ`);
@@ -349,6 +372,7 @@ export const runDrive = async ({ io, fixture, samples = SAMPLES, caps = BUDGET, 
       isolation,
       errors,
       gates: "passed",
+      progress: { ...progress, phase: "done" },
       budget: { caps, used: { ...b.used } },
     };
   }
