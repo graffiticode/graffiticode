@@ -538,7 +538,7 @@ Activation is API env, like the switch: `INTERPRETER_LNNNN=on` (and, for C5 and 
        - `/preview/sign` interprets.
        - Rollback: `npm run rollback -- api --env production --release rmwe179az-dc8f27`, or forward with `INTERPRETER_L0176=off` and `COMPILE_GENERATION_L0176=commands-2`.
        - Follow-ups: connection and publication reads through `/interpret`; the L0158 → L0176 pair.
-7. **C7 L0000** last, because it is the kernel the others depend on.
+7. **C7 L0000** last, because it is the kernel the others depend on. Planned in [c7-l0000-interpreter-plan.md](c7-l0000-interpreter-plan.md) (draft, 2026-12-07): L0000 tasks with the JSON data-task shape, and any with `use`, stay on the legacy path, so the whole-chain store keeps serving them; other authored L0000 stages are interpreted as plans; pinned replay is unaffected.
 
 ## Track E — Durable execution, driven by L0188
 Durable execution was deferred until a concrete language needed it. [L0188](l0188-language-design.md) (Learnosity Data Operations) is that language. Its operations, such as a cohort rescore or a dataset generation, outlive a request, a session and several deployments.
