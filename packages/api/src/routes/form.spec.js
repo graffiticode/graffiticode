@@ -87,6 +87,34 @@ describe("routes/form", () => {
     expect(res.headers["x-request-id"]).toMatch(/^[0-9a-f-]{36}$/);
   });
 
+  describe("GET /form/origin", () => {
+    it("names the origin the /form redirect goes to, never stored", async () => {
+      const res = await request(app)
+        .post("/task")
+        .set("x-graffiticode-storage-type", "ephemeral")
+        .send({ task: TASK1 })
+        .expect(200);
+      const id = res.body.data.id;
+      const redirect = await request(app).get("/form").query({ id }).expect(302);
+      const origin = await request(app).get("/form/origin").query({ id }).expect(200);
+      expect(origin.body).toEqual({ status: "success", data: { origin: new URL(redirect.headers.location).origin } });
+      expect(origin.headers["cache-control"]).toBe("no-store");
+    });
+
+    it("refuses what /form refuses", async () => {
+      await request(app).get("/form/origin").expect(400);
+      const res = await request(app)
+        .post("/task")
+        .set("x-graffiticode-storage-type", "ephemeral")
+        .send({ task: TASK1 })
+        .expect(200);
+      await request(app)
+        .get("/form/origin")
+        .query({ id: res.body.data.id, connection: "conn-1" })
+        .expect(400);
+    });
+  });
+
   it.skip("should handle bad id param", async () => {
     await request(app)
       .get("/form?id=xxx")
@@ -248,6 +276,47 @@ describe("routes/form", () => {
       const location = await formLocation({ id });
       expect(location.origin).toBe("https://l0158.test");
       expect(new URL(location.searchParams.get("url")).searchParams.has("generation")).toBe(false);
+    });
+
+    // GET /form/origin resolves through the same path as the redirect, so a
+    // host that trusts it trusts the View's actual host.
+    const originOf = async (target, query) => {
+      const res = await request(target).get("/form/origin").query(query).expect(200);
+      return res.body.data.origin;
+    };
+
+    it("names L0176's origin for an L0158 task once a generation is set, as the redirect does", async () => {
+      const id = await postTask(L0158_TASK);
+      expect(await originOf(app, { id })).toBe("https://l0158.test");
+      process.env.COMPILE_GENERATION_L0158 = "g1";
+      expect(await originOf(app, { id })).toBe("https://l0176.test");
+      expect(await originOf(app, { id })).toBe((await formLocation({ id })).origin);
+    });
+
+    it("resolves the viewer's host through a connection, and refuses what /form refuses", async () => {
+      const { formApp, taskStorer, getBaseUrlForLanguage } = signedInForm();
+      const id = await taskStorer.create({ task: L0158_TASK, auth: null });
+      const redirect = await request(formApp).get("/form").query({ id, connection: "conn-1" }).expect(302);
+      expect(await originOf(formApp, { id, connection: "conn-1" })).toBe(new URL(redirect.headers.location).origin);
+      // The viewer's uid, so a language override applies to the origin too.
+      expect(getBaseUrlForLanguage).toHaveBeenLastCalledWith("L0158", { uid: "u1" });
+      process.env.COMPILE_GENERATION_L0158 = "g1";
+      const res = await request(formApp).get("/form/origin").query({ id, connection: "conn-1" }).expect(400);
+      expect(res.body.error.message).toMatch(/can't be viewed through a connection/);
+    });
+
+    it("names only an origin, not the base url's path", async () => {
+      const { taskStorer } = createStorers();
+      const pingLang = jest.fn(async () => true);
+      const getBaseUrlForLanguage = jest.fn(async () => "https://lang.test/some/path");
+      const formApp = express();
+      formApp.use((req, _res, next) => {
+        /** @type {any} */ (req).auth = { token: "tok", uid: "u1", context: { uid: "u1" } };
+        next();
+      });
+      formApp.use("/form", buildFormRouter({ pingLang, getBaseUrlForLanguage })({ taskStorer }));
+      const id = await taskStorer.create({ task: TASK1, auth: null });
+      expect(await originOf(formApp, { id })).toBe("https://lang.test");
     });
   });
 });
