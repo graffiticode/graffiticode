@@ -603,6 +603,8 @@ const buildGetData = ({
         // its input's, on a cache hit as on a fresh result.
         upstream = combineRestrictions(upstream, own);
         await onStage({ ...record, own, result: upstream });
+        // ?evidence=generations: what this stage did, attributable to this request.
+        if (evidence) (evidence.stages ??= []).push({ stage: record.stage, lang: record.lang, run: "interpret", cache: record.cache });
         // A declared stage's no-store result never feeds another stage
         // (design §5 rule 2): what it carries (a signature, say) must not
         // reach a compiler that could keep or pass it on. Only legacy stages
@@ -699,6 +701,7 @@ const buildGetData = ({
       const own = legacyRestrictions(out);
       upstream = combineRestrictions(upstream, own);
       if (interpretedChain) await onStage({ stage: `s${index}`, lang: normalizeLang(lang), run: "legacy", cache: "skip", own, result: upstream });
+      if (evidence) (evidence.stages ??= []).push({ stage: `s${index}`, lang: normalizeLang(lang), run: "legacy" });
       // Before L0176 is upgraded (plan C6), every chain where a no-store
       // stage's output feeds another stage is recorded, to confirm none
       // relies on a signed intermediate.
