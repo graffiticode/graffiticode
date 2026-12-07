@@ -97,7 +97,9 @@ const overlay = (base, upstream) => {
 export const SHAPES = {
   1: { tasks: (n) => [{ lang: "0000", code: programs.authored(n) }, { lang: "0000", code: programs.dataTask({ c7: n }) }], expected: n => ({ n, v: 3 }) },
   2: { tasks: (n, f) => [{ lang: "0179", code: f.ast }, { lang: "0000", code: programs.reader(n) }], expected: (n, f) => overlay(f.base, { n }) },
-  3: { external: true, tasks: n => [{ lang: "0000", code: programs.reader(n) }, { lang: "0002", code: programs.l0002(n) }], expected: n => ({ n, hello: n }) },
+  // An authored L0000 stage beside only a legacy language: on c7-on it falls back to the
+  // legacy path (D1c), so the chain keeps the whole-chain store, as an exempt shape does.
+  3: { external: true, exempt: true, tasks: n => [{ lang: "0000", code: programs.reader(n) }, { lang: "0002", code: programs.l0002(n) }], expected: n => ({ n, hello: n }) },
   // L0002 is a legacy TypeScript language: the api hands a stage its upstream envelope
   // ({ data, errors }), and L0002's compile passes it to HELLO and PROG as it is, without
   // unwrapping (../l0002/packages/api/src/compile.js). So the data task's envelope gains
@@ -107,11 +109,17 @@ export const SHAPES = {
   6: { exempt: true, tasks: n => [{ lang: "0000", code: programs.withUse(n) }], expected: () => ({}) },
 };
 const SHAPE_IDS = Object.keys(SHAPES).map(Number);
-// Which L0000 stages are authored (interpreted on c7-on) vs exempt (legacy on both tags).
-const l0000Run = (tag, task) => {
-  const code = task.code;
-  const exempt = code?.[code.root]?.tag === "JSON" || Object.values(code).some(x => x?.tag === "USE");
-  return tag === "on" && !exempt ? "interpret" : "legacy";
+// How each stage runs on a tag, as the api decides it (interpret.js legacyOnlyTask and
+// l0000FallsBack): L0179 is interpreted on both tags; an authored L0000 stage is interpreted
+// on c7-on only, and not in a chain whose only other languages are legacy (D1c); L0000's
+// exempt stages and every other language run legacy.
+const exemptL0000 = task => task.code?.[task.code.root]?.tag === "JSON" || Object.values(task.code ?? {}).some(x => x?.tag === "USE");
+export const runOf = (tag, chain, task) => {
+  if (task.lang === "0179") return "interpret";
+  if (task.lang !== "0000" || tag !== "on" || exemptL0000(task)) return "legacy";
+  const others = chain.filter(t => t.lang !== "0000");
+  const fallsBack = others.some(t => t.lang !== "0179") && !others.some(t => t.lang === "0179");
+  return fallsBack ? "legacy" : "interpret";
 };
 
 // Key-order-insensitive equality, for expected values (c7-on vs c7-off compares exact text).
@@ -214,7 +222,7 @@ export const runDrive = async ({ io, fixture, samples = SAMPLES, caps = BUDGET, 
       if (!Array.isArray(e.stages) || e.stages.length !== c.tasks.length) return { ok: false, why: "no per-stage evidence" };
       for (const [i, task] of c.tasks.entries()) {
         const st = e.stages.find(s => s.stage === `s${i}`);
-        const run = task.lang === "0000" ? l0000Run(tag, task) : task.lang === "0179" ? "interpret" : "legacy";
+        const run = runOf(tag, c.tasks, task);
         if (!st || st.run !== run) return { ok: false, why: `s${i} ran ${st?.run ?? "unreported"}, expected ${run}` };
       }
       const interpreted = e.stages.filter(s => s.run === "interpret");
@@ -227,6 +235,8 @@ export const runDrive = async ({ io, fixture, samples = SAMPLES, caps = BUDGET, 
     };
 
     const answers = { off: new Map(), on: new Map() };
+    // Which tag went first in each warm pair (for the report and its tests).
+    const order = [];
     const hitCounts = {};
     const ask = async (tag, c, phase) => {
       const external = Boolean(SHAPES[c.shape].external);
@@ -273,9 +283,9 @@ export const runDrive = async ({ io, fixture, samples = SAMPLES, caps = BUDGET, 
     for (const shape of SHAPE_IDS.filter(s => !SHAPES[s].external)) {
       for (let i = 0; i < samples.warmupChainsPerShape; i++) warmups.push(await make(shape, "w"));
     }
+    // Warm-up both revisions first: unmeasured, but every reply is still validated.
     for (const tag of ["off", "on"]) {
       progress.phase = `warm-up ${tag}`;
-      // Warm-up: unmeasured, but every reply is still validated.
       await pool(Array.from({ length: samples.warmup }, (_, i) => async () => {
         const c = warmups[i % warmups.length];
         const data = c.view ? { warm: i % 7 } : undefined;
@@ -284,12 +294,25 @@ export const runDrive = async ({ io, fixture, samples = SAMPLES, caps = BUDGET, 
         if (bad) throw new DriveFailed(`${tag} warm-up shape ${c.shape}: ${bad}`);
         progress.confirmed[tag] += 1;
       }), limits.concurrency);
+    }
+    // Cold: all of c7-off, then all of c7-on (L0179's shared stage cache makes that order
+    // part of the cold rule, see attribute()).
+    for (const tag of ["off", "on"]) {
       progress.phase = `cold ${tag}`;
       await pool(chains.map(c => () => ask(tag, c, "cold")), limits.concurrency);
-      progress.phase = `warm ${tag}`;
-      const warm = SHAPE_IDS.flatMap(shape => chains.filter(c => c.shape === shape).slice(0, sizes(shape).warm));
-      await pool(warm.map(c => () => ask(tag, c, "warm")), limits.concurrency);
     }
+    // Warm: paired and interleaved. Each pair asks both tags for the same chain, one after
+    // the other, alternating which goes first, so load and warmth fall on both alike.
+    progress.phase = "warm (paired)";
+    const warm = SHAPE_IDS.flatMap(shape => chains.filter(c => c.shape === shape).slice(0, sizes(shape).warm));
+    order.length = 0;
+    await pool(warm.map((c, i) => async () => {
+      const first = i % 2 === 0 ? "off" : "on";
+      const second = first === "off" ? "on" : "off";
+      order.push(first);
+      await ask(first, c, "warm");
+      await ask(second, c, "warm");
+    }), limits.concurrency);
 
     progress.phase = "gates";
     // The gates (§6), on warm latency.
@@ -316,6 +339,12 @@ export const runDrive = async ({ io, fixture, samples = SAMPLES, caps = BUDGET, 
         }
       }
     }
+    const latencyStats = {};
+    for (const [key, xs] of Object.entries(latency)) latencyStats[key] = stats(xs);
+    // Kept on failure too: the percentiles and hit counts the gates were judged on.
+    progress.latency = latencyStats;
+    progress.warmHitRates = hitCounts;
+    progress.warmPairs = { total: order.length, offFirst: order.filter(t => t === "off").length, onFirst: order.filter(t => t === "on").length };
     if (gateFailures.length) throw new DriveFailed(`latency gates failed: ${gateFailures.join("; ")}`);
 
     progress.phase = "isolation";
@@ -360,8 +389,6 @@ export const runDrive = async ({ io, fixture, samples = SAMPLES, caps = BUDGET, 
       throw new DriveFailed(`cache isolation not shown: ${JSON.stringify(isolation)}`);
     }
 
-    const latencyStats = {};
-    for (const [key, xs] of Object.entries(latency)) latencyStats[key] = stats(xs);
     return {
       elapsedMs: now() - started,
       chains: chains.length,
@@ -369,6 +396,7 @@ export const runDrive = async ({ io, fixture, samples = SAMPLES, caps = BUDGET, 
       cold,
       warmHitRates: hitCounts,
       latency: latencyStats,
+      warmPairs: progress.warmPairs,
       isolation,
       errors,
       gates: "passed",

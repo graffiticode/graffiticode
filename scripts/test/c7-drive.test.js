@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { BUDGET, BudgetExceeded, DeadlinePassed, DriveFailed, SAMPLES, SHAPES, programs, runDrive, selectL0179Fixture } from "../lib/c7-drive.js";
+import { BUDGET, BudgetExceeded, DeadlinePassed, DriveFailed, SAMPLES, SHAPES, programs, runDrive, runOf, selectL0179Fixture } from "../lib/c7-drive.js";
 
 const FIXTURE = { ast: { 1: { tag: "STR", elts: ["sheet"] }, root: 1 }, base: { sheet: "s1", errors: null } };
 const SMALL = { warmup: 12, warmupChainsPerShape: 1, internal: { cold: 4, warm: 3 }, external: { cold: 3, warm: 2 }, isolationPerShape: 2 };
@@ -54,7 +54,10 @@ const world = (opts = {}) => {
     let envelope = {};
     for (let i = chain.length - 1; i >= 0; i--) {
       const t = chain[i];
-      const interpret = t.lang === "0179" || (tag === "on" && t.lang === "0000" && !exempt(t));
+      // As the api decides (D1c): an authored L0000 stage beside only legacy languages falls back.
+      const others = chain.filter(x => x.lang !== "0000");
+      const fallsBack = others.some(x => x.lang !== "0179") && !others.some(x => x.lang === "0179");
+      const interpret = t.lang === "0179" || (tag === "on" && t.lang === "0000" && !exempt(t) && !fallsBack);
       if (interpret) {
         const key = `${t.lang}|${t.lang === "0000" ? tag : ""}|${JSON.stringify(t.code)}|${JSON.stringify(envelope)}`;
         const hit = stageCache.has(key);
@@ -121,12 +124,13 @@ test("the default samples pass on a faithful api and fit the plan's budget exact
   const r = await runDrive({ io: w.io, fixture: FIXTURE });
   assert.equal(r.gates, "passed");
   assert.deepEqual(r.budget.used, {
-    auth: 1, apiTotal: 5345, "requests:off": 3105, "requests:on": 2240, posts: 805, isolation: 180, l0002: 620, verificationDocs: 40,
+    auth: 1, apiTotal: 5345, "requests:off": 3105, "requests:on": 2240, posts: 805, isolation: 180, l0002: 620, verificationDocs: 60,
   });
   for (const [line, n] of Object.entries(r.budget.used)) assert.ok(n <= BUDGET[line], line);
   assert.equal(w.calls(), 5345);
   assert.equal(r.cold.attributed, 2 * (4 * SAMPLES.internal.cold + 2 * SAMPLES.external.cold));
-  assert.deepEqual([r.isolation.onFirstMissed, r.isolation.onFirstExpected, r.isolation.offSecondHit, r.isolation.offSecondExpected, r.isolation.docsSeparate], [50, 50, 40, 40, 20]);
+  assert.deepEqual([r.isolation.onFirstMissed, r.isolation.onFirstExpected, r.isolation.offSecondHit, r.isolation.offSecondExpected, r.isolation.docsSeparate], [50, 50, 40, 40, 30]);
+  assert.deepEqual(r.warmPairs, { total: 940, offFirst: 470, onFirst: 470 });
 });
 
 // Review of #556, point 1: the gates are enforced.
@@ -191,7 +195,8 @@ test("posts and isolation requests count against their tag, and isolation docume
   assert.equal(r.budget.used.posts, posts);
   assert.equal(r.budget.used["requests:off"], posts + 12 + (4 * 4 + 2 * 3) + (4 * 3 + 2 * 2) + 2 * 12);
   assert.equal(r.budget.used["requests:on"], 12 + (4 * 4 + 2 * 3) + (4 * 3 + 2 * 2) + 12);
-  assert.equal(r.budget.used.verificationDocs, 2 * 4);
+  // Shapes 3, 4 and 6 are exempt (3 by the D1c fallback): two documents per chain.
+  assert.equal(r.budget.used.verificationDocs, 2 * 6);
 });
 test("a call that would exceed its budget line is refused before it is sent", async () => {
   const w = world();
@@ -248,11 +253,60 @@ test("a failed drive keeps its progress: attempted, answered and confirmed per t
   const p = err.progress;
   assert.ok(p, "progress is attached");
   assert.match(p.phase, /^cold off$/);
-  assert.ok(p.attempted.off > 0 && p.attempted.on === 0);
+  // Both tags warm up before any cold request (interleaving): c7-on has only its warm-up.
+  assert.ok(p.attempted.off > 0);
+  assert.equal(p.attempted.on, SMALL.warmup);
+  assert.equal(p.confirmed.on, SMALL.warmup);
   assert.ok(p.answered.off <= p.attempted.off);
   assert.ok(p.confirmed.off < p.answered.off, "the failing reply was answered but not confirmed");
   assert.equal(p.budgetUsed.apiTotal, p.attempted.off + p.attempted.on);
   assert.equal(p.budgetUsed.auth, 1);
   const text = JSON.stringify(p);
   for (const leak of ["\"id", "c7-c-", "HELLO", "sheet"]) assert.equal(text.includes(leak), false, leak);
+});
+
+// D1c (owner, 2026-12-07): an authored L0000 stage beside only legacy languages runs legacy
+// on c7-on; with another interpreted stage, or none but L0000, it is interpreted.
+test("runOf mirrors the api's fallback, so the drive's attribution expects it", () => {
+  const authored = { lang: "0000", code: programs.reader("n") };
+  const l0002 = { lang: "0002", code: programs.l0002("n") };
+  const item = { lang: "0179", code: FIXTURE.ast };
+  const dataTask = { lang: "0000", code: programs.dataTask({ a: 1 }) };
+  assert.equal(runOf("on", [authored, l0002], authored), "legacy");
+  assert.equal(runOf("on", [authored, l0002, dataTask], authored), "legacy");
+  assert.equal(runOf("on", [authored, dataTask], authored), "interpret");
+  assert.equal(runOf("on", [item, authored, l0002], authored), "interpret");
+  assert.equal(runOf("off", [item, authored], authored), "legacy");
+  assert.equal(runOf("on", [authored, dataTask], dataTask), "legacy");
+  assert.equal(runOf("on", [authored, l0002], l0002), "legacy");
+  assert.equal(runOf("off", [item], item), "interpret");
+});
+
+test("warm samples are paired and interleaved, alternating which tag goes first; cold keeps off then on", async () => {
+  const w = world();
+  const seen = [];
+  const io = { ...w.io, http: async req => { if (req.method === "GET" || req.method === "POST" && req.path.startsWith("/compile")) seen.push(req.tag); return w.io.http(req); } };
+  const r = await runDrive({ io, fixture: FIXTURE, samples: SMALL, limits: { concurrency: 1, minutes: 60, maxServerErrorRate: 0.01 } });
+  const warmCount = 4 * 3 + 2 * 2;
+  assert.deepEqual(r.warmPairs, { total: warmCount, offFirst: warmCount / 2, onFirst: warmCount / 2 });
+  // With one request in flight the order is exact: warm-ups, then every cold off, every cold
+  // on, then pairs off,on / on,off alternating.
+  const coldN = 4 * 4 + 2 * 3;
+  const afterWarmups = seen.slice(2 * SMALL.warmup);
+  assert.deepEqual(afterWarmups.slice(0, coldN), Array(coldN).fill("off"));
+  assert.deepEqual(afterWarmups.slice(coldN, 2 * coldN), Array(coldN).fill("on"));
+  const pairs = afterWarmups.slice(2 * coldN, 2 * coldN + 2 * warmCount);
+  for (let i = 0; i < warmCount; i++) assert.deepEqual(pairs.slice(2 * i, 2 * i + 2), i % 2 === 0 ? ["off", "on"] : ["on", "off"], `pair ${i}`);
+  assert.equal(r.budget.used["requests:off"] - r.budget.used.posts, r.budget.used["requests:on"] + 12);
+});
+
+test("a failed gate keeps the latency percentiles and warm hit counts it was judged on", async () => {
+  const w = world({ ms: tag => (tag === "on" ? 10000 : 1) });
+  const err = await runDrive({ io: w.io, fixture: FIXTURE, samples: SMALL }).then(() => null, e => e);
+  assert.ok(err instanceof DriveFailed && /latency gates failed/.test(err.message));
+  assert.equal(err.progress.phase, "gates");
+  assert.ok(Object.keys(err.progress.latency).some(k => k.startsWith("on:1:warm:")));
+  assert.ok(err.progress.latency[Object.keys(err.progress.latency).find(k => k.startsWith("on:1:warm:"))].p95 >= 10000);
+  assert.ok(err.progress.warmHitRates["off:4"].n > 0);
+  assert.ok(err.progress.warmPairs.total > 0);
 });

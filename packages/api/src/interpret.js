@@ -57,6 +57,18 @@ export const hasUseNode = code =>
 export const legacyOnlyTask = task =>
   normalizeLang(task?.lang) === "0000" && (isGeneratedDataTask(task) || hasUseNode(task?.code));
 
+// C7's legacy fallback for L0000 (plan D1c, owner 2026-12-07): in a chain with
+// another legacy language and no other interpreted stage, L0000 stays on the
+// legacy path too, so the chain keeps the whole-chain store it would otherwise
+// lose for L0000 alone (the drive measured an authored L0000 stage over L0002
+// at 1,676 ms warm p95 against 309 ms). L0000's own exempt stages (the JSON
+// data-task shape, `use`) are L0000's, never "another legacy language".
+// `interpretable(task)`: whether the stage would be interpreted on its own.
+export const l0000FallsBack = (tasks, interpretable) => {
+  const others = tasks.filter(t => normalizeLang(t?.lang) !== "0000");
+  return others.some(t => !interpretable(t)) && !others.some(interpretable);
+};
+
 // What a result may be cached as, and until when (epoch ms, or null for no
 // expiry). A chain's result carries the strictest class and earliest expiry of
 // every stage it went through.

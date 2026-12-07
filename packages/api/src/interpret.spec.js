@@ -9,7 +9,7 @@ import { taskRequiresProtected } from "@graffiticode/common/protected-registry";
 import { buildModelCache } from "./model-cache.js";
 import { buildDataApi } from "./data.js";
 import {
-  NO_STORE, PERMANENT, combineRestrictions, getInterpreterLanguages, hasUseNode, interpretedRestrictions, legacyOnlyTask, legacyRestrictions,
+  NO_STORE, PERMANENT, combineRestrictions, getInterpreterLanguages, hasUseNode, interpretedRestrictions, l0000FallsBack, legacyOnlyTask, legacyRestrictions,
   permanent, sharable, stageCacheKey, withoutStageMetadata,
 } from "./interpret.js";
 import { buildMemoryStageResultStorer } from "./storage/stage-results.js";
@@ -1127,8 +1127,9 @@ describe("L0000 interpreted (C7)", () => {
     expect(seq(t)).toEqual(["compile:0000", "model:0000", "interpret:0000", "model:0900", "interpret:0900"]);
     expect(t.calls.filter(c => c.call === "interpret").map(c => `${c.lang}:${c.mode}`)).toEqual(["0000:evaluate", "0900:present"]);
     const u = c7();
-    await u.get(await u.chain([task("0002"), authored]));
-    expect(seq(u)).toEqual(["model:0000", "interpret:0000", "compile:0002"]);
+    // At the tail under an interpreted head (beside only a legacy head it falls back, D1c).
+    await u.get(await u.chain([task("0900"), authored]));
+    expect(seq(u)).toEqual(["model:0000", "interpret:0000", "model:0900", "interpret:0900"]);
     expect(u.calls[1]).toEqual(expect.objectContaining({ input: {}, mode: "evaluate" }));
   });
 
@@ -1147,14 +1148,71 @@ describe("L0000 interpreted (C7)", () => {
     expect(seq(t)).toEqual(["compile:0000", "compile:0002"]);
   });
 
+  // D1c (owner, 2026-12-07): L0000 falls back to the legacy path in a chain with another
+  // legacy language and no other interpreted stage, keeping the whole-chain store.
+  describe("D1c: the legacy fallback", () => {
+    it("keeps an authored stage over another legacy language on the legacy path, with the whole-chain store", async () => {
+      const t = c7();
+      const id = await t.chain([authored, task("0002")]);
+      const action = {};
+      const first = await t.get(id, { action });
+      expect(seq(t)).toEqual(["compile:0002", "compile:0000"]);
+      expect(t.interpreter.model).not.toHaveBeenCalled();
+      expect(t.compileStorer.entries.has(id)).toBe(true);
+      expect(action.noStore).toBeUndefined();
+      await expect(t.get(id)).resolves.toEqual(first);
+      expect(t.compile).toHaveBeenCalledTimes(2);
+    });
+
+    it("falls back with L0000's exempt stages present too: they never count as the other legacy language", async () => {
+      const t = c7();
+      await t.get(await t.chain([authored, task("0002"), dataTask({ a: 1 })]));
+      expect(t.interpreter.model).not.toHaveBeenCalled();
+    });
+
+    it("still interprets an L0000-only chain, whatever exempt L0000 stages it has", async () => {
+      for (const chain of [[authored], [authored, dataTask({ a: 2 })], [authored, withUse], [authored, withUse, dataTask({ a: 3 })]]) {
+        const t = c7();
+        await t.get(await t.chain(chain));
+        expect(t.calls.filter(c => c.call === "interpret").map(c => c.lang)).toEqual(["0000"]);
+      }
+    });
+
+    it("still interprets L0000 in a chain another language already interprets, legacy stage or not", async () => {
+      const t = c7();
+      await t.get(await t.chain([task("0900"), authored, task("0002")]));
+      expect(seq(t)).toEqual(["compile:0002", "model:0000", "interpret:0000", "model:0900", "interpret:0900"]);
+      const u = c7();
+      await u.get(await u.chain([authored, task("0900")]));
+      expect(seq(u)).toEqual(["model:0900", "interpret:0900", "model:0000", "interpret:0000"]);
+    });
+
+    it("treats a declared language whose flag is off as legacy: L0000 falls back beside it", async () => {
+      const t = c7({ env: { INTERPRETER_L0000: "on" } });
+      await t.get(await t.chain([authored, task("0900")]));
+      expect(t.interpreter.model).not.toHaveBeenCalled();
+    });
+
+    it("decides by stage and chain alone: l0000FallsBack", () => {
+      const interpretable = t => ["0000", "0900"].includes(t.lang) && !legacyOnlyTask(t);
+      expect(l0000FallsBack([authored, task("0002")], interpretable)).toBe(true);
+      expect(l0000FallsBack([authored], interpretable)).toBe(false);
+      expect(l0000FallsBack([authored, dataTask({})], interpretable)).toBe(false);
+      expect(l0000FallsBack([authored, task("0900"), task("0002")], interpretable)).toBe(false);
+    });
+  });
+
+  // An authored stage interprets beside a legacy one only with another interpreted stage in
+  // the chain (D1c), so these chains put 0900 at the head.
   describe("D2: a bare null input is interpreted normally", () => {
     it("gives an authored stage null as its exact input, and returns its value and diagnostics as it answers them", async () => {
       const D = { message: "Error in JSON operation: key must be a string at line 1 column 2", from: 0, to: 4 };
       const t = c7({
         compileReply: () => null,
-        interpretReply: ({ input }) => (input === null ? { data: { a: 1 }, errors: [D], revision: "r1" } : { data: "unexpected", errors: [], revision: "r1" }),
+        interpretReply: ({ lang, input }) => (lang === "0000" && input === null ? { data: { a: 1 }, errors: [D], revision: "r1" } : { data: "unexpected", errors: [], revision: "r1" }),
       });
-      const result = await t.get(await t.chain([authored, task("0002")]));
+      const result = await t.get(await t.chain([task("0900"), authored, task("0002")]));
+      // Its diagnostic is blocking, so the head never runs.
       expect(seq(t)).toEqual(["compile:0002", "model:0000", "interpret:0000"]);
       expect(t.calls[2].input).toBeNull();
       expect(result).toEqual({ data: { a: 1 }, errors: [D] });
@@ -1162,7 +1220,7 @@ describe("L0000 interpreted (C7)", () => {
 
     it("never runs the stage after an upstream blocking error", async () => {
       const t = c7({ compileReply: () => ({ data: null, errors: [{ message: "refused", from: -1, to: -1 }] }) });
-      const result = await t.get(await t.chain([authored, task("0002")]));
+      const result = await t.get(await t.chain([task("0900"), authored, task("0002")]));
       expect(seq(t)).toEqual(["compile:0002"]);
       expect(result.errors).toEqual([{ message: "refused", from: -1, to: -1 }]);
     });
@@ -1170,8 +1228,8 @@ describe("L0000 interpreted (C7)", () => {
     it("runs the stage on a non-blocking envelope, passed exactly (DATA reads its null data as unbound)", async () => {
       const W = { message: "deprecated", from: 0, to: 1, severity: "warning" };
       const t = c7({ compileReply: () => ({ data: null, errors: [W] }) });
-      await t.get(await t.chain([authored, task("0002")]));
-      expect(seq(t)).toEqual(["compile:0002", "model:0000", "interpret:0000"]);
+      await t.get(await t.chain([task("0900"), authored, task("0002")]));
+      expect(seq(t)).toEqual(["compile:0002", "model:0000", "interpret:0000", "model:0900", "interpret:0900"]);
       expect(t.calls[2].input).toEqual({ data: null, errors: [W] });
     });
   });
