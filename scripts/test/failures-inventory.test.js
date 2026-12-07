@@ -53,7 +53,10 @@ const NOT_REFUSALS = new Set(["canary-during-maintenance", "system-preview", "pu
   // Commands (B5): a key the legacy path holds, and a lease taken over.
   "legacy-key", "takeover",
   // Repairs (B6): a repair admitted, and a verdict recorded in the ledger.
-  "repair", "reconciled"]);
+  "repair", "reconciled",
+  // GET /model (console plan B): a completed inspection that has no model to show, a 200 with
+  // available: false. Nothing was refused; a request that fails is an error envelope.
+  "model-inspection-unsupported"]);
 
 const functionBody = (text, name) => {
   const start = text.search(new RegExp(`const ${name} = `));
