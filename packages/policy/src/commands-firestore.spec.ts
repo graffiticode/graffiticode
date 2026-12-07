@@ -5,7 +5,8 @@
 // key get one command, and a key's first protocol wins (D2a).
 import { randomUUID, createHash } from "node:crypto";
 import admin from "firebase-admin";
-import { getFirestore } from "firebase-admin/firestore";
+import { getFirestore, FieldValue } from "firebase-admin/firestore";
+import { installationOf } from "@graffiticode/common/installations";
 import {
   createFirestoreCommandStore,
   createFirestoreCommandBackend,
@@ -15,6 +16,7 @@ import {
   CommandRefused,
   ProtocolMismatch,
   commandIdFor,
+  commandIdIn,
   COMMAND_LEASE_MS,
   createFirestoreHolds,
   HOLD_MARGIN_MS,
@@ -500,5 +502,87 @@ run("command records in Firestore", () => {
       expect((await ref(id).get()).data().hold).toBeUndefined();
       expect(await history(id)).toEqual([]);
     }, 30_000);
+  });
+
+  // Installation boundary I2.1: records written before installations (no
+  // tag, today's document ids) are found exactly as before, and the same uid
+  // and key in another installation are other documents.
+  describe("installations", () => {
+    const hashId = parts => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+    // A record as a release before installations wrote it.
+    const untag = ref => ref.update({ installation: FieldValue.delete() });
+    const untagAll = async ({ commandId = null, invocationId }: { commandId?: string | null, invocationId: string }, key) => {
+      await untag(db.collection("idempotency-keys").doc(hashId([uid, key])));
+      await untag(db.collection("invocation-sequences").doc(hashId([uid, "task-1", "conn-1"])));
+      await untag(db.collection("invocations").doc(invocationId));
+      if (commandId) await untag(db.collection("commands").doc(commandId));
+    };
+
+    it("finds a Graffiticode command written before installations by today's ids, and changes nothing", async () => {
+      const { command } = await allocate({ idempotencyKey: "pre-1" });
+      expect(command.commandId).toBe(`c:${hashId([uid, "pre-1"])}`);
+      expect((await db.collection("idempotency-keys").doc(hashId([uid, "pre-1"])).get()).data()).toMatchObject({ commandId: command.commandId, installation: "graffiticode" });
+      await untagAll(command, "pre-1");
+      const before = (await db.collection("commands").doc(command.commandId).get()).data();
+      const retried = await allocate({ idempotencyKey: "pre-1", worker: "api-9" });
+      expect(retried).toMatchObject({ protocol: "command", reused: true, command: { commandId: command.commandId, invocationId: command.invocationId } });
+      expect(retried.command.installation).toBeUndefined();
+      expect((await db.collection("commands").doc(command.commandId).get()).data()).toEqual(before);
+    });
+
+    it("finds a Graffiticode legacy key written before installations, on the legacy path", async () => {
+      const first = await invocations.allocate({ uid, connectionId: "conn-1", taskId: "task-1", inputDigest: digest("input"), idempotencyKey: "pre-l" });
+      await untagAll({ invocationId: first.invocationId }, "pre-l");
+      expect(await invocations.allocate({ uid, connectionId: "conn-1", taskId: "task-1", inputDigest: digest("input"), idempotencyKey: "pre-l" }))
+        .toMatchObject({ invocationId: first.invocationId, seq: first.seq, reused: true, protocol: "legacy" });
+      expect(await allocate({ idempotencyKey: "pre-l" })).toEqual({ protocol: "legacy", invocationId: first.invocationId, seq: first.seq });
+      expect(await invocations.findByKey(uid, "pre-l")).toMatchObject({ invocationId: first.invocationId });
+    });
+
+    it("keeps another installation's key, sequence, invocation and command in documents of their own", async () => {
+      const { command: g } = await allocate({ idempotencyKey: "same" });
+      const { command: a } = await allocate({ idempotencyKey: "same", installation: "alpha" });
+      expect(a.commandId).toBe(commandIdIn("alpha", uid, "same"));
+      expect(a.commandId).not.toBe(g.commandId);
+      expect(a.invocationId).not.toBe(g.invocationId);
+      // Each installation's own sequence.
+      expect([g.seq, a.seq]).toEqual([1, 1]);
+      expect(a).toMatchObject({ installation: "alpha", installations: 1 });
+      expect((await db.collection("idempotency-keys").doc(hashId(["alpha", uid, "same"])).get()).data()).toMatchObject({ commandId: a.commandId, installation: "alpha" });
+      expect((await db.collection("invocation-sequences").doc(hashId(["alpha", uid, "task-1", "conn-1"])).get()).data()).toMatchObject({ seq: 1, installation: "alpha" });
+      expect(await invocations.findByKey(uid, "same", "alpha")).toMatchObject({ invocationId: a.invocationId, installation: "alpha" });
+      expect(await invocations.findByKey(uid, "same")).toMatchObject({ invocationId: g.invocationId });
+    });
+
+    it("lists another installation's due command only to a worker that knows installations", async () => {
+      // Its lease ends before any other test's, so no other due command is
+      // listed (or fills the page) when it comes due.
+      const start = T0 - 100 * COMMAND_LEASE_MS;
+      const { command: a } = await allocate({ idempotencyKey: "due-a", installation: "alpha", now: start });
+      const later = start + COMMAND_LEASE_MS + 1;
+      const ids = async installations => (await commands.listDue({ now: later, limit: 50, installations })).map(c => c.commandId);
+      expect(await ids(0)).not.toContain(a.commandId);
+      expect(await ids(1)).toContain(a.commandId);
+      await expect(commands.takeOver({ commandId: a.commandId, worker: "old", expectedGeneration: 1, now: later })).rejects.toMatchObject({ reason: "worker-unsupported" });
+    });
+
+    // Review finding 3: an eligibility predicate (Policy's registry check) is
+    // applied before the limit, and the scan pages on past what it rejects.
+    it.each([["the default page", undefined], ["one-record pages", 1], ["two-record pages", 2]])("pages past withdrawn commands that fill the limit ahead of registered work, with %s", async (_label, duePage) => {
+      const store = duePage === undefined ? commands : createFirestoreCommandStore(db, { duePage });
+      // Their leases end before any other test's.
+      const start = T0 - (300 + (duePage ?? 0) * 10) * COMMAND_LEASE_MS;
+      const tag = `w${duePage ?? "d"}`;
+      for (let i = 0; i < 5; i++) await allocate({ idempotencyKey: `${tag}-a-${i}`, installation: "alpha", now: start + i });
+      const { command: g } = await allocate({ idempotencyKey: `${tag}-g`, now: start + 1000 });
+      const now = start + 1000 + COMMAND_LEASE_MS + 1;
+      const eligible = c => installationOf(c) !== "alpha";
+      for (const limit of [1, 3]) {
+        const ids = (await store.listDue({ now, limit, recording: 1, repairs: 1, scopes: 1, installations: 1, eligible })).map(c => c.commandId);
+        expect(ids).toEqual([g.commandId]);
+      }
+      // Without the predicate, alpha's fill a limit of 3.
+      expect((await store.listDue({ now, limit: 3, recording: 1, repairs: 1, scopes: 1, installations: 1 })).every(c => c.installation === "alpha")).toBe(true);
+    });
   });
 });

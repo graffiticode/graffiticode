@@ -558,7 +558,8 @@
       },
       "secrets": {
         "POLICY_CALLERS": "policy-callers:7",
-        "AUDIT_PSEUDONYM_SECRET": "audit-pseudonym-secret:1"
+        "AUDIT_PSEUDONYM_SECRET": "audit-pseudonym-secret:1",
+        "INSTALLATION_REGISTRY": "installation-registry:1"
       },
       "retireTags": true,
       "enforcesSwitch": true,

@@ -16,11 +16,13 @@
 
 import { protectedFunctionsForLang } from "@graffiticode/common/protected-registry";
 import { ANONYMOUS_SUBJECT } from "./provenance.js";
+import { ITEM_ID_RE } from "@graffiticode/common/installations";
 
 export class ItemAuthorityUnavailable extends Error {}
 
-// An item id as a scope names it (contract.ts SCOPE_ID).
-export const ITEM_ID_RE = /^[A-Za-z0-9_:.-]{1,200}$/;
+// An item id as a scope names it (contract.ts SCOPE_ID): one pattern for
+// every service, from common (I2.1, I-4).
+export { ITEM_ID_RE };
 export const ITEM_AUTHORITY_TIMEOUT_MS = 5000;
 
 const answerOf = body => {
