@@ -242,6 +242,56 @@ async fn interpreting_a_model_answers_as_compiling_its_program_does() {
     }
 }
 
+// C7 D2 (docs/c7-l0000-interpreter-plan.md): a bare `null` input. `/compile` refuses it, as it
+// always has; `/interpret` evaluates the program with the input unbound, so `data` gives its
+// argument and a program's own diagnostics are reported as for any input. The one allowance in
+// C7's parity criteria.
+#[tokio::test]
+async fn a_bare_null_input_is_refused_by_compile_and_interpreted_unbound() {
+    let server = server();
+    // `data {a: 1}..`
+    let data_a = json!({
+        "2": { "tag": "TAG", "elts": ["a"] }, "3": { "tag": "NUM", "elts": ["1"] },
+        "9": { "tag": "BINDING", "elts": [2, 3] }, "10": { "tag": "RECORD", "elts": [9] },
+        "11": { "tag": "DATA", "elts": [10] }, "13": { "tag": "EXPRS", "elts": [11] },
+        "14": { "tag": "PROG", "elts": [13] }, "root": 14,
+    });
+    // `json "{oops"..`
+    let bad_json = json!({
+        "1": { "tag": "STR", "elts": ["{oops"] }, "2": { "tag": "JSON", "elts": [1] },
+        "3": { "tag": "EXPRS", "elts": [2] }, "4": { "tag": "PROG", "elts": [3] }, "root": 4,
+    });
+    for code in [&data_a, &bad_json] {
+        let refused = compile(&server.app, json!({ "code": code, "data": null })).await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    }
+    let answer = |code: &Value| {
+        let code = code.clone();
+        let app = server.app.clone();
+        async move {
+            let model =
+                compile(&app, json!({ "code": code, "data": {}, "form": "model" })).await.json()["model"].clone();
+            let mut out = Vec::new();
+            for mode in ["evaluate", "present"] {
+                let mut body = interpret(&app, json!({ "model": model, "input": null, "mode": mode })).await.json();
+                body.as_object_mut().unwrap().remove("revision");
+                out.push(body);
+            }
+            out
+        }
+    };
+    for body in answer(&data_a).await {
+        assert_eq!(body, json!({ "data": { "a": 1 }, "errors": [] }));
+    }
+    // The same diagnostic as the program gives for any other input.
+    let with_input = compile(&server.app, json!({ "code": bad_json, "data": {} })).await.json();
+    for body in answer(&bad_json).await {
+        assert_eq!(body, with_input);
+        assert_eq!(body["data"], Value::Null);
+        assert!(body["errors"][0]["message"].as_str().unwrap().starts_with("Error in JSON operation"));
+    }
+}
+
 // B6 (docs/b6-command-repair-plan.md decision 6): `materialize` takes the stage's records, and
 // only a language that materializes runs it. No request can ask for the replay mode itself.
 #[tokio::test]
