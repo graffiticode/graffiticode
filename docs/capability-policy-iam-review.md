@@ -3249,7 +3249,7 @@ Each step needs its own approval, after Steps 32a and 33. Before step 1 (state r
    - **Read-back:** the thumbnail grid loads from the new bucket, and a fresh "Generate thumbnail" shows the new capture.
    - **Rollback:** revert its release; the old bucket is frozen, stale and not wrong.
 
-### Step 35: D4 with C5c, L0013's bridge off and the old bucket's grants [D4 LIVE; C5c INCOMPLETE: six objects owned by L0013 accounts]
+### Step 35: D4 with C5c, L0013's bridge off and the old bucket's grants [COMPLETE, with an accepted residual]
 
 **Decision (owner, 2026-12-05):** new captures require sign-in. Public thumbnails stay anonymous to view, and signed-in users may still capture public items they don't own. Usage, coverage limits and the proposed notice: [`docs/evidence/c5/d4/README.md`](evidence/c5/d4/README.md).
 
@@ -3263,8 +3263,8 @@ Each step needs its own approval, after Steps 32a and 33. Before step 1 (state r
 
 **Order.** Each step needs its own approval; stop on any failure.
 0. **Preconditions.**
-   - **The observation window is complete:** the bridge-usage query is read again through 2026-12-07T03:23:56Z, 24 hours after the latest possible promotion time, and finds no unexplained callers. That gates the release, not the merge.
-   - **The notice (owner, 2026-12-06):** with that result, it goes out on the release day, with no deprecation period. If the window shows unexplained callers, the release waits, and the notice goes out first with a date at least a week out.
+   - **The observation window:** planned through 2026-12-07T03:23:56Z; **waived by the owner on 2026-12-06** (all observed use accounted for; the console's replacement path live and verified).
+   - **The notice (owner, 2026-12-06):** on the release day, with no deprecation period, before promotion. Published 20:40:08Z (discussion #548).
    - The PR is merged, pinned to its reviewed head.
 1. **The api** (`BRIDGE_L0013=off`, with the bridge change), from that merge commit.
    - **Stage:** `npm run deploy -- api --stage`. On the tag URL:
@@ -3297,11 +3297,15 @@ Each step needs its own approval, after Steps 32a and 33. Before step 1 (state r
 - **Notice:** published 20:40:08Z, before promotion: https://github.com/orgs/graffiticode/discussions/548. The owner waived the rest of the observation window.
 - **Step 1:** api `rmxca25fz-35bf7c` (commit `17b14795`) promoted 20:40:46Z. On production: canary 36/36 (`canary-xrd8v`); snap 6/6 with `snap compile: bridge retired`, through the database-read wrapper; an anonymous snap compile refused `bridge-retired`. Rollback target `api-rmx9qc4gs-0ff85c`.
 - **Step 2:** the edit applied 20:46:42Z under etag `CAQ=` (now `CAU=`), removing exactly the two `objectAdmin` members. `check` on both readbacks: ok. Troubleshooter: 8 of 8 `ALLOW_ACCESS_STATE_NOT_GRANTED`. The old bucket's ACL and default object ACL (6 entries, project groups) name neither account; the new bucket is uniform.
-- **Object ACLs, read 2026-12-07** under the owner's bounded read (a temporary custom role with only `storage.objects.getIamPolicy`, on this bucket, 13 seconds bound; removed and deleted, verified; [evidence](evidence/c5/d4/c5c-2026-12-06/object-acls-2026-12-07.json)). All 33 read:
-  - **6 objects are owned by the L0013 accounts** (4 `l0013-run`, 2 `l0013r-run`), each with its owner's `OWNER` entry. Ownership is not an ACL entry: an ACL edit can't remove it, so these accounts keep owner rights on those six objects (reading them and changing their ACLs and metadata) without any bucket role. Creating, overwriting and deleting objects need bucket-level permission, which C5c removed (Troubleshooter: `NOT_GRANTED`).
+- **Object ACLs, read 2026-12-07** under the owner's bounded read: a temporary custom role with only `storage.objects.getIamPolicy`, bound on this bucket for 13 seconds, then removed and deleted, and cleanup verified ([evidence](evidence/c5/d4/c5c-2026-12-06/object-acls-2026-12-07.json)). All 33 were read:
+  - **6 objects are owned by the L0013 accounts** (4 `l0013-run`, 2 `l0013r-run`), each with its owner's `OWNER` entry.
   - 27 are owned by a user principal, with that owner's `OWNER` entry.
   - Every object also has `allUsers` `READER`. No other entries.
-  - **C5c remains incomplete** pending the owner's decision on the six owned objects. No ACL was changed, and no object rewrite is approved.
+
+**Result (owner, 2026-12-07): C5c complete, with an accepted residual.**
+- **Removed:** both accounts' create, overwrite and delete authority on both thumbnails buckets.
+- **Remains, accepted, on those six objects only:** object ownership, which keeps metadata and ACL authority. Either account could change those six objects' ACLs or metadata, which could affect their visibility or old thumbnail URLs. An ACL edit can't remove ownership, and no replacement, deletion or ACL cleanup is made.
+- This is configuration verification (IAM readbacks, Troubleshooter, ACL reads), not an observed denial.
 
 **Unchanged:** the legacy command `c:f54ea9f1…` stays held; Broker's `objectUser` on the new bucket; public read of the new bucket; the old bucket's objects (deleting them is out of scope).
 
