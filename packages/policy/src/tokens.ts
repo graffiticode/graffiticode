@@ -21,6 +21,7 @@
 
 import { SignJWT, jwtVerify, importJWK, createLocalJWKSet, decodeProtectedHeader } from "jose";
 import { randomUUID } from "node:crypto";
+import { GRAFFITICODE, isInstallationId } from "@graffiticode/common/installations";
 
 export const ISSUER = "urn:graffiticode:policy";
 export const ALG = "ES256";
@@ -47,13 +48,34 @@ const CHECKS = {
 };
 const isType = (value, type) => CHECKS[type](value);
 
+// Installations (I2.2, docs/installation-boundary-plan.md item 5). Every
+// profile may carry `ins`, the installation of the record it names. It is
+// absent for Graffiticode, so Graffiticode's tokens are byte for byte what
+// they were, and present (never "graffiticode") for every other
+// installation. Wherever a token is verified against a record, the claim
+// must be that record's installation, and registered now:
+//   invocation  Policy, at snapshot, plan lookup and admission: the invocation
+//   session     Policy, at mint and a command stage's binds: the command, the
+//               publication, or the connection it names
+//   admission   Policy, at snapshot: the invocation, with its invocation token
+//   execution   Policy, at authorize-execution, as session; Broker (I2b)
+//               scopes item resources by it, without Policy's records
+//   replay      as execution
+//   render      the API and the console, which check `sub`'s task access;
+//               tasks aren't per installation, so it is for audit
+// A claim that disagrees with its record is that profile's bad token.
+export const installationClaim = (installation: string): { ins?: string } =>
+  (installation === GRAFFITICODE ? {} : { ins: installation });
+export const claimedInstallation = (claims: Record<string, unknown>): string =>
+  (claims.ins === undefined ? GRAFFITICODE : String(claims.ins));
+
 const profile = ({ typ, audience, ttlSeconds, required, optional = {}, rule = null }) => Object.freeze({
   typ,
   audience,
   ttlSeconds,
   maxTtlSeconds: ttlSeconds,
   required: Object.freeze(required),
-  optional: Object.freeze(optional),
+  optional: Object.freeze({ ...optional, ins: STRING }),
   rule,
 });
 
@@ -191,6 +213,9 @@ const checkProfileClaims = (prof, claims) => {
   }
   for (const [name, type] of Object.entries(prof.optional)) {
     if (claims[name] !== undefined && !isType(claims[name], type)) throw new Error(`token claim ${name} is not a ${type}`);
+  }
+  if (claims.ins !== undefined && (!isInstallationId(claims.ins) || claims.ins === GRAFFITICODE)) {
+    throw new Error("token claim ins is not another installation's id");
   }
   if (prof.rule) prof.rule(claims);
 };

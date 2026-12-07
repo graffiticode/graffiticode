@@ -3,7 +3,7 @@ export { buildStagingStore, createMemoryStagingStore, MAX_STAGED_BYTES, stagedNa
 export { buildItemAuthority, createMemoryItemAuthority, itemAccess, ItemAuthorityUnavailable, ITEM_ID_RE, ITEM_AUTHORITY_TIMEOUT_MS } from "./item-authority.js";
 export { SYSTEM_PREVIEW_SUBJECT, ANONYMOUS_SUBJECT, PROVENANCES, sessionProvenance, provenanceRefusal } from "./provenance.js";
 export { createProtectedSwitch, createFirestoreFlagReader, parseHardDisable, admission, PROTECTED_EXECUTION_DOC, MAINTENANCE } from "./maintenance.js";
-export { createLocalSigner, issueToken, verifyToken, tokenParts, PROFILES, ISSUER, ALG, CLOCK_SKEW_SECONDS, RESERVED_CLAIMS } from "./tokens.js";
+export { createLocalSigner, issueToken, verifyToken, tokenParts, PROFILES, ISSUER, ALG, CLOCK_SKEW_SECONDS, RESERVED_CLAIMS, installationClaim, claimedInstallation } from "./tokens.js";
 export { createMemoryConnectionStore, connectionRefusal } from "./connections.js";
 export { createAudit, createPseudonymizer, validateAuditRecord, requestContextMiddleware, currentRequestId, AUDIT_FIELDS } from "./audit.js";
 export { createCallerIdentity, buildGoogleIdTokenVerifier } from "./caller.js";
@@ -23,4 +23,4 @@ export { buildPolicyRequest, PolicyRefused } from "./client.js";
 export { requireEnv, parseCallers, parseSystemConnections, refuseRemovedSettings, REMOVED_SETTINGS, parseMinContractVersion, parsePositiveInt, parseSystemSigningLimits, auditSink, createIdTokenSource } from "./config.js";
 export { createTokenBucket, DEFAULT_SYSTEM_SIGNING } from "./rate-limit.js";
 export { createFirestoreHolds, createMemoryHolds, decideAct, actProblem, HOLD_MARGIN_MS, HOLD_REASON_RE, HOLD_NOTE_MAX, ACT_ID_RE } from "./holds.js";
-export { INSTALLATION_HEADER, INSTALLATION_REGISTRY_ENV, createInstallations, loadInstallationRegistry, checkRegistryCallers } from "./installations.js";
+export { INSTALLATION_HEADER, INSTALLATION_REGISTRY_ENV, createInstallations, checkGraffiticodeItemAuthority, itemAuthoritiesFrom, loadInstallationRegistry, checkRegistryCallers } from "./installations.js";

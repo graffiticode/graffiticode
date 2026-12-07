@@ -95,3 +95,31 @@ export const createInstallations = (registry: InstallationRegistry | null = null
   });
 };
 export type Installations = ReturnType<typeof createInstallations>;
+
+// I2.2: item authority per installation (docs/installation-boundary-plan.md,
+// "Item authority asks the registry entry of the record's installation").
+// Graffiticode's stays ITEM_AUTHORITY_URL / ITEM_AUTHORITY_AUDIENCE, which
+// must be exactly its registry entry's, so the two can't drift: a mismatch
+// refuses to start, and so does a missing or empty URL, which would leave
+// Graffiticode's item work without an authority (item-authority-unavailable)
+// where candidate checks don't look. Every other installation's is built from
+// its own entry.
+// Returns installation -> lookup, or null for one the registry doesn't list.
+export const checkGraffiticodeItemAuthority = (registry: InstallationRegistry, env: Record<string, string | undefined>) => {
+  const url = env.ITEM_AUTHORITY_URL;
+  if (typeof url !== "string" || url === "") {
+    throw new Error("ITEM_AUTHORITY_URL is required: Graffiticode's registry itemAuthority");
+  }
+  const audience = env.ITEM_AUTHORITY_AUDIENCE || url;
+  const entry = registry.installations[GRAFFITICODE].itemAuthority;
+  if (entry.url !== url || entry.audience !== audience) {
+    throw new Error("ITEM_AUTHORITY_URL and ITEM_AUTHORITY_AUDIENCE must be Graffiticode's registry itemAuthority");
+  }
+};
+export const itemAuthoritiesFrom = <T>(registry: InstallationRegistry, build: (authority: { url: string, audience: string }) => T): ((installation: string) => T | null) => {
+  const byId = new Map<string, T>();
+  for (const entry of Object.values(registry.installations)) {
+    if (entry.id !== GRAFFITICODE) byId.set(entry.id, build(entry.itemAuthority));
+  }
+  return installation => byId.get(installation) ?? null;
+};
