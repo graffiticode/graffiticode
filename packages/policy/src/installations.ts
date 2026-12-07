@@ -60,15 +60,19 @@ export const checkRegistryCallers = (registry: InstallationRegistry, callers: Re
 
 // The registry a Policy built without one runs under (tests, local runs):
 // Graffiticode alone, with no registered callers.
-const GRAFFITICODE_ONLY = { revision: 0, ids: [GRAFFITICODE], callers: Object.create(null) as Record<string, { role: string, installation: string }> };
+const GRAFFITICODE_ONLY = { revision: 0, callers: Object.create(null) as Record<string, { role: string, installation: string }> };
 
 export const createInstallations = (registry: InstallationRegistry | null = null) => {
-  const ids = registry ? Object.keys(registry.installations) : GRAFFITICODE_ONLY.ids;
   const callers = registry ? registryCallers(registry, "policy") : GRAFFITICODE_ONLY.callers;
-  const soleGraffiticode = ids.length === 1 && ids[0] === GRAFFITICODE;
   const known = (id: unknown) => (registry ? registeredInstallation(registry, id) !== null : id === GRAFFITICODE);
   return Object.freeze({
     revision: registry ? registry.revision : GRAFFITICODE_ONLY.revision,
+    // Whether an installation is in this registry now. Work that continues
+    // from a durable record or a token (snapshot, mint, execution, leases,
+    // sweeps) checks its record's installation here, so withdrawing an
+    // installation, or running under an older registry that never listed
+    // it, stops that work without changing its records.
+    registered: (id: unknown) => known(id),
     // A gateway request's installation: { context } or { refusal }.
     gateway(caller: { role?: string } | null, header: string | undefined): { context?: InstallationContext, refusal?: string } {
       if (caller?.role !== "gateway") return { context: { installation: GRAFFITICODE, attested: false } };
@@ -76,12 +80,17 @@ export const createInstallations = (registry: InstallationRegistry | null = null
       if (!isInstallationId(header) || !known(header)) return { refusal: "installation-unknown" };
       return { context: { installation: header, attested: true } };
     },
-    // A console caller's installation, from its own registry entry.
+    // A console caller's installation, from its own registry entry. With a
+    // registry, a caller it doesn't list is refused, whatever else
+    // POLICY_CALLERS still says about it: an installation withdrawn from the
+    // registry must not leave its console acting for another (Graffiticode
+    // included). Only a Policy built without a registry (tests, local runs)
+    // reads an unlisted console caller as Graffiticode.
     console(caller: { email?: string, role?: string } | null): { installation?: string, refusal?: string } {
       const email = caller?.email;
       const entry = typeof email === "string" && Object.prototype.hasOwnProperty.call(callers, email) ? callers[email] : null;
       if (entry) return entry.role === caller?.role ? { installation: entry.installation } : { refusal: "installation-unknown" };
-      return soleGraffiticode ? { installation: GRAFFITICODE } : { refusal: "installation-unknown" };
+      return registry ? { refusal: "installation-unknown" } : { installation: GRAFFITICODE };
     },
   });
 };

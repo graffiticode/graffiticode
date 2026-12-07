@@ -57,6 +57,10 @@ const entry = (id, n) => ({
   internalKey: `${id}-internal-key:${n}`,
 });
 const REGISTRY = parseInstallationRegistry({ revision: 7, installations: [entry(GRAFFITICODE, 1), entry(ALPHA, 2), entry(BETA, 3)] });
+// Alpha withdrawn: a later revision that no longer lists it.
+const WITHDRAWN = parseInstallationRegistry({ revision: 8, installations: [entry(GRAFFITICODE, 1), entry(BETA, 3)] });
+// An older registry, before alpha and beta were added.
+const OLDER = parseInstallationRegistry({ revision: 1, installations: [entry(GRAFFITICODE, 1)] });
 
 let policy;
 let manager;
@@ -67,6 +71,8 @@ let commandStore;
 let records;
 let audited;
 let clock;
+// Builds a Policy over this test's stores, signer and clock, under a registry.
+let policyUnder;
 
 beforeEach(async () => {
   const pair = await generateKeyPair("ES256", { extractable: true });
@@ -80,12 +86,14 @@ beforeEach(async () => {
     { connectionId: "conn-g", ownerUid: USER, backend: "learnosity", status: "active" },
     { connectionId: "conn-a", ownerUid: USER, backend: "learnosity", status: "active", installation: ALPHA },
     { connectionId: "conn-b", ownerUid: USER, backend: "learnosity", status: "active", installation: BETA },
+    { connectionId: "conn-sys", ownerUid: "0xsystem", backend: "learnosity", status: "active" },
   ]);
   grants = createMemoryGrantStore();
   invocationStore = createMemoryInvocationStore();
   commandStore = createMemoryCommandStore({ invocationStore });
   records = createCommandRecords({ backend: createMemoryCommandBackend({ commandStore }), now: () => clock });
-  policy = createPolicy({
+  policyUnder = registry => createPolicy({
+    installations: createInstallations(registry),
     protectedSwitch: createProtectedSwitch({ readFlag: async () => ({ enabled: true }) }),
     signer,
     jwks,
@@ -97,8 +105,10 @@ beforeEach(async () => {
     publications: createMemoryPublicationStore(),
     brokerReconcile: async () => ({ operations: [] }),
     audit,
+    systemConnections: { learnosity: "conn-sys" },
     now: () => clock,
   });
+  policy = policyUnder(REGISTRY);
   manager = createConnectionManager({
     connections,
     grants,
@@ -460,22 +470,116 @@ describe("where the installation comes from (I-2)", () => {
     expect(stranger.body.error.reason).toBe("installation-unknown");
   });
 
-  it("reads an unlisted console caller as Graffiticode while Graffiticode is the only installation", async () => {
-    const solo = createPolicyApp({
-      policy,
-      manager,
-      identifyCaller: async req => ({ role: req.get("x-test-role"), email: req.get("x-test-email") }),
-      verifyUser: async token => ({ uid: token.replace(/^user:/, "") }),
-      publicJwks: { keys: [] },
-      audit: async () => {},
-      installations: createInstallations(parseInstallationRegistry({ revision: 1, installations: [entry(GRAFFITICODE, 1)] })),
-    });
-    const res = await request(solo).get("/v1/connections").set(caller("console", SA("stranger"))).set("Authorization", `Bearer user:${USER}`);
+  // Review finding 1: a console caller the registry doesn't list is refused
+  // under any registry, Graffiticode-only included, so withdrawing an
+  // installation can't hand its console another installation's connections.
+  const appUnder = registry => createPolicyApp({
+    policy,
+    manager,
+    identifyCaller: async req => ({ role: req.get("x-test-role"), email: req.get("x-test-email") }),
+    verifyUser: async token => ({ uid: token.replace(/^user:/, "") }),
+    publicJwks: { keys: [] },
+    audit: async () => {},
+    installations: createInstallations(registry),
+  });
+  const listUnder = (registry, email) => request(appUnder(registry)).get("/v1/connections").set(caller("console", email)).set("Authorization", `Bearer user:${USER}`);
+
+  it("refuses a withdrawn installation's console, though POLICY_CALLERS still lists it", async () => {
+    expect((await listUnder(REGISTRY, SA("alpha-console"))).body.data.map(c => c.connectionId)).toEqual(["conn-a"]);
+    for (const registry of [WITHDRAWN, OLDER]) {
+      const res = await listUnder(registry, SA("alpha-console"));
+      expect(res.status).toBe(403);
+      expect(res.body.error.reason).toBe("installation-unknown");
+    }
+    // Graffiticode's own console is unaffected.
+    expect((await listUnder(WITHDRAWN, SA("graffiticode-console"))).body.data.map(c => c.connectionId)).toEqual(["conn-g"]);
+  });
+
+  it("refuses an unlisted console caller even when the registry lists only Graffiticode", async () => {
+    const res = await listUnder(OLDER, SA("stranger"));
+    expect(res.status).toBe(403);
+    expect(res.body.error.reason).toBe("installation-unknown");
+    // Its console-only routes too: grants, claims.
+    const claim = await request(appUnder(OLDER)).post("/v1/grants/claim").set(caller("console", SA("alpha-console"))).set("Authorization", `Bearer user:${USER}`).send({ emailHashes: [digest("x@example.com")] });
+    expect(claim.status).toBe(403);
+    expect(claim.body.error.reason).toBe("installation-unknown");
+  });
+
+  it("reads an unlisted console caller as Graffiticode only in a Policy built without a registry (tests, local runs)", async () => {
+    const res = await listUnder(null, SA("stranger"));
     expect(res.body.data.map(c => c.connectionId)).toEqual(["conn-g"]);
   });
 
   it("reports the registry revision", async () => {
     expect((await request(app).get("/v1/installations")).body).toEqual({ revision: 7 });
+  });
+});
+
+// Review finding 2: work that continues from a token or a durable record
+// resolves its installation from the record (the connection's tag, the
+// command's) and checks it against the registry Policy runs under NOW. A
+// withdrawn installation, or a registry older than it, stops that work and
+// changes none of its records.
+describe("withdrawal and older registries stop token- and record-driven work", () => {
+  const L0176 = { role: "compiler", lang: "0176" };
+  const BROKER = { role: "broker" };
+  const WRITE = "learnosity.write-items";
+  const ARGD = "a".repeat(64);
+  // One compile through alpha's connection, up to each token.
+  const tokens = async () => {
+    const { invocationToken, invocationId } = await invocation(ALPHA, { idempotencyKey: "save-1" });
+    const snapshot = p => p.snapshot({ caller: L0176, user: { uid: USER }, lang: "0176", connectionId: "conn-a", fns: ["save-to-itembank"], invocationToken, stage: "s0" });
+    const { sessionToken } = await snapshot(policy);
+    const mint = p => p.mint({ caller: L0176, sessionToken, fn: "save-to-itembank", op: WRITE, occurrenceId: "n1.0", argsDigest: ARGD });
+    const { executionToken } = await mint(policy);
+    const authorize = p => p.authorizeExecution({ caller: BROKER, executionToken, op: WRITE, argsDigest: ARGD, step: "questions", purpose: "dispatch", after: null });
+    await authorize(policy);
+    return { invocationId, snapshot, mint, authorize };
+  };
+
+  it.each([["withdrawn", WITHDRAWN], ["older", OLDER]])("refuses alpha's snapshot, mint and execution under a %s registry", async (_label, registry) => {
+    const { invocationId, snapshot, mint, authorize } = await tokens();
+    const before = JSON.stringify([...invocationStore.invocations.values()]);
+    const later = policyUnder(registry);
+    await denied(snapshot(later), "installation-unknown");
+    await denied(mint(later), "installation-unknown");
+    await denied(authorize(later), "installation-unknown");
+    // Nothing about the invocation changed: alpha's records wait, intact.
+    expect(JSON.stringify([...invocationStore.invocations.values()])).toBe(before);
+    expect(invocationStore.invocations.get(invocationId).installation).toBe(ALPHA);
+    // Registered again, the same tokens work.
+    await snapshot(policyUnder(REGISTRY));
+    await authorize(policyUnder(REGISTRY));
+  });
+
+  it("leaves Graffiticode's and beta's tokens working when alpha is withdrawn", async () => {
+    const later = policyUnder(WITHDRAWN);
+    for (const [installation, connectionId] of [[GRAFFITICODE, "conn-g"], [BETA, "conn-b"]]) {
+      const { invocationToken } = await invocation(installation, { idempotencyKey: `keep-${installation}` });
+      const { sessionToken } = await later.snapshot({ caller: L0176, user: { uid: USER }, lang: "0176", connectionId, fns: ["save-to-itembank"], invocationToken, stage: "s0" });
+      const { executionToken } = await later.mint({ caller: L0176, sessionToken, fn: "save-to-itembank", op: WRITE, occurrenceId: "n1.0", argsDigest: ARGD });
+      await later.authorizeExecution({ caller: BROKER, executionToken, op: WRITE, argsDigest: ARGD, step: "questions", purpose: "dispatch", after: null });
+    }
+  });
+
+  it.each([["withdrawn", WITHDRAWN], ["older", OLDER]])("holds alpha's command from leases and sweeps under a %s registry, unchanged", async (_label, registry) => {
+    const a = await allocate(ALPHA);
+    const g = await allocate(GRAFFITICODE, { installations: 0 });
+    clock = T0 + COMMAND_LEASE_MS + 1;
+    const before = JSON.stringify(commandStore.commands.get(a.commandId));
+    const later = policyUnder(registry);
+    expect((await later.dueCommands({ caller: GATEWAY, installations: 1 })).commands.map(c => c.commandId)).toEqual([g.commandId]);
+    await denied(later.leaseCommand({ caller: GATEWAY, commandId: a.commandId, worker: "new", generation: 1, takeOver: true, installations: 1 }), "installation-unknown");
+    await denied(later.leaseCommand({ caller: GATEWAY, commandId: a.commandId, worker: "api-1", generation: 1, installations: 1 }), "installation-unknown");
+    await denied(later.allocateRepair({ caller: GATEWAY, user: { uid: USER }, commandId: a.commandId, idempotencyKey: "r-1", worker: "api-1", installation: GRAFFITICODE, installations: 1 }), "command-not-found");
+    expect(JSON.stringify(commandStore.commands.get(a.commandId))).toBe(before);
+    // Registered again, it is due and can be taken over.
+    expect((await policyUnder(REGISTRY).dueCommands({ caller: GATEWAY, installations: 1 })).commands.map(c => c.commandId).sort()).toEqual([a.commandId, g.commandId].sort());
+    expect(await policyUnder(REGISTRY).leaseCommand({ caller: GATEWAY, commandId: a.commandId, worker: "new", generation: 1, takeOver: true, installations: 1 })).toMatchObject({ generation: 2 });
+  });
+
+  it("refuses alpha's connection for a new invocation under a registry without alpha", async () => {
+    await denied(policyUnder(WITHDRAWN).allocateInvocation({ caller: GATEWAY, user: { uid: USER }, connectionId: "conn-a", taskId: "task-1", inputDigest: digest("input"), installation: ALPHA }), "installation-unknown");
   });
 });
 

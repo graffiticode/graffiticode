@@ -70,6 +70,7 @@ import { newPublicationId } from "./publications.js";
 import { MAINTENANCE, admission } from "./maintenance.js";
 import { SYSTEM_PREVIEW_SUBJECT, ANONYMOUS_SUBJECT, sessionProvenance, provenanceRefusal } from "./provenance.js";
 import { DEFAULT_SYSTEM_SIGNING, createTokenBucket } from "./rate-limit.js";
+import { createInstallations } from "./installations.js";
 
 // Decision 4: at most 12 captures of one item an hour under the public-capture
 // exception, across every non-owner caller. Owners have no per-item limit.
@@ -214,6 +215,9 @@ export const createPolicy = ({
   // The per-instance bucket on system preview mints (config.js
   // parseSystemSigningLimits), on the same clock.
   systemSigning = DEFAULT_SYSTEM_SIGNING,
+  // The installation registry (I2.1): which installations may still act.
+  // Without one, Graffiticode alone.
+  installations = createInstallations(),
   // The registry this instance runs under, and the earlier versions it still
   // accepts during a bump's rollout (P1b). Injectable for tests.
   registryVersion = REGISTRY_VERSION, registryWindow = REGISTRY_WINDOW,
@@ -268,10 +272,17 @@ export const createPolicy = ({
   // token is issued only after this check, and a connection's installation
   // never changes, so repeating it can't refuse anything.
   const isSystemConnection = connectionId => Object.values(systemConnections).includes(connectionId);
+  // `installation` is the installation the request acts for, or null where a
+  // token or record already binds the connection (snapshot, mint,
+  // execution). Either way the connection's own installation, from its
+  // durable tag, must be in the registry now (I2.1): a token issued before
+  // an installation was withdrawn, or under a registry that this one
+  // predates, stops here.
   const accessFor = async (connection, uid, { ownerUid, readTime, installation }: { ownerUid?: string, readTime?: unknown, installation: string | null }) => {
     if (installation === undefined) throw new Error("accessFor needs an installation");
     if (!connection) return { refusal: "connection-not-found" };
     if (installation !== null && !belongsTo(connection, installation)) return { refusal: "connection-installation-mismatch" };
+    if (!installations.registered(installationOf(connection))) return { refusal: "installation-unknown" };
     if (isSystemConnection(connection.connectionId)) return { refusal: "system-connection" };
     if (connection.status !== "active") return { refusal: "connection-disabled" };
     if (ownerUid !== undefined && connection.ownerUid !== ownerUid) return { refusal: "owner-changed" };
@@ -501,18 +512,22 @@ export const createPolicy = ({
 
   // The lease, renewed by its owner or taken over once expired. Service only:
   // no user token, so recovery never depends on one (decision 3).
-  const leaseCommand = async ({ caller, commandId, worker, generation, takeOver = false, recording = 0, repairs = 0, scopes = 0, installations = 0 }) => {
+  const leaseCommand = async ({ caller, commandId, worker, generation, takeOver = false, recording = 0, repairs = 0, scopes = 0, installations: workerInstallations = 0 }) => {
     const record = { event: "command-lease", callerRole: caller?.role };
     if (!commands) return deny("unavailable", record);
     if (caller?.role !== "gateway") return deny("caller-not-entry-point", record);
     if (typeof commandId !== "string" || !COMMAND_ID_RE.test(commandId) || typeof worker !== "string" || !WORKER_RE.test(worker) ||
-      !Number.isInteger(generation) || generation < 1 || typeof takeOver !== "boolean" || (scopes !== 0 && scopes !== 1) || (installations !== 0 && installations !== 1)) {
+      !Number.isInteger(generation) || generation < 1 || typeof takeOver !== "boolean" || (scopes !== 0 && scopes !== 1) || (workerInstallations !== 0 && workerInstallations !== 1)) {
       return deny("bad-request", record);
     }
+    // A withdrawn installation's command waits, unchanged, until it is
+    // registered again (I2.1).
+    const current = await commands.get(commandId);
+    if (current && !installations.registered(installationOf(current))) return deny("installation-unknown", { ...record, commandId });
     try {
       const command = takeOver
-        ? await commands.takeOver({ commandId, worker, expectedGeneration: generation, now: now(), recording, repairs, scopes, installations })
-        : await commands.renewLease({ commandId, worker, generation, now: now(), recording, repairs, scopes, installations });
+        ? await commands.takeOver({ commandId, worker, expectedGeneration: generation, now: now(), recording, repairs, scopes, installations: workerInstallations })
+        : await commands.renewLease({ commandId, worker, generation, now: now(), recording, repairs, scopes, installations: workerInstallations });
       if (takeOver) await audit({ ...record, commandId, invocationId: command.invocationId, outcome: "allowed", reason: "takeover" });
       return commandSummary(command);
     } catch (e) {
@@ -1151,7 +1166,7 @@ export const createPolicy = ({
   // `recording` is the sweeping worker's capability (B6 slice 2): without it,
   // a command admitted as recording is neither listed nor counted toward the
   // limit, since its takeover would be refused.
-  const dueCommands = async ({ caller, limit = 20, recording = 0, repairs = 0, scopes = 0, installations = 0 }) => {
+  const dueCommands = async ({ caller, limit = 20, recording = 0, repairs = 0, scopes = 0, installations: workerInstallations = 0 }) => {
     const record = { event: "command-sweep", callerRole: caller?.role };
     if (!commands) return deny("unavailable", record);
     if (caller?.role !== "gateway") return deny("caller-not-entry-point", record);
@@ -1159,8 +1174,10 @@ export const createPolicy = ({
     if (recording !== 0 && recording !== 1) return deny("bad-request", record);
     if (repairs !== 0 && repairs !== 1) return deny("bad-request", record);
     if (scopes !== 0 && scopes !== 1) return deny("bad-request", record);
-    if (installations !== 0 && installations !== 1) return deny("bad-request", record);
-    const due = await commands.listDue({ now: now(), limit, recording, repairs, scopes, installations });
+    if (workerInstallations !== 0 && workerInstallations !== 1) return deny("bad-request", record);
+    const due = (await commands.listDue({ now: now(), limit, recording, repairs, scopes, installations: workerInstallations }))
+      // Not a withdrawn installation's: it waits, unchanged (I2.1).
+      .filter(c => installations.registered(installationOf(c)));
     return { commands: due.map(c => ({ commandId: c.commandId, generation: c.owner.generation, status: c.status, publication: c.publication?.state ?? "none" })) };
   };
 
@@ -1387,7 +1404,8 @@ export const createPolicy = ({
     }
 
     // The invocation token binds this connection, and its invocation was
-    // allocated only for the connection's own installation (I2.1).
+    // allocated only for the connection's own installation, which must
+    // still be registered (I2.1; accessFor).
     const connection = await connections.get(connectionId);
     const access = await accessFor(connection, user.uid, { installation: null });
     if (access.refusal) return deny(access.refusal, { ...record, ownerUid: connection?.ownerUid });
@@ -1536,8 +1554,8 @@ export const createPolicy = ({
 
     // A connection disabled, deleted or re-owned since the authority was
     // issued stops the next protected call.
-    // The session binds the connection, issued only after its installation
-    // was checked (I2.1).
+    // The session binds the connection; its installation must still be
+    // registered (I2.1; accessFor).
     const connection = await connections.get(authority.conn);
     const access = await accessFor(connection, authority.sub, { ownerUid: authority.own, installation: null });
     if (access.refusal) return access.refusal;

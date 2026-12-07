@@ -116,6 +116,8 @@ const staging = env.COMMAND_STAGING_BUCKET
   })
   : null;
 const policy = createPolicy({
+  // The same registry the routes resolve installations from (I2.1).
+  installations,
   itemAuthority,
   staging,
   brokerReconcile: brokerAdmin.reconcile,
