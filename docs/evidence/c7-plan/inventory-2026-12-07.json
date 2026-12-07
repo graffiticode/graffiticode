@@ -1,0 +1,291 @@
+{
+  "project": "graffiticode",
+  "window": {
+    "since": "2026-11-07T19:43:26.203Z",
+    "until": "2026-12-07T19:43:26.203Z",
+    "days": 30
+  },
+  "caps": {
+    "compiles": 100000,
+    "taskLangs": 50000,
+    "l0000Codes": 20000,
+    "commands": 5000
+  },
+  "deadlineMs": 1800000,
+  "fetched": {
+    "compiles": 1201,
+    "tasks": 1476,
+    "commands": 1
+  },
+  "inFlight": {
+    "compiles": 0,
+    "tasks": 0,
+    "commands": 0
+  },
+  "queries": {
+    "counts": 56
+  },
+  "processed": {
+    "compiles": 1201,
+    "taskLangs": 1202,
+    "l0000Codes": 274,
+    "commands": 1
+  },
+  "truncated": {},
+  "elapsedMs": 139121,
+  "tasks": {
+    "byClass": {
+      "data-task": 120,
+      "constant": 144,
+      "use": 6,
+      "reads-input": 4
+    },
+    "unresolved": {},
+    "totals": {
+      "0000": 111132,
+      "L0000": 0
+    }
+  },
+  "chains": {
+    "byRole": {
+      "exempt-only": 127,
+      "none": 928,
+      "head": 143,
+      "tail": 3
+    },
+    "compileCountByRole": {
+      "exempt-only": 139,
+      "none": 3299,
+      "head": 582,
+      "tail": 6
+    },
+    "neighbours": {
+      "0000:use": 3,
+      "0000:constant": 14,
+      "0000:data-task": 2
+    },
+    "unresolved": {}
+  },
+  "commands": {
+    "nonTerminal": 1,
+    "withL0000ByRevision": {}
+  },
+  "plans": {
+    "l0000-rmvpfi6qb-d4d645": {
+      "service": "l0000",
+      "plans": 17
+    },
+    "l0000-rmvfgwjmz-7d3d25": {
+      "service": "l0000",
+      "plans": 5
+    },
+    "l0000-rmvfg7jvh-96016a": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-rmvffgvwn-dc8c2c": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-rmvff9nxw-476f53": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-rmv785piw-28f69e": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-rmv5mguhi-2678e5": {
+      "service": "l0000",
+      "plans": 18
+    },
+    "l0000-rmupvrtl5-da1639": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-rmupskpf4-5f6018": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-rmuprnxbt-947bc0": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-rmun6wa44-130275": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-rmun2hzt5-62be37": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00028-jok": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00026-sgf": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00025-rqx": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00024-7j8": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00023-b27": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00022-8mq": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00021-c2n": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00020-75c": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00019-djj": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00018-5x9": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00017-lgc": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00016-lkm": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00015-xrt": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00014-r6h": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00013-x76": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00012-sll": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00011-ll9": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00010-wx4": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00009-4z9": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00008-bxp": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00007-j8r": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00006-xws": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00005-zwk": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00004-jcw": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00003-gdc": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00002-v7m": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000-00001-4vl": {
+      "service": "l0000",
+      "plans": 0
+    },
+    "l0000r-rmx7yxzh0-239e60": {
+      "service": "l0000r",
+      "plans": 24
+    },
+    "l0000r-rmw8gtkc2-830693": {
+      "service": "l0000r",
+      "plans": 153
+    },
+    "l0000r-rmw7zi7jk-5b89ad": {
+      "service": "l0000r",
+      "plans": 1
+    },
+    "l0000r-rmw6otj5l-10bd8f": {
+      "service": "l0000r",
+      "plans": 4
+    },
+    "l0000r-rmw45hiib-056178": {
+      "service": "l0000r",
+      "plans": 7
+    },
+    "l0000r-rmvv1zoul-c9a437": {
+      "service": "l0000r",
+      "plans": 33
+    },
+    "l0000r-rmvtxygjb-e4b84f": {
+      "service": "l0000r",
+      "plans": 3
+    },
+    "l0000r-rmvtunrmt-288aeb": {
+      "service": "l0000r",
+      "plans": 2
+    },
+    "l0000r-rmvfv6ypx-25d112": {
+      "service": "l0000r",
+      "plans": 0
+    },
+    "l0000r-rmvft6a4d-1d951e": {
+      "service": "l0000r",
+      "plans": 0
+    },
+    "l0000r-rmv8r0dka-d8a44c": {
+      "service": "l0000r",
+      "plans": 0
+    },
+    "l0000r-rmv8k4e5u-494714": {
+      "service": "l0000r",
+      "plans": 0
+    },
+    "l0000r-rmv7bjdik-4ea387": {
+      "service": "l0000r",
+      "plans": 0
+    },
+    "l0000r-rmv79dcv1-143eda": {
+      "service": "l0000r",
+      "plans": 0
+    },
+    "l0000r-00001-kck": {
+      "service": "l0000r",
+      "plans": 0
+    }
+  }
+}

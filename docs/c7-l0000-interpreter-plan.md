@@ -1,6 +1,6 @@
 # C7: interpreting L0000
 
-**Status: DRAFT plan (2026-12-07; revised after the owner's review the same day).** Docs only. Nothing is released or activated by it. Every production read, release, staging and activation below needs its own approval.
+**Status: plan merged (#550, 2026-12-07). C7.2's code merged inert (#552); C7.1 done; the next step is requested in §11.** Docs only. Nothing is released or activated by it. Every production read, release, staging and activation below needs its own approval.
 
 C7 is the last Track C upgrade ([interpreter plan](graffiticode-interpreter-plan.md), Track C, item 7). It is last because L0000 is the kernel every other Rust language is built on, and because its data task is in almost every chain.
 
@@ -148,30 +148,54 @@ Each statement below is marked **[confirmed]** (read in code or shown by a test 
 
 ## 6. Latency: baseline and acceptance
 
+**Amended 2026-12-07 (owner):** cold requests come from fresh synthetic chains, confirmed by telemetry, and an off→on→off comparison replaces an extra candidate.
+
 The B5 budget compares a request on the interpreted path with **the same request on the legacy path**, using L0000 as the default legacy language. C7 removes that default, so its baseline is defined directly:
 
-- **Baseline:** two tags of the **same api commit**, staged together:
-  - `c7-off`: `INTERPRETER_L0000` off, `rust-1`;
-  - `c7-on`: on, `interp-1`.
+- **Baseline:**
+  - `c7-off`: production's api revision after C7.2's inert release (§11 A), reached by its own revision URL, with `INTERPRETER_L0000` off and `rust-1`;
+  - `c7-on`: the staged candidate, the same code with the flag on and `interp-1`.
 
-  The same driver sends the same requests to both, in the same window and at the same concurrency, after B5's warm-up of 300 fresh requests at twice the drive's concurrency.
-- **Shapes measured, at least 200 times each:**
+  The same driver sends the same requests to both, in the same window and at the same concurrency.
+- **External legacy language: L0002,** the template language (`../l0002`), with the pure fixture `hello "<nonce>"..`:
+  - AST: `STR` → `HELLO` → `EXPRS` → `PROG`.
+  - Its value is its input record merged with `{hello: "<nonce>"}`. It has no effects and no fetches, and it is deterministic.
+  - The nonce makes each chain fresh.
+- **Shapes:**
   1. an authored L0000 head over a data task (the data task exempt);
-  2. an interpreted language (L0179) over an authored L0000 stage;
-  3. an authored L0000 stage over an external legacy language;
-  4. a data-task-only chain over an external legacy language (exempt: must not change);
-  5. the View loop (`POST /compile` with form state) over an interpreted chain;
-  6. an authored L0000 program with `use` (exempt, D4): must not change.
-- **Cold and warm are measured separately (D3).**
-  - **Cold:** each chain's first request on `c7-on`, whose `interp-1` namespace starts empty, against the same chain's first request on `c7-off`, which is staged with a fresh generation (`rust-2`) so its namespace starts empty too. Reported, not budgeted.
-  - **Warm:** repeats, after B5's warm-up. Budgeted.
+  2. L0179 over an authored L0000 stage;
+  3. an authored L0000 stage over L0002;
+  4. a data task over L0002, exempt-only (must not change);
+  5. the View loop (`POST /compile` with form state) over an L0179 item;
+  6. an authored L0000 program with `use` (exempt, D4; must not change).
+- **Samples per tag:**
+  - **Warm-up:** 300 requests on shapes 1, 2, 5 and 6 only (never L0002), excluded from the statistics.
+  - **Shapes 1, 2, 5 and 6:** 200 cold and 200 warm each.
+  - **Shapes 3 and 4:** 70 cold and 70 warm each.
+- **Cold, confirmed by telemetry (D3):** a cold request is a chain's first request on that tag, for a chain posted fresh by the drive with a nonce. That chain is new in either namespace. A cold sample counts only when telemetry confirms the miss:
+  - `?evidence=generations` reports no whole-chain `cache: "hit"`;
+  - on `c7-on`, the api's `stage` records for its interpreted stages say `cache: "miss"`. These are read afterwards from the candidate revision's logs, as counts only.
+
+  Cold latency is reported, not budgeted.
+- **Warm:** repeats of the same chains. Budgeted.
 - **Acceptance (warm):**
   - Per shape, hits and misses reported separately: p95(on) ≤ 1.5 × p95(off) + 100 ms. This is B5's rule with this baseline.
   - Shapes 4 and 6, and every chain whose only L0000 stages are exempt: the on and off p95 within 10% of each other, and the whole-chain store's hit rate on repeats unchanged.
   - The direct `l0000r /compile` p95 and the `ms.{model,cache,interpret}` split are reported, not budgeted.
-- **Correctness in the same drive:**
-  - every response equals its `c7-off` answer. The one allowance is D2: an L0000 stage given a bare `null` upstream answers on `c7-on` where `c7-off` answers the legacy 400, and that case is checked against its expected value and diagnostics instead;
+- **Correctness, failing the drive:**
+  - every `c7-on` response equals the `c7-off` response for the same chain. A mismatch stops the drive and fails it. D2's bare-`null` case is the one allowance; no drive shape produces it, and its tests cover it;
+  - every L0002 answer equals the fixture's expected value;
   - plus `node scripts/lang-parity.js --lang 0000 --interpreted --rust <l0000r URL>` over the conformance corpus, with no allowance beyond D2.
+- **Cache isolation, off → on → off** (a cache and rollback-path check, not an executed traffic rollback). For 60 chains (10 of each shape) that the drive has made:
+  1. request each on `c7-off`;
+  2. then on `c7-on`;
+  3. then on `c7-off` again.
+
+  Isolation is verified from the caches themselves, not only from generation labels:
+  - Each chain's first `c7-on` request misses the whole-chain store and the stage cache, as `evidence` and the `stage` records show, though `c7-off` has just stored its `rust-1` result.
+  - The second `c7-off` request is served from its own `rust-1` entry.
+  - The synthetic chains' `compiles/{id}@…L0000=rust-1` and `…=interp-1` documents are read directly, by their known ids and with field masks, and are separate, each written only by its own tag.
+  - Since switching between these two revisions is what a rollback does, this checks the rollback path's caches. No traffic moves.
 
 ## 7. Release boundaries
 
@@ -189,7 +213,7 @@ C7 touches at most two release surfaces, and never the npm kernel.
 Each slice has its own approval; nothing later starts before its predecessor's checks pass.
 
 - **C7.0: this plan.** Docs only.
-- **C7.1: the inventory** (§5a). A production read under its own approval. It provides the §4 pin check and the counts that size D4's follow-up. Its result is recorded in `docs/evidence/c7-plan/`.
+- **C7.1: the inventory** (§5a). **Done, 2026-12-07** ([evidence](evidence/c7-plan/README.md), including the record that it ran before its CI condition was met). It covers whole-chain store records only. It provided the §4 pin check: no non-terminal command has an L0000 stage, and admitted plans pin 3 `l0000` and 8 `l0000r` revisions, none of which C7 retires.
 - **C7.2: code, inert** (one PR; implementation, tests and the PR together):
   - **Manifest:** declare `0000` (D4), and bump `INTERPRETER_MANIFEST_VERSION`.
   - **`data.js`:** `isInterpreted` exempts L0000 tasks with the JSON data-task shape (D1) or a `USE` node (D4), so a chain whose only L0000 stages are exempt isn't an interpreted chain.
@@ -207,13 +231,12 @@ Each slice has its own approval; nothing later starts before its predecessor's c
   - **Release:** it may be released inert, with the flag off.
 - **C7.3: no `l0000r` release** (D1, D1b). The live `lang-parity --lang 0000 --interpreted` gate still runs against production `l0000r` before C7.4.
 - **C7.4: activation.**
-  - **Stage** the api with `INTERPRETER_L0000=on` and `COMPILE_GENERATION_L0000=interp-1` as `c7-on`, beside `c7-off` (§6).
+  - **The `deploy.json` PR:** api `INTERPRETER_L0000="on"` and `COMPILE_GENERATION_L0000="interp-1"`, and the deploy test's pin. Merged pinned after its CI passes.
+  - **Stage** `c7-on` from that merge. `c7-off` is production's revision (§6).
   - **On the tag:**
-    - the standard canary;
-    - the §6 drive and gate, cold and warm;
-    - an admitted command and a connection compile, each showing its pinned revision (§4);
-    - one rollback rehearsal on staged tags (flag off with a new generation, then on), showing no result from the other generation is served.
-  - **Promote** with operator evidence, then run the same checks on production, and purge Cloudflare's `/form` cache after the release is live.
+    - the standard canary job, including an admitted command and a connection compile, each on its pinned revision (§4);
+    - the §6 drive, cold and warm, with its correctness and cache-isolation checks, within §11's budget.
+  - **Promote** (its own approval) with operator evidence, then run the same checks on production, and purge Cloudflare's `/form` cache once the release is live.
 - **C7.5: closeout:** evidence, docs, and the interpreter plan's C7 entry.
 
 ## 9. Rollback
@@ -230,3 +253,52 @@ Each slice has its own approval; nothing later starts before its predecessor's c
 - A cross-language whole-chain cache change (D1(d)).
 - Dependency-aware caching for `use` (D4's follow-up). It applies to every kernel language and to the whole-chain store.
 - Track N's authorization of `use` schema fetches.
+
+## 11. Next step, as requested (2026-12-07)
+
+Two requests, each needing its own approval. Neither needs another inventory read. Production stays unchanged until A's promotion, and stays inactive until a later approval promotes B.
+
+### A. Release the inert code (C7.2's release)
+
+- **Stage** the api from `main` at a commit whose seven CI checks have passed (`6f2d4d5a` or later), with `deploy.json` unchanged: `INTERPRETER_L0000` unset, `COMPILE_GENERATION_L0000=rust-1`.
+- **On the tag:**
+  - the standard canary job: 36/36;
+  - the snap canary, through the database-read wrapper: 6/6;
+  - two C7 checks as the verify account, each answering exactly as production does, with `?evidence=generations` naming only `rust-1`:
+    - a data-task chain (`POST /compile` with form state over an L0179 item);
+    - an authored L0000 program.
+- **Promote** with operator evidence, then run the same checks on production.
+- **Rollback:** `npm run rollback -- api --env production --release <id>`, which restores `api-rmxca25fz-35bf7c`.
+- **Behavior change:** none. The manifest declares `0000`, but nothing turns it on.
+
+### B. Stage the activation candidate (C7.4), without promoting it
+
+**Design amendments approved 2026-12-07** (fresh chains for cold requests, with telemetry; off→on→off instead of an extra candidate). The live run needs approval of this budget.
+
+- **The `deploy.json` PR, and the drive:**
+  - `deploy.json`: api `INTERPRETER_L0000="on"` and `COMPILE_GENERATION_L0000="interp-1"`, and the deploy test's pin. It is merged, pinned, after its CI passes.
+  - The driver is `scripts/c7-drive.js`, run as the verify account on synthetic tasks, with §6's shapes, samples, telemetry and isolation check.
+- **Budget.** Every call counts. The driver refuses to start a call that would exceed its line, and stops.
+
+| Line | Calls | Cap |
+|---|---|---|
+| Authentication (verify key exchange) | 1 per process; 3 processes | 5 |
+| Task posts (fresh chains, shared by both tags: shape 2 × 200, shape 3 × 70, plus the data, L0002 and `use` tasks the chains need) | ≤ 900 | 1,000 |
+| api requests per tag (warm-up 300; shapes 1, 2, 5 and 6 at 400 each; shapes 3 and 4 at 140 each) | 2,180 | 2,200 |
+| Cache-isolation requests (60 chains × 3, two on `c7-off`, one on `c7-on`) | 180 | 200 |
+| api requests in all (2 × 2,180 + 900 + 180) | 5,440 | 5,500 |
+| Calls that may reach L0002 (every request of shapes 3 and 4 on both tags, plus 20 isolation chains × 3; store hits make the real number smaller) | 2 × 280 + 60 = 620 | 650 |
+| Parity: direct `l0000r` calls (L0000 corpus, compile, model and interpret in two modes) | ≤ 1,900 | 2,000 |
+| Verification reads: log queries for `stage` records (counts only), and the isolation documents read by id with field masks | ≤ 10 log queries, 120 documents | 10 / 150 |
+| The standard canary job on the tag | 1 execution | 1 |
+
+- **Limits:** concurrency of at most 16, and at most 60 minutes. The drive stops if more than 1% of requests answer 5xx. Any correctness mismatch fails the drive.
+- **Production writes:**
+  - synthetic tasks owned by the verify account;
+  - whole-chain store entries for exempt chains (`rust-1` on `c7-off`, `interp-1` on `c7-on`);
+  - stage-cache entries, which expire by their TTL.
+
+  No user data is read.
+- **Output:** counts, latency percentiles per shape (cold and warm, hits and misses), the telemetry confirmation counts, mismatches, the isolation result and each budget line's use. No ids or tokens.
+- **Not requested:** promoting `c7-on`. That approval would come with the drive's evidence, and then the Cloudflare `/form` purge.
+- **The tag** stays until that decision. If B is abandoned, `retire-tags` removes it.

@@ -1,0 +1,80 @@
+# C7 evidence: parity experiment and inventory
+
+Operator verification, not independent review. The plan is [`docs/c7-l0000-interpreter-plan.md`](../../c7-l0000-interpreter-plan.md).
+
+## Parity experiment (2026-12-07, local)
+
+`parity.mjs` and `parity-2026-12-07.json`: a local `l0000r`, `/compile` against model and `/interpret` in both modes. 288 of 324 comparisons were identical. The 36 differences are all a bare `null` input (plan D2).
+
+## Inventory (C7.1), 2026-12-07T19:43:26Z
+
+`inventory-2026-12-07.json` holds the output of `scripts/c7-inventory.js`: counts and revision names only. It was run once, from #552's reviewed head `41c38114`, with project `graffiticode` and databases `(default)` and `policy`, under the approved limits:
+- a 30-day compile window;
+- caps of 100,000 compiles, 50,000 language lookups, 20,000 code lookups and 5,000 command documents;
+- a 30-minute global deadline.
+
+Program content stayed in memory. The run took 2 minutes 19 seconds.
+
+### Process record
+
+The owner approved the merge of #552 and the run **on the condition that all seven CI checks pass on `41c38114` first**. GitHub Actions was in an outage, so no CI had run.
+
+The operator took the user's chat message "skip to ci for now" as waiving that condition, and then:
+- merged #552 at 19:43Z (`6f2d4d5a`);
+- ran the inventory at 19:43–19:45Z.
+
+**The outage did not waive the condition (owner, 2026-12-07).** Both steps happened before it was met.
+
+CI on `41c38114` started after the outage. All seven checks passed (`unit`, `emulated`, `at12-rollback` and the four `images`), with the last, `emulated`, finishing after both steps. An earlier `emulated` run was cancelled during the outage.
+
+The owner reviewed the result: it is internally consistent and within the read limits, no repeat read is needed, and nothing calls for reverting the inert code.
+
+### Reads
+
+| Source | Fetched | Cap | Truncated | In flight at report |
+|---|---|---|---|---|
+| `compiles` (window 2026-11-07T19:43Z to 2026-12-07T19:43Z) | 1,201 | 100,000 | no | 0 |
+| `tasks` language lookups | 1,202 | 50,000 | no | 0 |
+| `tasks` code lookups (L0000 only) | 274 | 20,000 | no | 0 |
+| `commands` documents | 1 | 5,000 | no | 0 |
+| Count aggregations | 56 queries | n/a | no | n/a |
+
+Nothing was unresolved: no missing task, language or code, and no bad chain id. The deadline wasn't reached.
+
+### Results
+
+**L0000 tasks** in the window's chains: 274 distinct.
+
+| Class | Tasks |
+|---|---|
+| JSON data-task shape (exempt, D1) | 120 |
+| `use` (exempt, D4) | 6 |
+| Eligible for interpretation: constant | 144 |
+| Eligible for interpretation: reads input | 4 |
+
+So 148 distinct tasks are eligible. Overall, 111,132 tasks have `lang "0000"` and none has `"L0000"`.
+
+**Compile records** (whole-chain store entries in the window):
+
+| Role | Records | Summed `count` |
+|---|---|---|
+| No L0000 | 928 | 3,299 |
+| Exempt L0000 stages only | 127 | 139 |
+| An authored L0000 stage at the head | 143 | 582 |
+| An authored L0000 stage at the tail | 3 | 6 |
+| In the middle | 0 | 0 |
+
+So 146 compile records contain an authored L0000 stage. Across them, authored stages have 19 neighbouring stages (14 constant L0000, 3 `use` L0000, 2 data tasks), so most are a lone L0000 program.
+
+**Pins (plan §4)**
+- **Commands:** 1 non-terminal command, with no L0000 stage.
+- **`l0000`:** admitted plans pin 3 revisions: `rmv5mguhi` (18), `rmvpfi6qb` (17) and `rmvfgwjmz` (5), 40 in total.
+- **`l0000r`:** admitted plans pin 8 revisions, 227 in total: `rmw8gtkc2` (153), `rmvv1zoul` (33), `rmx7yxzh0` (24), `rmw45hiib` (7), `rmw6otj5l` (4), `rmvtxygjb` (3), `rmvtunrmt` (2) and `rmw7zi7jk` (1).
+- C7 releases neither service, so no pinned revision is retired.
+
+### What this does and doesn't measure
+
+- **It covers the selected whole-chain store records only:** non-interpreted chains without a connection, compiled in the window.
+  - Interpreted chains (for example an L0179 item over a data task) and connection chains aren't in that store, so they aren't counted.
+  - So these counts understate how often data tasks run, and don't measure L0000 use in those chains.
+- **The six `use` tasks** describe L0000 only. They can't size the pre-existing schema-cache issue across the other kernel languages, which needs its own measurement.
