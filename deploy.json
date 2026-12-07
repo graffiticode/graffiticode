@@ -621,6 +621,11 @@
           "milestone": "I-installations",
           "commit": "ba8f487d3610f6c79c2340b53a52f93f28c70de7",
           "floor": true
+        },
+        {
+          "milestone": "I-installations-2",
+          "commit": "a080e724e17c6f092a49f575c1e8dd50bd6f13d6",
+          "floor": true
         }
       ],
       "requires": [
