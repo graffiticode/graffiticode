@@ -116,6 +116,15 @@ describe("render grants", () => {
     await withGrant(request(app).post("/preview/sign").send({}), grant).expect(403);
   });
 
+  // GET /model reads with the caller's own task-read auth only (console Model
+  // tab, plan PR B): a grant is a render context, and a model isn't a render.
+  it("is refused on GET /model", async () => {
+    const id = await privateTask();
+    const res = await withGrant(request(app).get("/model").query({ id }), await grantFor(id)).expect(403);
+    expect(res.body.error.message).toBe("render-grant-not-allowed");
+    expect(res.headers["cache-control"]).toBe("no-store");
+  });
+
   it("accepts only a valid render grant from Policy's keys", async () => {
     const id = await privateTask();
     const session = await issueToken(signer, "session", { sub: OWNER, lang: "0013", inv: "i", stg: "s0", rv: 1, fns: [], cv: 3, pld: "p" });
