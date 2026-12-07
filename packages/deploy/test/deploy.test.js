@@ -592,6 +592,15 @@ test("every api entry in the repository's deploy.json sets COMMAND_SCOPES or rem
     "the api's L0013 commands need the C5d-v9 floor");
 });
 
+// C7 activation (docs/c7-l0000-interpreter-plan.md, D3): L0000's interpreter comes on with
+// its own generation, interp-1, never without one; the manifest declares 0000, and the api
+// keeps its JSON data-task shape and `use` programs on the legacy path.
+test("deploy.json: production interprets L0000 under interp-1", async () => {
+  const raw = JSON.parse(await readFile(new URL("../../../deploy.json", import.meta.url), "utf8"));
+  const api = raw.services.api;
+  assert.deepEqual([api.env.INTERPRETER_L0000, api.env.COMPILE_GENERATION_L0000], ["on", "interp-1"]);
+});
+
 // B6 slice 5 (the owner's review of #389): before any repair exists, Policy's
 // floor is slice 4's merge, the first Policy that guards and settles repairs.
 // Rolling back to slice 3's or slice 2's Policy is refused, with or without
