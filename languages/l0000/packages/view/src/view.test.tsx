@@ -14,12 +14,14 @@ import type { FormProps } from "./view";
 let renders = 0;
 let lastData: any;
 let lastExpired: boolean | undefined;
+let lastErrors: any[] | undefined;
 let apply!: (a: { type: string; args?: any }) => void;
 
 const CountingForm = ({ state }: FormProps) => {
   renders++;
   lastData = state.data;
   lastExpired = state.expired;
+  lastErrors = state.errors;
   apply = state.apply;
   return <div data-testid="form">{JSON.stringify(state.data)}</div>;
 };
@@ -37,7 +39,7 @@ async function loadView() {
 const setSearch = (qs: string) => window.history.replaceState({}, "", `/form${qs}`);
 const tick = (ms: number) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 
-beforeEach(() => { renders = 0; lastData = undefined; lastExpired = undefined; setSearch(""); });
+beforeEach(() => { renders = 0; lastData = undefined; lastExpired = undefined; lastErrors = undefined; setSearch(""); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 /**
@@ -969,5 +971,64 @@ describe("host protocol v2", () => {
     await tick(20);
     expect(results().map((m) => [m.outcome, m.editSeq])).toEqual([["accepted", 2]]);
     expect(results()[0].data).toEqual({ a: 3 });
+  });
+
+  test("each failed Retry posts its own load-failed, with its reason", async () => {
+    // The first failure is SWR's error; a Retry that fails again must not be masked by it.
+    let loads = 0;
+    stubProtocol({ load: null });
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      loads++;
+      if (loads <= 2) return { json: async () => ({ status: "error", error: { message: `outage ${loads}` } }) };
+      return { json: async () => ({ status: "success", data: { a: 1 } }) };
+    }) as any);
+    await mount();
+    await waitFor(() => expect(statuses()).toContain("load-failed"));
+    await act(async () => { screen.getByRole("button", { name: "Retry" }).click(); });
+    await waitFor(() => expect(statuses().filter((p) => p === "load-failed")).toHaveLength(2));
+    expect(statuses()).toEqual(["loading", "load-failed", "loading", "load-failed"]);
+    const failures = of("view-status", (m) => m.phase === "load-failed").map((m) => m.reason);
+    expect(failures[0]).toMatch(/outage 1/);
+    expect(failures[1]).toMatch(/outage 2/);
+    expect(screen.getByRole("alert").textContent, "the screen shows the latest failure").toMatch(/outage 2/);
+    // A third try succeeds.
+    await act(async () => { screen.getByRole("button", { name: "Retry" }).click(); });
+    await waitFor(() => expect(statuses().at(-1)).toBe("loaded"));
+    expect(statuses().slice(4)).toEqual(["loading", "loaded"]);
+  });
+
+  test("a superseded edit's diagnostics or failure is neither posted nor shown", async () => {
+    // Edit 2 is queued before edit 1's compile finishes, in the same batch. Edit 1's outcome
+    // (and its errors) must be dropped; only edit 2's is reported.
+    const outcomes = {
+      diagnostics: () => ({ status: "success", data: { data: null, errors: [{ message: "edit 1 is bad" }] } }),
+      failed: () => { throw new Error("edit 1 network down"); },
+    };
+    for (const [name, first] of Object.entries(outcomes)) {
+      posted.length = 0;
+      cleanup();
+      const { release } = stubProtocol({
+        load: { status: "success", data: { a: 1 } },
+        gated: true,
+        respond: (p, n) => (n === 1 ? first() : { status: "success", data: p }),
+      });
+      await mount();
+      await waitFor(() => expect(statuses()).toContain("loaded"));
+      await act(async () => { apply({ type: "update", args: { a: 2 } }); });
+      await tick(10);
+      await act(async () => {
+        apply({ type: "update", args: { b: 5 } });
+        release();
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      await tick(10);
+      expect(results(), `${name}: edit 1's outcome was posted`).toHaveLength(0);
+      expect(lastErrors, `${name}: edit 1's errors reached the Form`).toEqual([]);
+      // Edit 2's own compile answers.
+      await act(async () => { release(); });
+      await waitFor(() => expect(results()).toHaveLength(1));
+      expect(results()[0], name).toMatchObject({ outcome: "accepted", editSeq: 2, data: { a: 2, b: 5 } });
+      expect(lastErrors).toEqual([]);
+    }
   });
 });
