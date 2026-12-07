@@ -9,13 +9,14 @@ import { taskRequiresProtected } from "@graffiticode/common/protected-registry";
 import { buildModelCache } from "./model-cache.js";
 import { buildDataApi } from "./data.js";
 import {
-  NO_STORE, PERMANENT, combineRestrictions, getInterpreterLanguages, interpretedRestrictions, legacyRestrictions,
+  NO_STORE, PERMANENT, combineRestrictions, getInterpreterLanguages, hasUseNode, interpretedRestrictions, legacyOnlyTask, legacyRestrictions,
   permanent, sharable, stageCacheKey, withoutStageMetadata,
 } from "./interpret.js";
 import { buildMemoryStageResultStorer } from "./storage/stage-results.js";
 import { buildMemoryArtifactStorer } from "./storage/artifacts.js";
 import buildDataRoute from "./routes/data.js";
 import buildCompileRoute from "./routes/compile.js";
+import { dataTask } from "./routes/chain.js";
 
 // 0900, 0901 and 0902 are interpreters; 0000 is not declared, so it is legacy.
 /** @type {Record<string, import("@graffiticode/common/interpreter-manifest").InterpreterDeclaration>} */
@@ -63,7 +64,7 @@ const NOW = Date.parse("2026-10-29T12:00:00Z");
 const HOUR = 60 * 60 * 1000;
 
 /** @param {any} [opts] */
-const setup = ({ env = ON, generations = {}, compileReply, interpretReply, revisions = {}, now = () => NOW, ...rest } = {}) => {
+const setup = ({ env = ON, declarations = DECLARATIONS, generations = {}, compileReply, interpretReply, revisions = {}, now = () => NOW, ...rest } = {}) => {
   // The order every language server was called in.
   const calls = [];
   const stages = [];
@@ -97,8 +98,8 @@ const setup = ({ env = ON, generations = {}, compileReply, interpretReply, revis
     compile,
     interpreter,
     stageResults,
-    getInterpreterLanguages: () => getInterpreterLanguages(env, DECLARATIONS),
-    declarations: DECLARATIONS,
+    getInterpreterLanguages: () => getInterpreterLanguages(env, declarations),
+    declarations,
     getLanguageGenerations: () => generations,
     onStage: record => stages.push(record),
     now,
@@ -171,8 +172,10 @@ describe("interpret.js", () => {
       expect([...getInterpreterLanguages({ INTERPRETER_L0900: "on", INTERPRETER_L0901: "off" }, DECLARATIONS)]).toEqual(["0900"]);
       // Not declared, or not "on": off.
       expect([...getInterpreterLanguages({ INTERPRETER_L0000: "on", INTERPRETER_L0900: "yes" }, DECLARATIONS)]).toEqual([]);
-      // The production manifest: the C1 and C2 languages may be turned on; L0000 isn't declared (C7).
-      expect([...getInterpreterLanguages({ INTERPRETER_L0003: "on", INTERPRETER_L0010: "on", INTERPRETER_L0014: "on", INTERPRETER_L0174: "on", INTERPRETER_L0175: "on", INTERPRETER_L0177: "on", INTERPRETER_L0178: "on", INTERPRETER_L0179: "on", INTERPRETER_L0180: "on", INTERPRETER_L0181: "on", INTERPRETER_L0183: "on", INTERPRETER_L0184: "on", INTERPRETER_L0186: "on", INTERPRETER_L0187: "on", INTERPRETER_L0000: "on" })].sort()).toEqual(["0003", "0010", "0014", "0174", "0175", "0177", "0178", "0179", "0180", "0181", "0183", "0184", "0186", "0187"]);
+      // The production manifest: the C1 and C2 languages, and L0000 since C7, may be turned on.
+      expect([...getInterpreterLanguages({ INTERPRETER_L0003: "on", INTERPRETER_L0010: "on", INTERPRETER_L0014: "on", INTERPRETER_L0174: "on", INTERPRETER_L0175: "on", INTERPRETER_L0177: "on", INTERPRETER_L0178: "on", INTERPRETER_L0179: "on", INTERPRETER_L0180: "on", INTERPRETER_L0181: "on", INTERPRETER_L0183: "on", INTERPRETER_L0184: "on", INTERPRETER_L0186: "on", INTERPRETER_L0187: "on", INTERPRETER_L0000: "on" })].sort()).toEqual(["0000", "0003", "0010", "0014", "0174", "0175", "0177", "0178", "0179", "0180", "0181", "0183", "0184", "0186", "0187"]);
+      // Off by default: the manifest declares L0000, the environment doesn't turn it on.
+      expect([...getInterpreterLanguages({ INTERPRETER_L0003: "on" })]).toEqual(["0003"]);
       expect([...getInterpreterLanguages({})]).toEqual([]);
     } finally {
       log.mockRestore();
@@ -1042,5 +1045,134 @@ describe("recompiles under L0158's requested generation (B4)", () => {
     const id = await t.chain([task("0158"), task("0000")]);
     await expect(t.get(id, { generation: "g1", generationDataTask: true })).rejects.toThrow(/data task/);
     expect(t.compile).not.toHaveBeenCalled();
+  });
+});
+
+// C7 (docs/c7-l0000-interpreter-plan.md): L0000 declared and turned on, beside
+// an undeclared legacy language (0002) and a declared interpreter (0900).
+describe("L0000 interpreted (C7)", () => {
+  const C7 = { ...DECLARATIONS, "0000": { interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "immutable" } } };
+  const ENV = { INTERPRETER_L0000: "on", INTERPRETER_L0900: "on" };
+  // Fake servers that don't read the program (the parser's node ids aren't the harness's).
+  const c7 = (/** @type {any} */ more = {}) => setup({
+    env: ENV,
+    declarations: C7,
+    compileReply: ({ lang, data }) => ({ data: { by: lang, from: data }, errors: [] }),
+    interpretReply: ({ lang, input, mode }) => ({ data: { by: lang, mode, from: input }, errors: [], revision: "r1" }),
+    ...more,
+  });
+  // An authored L0000 program: `data {a: 1}..`.
+  // As the parser writes them.
+  const authored = { lang: "0000", code: { 2: { tag: "TAG", elts: ["a"] }, 3: { tag: "NUM", elts: ["1"] }, 9: { tag: "BINDING", elts: [2, 3] }, 10: { tag: "RECORD", elts: [9] }, 11: { tag: "DATA", elts: [10] }, 13: { tag: "EXPRS", elts: [11] }, 14: { tag: "PROG", elts: [13] }, root: 14 } };
+  // `data use "0179"..`, and `data {a: 1}..` with an unreachable `use` node.
+  const withUse = { lang: "0000", code: { 3: { tag: "STR", elts: ["0179"] }, 5: { tag: "USE", elts: [3] }, 7: { tag: "DATA", elts: [5] }, 9: { tag: "EXPRS", elts: [7] }, 10: { tag: "PROG", elts: [9] }, root: 10 } };
+  const unreachableUse = { lang: "0000", code: { ...authored.code, 20: { tag: "STR", elts: ["0179"] }, 21: { tag: "USE", elts: [20] } } };
+  const seq = t => t.calls.map(c => `${c.call}:${c.lang}`);
+
+  it("exempts the JSON data-task shape and any program with a use node; nothing else", () => {
+    expect(legacyOnlyTask(dataTask({ a: 1 }))).toBe(true);
+    // The same shape written by hand is exempt too: the rule is the shape, not who made it.
+    expect(legacyOnlyTask({ lang: "L0000", code: { 1: { tag: "STR", elts: ["[1,2]"] }, 2: { tag: "JSON", elts: [1] }, root: 2 } })).toBe(true);
+    expect(legacyOnlyTask(withUse)).toBe(true);
+    expect(legacyOnlyTask(unreachableUse)).toBe(true);
+    expect(hasUseNode(unreachableUse.code)).toBe(true);
+    expect(legacyOnlyTask(authored)).toBe(false);
+    // JSON over something other than one string literal isn't the shape.
+    expect(legacyOnlyTask({ lang: "0000", code: { 1: { tag: "STR", elts: ["{}"] }, 2: { tag: "JSON", elts: [1] }, 3: { tag: "EXPRS", elts: [2] }, root: 3 } })).toBe(false);
+    // Only L0000's: another language's JSON or use is its own business.
+    expect(legacyOnlyTask({ ...dataTask({}), lang: "0179" })).toBe(false);
+    expect(legacyOnlyTask({ ...withUse, lang: "0179" })).toBe(false);
+  });
+
+  it("keeps a data-task-only chain exactly as today: legacy compiles, the whole-chain store, held immutable", async () => {
+    const t = c7();
+    const id = await t.chain([task("0002"), dataTask({ a: 1 })]);
+    const action = {};
+    const first = await t.get(id, { action });
+    expect(seq(t)).toEqual(["compile:0000", "compile:0002"]);
+    expect(t.interpreter.model).not.toHaveBeenCalled();
+    expect(t.compileStorer.entries.has(id)).toBe(true);
+    expect(action.noStore).toBeUndefined();
+    expect(t.stages).toEqual([]);
+    await expect(t.get(id)).resolves.toEqual(first);
+    expect(t.compile).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a chain whose only L0000 stage uses a schema on the legacy path, the use node reachable or not", async () => {
+    for (const l0000 of [withUse, unreachableUse]) {
+      const t = c7();
+      const id = await t.chain([task("0002"), l0000]);
+      await t.get(id);
+      expect(seq(t)).toEqual(["compile:0000", "compile:0002"]);
+      expect(t.compileStorer.entries.has(id)).toBe(true);
+    }
+  });
+
+  it("interprets an authored head over the data task: present at the head, the data task still compiled", async () => {
+    const t = c7();
+    const id = await t.chain([authored, dataTask({ a: 2 })]);
+    const action = {};
+    await t.get(id, { action });
+    expect(seq(t)).toEqual(["compile:0000", "model:0000", "interpret:0000"]);
+    expect(t.calls[2].mode).toBe("present");
+    expect(t.stages.map(r => [r.stage, r.run])).toEqual([["s1", "legacy"], ["s0", "interpret"]]);
+    // An interpreted chain: never in the whole-chain store, held only under a generations URL.
+    expect(t.compileStorer.entries.size).toBe(0);
+    expect(action.noStore).toBe(true);
+  });
+
+  it("interprets an authored stage in the middle and at the tail in evaluate, beside legacy and interpreted stages", async () => {
+    const t = c7();
+    await t.get(await t.chain([task("0900"), authored, dataTask({ a: 3 })]));
+    expect(seq(t)).toEqual(["compile:0000", "model:0000", "interpret:0000", "model:0900", "interpret:0900"]);
+    expect(t.calls.filter(c => c.call === "interpret").map(c => `${c.lang}:${c.mode}`)).toEqual(["0000:evaluate", "0900:present"]);
+    const u = c7();
+    await u.get(await u.chain([task("0002"), authored]));
+    expect(seq(u)).toEqual(["model:0000", "interpret:0000", "compile:0002"]);
+    expect(u.calls[1]).toEqual(expect.objectContaining({ input: {}, mode: "evaluate" }));
+  });
+
+  it("stays on the legacy compile with the flag off, though declared", async () => {
+    const t = c7({ env: {} });
+    const id = await t.chain([authored, dataTask({ a: 4 })]);
+    await t.get(id);
+    expect(seq(t)).toEqual(["compile:0000", "compile:0000"]);
+    expect(t.compileStorer.entries.has(id)).toBe(true);
+  });
+
+  it("never interprets through a connection", async () => {
+    const t = c7({ allocateInvocation: jest.fn(async () => ({ invocationId: "inv-1", invocationToken: "t", seq: 1, ownerUid: "u" })) });
+    await t.get(await t.chain([task("0002"), authored]), { connectionId: "conn-1", auth: { uid: "u" } });
+    expect(t.interpreter.model).not.toHaveBeenCalled();
+    expect(seq(t)).toEqual(["compile:0000", "compile:0002"]);
+  });
+
+  describe("D2: a bare null input is interpreted normally", () => {
+    it("gives an authored stage null as its exact input, and returns its value and diagnostics as it answers them", async () => {
+      const D = { message: "Error in JSON operation: key must be a string at line 1 column 2", from: 0, to: 4 };
+      const t = c7({
+        compileReply: () => null,
+        interpretReply: ({ input }) => (input === null ? { data: { a: 1 }, errors: [D], revision: "r1" } : { data: "unexpected", errors: [], revision: "r1" }),
+      });
+      const result = await t.get(await t.chain([authored, task("0002")]));
+      expect(seq(t)).toEqual(["compile:0002", "model:0000", "interpret:0000"]);
+      expect(t.calls[2].input).toBeNull();
+      expect(result).toEqual({ data: { a: 1 }, errors: [D] });
+    });
+
+    it("never runs the stage after an upstream blocking error", async () => {
+      const t = c7({ compileReply: () => ({ data: null, errors: [{ message: "refused", from: -1, to: -1 }] }) });
+      const result = await t.get(await t.chain([authored, task("0002")]));
+      expect(seq(t)).toEqual(["compile:0002"]);
+      expect(result.errors).toEqual([{ message: "refused", from: -1, to: -1 }]);
+    });
+
+    it("runs the stage on a non-blocking envelope, passed exactly (DATA reads its null data as unbound)", async () => {
+      const W = { message: "deprecated", from: 0, to: 1, severity: "warning" };
+      const t = c7({ compileReply: () => ({ data: null, errors: [W] }) });
+      await t.get(await t.chain([authored, task("0002")]));
+      expect(seq(t)).toEqual(["compile:0002", "model:0000", "interpret:0000"]);
+      expect(t.calls[2].input).toEqual({ data: null, errors: [W] });
+    });
   });
 });

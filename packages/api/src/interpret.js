@@ -12,6 +12,8 @@ import { canonicalDigest } from "@graffiticode/common/canonical";
 import {
   INTERPRETER_DECLARATIONS, capCacheClass, interpreterDeclarationFor, stricterCacheClass,
 } from "@graffiticode/common/interpreter-manifest";
+import { normalizeLang } from "./admission.js";
+import { isGeneratedDataTask } from "./generation.js";
 
 const FLAG_RE = /^INTERPRETER_L(\d{4})$/;
 
@@ -36,6 +38,24 @@ export const getInterpreterLanguages = (env = process.env, declarations = INTERP
   }
   return langs;
 };
+
+// Whether a program's pool has a `use` node, reachable or not.
+export const hasUseNode = code =>
+  Boolean(code) && typeof code === "object" &&
+  Object.entries(code).some(([key, node]) => key !== "root" && node && typeof node === "object" && node.tag === "USE");
+
+// L0000 tasks that stay on the legacy path even with INTERPRETER_L0000 on
+// (docs/c7-l0000-interpreter-plan.md):
+//   - the JSON data-task shape (D1): `JSON` over one string literal, whether
+//     the API generated it from a request's `data` or someone wrote it. A
+//     chain whose only L0000 stages are exempt isn't an interpreted chain, so
+//     the whole-chain store keeps serving it;
+//   - a program with a `use` node (D4): its schema fetch is cached by the
+//     language server for an hour, but neither that expiry nor the schema's
+//     version reaches the stage cache's key, so its result could outlive the
+//     schema it was validated against.
+export const legacyOnlyTask = task =>
+  normalizeLang(task?.lang) === "0000" && (isGeneratedDataTask(task) || hasUseNode(task?.code));
 
 // What a result may be cached as, and until when (epoch ms, or null for no
 // expiry). A chain's result carries the strictest class and earliest expiry of

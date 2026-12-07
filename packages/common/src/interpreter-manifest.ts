@@ -31,7 +31,7 @@
 //                approved producer -> interpreter pairs. One mapping drives
 //                both routing and provenance checks.
 
-export const INTERPRETER_MANIFEST_VERSION = 12;
+export const INTERPRETER_MANIFEST_VERSION = 13;
 
 // From loosest to strictest.
 export const CACHE_CLASSES = Object.freeze(["immutable", "shared", "private", "no-store"] as const);
@@ -49,6 +49,14 @@ export type InterpreterDeclaration = Readonly<{
 // Languages are added as each is upgraded (plan Track C). A declaration turns
 // nothing on by itself: the API interprets a language only while its
 // INTERPRETER_LNNNN is "on".
+//   0000  C7: the kernel (docs/c7-l0000-interpreter-plan.md). Every model is a
+//         plan (it declares no input independence, D1b), and its results
+//         depend only on the program and its input: immutable in either mode.
+//         Two shapes are never interpreted, whatever this says: the JSON
+//         data-task shape (D1) and any program with a `use` node, whose schema
+//         fetch doesn't reach the stage cache's key or expiry (D4); the API
+//         keeps both on the legacy path (interpret.js, legacyOnlyTask). Inert
+//         until INTERPRETER_L0000=on.
 //   0184  C1: charts. A program that doesn't read its input is a value model;
 //         one that does (`rows data use "0185"`) is a plan the kernel
 //         evaluates. Its results carry nothing that expires or is private, so
@@ -106,6 +114,10 @@ export type InterpreterDeclaration = Readonly<{
 //         `refresh` is passed). Inert until INTERPRETER_L0013=on (C5d
 //         activation step 1).
 export const INTERPRETER_DECLARATIONS: Readonly<Record<string, InterpreterDeclaration>> = Object.freeze({
+  "0000": Object.freeze({
+    interpreter: "interpreter",
+    cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
+  }),
   "0003": Object.freeze({
     interpreter: "interpreter",
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),

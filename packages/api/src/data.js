@@ -16,7 +16,7 @@ import { chainGenerations, checkGeneration, checkGenerationWithDataTask, compile
 import { INTERPRETER_DECLARATIONS, interpreterLangFor } from "@graffiticode/common/interpreter-manifest";
 import {
   NO_STORE, PERMANENT, authorityFor, combineRestrictions, getInterpreterLanguages as readInterpreterLanguages,
-  interpretedRestrictions, legacyRestrictions, permanent, sharable, stageCacheKey, withoutStageMetadata,
+  interpretedRestrictions, legacyOnlyTask, legacyRestrictions, permanent, sharable, stageCacheKey, withoutStageMetadata,
 } from "./interpret.js";
 
 // A result with a blocking error: any error but a warning or a note
@@ -335,7 +335,9 @@ const buildGetData = ({
     // A chain with one is never answered from, or written to, the whole-chain
     // store: its key knows nothing of an interpreted stage's revision, expiry,
     // class or authority. Its stages use the stage cache instead.
-    const isInterpreted = task => !connectionId && interpreterLangs.has(normalizeLang(task.lang));
+    // L0000's JSON data-task shape and its `use` programs never are (C7,
+    // interpret.js legacyOnlyTask).
+    const isInterpreted = task => !connectionId && interpreterLangs.has(normalizeLang(task.lang)) && !legacyOnlyTask(task);
     const interpretedChain = tasks.some(isInterpreted);
     const bypassCache =
       overriding || Boolean(refresh) || Boolean(connectionId) || requiresProtected || interpretedChain;
