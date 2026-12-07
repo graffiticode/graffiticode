@@ -25,7 +25,7 @@ The operator took the user's chat message "skip to ci for now" as waiving that c
 
 **The outage did not waive the condition (owner, 2026-12-07).** Both steps happened before it was met.
 
-CI on `41c38114` started after the outage: six checks passed and `emulated` was still running when this was written. Its result is recorded in the PR that adds this file.
+CI on `41c38114` started after the outage. All seven checks passed (`unit`, `emulated`, `at12-rollback` and the four `images`), with the last, `emulated`, finishing after both steps. An earlier `emulated` run was cancelled during the outage.
 
 The owner reviewed the result: it is internally consistent and within the read limits, no repeat read is needed, and nothing calls for reverting the inert code.
 
