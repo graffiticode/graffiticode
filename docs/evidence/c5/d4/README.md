@@ -1,11 +1,11 @@
 # C5 D4 with C5c: retiring L0013's compile bridge, and the old bucket's grants
 
 **Status: D4 live (2026-12-06, api `rmxca25fz-35bf7c`); C5c incomplete.** The grants are removed and
-the policy and Troubleshooter checks pass, but the old bucket's 33 object ACLs and owners haven't been
-read yet; see [Step 35](../../../capability-policy-iam-review.md#step-35-d4-with-c5c-l0013s-bridge-off-and-the-old-buckets-grants-d4-live-c5c-incomplete-object-acls-not-yet-read).
+the policy and Troubleshooter checks pass. The 33 object ACLs were read on 2026-12-07: six objects are
+owned by the L0013 accounts, which awaits the owner's decision; see [Step 35](../../../capability-policy-iam-review.md#step-35-d4-with-c5c-l0013s-bridge-off-and-the-old-buckets-grants-d4-live-c5c-incomplete-six-objects-owned-by-l0013-accounts).
 The owner waived the rest of the observation window on 2026-12-06; the notice is
 https://github.com/orgs/graffiticode/discussions/548.
-The runbook is [Step 35](../../../capability-policy-iam-review.md#step-35-d4-with-c5c-l0013s-bridge-off-and-the-old-buckets-grants-d4-live-c5c-incomplete-object-acls-not-yet-read).
+The runbook is [Step 35](../../../capability-policy-iam-review.md#step-35-d4-with-c5c-l0013s-bridge-off-and-the-old-buckets-grants-d4-live-c5c-incomplete-six-objects-owned-by-l0013-accounts).
 
 ## The decision (owner, 2026-12-05)
 
