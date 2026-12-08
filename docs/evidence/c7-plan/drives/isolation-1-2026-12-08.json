@@ -1,0 +1,58 @@
+{
+  "project": "graffiticode",
+  "startedAt": "2026-12-08T02:11:20.071Z",
+  "ok": true,
+  "mode": "isolation",
+  "elapsedMs": 39080,
+  "isolation": {
+    "chains": 60,
+    "onFirstMissed": 50,
+    "onFirstExpected": 50,
+    "offSecondHit": 40,
+    "offSecondExpected": 40,
+    "docsChecked": 30,
+    "docsSeparate": 30
+  },
+  "errors": {
+    "requests": 230,
+    "server": 0
+  },
+  "progress": {
+    "phase": "done",
+    "attempted": {
+      "off": 170,
+      "on": 60
+    },
+    "answered": {
+      "off": 170,
+      "on": 60
+    },
+    "confirmed": {
+      "off": 170,
+      "on": 60
+    },
+    "coldAttributed": 0
+  },
+  "budget": {
+    "caps": {
+      "requests:off": 170,
+      "requests:on": 60,
+      "apiTotal": 230,
+      "posts": 50,
+      "isolation": 180,
+      "l0002": 60,
+      "verificationDocs": 60,
+      "auth": 1
+    },
+    "used": {
+      "auth": 1,
+      "apiTotal": 230,
+      "requests:off": 170,
+      "posts": 50,
+      "isolation": 180,
+      "requests:on": 60,
+      "l0002": 60,
+      "verificationDocs": 60
+    }
+  }
+}
