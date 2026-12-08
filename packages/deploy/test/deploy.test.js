@@ -875,13 +875,15 @@ test("Broker's I-installations floor is #566's merge: releasing or rolling back 
   assert.equal((await rollback(floored, latest, { ...h.deps, ...ibHistory })).status, "rolled-back");
 });
 
-test("Policy requires Broker's C5d-refusal, resolved both ways from the repository's deploy.json", async () => {
+test("Policy requires Broker's C5d-refusal and I-installations, resolved both ways from the repository's deploy.json", async () => {
   const root = new URL("../../../", import.meta.url).pathname;
   const policy = await loadConfig({ ...parseArgs(["--plan"]), service: "policy" }, root, {});
-  assert.deepEqual(policy.requires.map(r => [r.service, r.milestone, r.commit]), [["broker", "C5d-refusal", C5D_REFUSAL]]);
+  assert.deepEqual(policy.requires.map(r => [r.service, r.milestone, r.commit]), [["broker", "C5d-refusal", C5D_REFUSAL], ["broker", "I-installations", B_INSTALLATIONS]]);
   const broker = await loadConfig({ ...parseArgs(["--plan"]), service: "broker" }, root, {});
   // Policy's requirement (the api, l0013r and l0176r add theirs for C5d activation, below).
-  assert.deepEqual(broker.requiredBy.filter(r => r.service === "policy").map(r => [r.service, r.milestone, r.commit]), [["policy", "C5d-refusal", C5D_REFUSAL]]);
+  assert.deepEqual(broker.requiredBy.filter(r => r.service === "policy").map(r => [r.service, r.milestone, r.commit]), [["policy", "C5d-refusal", C5D_REFUSAL], ["policy", "I-installations", B_INSTALLATIONS]]);
+  // Only Policy requires Broker's I-installations.
+  assert.deepEqual(broker.requiredBy.filter(r => r.milestone === "I-installations").map(r => r.service), ["policy"]);
   // Broker's own requirement on Policy is unchanged.
   assert.deepEqual(broker.requires.map(r => [r.service, r.milestone]), [["policy", "sexp"]]);
 });
@@ -949,6 +951,34 @@ test("a C5d requirer isn't promoted while a reachable Policy is below C5d-hold o
     assert.equal((await release(c5dRequiring, source, { ...h.deps, cloud, ...c5dHistory })).status, "released", below);
     const after = await releaseCheck(c5dRequiring, { ...h.deps, cloud, ...c5dHistory });
     assert.deepEqual([after.requires, after.ok], [[], true], below);
+  }
+});
+
+// The Policy slice after I2b: Policy lifts its item-scope refusal outside
+// Graffiticode only while every reachable Broker names item objects per
+// installation. A Policy candidate isn't promoted, and release-check fails,
+// while a reachable Broker is below I-installations.
+test("Policy isn't promoted while a reachable Broker is below I-installations", async t => {
+  const requiring = {
+    ...context,
+    requires: [
+      { service: "broker", cloudService: "broker", project: "graffiticode", region: "us-central1", milestone: "C5d-refusal", commit: C5D_REFUSAL },
+      { service: "broker", cloudService: "broker", project: "graffiticode", region: "us-central1", milestone: "I-installations", commit: B_INSTALLATIONS },
+    ]
+  };
+  // The Broker serving before I2b's release was above C5d-refusal and below I-installations.
+  for (const older of [IB_BASE, IB_TIP, C5D_REFUSAL]) {
+    const h = await harness(t);
+    const services = { broker: { "broker-i2b": { commit: B_INSTALLATIONS, percent: 100 }, "broker-old": { commit: older, tag: "old" } } };
+    const cloud = withServices(h, services);
+    await assert.rejects(release(requiring, source, { ...h.deps, cloud, ...ibHistory }), /Requires broker at its I-installations milestone, but broker-old is reachable below it\. Not promoted/, older);
+    assert.equal(promotions(h).length, 0, older);
+    const check = await releaseCheck(requiring, { ...h.deps, cloud, ...ibHistory });
+    assert.deepEqual([check.ok, check.requires], [false, [{ service: "broker", milestone: "I-installations", below: ["broker-old"] }]], older);
+    delete services.broker["broker-old"];
+    assert.equal((await release(requiring, source, { ...h.deps, cloud, ...ibHistory })).status, "released", older);
+    const after = await releaseCheck(requiring, { ...h.deps, cloud, ...ibHistory });
+    assert.deepEqual([after.requires, after.ok], [[], true], older);
   }
 });
 

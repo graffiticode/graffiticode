@@ -334,7 +334,7 @@ describe("workers: another installation's command needs a worker that knows inst
   });
 });
 
-describe("capabilities not yet scoped are refused outside Graffiticode", () => {
+describe("what stays refused outside Graffiticode", () => {
   it("refuses anonymous allocation (owner decision 1)", async () => {
     await denied(policy.allocateCommand({
       caller: GATEWAY,
@@ -353,9 +353,17 @@ describe("capabilities not yet scoped are refused outside Graffiticode", () => {
     }), "anonymous-not-allowed");
   });
 
-  it("refuses item-scoped commands and item reconciliation (until I2b)", async () => {
-    await denied(allocate(ALPHA, { connectionId: null, scopes: 1, lang: "0013" }), "item-scope-unavailable");
-    await denied(policy.reconcile({ caller: CONSOLE, user: { uid: USER }, itemId: "item-1", idempotencyKey: "k", installation: ALPHA }), "item-scope-unavailable");
+  // Since I2b (Broker's I-installations floor, which Policy requires), item
+  // work is no longer refused for a registered installation; an unregistered
+  // one is still refused, even without a connection to check.
+  it("allocates a registered installation's item-scoped command, and refuses an unregistered one's", async () => {
+    const allocated = await allocate(ALPHA, { connectionId: null, scopes: 1, lang: "0013" });
+    expect(allocated).toMatchObject({ protocol: "command" });
+    expect(commandStore.commands.get(allocated.commandId).installation).toBe(ALPHA);
+    await denied(allocate("gamma", { connectionId: null, scopes: 1, lang: "0013" }), "installation-unknown");
+    // Item reconciliation reaches the lookup: there is no such invocation.
+    await denied(policy.reconcile({ caller: CONSOLE, user: { uid: USER }, itemId: "item-1", idempotencyKey: "k", installation: ALPHA }), "invocation-not-found");
+    await denied(policy.reconcile({ caller: CONSOLE, user: { uid: USER }, itemId: "item-1", idempotencyKey: "k", installation: "gamma" }), "installation-unknown");
   });
 });
 

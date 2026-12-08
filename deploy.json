@@ -637,6 +637,10 @@
         {
           "service": "broker",
           "milestone": "C5d-refusal"
+        },
+        {
+          "service": "broker",
+          "milestone": "I-installations"
         }
       ],
       "minInstances": 0,

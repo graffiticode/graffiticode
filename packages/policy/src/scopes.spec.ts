@@ -677,4 +677,24 @@ describe("Broker's reconcile client (C5)", () => {
       { connectionId: "conn-1", invocationId: "inv-1", decisionId: "decision-1" },
     ]);
   });
+
+  // I2b: another installation is named, for either scope; Graffiticode's
+  // bodies (above) are byte for byte as before.
+  it("names another installation for either scope", async () => {
+    const { createBrokerAdminClient } = await import("./index.js");
+    const raw = [];
+    const admin = createBrokerAdminClient({
+      brokerUrl: "https://broker.example",
+      idToken: async () => "token",
+      fetch: (async (_url, init) => { raw.push(init.body); return new Response(JSON.stringify({ status: "success", data: { operations: [] } }), { status: 200 }); }) as any,
+    });
+    await admin.reconcile({ scope: { kind: "item", id: PRIVATE }, installation: "alpha", invocationId: "inv-1", decisionId: "decision-1" });
+    await admin.reconcile({ connectionId: "conn-1", installation: "alpha", invocationId: "inv-1", decisionId: "decision-1" });
+    await admin.reconcile({ connectionId: "conn-1", invocationId: "inv-1", decisionId: "decision-1" });
+    expect(raw).toEqual([
+      JSON.stringify({ scope: { kind: "item", id: PRIVATE }, installation: "alpha", invocationId: "inv-1", decisionId: "decision-1" }),
+      JSON.stringify({ connectionId: "conn-1", installation: "alpha", invocationId: "inv-1", decisionId: "decision-1" }),
+      "{\"connectionId\":\"conn-1\",\"invocationId\":\"inv-1\",\"decisionId\":\"decision-1\"}",
+    ]);
+  });
 });
