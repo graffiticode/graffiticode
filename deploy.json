@@ -102,6 +102,7 @@
         "SWEEP_AUDIENCE": "https://api-sja7fatcta-uc.a.run.app/internal/commands/sweep",
         "SWEEP_CALLERS": "command-sweeper@graffiticode.iam.gserviceaccount.com",
         "POLICY_URL": "https://policy-sja7fatcta-uc.a.run.app",
+        "INSTALLATION_IDENTITY_LENIENT": "1",
         "CHAIN_ADMISSION": "all",
         "CHAIN_ADMISSION_CONNECTIONS": "conn-686c62bc-b447-4dd8-bba8-60fd2b7a3cfd",
         "COMPILE_GENERATION_L0158": "l0158-cutover-1",
@@ -233,7 +234,8 @@
         }
       ],
       "secrets": {
-        "EDGE_AUTH_SECRET": "edge-auth-secret:1"
+        "EDGE_AUTH_SECRET": "edge-auth-secret:1",
+        "INSTALLATION_REGISTRY": "installation-registry:1"
       },
       "requires": [
         {
@@ -243,6 +245,10 @@
         {
           "service": "broker",
           "milestone": "C5d-refusal"
+        },
+        {
+          "service": "policy",
+          "milestone": "I-installations-2"
         }
       ]
     },

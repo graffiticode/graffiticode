@@ -113,11 +113,31 @@ describe("the read path", () => {
     await expect(read(L0000_TASK)).resolves.toEqual({ data: saved, errors: [] });
   });
 
-  it("serves a language that does not sign as stored, with no compile", async () => {
+  it("serves a language that does not sign as stored, with no compile, once Policy authorizes the read", async () => {
     await store();
     await expect(read(L0000_TASK)).resolves.toEqual(STORED);
     expect(compile).not.toHaveBeenCalled();
-    expect(allocateInvocation).not.toHaveBeenCalled();
+    // I3: every read through a connection is authorized, signing or not.
+    expect(allocateInvocation).toHaveBeenCalledWith(expect.objectContaining({ connectionId: expect.any(String), idempotencyKey: "read.inv-run" }));
+  });
+
+  it("answers nothing about a result, not even whether there is one, when Policy refuses the read", async () => {
+    allocateInvocation.mockRejectedValue(new InvocationRefused("connection-installation-mismatch"));
+    expect((await read(L0000_TASK)).errors[0].code).toBe("connection-installation-mismatch");
+    await store({ registryVersion: INCOMPATIBLE });
+    expect((await read(L0000_TASK)).errors[0].code).toBe("connection-installation-mismatch");
+    await store({ invocationId: "inv-run-2" });
+    expect((await read()).errors[0].code).toBe("connection-installation-mismatch");
+    expect((await read(L0000_TASK)).errors[0].code).toBe("connection-installation-mismatch");
+    expect(compile).not.toHaveBeenCalled();
+  });
+
+  it("authorizes a read with no result under one key per task and connection", async () => {
+    await read(L0000_TASK);
+    await read(L0000_TASK);
+    const keys = allocateInvocation.mock.calls.map(([args]) => args.idempotencyKey);
+    expect(keys[0]).toMatch(/^read-none\.[0-9a-f]{40}$/);
+    expect(keys[1]).toBe(keys[0]);
   });
 
   it("serves an artifact made under v8 by default, since v9 declares it compatible", async () => {

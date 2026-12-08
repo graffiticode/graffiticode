@@ -897,7 +897,8 @@ test("the api, l0013r and l0176r require Policy's C5d-hold and Broker's C5d-refu
   const root = new URL("../../../", import.meta.url).pathname;
   for (const service of C5D_REQUIRERS) {
     const loaded = await loadConfig({ ...parseArgs(["--plan"]), service }, root, {});
-    assert.deepEqual(loaded.requires.map(r => [r.service, r.milestone, r.commit]),
+    // C5d's two (the api also requires Policy's I-installations-2, below).
+    assert.deepEqual(loaded.requires.filter(r => r.milestone.startsWith("C5d-")).map(r => [r.service, r.milestone, r.commit]),
       [["policy", "C5d-hold", C5D_HOLD], ["broker", "C5d-refusal", C5D_REFUSAL]], service);
   }
   const policy = await loadConfig({ ...parseArgs(["--plan"]), service: "policy" }, root, {});
@@ -979,6 +980,38 @@ test("Policy isn't promoted while a reachable Broker is below I-installations", 
     assert.equal((await release(requiring, source, { ...h.deps, cloud, ...ibHistory })).status, "released", older);
     const after = await releaseCheck(requiring, { ...h.deps, cloud, ...ibHistory });
     assert.deepEqual([after.requires, after.ok], [[], true], older);
+  }
+});
+
+// I3: the api attests installations to Policy, so it requires Policy's
+// I-installations-2 (I2.2's item, publication and token enforcement, over
+// I2.1's attestation intake). It isn't promoted, and release-check fails,
+// while a reachable Policy is below it.
+test("the api requires Policy's I-installations-2, resolved both ways from the repository's deploy.json", async () => {
+  const root = new URL("../../../", import.meta.url).pathname;
+  const api = await loadConfig({ ...parseArgs(["--plan"]), service: "api" }, root, {});
+  assert.deepEqual(api.requires.map(r => [r.service, r.milestone, r.commit]), [
+    ["policy", "C5d-hold", C5D_HOLD], ["broker", "C5d-refusal", C5D_REFUSAL], ["policy", "I-installations-2", I_INSTALLATIONS_2],
+  ]);
+  const policy = await loadConfig({ ...parseArgs(["--plan"]), service: "policy" }, root, {});
+  assert.deepEqual(policy.requiredBy.filter(r => r.milestone === "I-installations-2").map(r => r.service), ["api"]);
+  // The registry is pinned and lenient identity is on, for I3–I6 only.
+  const raw = JSON.parse(await readFile(new URL("../../../deploy.json", import.meta.url), "utf8"));
+  assert.equal(raw.services.api.secrets.INSTALLATION_REGISTRY, "installation-registry:1");
+  assert.equal(raw.services.api.env.INSTALLATION_IDENTITY_LENIENT, "1");
+});
+
+test("the api isn't promoted while a reachable Policy is below I-installations-2", async t => {
+  const requiring = { ...context, requires: [{ service: "policy", cloudService: "policy", project: "graffiticode", region: "us-central1", milestone: "I-installations-2", commit: I_INSTALLATIONS_2 }] };
+  for (const older of [I_INSTALLATIONS, I2_TIP]) {
+    const h = await harness(t);
+    const services = { policy: { "policy-i22": { commit: I_INSTALLATIONS_2, percent: 100 }, "policy-old": { commit: older, tag: "old" } } };
+    const cloud = withServices(h, services);
+    await assert.rejects(release(requiring, source, { ...h.deps, cloud, ...i2History }), /Requires policy at its I-installations-2 milestone, but policy-old is reachable below it\. Not promoted/, older);
+    assert.equal(promotions(h).length, 0, older);
+    delete services.policy["policy-old"];
+    assert.equal((await release(requiring, source, { ...h.deps, cloud, ...i2History })).status, "released", older);
+    assert.deepEqual((await releaseCheck(requiring, { ...h.deps, cloud, ...i2History })).ok, true, older);
   }
 });
 

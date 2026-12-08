@@ -15,6 +15,7 @@ import { InvocationRefused } from "./invocations.js";
 import { classify } from "@graffiticode/common/failures";
 import { diagnosticFor } from "@graffiticode/common/public-error";
 import { noAudit } from "./audit.js";
+import { createHash } from "node:crypto";
 
 export const signProgram = activity => ({
   1: { tag: "STR", elts: [JSON.stringify(activity)] },
@@ -67,25 +68,20 @@ export const buildReadArtifact = ({ compile, artifactStorer, allocateInvocation,
       return failure("Error: connections are not available on this server.", "connections-unavailable");
     }
     const current = await artifactStorer.getCurrent({ uid, taskId: id, connectionId, registryVersion: REGISTRY_VERSION, compatibleVersions });
-    if (current.status === "missing") {
-      return failure("Error: this version has no result through this connection yet. Save or recompile the item to create one.", "artifact-not-found");
-    }
-    if (current.status === "incompatible") {
-      return failure("Error: this item's result was made by an older version. Recompile the item to update it.", "artifact-incompatible");
-    }
-    const { invocationId } = current.artifact;
-    const content = storedEnvelope(current.artifact);
-    const [head] = tasks;
-    if (!signsEveryRender(head.lang)) {
-      return content;
-    }
-    // One invocation per artifact for all of its views: the key names the
-    // artifact, so repeated views reuse it rather than allocating each time.
+    // Every read through a connection is authorized by Policy first, whatever
+    // the head language and whether or not a result exists (I3): Policy checks
+    // the connection against the request's attested installation and the
+    // service identity, and nothing about the artifact, not even whether there
+    // is one, is answered before it agrees. One invocation per artifact for
+    // all of its views: the key names the artifact, so repeated views reuse
+    // it. With no usable artifact, the key names the task and connection, hashed to
+    // fit Policy's id.
+    const idempotencyKey = current.status !== "ok"
+      ? `read-none.${createHash("sha256").update(`${id}\n${connectionId}`).digest("hex").slice(0, 40)}`
+      : `read.${current.artifact.invocationId}`;
     let invocation;
     try {
-      invocation = await allocateInvocation({
-        authToken, connectionId, taskId: id, options: {}, idempotencyKey: `read.${invocationId}`
-      });
+      invocation = await allocateInvocation({ authToken, connectionId, taskId: id, options: {}, idempotencyKey });
     } catch (e) {
       if (e instanceof InvocationRefused) {
         await audit({ event: "gateway-invocation", outcome: "denied", reason: e.reason, category: classify(e.reason).category, connectionId });
@@ -93,6 +89,17 @@ export const buildReadArtifact = ({ compile, artifactStorer, allocateInvocation,
       }
       await audit({ event: "gateway-invocation", outcome: "failed", reason: "policy-unavailable", category: "unavailable", connectionId });
       return failure("Error: could not authorize this view", "policy-unavailable");
+    }
+    if (current.status === "missing") {
+      return failure("Error: this version has no result through this connection yet. Save or recompile the item to create one.", "artifact-not-found");
+    }
+    if (current.status === "incompatible") {
+      return failure("Error: this item's result was made by an older version. Recompile the item to update it.", "artifact-incompatible");
+    }
+    const content = storedEnvelope(current.artifact);
+    const [head] = tasks;
+    if (!signsEveryRender(head.lang)) {
+      return content;
     }
     return signStored({
       compile, lang: head.lang, content, connectionId, invocationToken: invocation.invocationToken, stage: "read", uid, authToken

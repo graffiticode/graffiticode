@@ -110,7 +110,9 @@ beforeEach(async () => {
     req.auth = { context: uid ? { uid } : null };
     next();
   });
-  app.use("/publications", publicationsRouter({ taskStorer, artifactStorer, publications }));
+  // Authorization before publishing (I3), as the api's allocation asks Policy.
+  const allocateInvocation = asGateway(({ authToken, ...rest }) => policy.allocateInvocation({ caller: GATEWAY, user: { uid: authToken }, inputDigest: "0".repeat(64), ...rest }));
+  app.use("/publications", publicationsRouter({ taskStorer, artifactStorer, publications, allocateInvocation }));
 });
 
 // What an explicit run through the connection leaves behind.

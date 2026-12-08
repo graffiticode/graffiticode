@@ -33,6 +33,12 @@ export default async ctx => {
   const auth = { ...invoke, Authorization: token };
   const value = { verify: `run-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`, uid: VERIFY_UID };
 
+  // I3: the candidate loaded its pinned installation registry.
+  const installations = await request({ fetch, base, path: "/installations", headers: invoke });
+  check(installations.status === 200 && Number.isInteger(installations.json?.revision) && typeof installations.json?.lenient === "boolean",
+    `GET /installations: expected a registry revision, got ${installations.status} ${installations.text.slice(0, 200)}`);
+  log(`  /installations: registry revision ${installations.json.revision}, lenient ${installations.json.lenient}`);
+
   // A fresh private task compiles, uncached.
   const posted = await request({ fetch, base, path: "/task", method: "POST", headers: auth, body: { task: { lang: "0000", code: literal(value) } } });
   const id = posted.json?.data?.id;

@@ -30,11 +30,13 @@ const withTimeout = (promise, ms) => {
 };
 
 // `client` is for tests; production builds one for authUrl.
-/** @param {{ authUrl?: string, client?: { verifyToken: (token: string) => Promise<{ uid: string }> }, timeoutMs?: number }} options */
+/** @param {{ authUrl?: string, client?: { verifyToken: (token: string) => Promise<{ uid: string, token?: { act?: unknown } }> }, timeoutMs?: number }} options */
 export const buildValidateToken = ({ authUrl = "https://auth.graffiticode.com", client = createClient(authUrl), timeoutMs = 5000 }) => {
+  // I3: an act-as token's `act` claim is kept, so the request's installation
+  // can be checked against it (installation.js); others are as before.
   const verify = async token => {
-    const { uid } = await withTimeout(client.verifyToken(token), timeoutMs);
-    return { uid };
+    const { uid, token: claims } = await withTimeout(client.verifyToken(token), timeoutMs);
+    return claims?.act !== undefined ? { uid, act: claims.act } : { uid };
   };
   return async token => {
     try {
