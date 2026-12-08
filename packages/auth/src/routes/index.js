@@ -25,9 +25,9 @@ export const createHttpAuthApp = deps => {
     app.use("/oauth", buildOAuthRouter(deps));
     app.use("/oauth-links", buildOAuthLinksRouter(deps));
     app.use("/oauth-tokens", buildOAuthTokensRouter(deps));
-    app.use("/oauth-clients", buildOAuthFlowRouter(deps.oauthClientStorer));
-    app.use("/oauth-pending", buildOAuthFlowRouter(deps.oauthPendingStorer));
-    app.use("/oauth-codes", buildOAuthFlowRouter(deps.oauthCodeStorer));
+    app.use("/oauth-clients", buildOAuthFlowRouter(deps.oauthClientStorer, { route: "oauth-clients", internalAuth: deps.internalAuth }));
+    app.use("/oauth-pending", buildOAuthFlowRouter(deps.oauthPendingStorer, { route: "oauth-pending", internalAuth: deps.internalAuth }));
+    app.use("/oauth-codes", buildOAuthFlowRouter(deps.oauthCodeStorer, { route: "oauth-codes", internalAuth: deps.internalAuth }));
     app.use("/oauth-migration/v1", buildOAuthMigrationRouter(deps));
     app.use("/v1", buildV1Router(deps));
   });

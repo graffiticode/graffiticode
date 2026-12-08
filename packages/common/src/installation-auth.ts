@@ -1,9 +1,10 @@
 // Auth's installation helpers (docs/installation-boundary-plan.md, I5a).
 //
-// Inert: nothing imports this yet. I5 wires it into auth's startup, its
-// internal routes and /internal/act-as, after C5d activation step 5. Until
-// then auth keeps INTERNAL_API_KEY, ACT_AS_CALLERS and v1 grants as today.
+// I5 wires these into auth's startup, its internal routes and
+// /internal/act-as (auth/src/installation-config.js).
 //
+//   - pinnedSecretResolver: the production SecretResolver, from the variables
+//     gc-deploy's PINNED_SECRETS binds (decision A);
 //   - loadInstallationCredentials: each installation's act-as secret and
 //     internal keys, resolved from the registry's pinned references;
 //   - internalKeyOwner: whose internal key was presented;
@@ -42,6 +43,39 @@ export type CredentialsByInstallation = Readonly<Record<string, Readonly<Install
 // I5's production resolver reads it from the variables gc-deploy's
 // PINNED_SECRETS binds (decision A); here it is injected.
 export type SecretResolver = (ref: string) => string | undefined;
+
+// The production SecretResolver (decision A). gc-deploy writes PINNED_SECRETS
+// on every release: a non-secret JSON map from each secret-mounted variable to
+// the reference it pins ("name:version"), checked against the candidate
+// revision's actual mounts before it serves. A reference resolves to the value
+// of the variable that pins it; a reference no variable pins doesn't resolve,
+// so a registry naming a secret the service doesn't mount refuses to load.
+// Throws InstallationError when PINNED_SECRETS is missing or malformed.
+const PINNED_REF_RE = /^[A-Za-z0-9_-]+:[1-9][0-9]*$/;
+const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+export const pinnedSecretResolver = (env: Record<string, string | undefined>): SecretResolver => {
+  const raw = env.PINNED_SECRETS;
+  if (typeof raw !== "string" || raw.trim() === "") throw new InstallationError("PINNED_SECRETS is not set");
+  let map: unknown;
+  try {
+    map = JSON.parse(raw);
+  } catch {
+    throw new InstallationError("PINNED_SECRETS is not JSON");
+  }
+  if (!map || typeof map !== "object" || Array.isArray(map)) throw new InstallationError("PINNED_SECRETS must be an object");
+  const byRef = new Map<string, string>();
+  for (const [name, ref] of Object.entries(map as Record<string, unknown>)) {
+    if (!ENV_NAME_RE.test(name)) throw new InstallationError(`PINNED_SECRETS: ${name} is not a variable name`);
+    if (typeof ref !== "string" || !PINNED_REF_RE.test(ref)) throw new InstallationError(`PINNED_SECRETS: ${name} must pin a numbered version`);
+    // Two variables may mount the same version; either one's value is it.
+    if (!byRef.has(ref)) byRef.set(ref, name);
+  }
+  return ref => {
+    const name = byRef.get(ref);
+    return name === undefined ? undefined : env[name];
+  };
+};
 
 // Loads every installation's credentials. Throws InstallationError, and a
 // service refuses to start, when a reference doesn't resolve, an act-as

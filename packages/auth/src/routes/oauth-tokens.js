@@ -3,7 +3,7 @@ import { InvalidArgumentError, NotFoundError } from "@graffiticode/common/errors
 import { isNonEmptyString } from "@graffiticode/common/utils";
 import { buildHttpHandler, sendSuccessResponse } from "@graffiticode/common/http";
 import { Router } from "express";
-import { fencedWriteHandler, requireInternalAuth } from "../middleware/internal-auth.js";
+import { defaultInternalAuth, fencedWriteHandler } from "../middleware/internal-auth.js";
 import { withMarks } from "../storage/oauth-migration.js";
 
 /**
@@ -187,7 +187,7 @@ export const buildOAuthTokensRouter = deps => {
   const router = new Router();
 
   // All routes require internal API key authentication
-  router.use(requireInternalAuth);
+  router.use((deps.internalAuth ?? defaultInternalAuth).requireInternalRoute("oauth-tokens"));
 
   router.post("/", buildCreate(deps));
   router.post("/lookup", buildGet(deps));

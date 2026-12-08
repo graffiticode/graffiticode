@@ -2,7 +2,7 @@
 import { NotFoundError } from "@graffiticode/common/errors";
 import { buildHttpHandler, sendSuccessResponse } from "@graffiticode/common/http";
 import { Router } from "express";
-import { fencedWriteHandler, requireInternalAuth } from "../middleware/internal-auth.js";
+import { defaultInternalAuth, fencedWriteHandler } from "../middleware/internal-auth.js";
 
 /**
  * Generic router for ephemeral OAuth flow records (clients, pending auths,
@@ -17,11 +17,12 @@ import { fencedWriteHandler, requireInternalAuth } from "../middleware/internal-
  *   PATCH  /:key   partial update (404 if missing)                   -> { record }
  *   DELETE /:key   delete the record (idempotent)                    -> {}
  */
-export const buildOAuthFlowRouter = (storer) => {
+// `route` is this router's internal-route id (oauth-clients, oauth-pending or oauth-codes).
+export const buildOAuthFlowRouter = (storer, { route, internalAuth = defaultInternalAuth } = /** @type {any} */ ({})) => {
   // @ts-expect-error TS-MIGRATE: express Router is callable; its types reject `new`
   const router = new Router();
 
-  router.use(requireInternalAuth);
+  router.use(internalAuth.requireInternalRoute(route));
 
   router.put("/:key", buildHttpHandler(async (req, res) => {
     const { key } = req.params;

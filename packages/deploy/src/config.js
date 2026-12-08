@@ -182,7 +182,11 @@ export async function loadConfig(options, cwd = process.cwd(), env = process.env
       requireValue(!Object.prototype.hasOwnProperty.call(list || {}, name), `${name} is set by the deploy CLI from profile; remove it from ${key}`);
     }
   }
-  const managed = ["GC_RELEASE", "GC_IMAGE_DIGEST", ...PROFILE_ENV, ...(config.network ? ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS", "NODE_USE_ENV_PROXY"] : [])];
+  // PINNED_SECRETS is written by the CLI (release.js) and nowhere else.
+  for (const [key, list] of [["env", config.env], ["secrets", config.secrets]]) {
+    requireValue(!Object.prototype.hasOwnProperty.call(list || {}, "PINNED_SECRETS"), `PINNED_SECRETS is set by the deploy CLI; remove it from ${key}`);
+  }
+  const managed = ["GC_RELEASE", "GC_IMAGE_DIGEST", "PINNED_SECRETS", ...PROFILE_ENV, ...(config.network ? ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS", "NODE_USE_ENV_PROXY"] : [])];
   for (const name of config.removeEnv || []) {
     requireValue(!Object.prototype.hasOwnProperty.call(config.env || {}, name), `${name} cannot be both set in env and listed in removeEnv`);
     requireValue(!managed.includes(name), `${name} is set by the deploy CLI; it can't be in removeEnv`);

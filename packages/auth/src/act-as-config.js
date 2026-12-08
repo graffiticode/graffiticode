@@ -1,6 +1,12 @@
-// Configuration for POST /internal/act-as (routes/internal.js), from the
-// environment. Returns null — and the route answers 503 — unless all of it is
-// present, so the endpoint can ship before its secrets exist.
+// Configuration for POST /internal/act-as (routes/internal.js). Returns null,
+// and the route answers 503, unless all of it is present, so the endpoint can
+// ship before its secrets exist.
+//
+// With the installation registry (installation-config.js, I5), the callers are
+// its `actAs` callers, each carrying its installation, and each installation's
+// grant secret is its own (`actAsSecret`, loaded through PINNED_SECRETS);
+// ACT_AS_CALLERS and ACT_AS_GRANT_SECRET aren't read. Without it, today's
+// environment, all of it Graffiticode's:
 //
 //   ACT_AS_CALLERS          JSON map of allowed caller service accounts:
 //                           {"console-run@graffiticode-app.iam.gserviceaccount.com": {"role": "console"}}
@@ -10,6 +16,7 @@
 
 import { createHmac } from "node:crypto";
 import { createCallerIdentity, buildGoogleIdTokenVerifier } from "@graffiticode/common/caller";
+import { GRAFFITICODE, registryCallers } from "@graffiticode/common/installations";
 
 const SERVICE_ACCOUNT = /^[^@\s]+@[^@\s]+\.iam\.gserviceaccount\.com$/;
 
@@ -21,7 +28,8 @@ export const parseActAsCallers = raw => {
   const callers = {};
   for (const [email, value] of Object.entries(parsed)) {
     if (!SERVICE_ACCOUNT.test(email)) throw new Error(`ACT_AS_CALLERS: ${email} is not a service account`);
-    callers[email] = Object.freeze({ role: String(value?.role ?? "") });
+    // Without a registry, every caller is Graffiticode's.
+    callers[email] = Object.freeze({ role: String(value?.role ?? ""), installation: GRAFFITICODE });
   }
   return Object.freeze(callers);
 };
@@ -37,26 +45,46 @@ export const auditSink = record => {
   console.log(JSON.stringify({ logName: "security_audit", service: "auth", at: new Date().toISOString(), ...record }));
 };
 
+// Without a registry: Graffiticode's grant secret, as the presented-grant
+// check (common's verifyPresentedActAsGrant) reads credentials.
+const legacyCredentials = grantSecret => Object.freeze(Object.assign(Object.create(null), {
+  [GRAFFITICODE]: Object.freeze({ actAsSecret: grantSecret, internalKeys: Object.freeze([]) }),
+}));
+
 /**
  * @param {Record<string, string | undefined>} env
- * @param {{ OAuth2Client: any, audit?: (record: object) => void, now?: () => number }} deps
+ * @param {{ OAuth2Client: any, installations?: { registry: any, credentials: any } | null, audit?: (record: object) => void, now?: () => number }} deps
  */
-export const buildActAsConfig = (env, { OAuth2Client, audit = auditSink, now = () => Date.now() }) => {
+export const buildActAsConfig = (env, { OAuth2Client, installations = null, audit = auditSink, now = () => Date.now() }) => {
   const { ACT_AS_CALLERS, ACT_AS_GRANT_SECRET, AUDIT_PSEUDONYM_SECRET } = env;
+  const identify = callers => createCallerIdentity({
+    verifyIdToken: buildGoogleIdTokenVerifier({ OAuth2Client }),
+    audience: env.ACT_AS_AUDIENCE || "urn:graffiticode:auth",
+    callers,
+    // auth is public: no Cloud Run IAM, no forwarded X-Serverless-Authorization.
+    requireServerlessMatch: false,
+  });
+  if (installations) {
+    if (!AUDIT_PSEUDONYM_SECRET) {
+      console.warn("act-as: not configured (AUDIT_PSEUDONYM_SECRET); /internal/act-as answers 503");
+      return null;
+    }
+    return {
+      identifyCaller: identify(registryCallers(installations.registry, "actAs")),
+      credentials: installations.credentials,
+      pseudonymize: createPseudonymizer({ secret: AUDIT_PSEUDONYM_SECRET }),
+      audit,
+      now,
+    };
+  }
   if (!ACT_AS_CALLERS || !ACT_AS_GRANT_SECRET || !AUDIT_PSEUDONYM_SECRET) {
     console.warn("act-as: not configured (ACT_AS_CALLERS, ACT_AS_GRANT_SECRET, AUDIT_PSEUDONYM_SECRET); /internal/act-as answers 503");
     return null;
   }
   if (ACT_AS_GRANT_SECRET.length < 32) throw new Error("ACT_AS_GRANT_SECRET must be at least 32 characters");
   return {
-    identifyCaller: createCallerIdentity({
-      verifyIdToken: buildGoogleIdTokenVerifier({ OAuth2Client }),
-      audience: env.ACT_AS_AUDIENCE || "urn:graffiticode:auth",
-      callers: parseActAsCallers(ACT_AS_CALLERS),
-      // auth is public: no Cloud Run IAM, no forwarded X-Serverless-Authorization.
-      requireServerlessMatch: false,
-    }),
-    grantSecret: ACT_AS_GRANT_SECRET,
+    identifyCaller: identify(parseActAsCallers(ACT_AS_CALLERS)),
+    credentials: legacyCredentials(ACT_AS_GRANT_SECRET),
     pseudonymize: createPseudonymizer({ secret: AUDIT_PSEUDONYM_SECRET }),
     audit,
     now,

@@ -8,7 +8,7 @@ import { buildHttpHandler, sendSuccessResponse } from "@graffiticode/common/http
 import { isNonEmptyString } from "@graffiticode/common/utils";
 import { Router } from "express";
 
-import { requireInternalAuth } from "../middleware/internal-auth.js";
+import { defaultInternalAuth } from "../middleware/internal-auth.js";
 import {
   EMAIL_SEARCH_MAX_RESULTS as SEARCH_MAX_RESULTS,
   EMAIL_SEARCH_MIN_LENGTH as SEARCH_MIN_LENGTH,
@@ -132,6 +132,7 @@ const buildSignInInternal = ({ authService, linkedEmailsService }) => buildHttpH
 });
 
 export const buildLinkedEmailsRouter = (deps) => {
+  const requireInternalAuth = (deps.internalAuth ?? defaultInternalAuth).requireInternalRoute("linked-emails");
   // @ts-expect-error TS-MIGRATE: express Router is callable; its types reject `new`
   const router = new Router();
 

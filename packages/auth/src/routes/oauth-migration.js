@@ -17,7 +17,7 @@
 import { InvalidArgumentError } from "@graffiticode/common/errors";
 import { buildHttpHandler } from "@graffiticode/common/http";
 import { Router } from "express";
-import { requireInternalAuth, requireMigrationOperatorAuth } from "../middleware/internal-auth.js";
+import { defaultInternalAuth, requireMigrationOperatorAuth } from "../middleware/internal-auth.js";
 
 const INSTALLATION = /^[a-z][a-z0-9-]{1,62}$/;
 const HASH = /^[0-9a-f]{64}$/;
@@ -41,9 +41,9 @@ const oneOf = (value, allowed, name) => {
   return value;
 };
 
-export const buildOAuthMigrationRouter = ({ oauthMigrationStorer }) => {
+export const buildOAuthMigrationRouter = ({ oauthMigrationStorer, internalAuth = defaultInternalAuth }) => {
   const router = Router();
-  router.use(requireInternalAuth);
+  router.use(internalAuth.requireInternalRoute("oauth-migration"));
 
   router.get("/status", buildHttpHandler(async (req, res) => {
     res.status(200).json(await oauthMigrationStorer.status(installationOf(req.query.installation)));

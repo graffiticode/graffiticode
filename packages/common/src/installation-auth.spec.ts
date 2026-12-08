@@ -2,7 +2,7 @@ import { describe, expect, it } from "@jest/globals";
 import { signActAsGrant, signActAsGrantV2 } from "./act-as.js";
 import {
   INTERNAL_ROUTES, PresentedGrantError, internalKeyOwner, internalRouteAllows,
-  loadInstallationCredentials, verifyPresentedActAsGrant,
+  loadInstallationCredentials, pinnedSecretResolver, verifyPresentedActAsGrant,
 } from "./installation-auth.js";
 import { GRANTABLE_INTERNAL_ROUTES, InstallationError, parseInstallationRegistry, registryCallers } from "./installations.js";
 
@@ -265,5 +265,44 @@ describe("verifyPresentedActAsGrant", () => {
       const token = signActAsGrant("g".repeat(32), grant);
       expect(grantRefusal(() => verify({ ...G, installation } as typeof G, token))).toBe("unknown-installation");
     }
+  });
+});
+
+describe("pinnedSecretResolver", () => {
+  const env = {
+    PINNED_SECRETS: JSON.stringify({ INTERNAL_API_KEY: "auth-internal-api-key:2", ACT_AS_GRANT_SECRET: "act-as-grant-secret:1" }),
+    INTERNAL_API_KEY: "internal-value",
+    ACT_AS_GRANT_SECRET: "grant-value",
+    UNPINNED: "not-pinned-value",
+  };
+
+  it("resolves a pinned reference to its variable's value", () => {
+    const resolve = pinnedSecretResolver(env);
+    expect(resolve("auth-internal-api-key:2")).toBe("internal-value");
+    expect(resolve("act-as-grant-secret:1")).toBe("grant-value");
+  });
+
+  it("doesn't resolve another version, or a secret the service doesn't pin", () => {
+    const resolve = pinnedSecretResolver(env);
+    expect(resolve("auth-internal-api-key:1")).toBeUndefined();
+    expect(resolve("unpinned:1")).toBeUndefined();
+    expect(resolve("UNPINNED")).toBeUndefined();
+  });
+
+  it("refuses a missing, malformed or unpinned map", () => {
+    expect(() => pinnedSecretResolver({})).toThrow(InstallationError);
+    expect(() => pinnedSecretResolver({ PINNED_SECRETS: "{" })).toThrow(/not JSON/);
+    expect(() => pinnedSecretResolver({ PINNED_SECRETS: "[]" })).toThrow(/object/);
+    expect(() => pinnedSecretResolver({ PINNED_SECRETS: JSON.stringify({ X: "name:latest" }) })).toThrow(/numbered version/);
+    expect(() => pinnedSecretResolver({ PINNED_SECRETS: JSON.stringify({ "bad name": "name:1" }) })).toThrow(/variable name/);
+  });
+
+  it("feeds loadInstallationCredentials: a reference no variable pins refuses to load", () => {
+    const registry = parseInstallationRegistry(JSON.stringify({
+      revision: 1,
+      installations: [{ id: "graffiticode", callers: {}, itemAuthority: { url: "https://c.example/a", audience: "https://c.example/a" }, actAsSecret: "act-as-grant-secret:1", internalKey: "auth-internal-api-key:3" }],
+    }));
+    const long = { ...env, ACT_AS_GRANT_SECRET: "g".repeat(32) };
+    expect(() => loadInstallationCredentials(registry, pinnedSecretResolver(long))).toThrow(/auth-internal-api-key:3 did not resolve/);
   });
 });

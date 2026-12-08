@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs, loadConfig, SETTINGS } from "../src/config.js";
 import { included, snapshot } from "../src/snapshot.js";
 import { run, streamOutput } from "../src/process.js";
-import { release, rollback, flagGenerationProblems, unmanagedFlagProblems, traffic, buildConfig, deployArgs, smokeCheck, verifyCandidate, waitForBuild, staleTags, retireTags, meetsMilestone, belowBaseline, releaseCheck, approveReleased, networkProblems, networkEnv, METADATA_ONLY, NETWORK_ENV, forbiddenEnvProblems, promote, networkHash } from "../src/release.js";
+import { release, rollback, flagGenerationProblems, unmanagedFlagProblems, traffic, buildConfig, deployArgs, smokeCheck, verifyCandidate, waitForBuild, staleTags, retireTags, meetsMilestone, belowBaseline, releaseCheck, approveReleased, networkProblems, networkEnv, METADATA_ONLY, NETWORK_ENV, forbiddenEnvProblems, promote, networkHash, pinnedSecretsValue, pinnedSecretsProblems } from "../src/release.js";
 import { createRevisionClient, decodeFields, encodeFields, reachableProblems, retainedTags } from "../src/revisions.js";
 import { bindingEnv, bindingLabel, revisionBinding } from "../src/profile.js";
 
@@ -59,6 +59,9 @@ async function harness(t, { buildFailure, smokeFailure, drift, promotionFailure,
   // The service template's environment: like Cloud Run, --update-env-vars
   // merges into it, and each new revision runs with the result.
   const templateEnv = {};
+  // Its secret-mounted variables: --update-secrets adds to them, and
+  // --remove-secrets removes, as Cloud Run does.
+  const templateSecrets = {};
   const calls = [];
   const cloud = async args => {
     calls.push(args);
@@ -101,15 +104,23 @@ async function harness(t, { buildFailure, smokeFailure, drift, promotionFailure,
       const volumeMounts = [];
       for (const kv of (flag("update-secrets") ?? "").split(",").filter(Boolean)) {
         const [key, ref] = kv.split("=");
-        if (!key.startsWith("/")) continue;
+        if (!key.startsWith("/")) {
+          templateSecrets[key] = ref;
+          continue;
+        }
         const [secretName, version] = ref.split(":");
         const name = `secret-${volumes.length}`;
         volumes.push({ name, secret: { secretName, items: [{ key: version, path: path.posix.basename(key) }] } });
         volumeMounts.push({ name, mountPath: path.posix.dirname(key) });
       }
+      for (const name of (flag("remove-secrets") ?? "").split(",").filter(Boolean)) delete templateSecrets[name];
+      const secretEnv = Object.entries(templateSecrets).map(([name, ref]) => {
+        const [secretName, key] = ref.split(":");
+        return { name, valueFrom: { secretKeyRef: { name: secretName, key } } };
+      });
       revisions.set(`api-${id}`, {
         metadata: { labels, annotations },
-        spec: { volumes, containers: [{ env: Object.entries(templateEnv).map(([name, value]) => ({ name, value })), volumeMounts }] },
+        spec: { volumes, containers: [{ env: [...Object.entries(templateEnv).map(([name, value]) => ({ name, value })), ...secretEnv], volumeMounts }] },
       });
       service.metadata.generation++;
       service.status.latestReadyRevisionName = `api-${id}`;
@@ -173,7 +184,7 @@ test("build publishes with provenance and never deploys; deploy preserves unmana
   const args = deployArgs(config, { id: "release", commit: source.commit, image: `image@${digest}` });
   assert.ok(args.includes("--no-traffic"));
   // The revision's identity rides with its configuration (capability plan W4).
-  assert.ok(args.includes(`--update-env-vars=^|^AUTH_URL=https://example.com/a,b|GC_RELEASE=release|GC_IMAGE_DIGEST=${digest}`));
+  assert.ok(args.includes(`--update-env-vars=^|^AUTH_URL=https://example.com/a,b|GC_RELEASE=release|GC_IMAGE_DIGEST=${digest}|PINNED_SECRETS={"KEY":"key:3"}`));
   assert.ok(!args.some(a => a.startsWith("--set-") || a.includes("allow-unauthenticated")));
   assert.ok(!args.some(a => a.startsWith("--remove-secrets")));
 });
@@ -360,6 +371,74 @@ test("wrong runtime identity and public invocation on private services fail befo
   await assert.rejects(release({ ...context, config: { ...config, access: "private" } }, source, h.deps), /invocation policy differs/);
   assert.ok(!h.calls.some(c => c[0] === "builds"));
 });
+
+// Installation boundary, decision A: the CLI writes PINNED_SECRETS, and a
+// candidate whose map isn't deploy.json's, or whose mounts don't match it,
+// never serves.
+test("PINNED_SECRETS is deploy.json's secrets, keys sorted, and written only for a service with secrets", () => {
+  const withTwo = { ...config, secrets: { ZED: "zed:2", ALPHA: "alpha:1" } };
+  assert.equal(pinnedSecretsValue(withTwo), "{\"ALPHA\":\"alpha:1\",\"ZED\":\"zed:2\"}");
+  const args = deployArgs(withTwo, { id: "release", commit: source.commit, image: `image@${digest}` });
+  assert.ok(args.find(a => a.startsWith("--update-env-vars=")).endsWith("|PINNED_SECRETS={\"ALPHA\":\"alpha:1\",\"ZED\":\"zed:2\"}"));
+  const none = deployArgs({ ...config, secrets: undefined }, { id: "release", commit: source.commit, image: `image@${digest}` });
+  assert.ok(!none.find(a => a.startsWith("--update-env-vars=")).includes("PINNED_SECRETS"));
+});
+
+test("deploy.json can't set, remove or forbid PINNED_SECRETS", async t => {
+  const root = await mkdtemp(path.join(tmpdir(), "deploy-config-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const write = service => writeFile(path.join(root, "deploy.json"), JSON.stringify({
+    version: 1, environments: { production: { project: "graffiticode", region: "us-central1" } }, services: { api: { ...config, ...service } }
+  }));
+  const options = parseArgs(["--plan"]);
+  for (const service of [
+    { env: { ...config.env, PINNED_SECRETS: "{}" } },
+    { secrets: { ...config.secrets, PINNED_SECRETS: "pinned:1" } },
+    { removeEnv: ["PINNED_SECRETS"] },
+    { forbiddenEnv: ["PINNED_SECRETS"] },
+  ]) {
+    await write(service);
+    await assert.rejects(loadConfig(options, root), /PINNED_SECRETS is set by the deploy CLI/, JSON.stringify(service));
+  }
+});
+
+test("a released candidate carries PINNED_SECRETS matching its mounts; an inherited extra mount isn't pinned and doesn't block it", async t => {
+  const h = await harness(t);
+  // A secret an earlier release mounted stays on the template (--update-secrets only adds).
+  await h.deps.cloud(["run", "deploy", "api", "--tag=earlier", "--labels=gc-release=earlier", "--update-secrets=OLD_KEY=old:1"]);
+  const receipt = await release(context, source, h.deps);
+  assert.equal(receipt.status, "released");
+  const env = (await h.deps.cloud(["run", "revisions", "describe", receipt.revision])).spec.containers[0].env;
+  assert.equal(env.find(e => e.name === "PINNED_SECRETS").value, "{\"KEY\":\"key:3\"}");
+  assert.deepEqual(env.find(e => e.name === "KEY").valueFrom.secretKeyRef, { name: "key", key: "3" });
+  assert.ok(env.some(e => e.name === "OLD_KEY"));
+  assert.deepEqual(await pinnedSecretsProblems(context, receipt.revision, h.deps), []);
+});
+
+/** @type {Array<[string, (env: any[]) => any[], RegExp]>} */
+const pinnedTampers = [
+  ["a map that isn't deploy.json's", env => env.map(e => (e.name === "PINNED_SECRETS" ? { ...e, value: "{\"KEY\":\"key:2\"}" } : e)), /PINNED_SECRETS that isn't deploy.json's/],
+  ["a variable mounted from another version", env => env.map(e => (e.name === "KEY" ? { ...e, valueFrom: { secretKeyRef: { name: "key", key: "2" } } } : e)), /mounts KEY from key:2, not the pinned key:3/],
+  ["a pinned variable that isn't mounted", env => env.filter(e => e.name !== "KEY"), /mounts KEY from no secret, not the pinned key:3/],
+  ["a pinned variable set as a plain value", env => env.map(e => (e.name === "KEY" ? { name: "KEY", value: "a-value" } : e)), /mounts KEY from no secret/],
+  ["no PINNED_SECRETS at all", env => env.filter(e => e.name !== "PINNED_SECRETS"), /has no PINNED_SECRETS value/],
+  ["PINNED_SECRETS from a secret", env => env.map(e => (e.name === "PINNED_SECRETS" ? { name: e.name, valueFrom: { secretKeyRef: { name: "x", key: "1" } } } : e)), /has no PINNED_SECRETS value/],
+];
+for (const [label, tamper, message] of pinnedTampers) {
+  test(`a candidate with ${label} is never promoted`, async t => {
+    const h = await harness(t);
+    const original = h.deps.cloud;
+    h.deps.cloud = async args => {
+      const answer = await original(args);
+      if (args[1] === "revisions" && args[2] === "describe" && args[3] !== "api-old" && answer?.spec?.containers) {
+        answer.spec.containers[0].env = tamper(answer.spec.containers[0].env);
+      }
+      return answer;
+    };
+    await assert.rejects(release(context, source, /** @type {any} */ (h.deps)), message);
+    assert.ok(!h.calls.some(c => c.includes("update-traffic") && c.some(a => a.startsWith("--to-revisions="))));
+  });
+}
 
 test("disabled secret versions fail before source upload", async t => {
   const h = await harness(t);
