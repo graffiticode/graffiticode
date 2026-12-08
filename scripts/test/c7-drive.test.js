@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { BUDGET, BudgetExceeded, DeadlinePassed, DriveFailed, SAMPLES, SHAPES, programs, runDrive, runOf, selectL0179Fixture } from "../lib/c7-drive.js";
+import { BUDGET, BudgetExceeded, DeadlinePassed, DriveFailed, GATES, ISOLATION_BUDGET, SAMPLES, SHAPES, evaluateGates, evaluateGatesFromReport, programs, runDrive, runIsolation, runOf, selectL0179Fixture } from "../lib/c7-drive.js";
 
 const FIXTURE = { ast: { 1: { tag: "STR", elts: ["sheet"] }, root: 1 }, base: { sheet: "s1", errors: null } };
 const SMALL = { warmup: 12, warmupChainsPerShape: 1, internal: { cold: 4, warm: 3 }, external: { cold: 3, warm: 2 }, isolationPerShape: 2 };
@@ -39,7 +39,7 @@ const evaluate = (task, envelope) => {
 const exempt = t => t.lang === "0000" && (t.code[t.code.root]?.tag === "JSON" || Object.values(t.code).some(x => x?.tag === "USE"));
 
 const world = (opts = {}) => {
-  const { ms = () => 5, corruptWarmOn = 0, wrongL0002 = false, diagnostics = false, omitStages = false, corruptIsolationThird = false, stallAfter = Infinity, serverErrors = 0 } = opts;
+  const { ms = () => 5, corruptWarmOn = 0, wrongL0002 = false, diagnostics = false, omitStages = false, corruptIsolationThird = false, stallAfter = Infinity, serverErrors = 0, leak = false } = opts;
   const tasks = new Map();
   const store = new Map();
   const stageCache = new Set();
@@ -72,7 +72,8 @@ const world = (opts = {}) => {
     }
     const value = envelope.data;
     const interpreted = stages.some(s => s.run === "interpret");
-    const storeKey = `${id}@${tag === "off" ? "rust-1" : "interp-1"}`;
+    // `leak`: c7-on reads and writes c7-off's namespace (an isolation failure).
+    const storeKey = `${id}@${tag === "off" || leak ? "rust-1" : "interp-1"}`;
     if (!interpreted && store.has(storeKey)) return { data: store.get(storeKey), evidence: { source: "compile", cache: "hit" } };
     const data = { data: value, errors: diagnostics ? [{ message: "warn", severity: "warning" }] : [] };
     if (!interpreted) store.set(storeKey, data);
@@ -309,4 +310,58 @@ test("a failed gate keeps the latency percentiles and warm hit counts it was jud
   assert.ok(err.progress.latency[Object.keys(err.progress.latency).find(k => k.startsWith("on:1:warm:"))].p95 >= 10000);
   assert.ok(err.progress.warmHitRates["off:4"].n > 0);
   assert.ok(err.progress.warmPairs.total > 0);
+});
+
+// The one-sided exempt gate (owner, 2026-12-08): p95(on) <= 1.10 x p95(off), same hit rate.
+const judge = (on, off, hits = { on: [10, 10], off: [10, 10] }) => {
+  const p95 = (tag, shape) => (SHAPES[shape].exempt ? (tag === "on" ? on : off) : 100);
+  const hitCounts = {};
+  for (const shape of [1, 2, 3, 4, 5, 6]) for (const tag of ["on", "off"]) hitCounts[`${tag}:${shape}`] = { hit: hits[tag][0], n: hits[tag][1] };
+  return evaluateGates({ p95, count: () => 0, hitCounts, gates: GATES });
+};
+test("exempt shapes: faster passes, up to 10% slower passes, beyond 10% fails, a changed hit rate fails", () => {
+  assert.deepEqual(judge(174, 315), []);
+  assert.deepEqual(judge(110, 100), []);
+  assert.equal(judge(111, 100).length, 3);
+  assert.match(judge(111, 100)[0], /\(exempt\): p95 111 ms > 1\.1 x 100 ms/);
+  const changed = judge(100, 100, { on: [9, 10], off: [10, 10] });
+  assert.equal(changed.length, 3);
+  assert.ok(changed.every(f => /warm hit rate changed/.test(f)));
+});
+test("a faster c7-on passes the drive's exempt gates", async () => {
+  const w = world({ ms: (tag, chain) => (tag === "on" && chain.some(exempt) ? 5 : 10) });
+  const r = await runDrive({ io: w.io, fixture: FIXTURE, samples: SMALL });
+  assert.equal(r.gates, "passed");
+});
+test("the third drive's saved report passes under the amended rule (it failed the symmetric one)", async () => {
+  const report = JSON.parse(await readFile(new URL("../../docs/evidence/c7-plan/drives/drive-3-2026-12-08.json", import.meta.url), "utf8"));
+  assert.equal(report.ok, false);
+  assert.match(report.failure, /more than 10% apart/);
+  assert.deepEqual(evaluateGatesFromReport({ latency: report.progress.latency, warmHitRates: report.progress.warmHitRates }), []);
+});
+
+// The isolation-only run (owner, 2026-12-08).
+test("the isolation-only run uses exactly its budget, and shows isolation", async () => {
+  const w = world();
+  const r = await runIsolation({ io: w.io, fixture: FIXTURE });
+  assert.equal(r.mode, "isolation");
+  assert.deepEqual(r.budget.used, { auth: 1, apiTotal: 230, "requests:off": 170, "requests:on": 60, posts: 50, isolation: 180, l0002: 60, verificationDocs: 60 });
+  for (const [line, n] of Object.entries(r.budget.used)) assert.ok(n <= ISOLATION_BUDGET[line], line);
+  assert.equal(w.calls(), 230);
+  assert.deepEqual([r.isolation.chains, r.isolation.onFirstMissed, r.isolation.onFirstExpected, r.isolation.offSecondHit, r.isolation.offSecondExpected, r.isolation.docsSeparate], [60, 50, 50, 40, 40, 30]);
+});
+test("the isolation-only run fails when c7-on is served c7-off's entries, or a read is corrupted", async () => {
+  await assert.rejects(runIsolation({ io: world({ leak: true }).io, fixture: FIXTURE }), e => e instanceof DriveFailed);
+  await assert.rejects(runIsolation({ io: world({ corruptIsolationThird: true }).io, fixture: FIXTURE }), e => e instanceof DriveFailed && /isolation/.test(e.message));
+});
+test("the isolation-only run keeps at most 16 requests in flight, stops at its deadline, and outputs no ids", async () => {
+  const w = world();
+  let inFlight = 0;
+  let peak = 0;
+  const io = { ...w.io, http: async req => { inFlight++; peak = Math.max(peak, inFlight); await new Promise(resolve => setImmediate(resolve)); try { return await w.io.http(req); } finally { inFlight--; } } };
+  const r = await runIsolation({ io, fixture: FIXTURE });
+  assert.ok(peak <= 16, `peak ${peak}`);
+  const text = JSON.stringify(r);
+  for (const leak of ["\"id", "c7-i-", "HELLO", "sheet"]) assert.equal(text.includes(leak), false, leak);
+  await assert.rejects(runIsolation({ io: world({ stallAfter: 10 }).io, fixture: FIXTURE, deadlineMs: 100 }), e => e instanceof DeadlinePassed);
 });
