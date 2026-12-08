@@ -1,6 +1,6 @@
 // The compile-to-command bridge and its one eligibility rule (C6 slice 2,
 // docs/c6-l0176-commands-plan.md §4, decisions 5 and 7).
-import { buildEligibility, buildChainEligibility, buildCompileEnvelope, buildCommandBridge, commandOnlyChain, connectionRequired, eligibilityOf, isWriteFunction, keyKindOf, undeclaredStart } from "./bridge.js";
+import { buildEligibility, buildChainEligibility, buildCompileEnvelope, buildCommandBridge, commandOnlyChain, completeStages, connectionRequired, eligibilityOf, isWriteFunction, keyKindOf, undeclaredStart } from "./bridge.js";
 import { INTERPRETER_DECLARATIONS } from "@graffiticode/common/interpreter-manifest";
 import { PolicyRefused } from "./policy-commands.js";
 import { PreflightRefused, PreflightUnavailable } from "../admission.js";
@@ -18,7 +18,7 @@ describe("eligibility", () => {
   const off = buildEligibility({ preflight, baseUrlFor, env: {} });
 
   it("is a flagged stage that writes", async () => {
-    expect(await on([SAVE, DATA])).toEqual({ lang: "0176", writes: null, stages: [{ stage: "s0", lang: "0176" }] });
+    expect(await on([SAVE, DATA])).toEqual({ lang: "0176", writes: null, stages: [{ stage: "s0", lang: "0176" }], rest: null });
     expect(await off([SAVE, DATA])).toBe(false);
   });
 
@@ -28,7 +28,7 @@ describe("eligibility", () => {
 
   it("is the same for a chain headed by another language", async () => {
     // L0000 head, L0176 save below it: eligible when L0176's flag is on, not otherwise.
-    expect(await on([DATA, SAVE])).toEqual({ lang: "0176", writes: null, stages: [{ stage: "s1", lang: "0176" }] });
+    expect(await on([DATA, SAVE])).toEqual({ lang: "0176", writes: null, stages: [{ stage: "s1", lang: "0176" }], rest: null });
     expect(await off([DATA, SAVE])).toBe(false);
   });
 
@@ -41,10 +41,17 @@ describe("eligibility", () => {
     await expect(down([SAVE])).rejects.toBeInstanceOf(PreflightUnavailable);
   });
 
-  it("names every flagged stage that writes, not only the first, for the capability preflight (W1)", async () => {
-    expect(await on([SAVE, DATA, SAVE])).toEqual({ lang: "0176", writes: null, stages: [{ stage: "s0", lang: "0176" }, { stage: "s2", lang: "0176" }] });
-    // Its verdict is unchanged: the first write's language.
-    expect(eligibilityOf(await on([SAVE, DATA, SAVE])).lang).toBe("0176");
+  it("stops at the first write, as before, and scans the rest only when asked, for the capability preflight (W1)", async () => {
+    const asked = [];
+    const counting = buildEligibility({ preflight: async args => { asked.push(args.stage); return preflight(args); }, baseUrlFor, env: { COMMANDS_L0176: "on" } });
+    const verdict = await counting([SAVE, DATA, SAVE]);
+    // Its verdict is unchanged: the first write's language, from the first write's preflight alone.
+    expect(verdict).toMatchObject({ lang: "0176", writes: null, stages: [{ stage: "s0", lang: "0176" }] });
+    expect(eligibilityOf(verdict).lang).toBe("0176");
+    expect(asked).toEqual(["s0"]);
+    // Every flagged write stage, once asked.
+    expect((await completeStages(verdict)).stages).toEqual([{ stage: "s0", lang: "0176" }, { stage: "s2", lang: "0176" }]);
+    expect(asked).toEqual(["s0", "s2"]);
   });
 
   it("reads writes from the registry", () => {
@@ -506,6 +513,30 @@ describe("the bridge's capability preflight", () => {
     it("answers the lookup's refusal, such as a key reused for another binding", async () => {
       const envelope = await bridge({ declarations: withoutStart("0176"), getRunner: () => runner({ allocate: async () => { throw new PolicyRefused("idempotency-key-reused"); } }) })(args({ tasks: chain }));
       expect(envelope.errors[0].code).toBe("idempotency-key-reused");
+    });
+
+    // The owner's review of #577: a compiler past the first write that can't
+    // be reached must not strand a key that holds a command.
+    const laterDown = buildEligibility({ preflight: async args => { if (args.stage === "s2") throw new PreflightUnavailable("s2 unreachable"); return preflight(args); }, baseUrlFor, env: ENV });
+
+    it("serves a held key while a later write stage's compiler is down, looking it up before that preflight", async () => {
+      const served = await bridge({ eligible: laterDown, getRunner: () => runner({ allocate: async a => { allocations.push(a); return HELD; } }) })(args({ tasks: chain }));
+      expect(served.ran.state).toMatchObject({ commandId: "c:held" });
+      expect(allocations.map(a => a.create)).toEqual([false]);
+    });
+
+    it("serves a held key on a retired bridge while a later write stage's compiler is down", async () => {
+      const env = { ...ENV, BRIDGE_L0176: "off" };
+      const served = await bridge({ env, eligible: laterDown, getRunner: () => runner({ allocate: async a => { allocations.push(a); return HELD; } }) })(args({ tasks: chain }));
+      expect(served.ran.state).toMatchObject({ commandId: "c:held" });
+    });
+
+    it("answers a new key preflight-unavailable when a later write stage's compiler is down, allocating nothing; a reused key its refusal", async () => {
+      const fresh = await bridge({ eligible: laterDown })(args({ tasks: chain }));
+      expect(fresh.errors[0].code).toBe("preflight-unavailable");
+      expect(allocations.map(a => a.create)).toEqual([false]);
+      const reused = await bridge({ eligible: laterDown, getRunner: () => runner({ allocate: async () => { throw new PolicyRefused("idempotency-key-reused"); } }) })(args({ tasks: chain }));
+      expect(reused.errors[0].code).toBe("idempotency-key-reused");
     });
 
     it("refuses a new key, allocating nothing; a keyless compile isn't looked up", async () => {

@@ -77,23 +77,47 @@ export const keyKindOf = key => (!key ? "generated" : (/^(save|recompile|canary|
 // `preflight`: admission.js's (no effects). A stage that can't be preflighted
 // throws (PreflightUnavailable): whether to run a command can't be decided,
 // and a new allocation is never guessed.
-// Answers false, or { lang, writes: null, stages: [{ stage, lang }] }: `lang`
-// is the first flagged stage that writes, as before, and decides eligibility
-// alone. `stages` is every flagged stage that writes (W1), for the capability
-// preflight (undeclaredStart), so every flagged stage is preflighted, not only
-// those up to the first write. `writes` stays null: the C6 rule names only
-// the first write's language (retirement, connections).
+// Answers false, or { lang, writes: null, stages: [{ stage, lang }], rest }.
+// The scan stops at the first flagged stage that writes, as it always has:
+// `lang` is that stage's language, and it alone decides eligibility. `writes`
+// stays null, since the C6 rule names only the first write's language
+// (retirement, connections).
+// `stages` and `rest` are for W1's capability preflight (undeclaredStart),
+// which checks every write stage. `rest`, when flagged stages remain after
+// the first write, preflights them and answers every flagged write stage;
+// null when there are none. It is called only for new work, after the key
+// has been looked up (completeStages), so a compiler past the first write
+// that can't be reached never strands a key that already holds a command.
 export const buildEligibility = ({ preflight, baseUrlFor, env = process.env }) => async tasks => {
-  const stages = [];
-  for (const [index, task] of tasks.entries()) {
-    if (!commandsEnabled(task.lang, env)) continue;
+  const writeStageAt = async index => {
+    const task = tasks[index];
     const stage = `s${index}`;
     const out = await preflight({ baseUrl: await baseUrlFor(task.lang), lang: task.lang, stage, code: task.code });
     const required = out?.manifest?.requiredFunctions ?? [];
-    if (required.some(fn => isWriteFunction(task.lang, fn))) stages.push({ stage, lang: normalizeLang(task.lang) });
+    return required.some(fn => isWriteFunction(task.lang, fn)) ? { stage, lang: normalizeLang(task.lang) } : null;
+  };
+  for (const [index, task] of tasks.entries()) {
+    if (!commandsEnabled(task.lang, env)) continue;
+    const first = await writeStageAt(index);
+    if (!first) continue;
+    const later = tasks.map((t, i) => i).filter(i => i > index && commandsEnabled(tasks[i].lang, env));
+    const rest = later.length === 0 ? null : async () => {
+      const stages = [first];
+      for (const i of later) {
+        const found = await writeStageAt(i);
+        if (found) stages.push(found);
+      }
+      return stages;
+    };
+    return { lang: first.lang, writes: null, stages: [first], rest };
   }
-  return stages.length === 0 ? false : { lang: stages[0].lang, writes: null, stages };
+  return false;
 };
+
+// A verdict with every write stage (C6's `rest`, scanned now), for new work
+// only. Throws as eligibility does when a stage can't be preflighted.
+export const completeStages = async verdict =>
+  (verdict?.rest ? { ...verdict, stages: await verdict.rest(), rest: null } : verdict);
 
 // C5: the whole chain decides. Every stage in a language with a write
 // function is preflighted (a stage that can't be throws PreflightUnavailable,
@@ -130,7 +154,8 @@ export const eligibilityOf = answer => (!answer ? null : typeof answer === "stri
 // or null. Called only for new work: a key that already holds a command is
 // served from its record before this, whatever the manifest says now.
 // The stages are the chain rule's writes (C5), else the C6 rule's flagged
-// write stages, else (a verdict that names only its language) that language.
+// write stages (completeStages first), else (a verdict that names only its
+// language) that language.
 export const UNDECLARED_OPERATION_REASON = "event-not-understood";
 export const undeclaredStart = (verdict, declarations = INTERPRETER_DECLARATIONS) => {
   if (!verdict || typeof verdict !== "object") return null;
@@ -340,29 +365,55 @@ export const buildCommandBridge = ({ eligible, getRunner, compileEnvelope, newKe
     }
     // The capability preflight (W1), for new work only, after everything
     // above: a key that holds a command was served before this (C5's lookup
-    // first), and a retired bridge has answered. The C6 order looked nothing
-    // up yet, so it looks the key up now, and a key that holds a command is
-    // served from its record, a legacy one as the legacy path; only then is
-    // the chain refused, with nothing allocated.
-    const undeclared = undeclaredStart(verdict, declarations);
+    // first), and a retired bridge has answered. The C6 order has looked
+    // nothing up yet. Before it scans the write stages past the first
+    // (`rest`), or refuses, it looks the key up: a key that holds a command
+    // is served from its record and a legacy one follows the legacy path,
+    // whatever the manifest says now and whether or not those compilers can
+    // be reached; a refused lookup (a key reused for another binding)
+    // answers its refusal. Only new work is then scanned and checked, with
+    // nothing allocated if it is refused.
+    let lookedUp = false;
+    const lookUp = async () => {
+      lookedUp = true;
+      let found;
+      try {
+        found = await run(false);
+      } catch (e) {
+        if (!(e instanceof PolicyRefused)) throw e;
+        await note(`refused:${e.reason}`, lang);
+        return refusal(`Error: permission denied (${e.reason})`, e.reason);
+      }
+      if (found?.protocol === "command") {
+        await note("held-served", lang);
+        return compileEnvelope(found);
+      }
+      if (found?.protocol === "legacy") {
+        if (commandOnly) await note("refused:legacy-protocol", lang);
+        return noFallback("Error: this key belongs to a legacy compile; send a new key", "legacy-protocol");
+      }
+      return undefined;
+    };
+    const canLookUp = !scopes && idempotencyKey && !anonymous;
+    let checked = verdict;
+    if (verdict.rest) {
+      if (canLookUp) {
+        const answered = await lookUp();
+        if (answered !== undefined) return answered;
+      }
+      try {
+        checked = await completeStages(verdict);
+      } catch (e) {
+        if (e instanceof PreflightRefused) return refusal(`Error: ${e.message}`, e.reason, e.category);
+        if (!(e instanceof PreflightUnavailable)) throw e;
+        return refusal(`Error: ${e.message}`, "preflight-unavailable");
+      }
+    }
+    const undeclared = undeclaredStart(checked, declarations);
     if (undeclared) {
-      if (!scopes && idempotencyKey && !anonymous) {
-        let found;
-        try {
-          found = await run(false);
-        } catch (e) {
-          if (!(e instanceof PolicyRefused)) throw e;
-          await note(`refused:${e.reason}`, lang);
-          return refusal(`Error: permission denied (${e.reason})`, e.reason);
-        }
-        if (found?.protocol === "command") {
-          await note("held-served", lang);
-          return compileEnvelope(found);
-        }
-        if (found?.protocol === "legacy") {
-          if (commandOnly) await note("refused:legacy-protocol", lang);
-          return noFallback("Error: this key belongs to a legacy compile; send a new key", "legacy-protocol");
-        }
+      if (canLookUp && !lookedUp) {
+        const answered = await lookUp();
+        if (answered !== undefined) return answered;
       }
       await note(`refused:${UNDECLARED_OPERATION_REASON}`, undeclared.lang);
       return refusal(undeclaredMessage(undeclared), UNDECLARED_OPERATION_REASON);

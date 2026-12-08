@@ -426,15 +426,51 @@ describe("POST /command's capability preflight", () => {
   describe("in the C6 order (no COMMAND_SCOPES)", () => {
     const ENV = { COMMANDS_L0176: "on" };
 
-    it("looks the key up only when the preflight would refuse, then refuses with nothing created", async () => {
+    it("refuses a later write stage that doesn't declare start, with nothing created", async () => {
       nothingHeld();
       const res = await post(app(chainOf(["save", "data", "save"]), ENV, withoutStart("0176")), BODY);
       expect([res.status, res.body.error.reason]).toEqual([400, "event-not-understood"]);
       expect(calls.map(([, a]) => a.create)).toEqual([false]);
-      // Declared: one allocation that creates, as before W1.
+    });
+
+    it("allocates once, as before W1, when there is no later write stage to scan; looks up first when there is", async () => {
+      nothingHeld();
+      expect((await post(app(chainOf(["data", "save"]), ENV), BODY)).status).toBe(200);
+      expect(calls.map(([, a]) => a.create)).toEqual([true]);
       calls.length = 0;
       expect((await post(app(chainOf(["save", "data", "save"]), ENV), BODY)).status).toBe(200);
-      expect(calls.map(([, a]) => a.create)).toEqual([true]);
+      expect(calls.map(([, a]) => a.create)).toEqual([false, true]);
+    });
+
+    // The owner's review of #577: a compiler past the first write that
+    // can't be reached must not strand a key that holds a command.
+    /** @type {(env: Record<string, string>) => any} */
+    const laterDown = env => {
+      const a = express();
+      a.use(express.json());
+      a.use((/** @type {any} */ req, _res, next) => { req.auth = { context: { uid: UID } }; next(); });
+      const eligible = buildEligibility({ preflight: async args => { if (args.stage === "s2") throw new PreflightUnavailable("s2 unreachable"); return preflight(args); }, baseUrlFor, env });
+      a.use("/command", buildCommandRouter({ taskStorer: { get: async () => chainOf(["save", "data", "save"]), create: async () => "task-data" }, policy, run: async args => { runs.push(args); return { commandId: args.commandId, status: "completed", result: { state: "available" } }; }, worker: "w1", env, eligible }));
+      return a;
+    };
+
+    it("replays a held key while a later write stage's compiler is down, looking it up before that preflight", async () => {
+      held();
+      const res = await post(laterDown(ENV), BODY);
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ commandId: "c:held", outcome: "completed" });
+      expect(calls.map(([, a]) => a.create)).toEqual([false]);
+      expect(runs).toEqual([]);
+    });
+
+    it("answers a new key 503 preflight-unavailable when a later write stage's compiler is down, creating nothing; a reused key its refusal", async () => {
+      nothingHeld();
+      const res = await post(laterDown(ENV), BODY);
+      expect([res.status, res.body.error.reason]).toEqual([503, "preflight-unavailable"]);
+      expect(calls.map(([, a]) => a.create)).toEqual([false]);
+      policy.allocate = async () => { throw new PolicyRefused("idempotency-key-reused"); };
+      const reused = await post(laterDown(ENV), BODY);
+      expect([reused.status, reused.body.error.reason]).toEqual([409, "idempotency-key-reused"]);
     });
 
     it("replays a key that holds a command after the declaration is removed", async () => {

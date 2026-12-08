@@ -675,7 +675,7 @@ describe("L0176 interpreted (C6 part 2)", () => {
 
   it("is a protected language, declared evaluate immutable and present no-store", () => {
     expect(taskRequiresProtected(task("0176"))).toBe(true);
-    expect(L0176).toEqual({ interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "no-store" } });
+    expect(L0176).toEqual({ interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "no-store" }, operations: ["get", "start"], dispatchEvents: [] });
   });
 
   it("caches an L0176 stage below the head unsigned, and signs the head afresh on every read, never storing it", async () => {
@@ -785,7 +785,7 @@ describe("L0013 interpreted (C5d)", () => {
   });
 
   it("is declared no-store in both modes", () => {
-    expect(L0013).toEqual({ interpreter: "interpreter", cacheCaps: { evaluate: "no-store", present: "no-store" } });
+    expect(L0013).toEqual({ interpreter: "interpreter", cacheCaps: { evaluate: "no-store", present: "no-store" }, operations: ["get", "start"], dispatchEvents: [] });
   });
 
   it("never stores an L0013 result at the head, whatever it claims, and interprets it again on every read", async () => {

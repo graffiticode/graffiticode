@@ -47,7 +47,7 @@ import { toPublicError, withPublicFields } from "@graffiticode/common/public-err
 import { PolicyRefused } from "../commands/policy-commands.js";
 import { normalizeLang, PreflightRefused, PreflightUnavailable } from "../admission.js";
 import { legacyOutcome } from "../commands/dispatch.js";
-import { commandsEnabled, connectionRequired, eligibilityOf, runCommand, scopesEnabled, undeclaredStart, UNDECLARED_OPERATION_REASON } from "../commands/bridge.js";
+import { commandsEnabled, completeStages, connectionRequired, eligibilityOf, runCommand, scopesEnabled, undeclaredStart, UNDECLARED_OPERATION_REASON } from "../commands/bridge.js";
 import { INTERPRETER_DECLARATIONS } from "@graffiticode/common/interpreter-manifest";
 
 export { commandsEnabled };
@@ -184,30 +184,57 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
       }
     }
     if (!outcome) {
+      // A compiler refused its preflight: its reason, at the status its
+      // category maps to (the category read from its answer, never from the
+      // reason again). One it couldn't answer: unavailable, not a 500.
+      const preflightFailed = e => {
+        if (e instanceof PreflightRefused) refused(res, statusFor(e.reason, e.category), e.reason, null, e.category);
+        else if (e instanceof PreflightUnavailable) refused(res, 503, "preflight-unavailable");
+        else return false;
+        return true;
+      };
       let verdict;
       try {
         verdict = eligibilityOf(await isEligible(tasks));
       } catch (e) {
-        // A compiler refused its preflight: its reason, at the status its
-        // category maps to (the category read from its answer, never from the
-        // reason again). One it couldn't answer: unavailable, not a 500.
-        if (e instanceof PreflightRefused) return refused(res, statusFor(e.reason, e.category), e.reason, null, e.category);
-        if (e instanceof PreflightUnavailable) return refused(res, 503, "preflight-unavailable");
+        if (preflightFailed(e)) return;
         throw e;
       }
       restricted = verdict?.refusal ?? (!connectionId && connectionRequired(verdict) ? "connection-required" : null);
       if (restricted) return refused(res, statusFor(restricted), restricted);
       // The capability preflight (W1), for new work only: a write stage whose
       // language doesn't declare `start` is refused before anything is
-      // allocated. C5 looked the key up above; the C6 order looks it up now,
-      // so a key that already holds a command (or a legacy compile) follows
-      // its binding, Policy's mismatch checks included, whatever the manifest
-      // says now.
-      const undeclared = undeclaredStart(verdict, declarations);
-      if (undeclared && !scopes) {
+      // allocated. C5 looked the key up above. The C6 order looks it up
+      // before it scans the write stages past the first (`rest`), or
+      // refuses, so a key that already holds a command (or a legacy compile)
+      // follows its binding, Policy's mismatch checks included, whatever the
+      // manifest says now and whether or not those compilers can be reached.
+      let lookedUp = false;
+      const lookUp = async () => {
+        lookedUp = true;
+        const held = await allocate(false);
+        if (held.protocol !== "none") outcome = held;
+      };
+      if (!scopes && verdict?.rest) {
         try {
-          const held = await allocate(false);
-          if (held.protocol !== "none") outcome = held;
+          await lookUp();
+        } catch (e) {
+          if (policyRefusal(e)) return;
+          throw e;
+        }
+        if (!outcome) {
+          try {
+            verdict = await completeStages(verdict);
+          } catch (e) {
+            if (preflightFailed(e)) return;
+            throw e;
+          }
+        }
+      }
+      const undeclared = outcome ? null : undeclaredStart(verdict, declarations);
+      if (undeclared && !scopes && !lookedUp) {
+        try {
+          await lookUp();
         } catch (e) {
           if (policyRefusal(e)) return;
           throw e;
