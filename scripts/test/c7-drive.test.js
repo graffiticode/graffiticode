@@ -365,3 +365,55 @@ test("the isolation-only run keeps at most 16 requests in flight, stops at its d
   for (const leak of ["\"id", "c7-i-", "HELLO", "sheet"]) assert.equal(text.includes(leak), false, leak);
   await assert.rejects(runIsolation({ io: world({ stallAfter: 10 }).io, fixture: FIXTURE, deadlineMs: 100 }), e => e instanceof DeadlinePassed);
 });
+
+// Review of #567: unusable measurements never pass. Each case corrupts the committed third
+// report, which itself passes.
+const THIRD = new URL("../../docs/evidence/c7-plan/drives/drive-3-2026-12-08.json", import.meta.url);
+const corrupted = async mutate => {
+  const report = JSON.parse(await readFile(THIRD, "utf8"));
+  const { latency, warmHitRates } = report.progress;
+  mutate(latency, warmHitRates);
+  return { latency, warmHitRates };
+};
+test("malformed saved measurements fail: bad p95s, empty samples, inconsistent hit counts", async () => {
+  const cases = {
+    "every p95 a string": l => { for (const k of Object.keys(l)) l[k].p95 = "invalid"; },
+    "a null p95": l => { l["on:4:warm:hit"].p95 = null; },
+    "a negative p95": l => { l["off:6:warm:hit"].p95 = -1; },
+    "an infinite p95 (as JSON writes it, null)": l => { l["on:1:warm:hit"].p95 = JSON.parse(JSON.stringify(Infinity)); },
+    "zero samples": l => { l["on:3:warm:hit"].n = 0; },
+    "a fractional sample count": l => { l["off:2:warm:hit"].n = 1.5; },
+    "hits beyond n": (l, h) => { h["on:5"].hit = h["on:5"].n + 1; },
+    "hit counts missing for a shape": (l, h) => { delete h["off:3"]; },
+    "hit counts that disagree with the samples": (l, h) => { h["on:6"].n -= 1; h["on:6"].hit -= 1; },
+    "zero hit counts with samples": (l, h) => { h["off:1"] = { hit: 0, n: 0 }; },
+  };
+  for (const [name, mutate] of Object.entries(cases)) {
+    const failures = evaluateGatesFromReport(await corrupted(mutate));
+    assert.ok(failures.length > 0, `${name} passed`);
+  }
+  assert.deepEqual(evaluateGatesFromReport(await corrupted(() => {})), []);
+  assert.ok(evaluateGatesFromReport({}).length > 0);
+});
+test("evaluateGates itself refuses unusable p95s and hit counts", () => {
+  const hitCounts = Object.fromEntries([1, 2, 3, 4, 5, 6].flatMap(s => [[`on:${s}`, { hit: 5, n: 5 }], [`off:${s}`, { hit: 5, n: 5 }]]));
+  for (const bad of ["invalid", Number.NaN, -5, Infinity]) {
+    assert.ok(evaluateGates({ p95: () => bad, count: () => 0, hitCounts }).length > 0, String(bad));
+  }
+  assert.ok(evaluateGates({ p95: () => 100, count: () => 0, hitCounts: {} }).length > 0);
+  assert.deepEqual(evaluateGates({ p95: () => 100, count: () => 0, hitCounts }), []);
+});
+test("scripts/c7-gates.js exits non-zero for a malformed report, zero for the third report", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const CLI = new URL("../c7-gates.js", import.meta.url).pathname;
+  const dir = mkdtempSync(join(tmpdir(), "c7-gates-"));
+  const bad = join(dir, "bad.json");
+  const report = JSON.parse(await readFile(THIRD, "utf8"));
+  for (const k of Object.keys(report.progress.latency)) report.progress.latency[k].p95 = "invalid";
+  writeFileSync(bad, JSON.stringify(report));
+  assert.throws(() => execFileSync("node", [CLI, bad], { stdio: "pipe" }), e => e.status === 1 && JSON.parse(e.stdout).passed === false);
+  assert.equal(JSON.parse(execFileSync("node", [CLI, THIRD.pathname], { encoding: "utf8" })).passed, true);
+});

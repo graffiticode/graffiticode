@@ -138,6 +138,11 @@ export const runOf = (tag, chain, task) => {
 const canon = v => (Array.isArray(v) ? v.map(canon) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canon(v[k])])) : v);
 const sameValue = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
 
+// Usable evidence only: a p95 is a finite, nonnegative number of milliseconds; a hit count is
+// integers with 0 <= hit <= n and n > 0. Anything else fails, never passes by comparison.
+const usableMs = v => typeof v === "number" && Number.isFinite(v) && v >= 0;
+const usableHits = h => Boolean(h) && Number.isInteger(h.n) && h.n > 0 && Number.isInteger(h.hit) && h.hit >= 0 && h.hit <= h.n;
+
 // The gates, judged from accessors: p95(tag, shape, cls?) over warm samples (all classes
 // when cls is omitted), count(tag, shape, cls), and the warm hit counts. Returns the failures.
 export const evaluateGates = ({ p95, count, hitCounts, gates = GATES }) => {
@@ -146,11 +151,13 @@ export const evaluateGates = ({ p95, count, hitCounts, gates = GATES }) => {
     const on = p95("on", shape);
     const off = p95("off", shape);
     if (on === null || off === null || on === undefined || off === undefined) { failures.push(`shape ${shape}: no warm samples`); continue; }
+    if (!usableMs(on) || !usableMs(off)) { failures.push(`shape ${shape}: unusable p95 (${JSON.stringify(on)} on, ${JSON.stringify(off)} off)`); continue; }
+    const h = hitCounts?.[`on:${shape}`];
+    const g = hitCounts?.[`off:${shape}`];
+    if (!usableHits(h) || !usableHits(g)) { failures.push(`shape ${shape}: unusable warm hit counts`); continue; }
     if (SHAPES[shape].exempt) {
       if (on > (1 + gates.exemptTolerance) * off) failures.push(`shape ${shape} (exempt): p95 ${on} ms > ${1 + gates.exemptTolerance} x ${off} ms`);
-      const h = hitCounts[`on:${shape}`];
-      const g = hitCounts[`off:${shape}`];
-      if (!h || !g || h.hit / h.n !== g.hit / g.n) failures.push(`shape ${shape} (exempt): warm hit rate changed`);
+      if (h.hit / h.n !== g.hit / g.n) failures.push(`shape ${shape} (exempt): warm hit rate changed`);
       continue;
     }
     if (on > gates.ratio * off + gates.slackMs) failures.push(`shape ${shape}: p95 ${on} ms > ${gates.ratio} x ${off} ms + ${gates.slackMs} ms`);
@@ -158,6 +165,7 @@ export const evaluateGates = ({ p95, count, hitCounts, gates = GATES }) => {
       if (count("on", shape, cls) >= gates.minClassSamples && count("off", shape, cls) >= gates.minClassSamples) {
         const a = p95("on", shape, cls);
         const z = p95("off", shape, cls);
+        if (!usableMs(a) || !usableMs(z)) { failures.push(`shape ${shape} ${cls}: unusable p95`); continue; }
         if (a > gates.ratio * z + gates.slackMs) failures.push(`shape ${shape} ${cls}: p95 ${a} ms > ${gates.ratio} x ${z} ms + ${gates.slackMs} ms`);
       }
     }
@@ -168,7 +176,34 @@ export const evaluateGates = ({ p95, count, hitCounts, gates = GATES }) => {
 // The gates re-evaluated from a saved report's latency stats (`<tag>:<shape>:warm:<cls>` ->
 // { n, p50, p95 }) and warm hit counts. A shape's overall p95 is its `all` entry, or its one
 // class when only one was measured; with two classes and no `all`, it can't be judged.
+// The report must hold usable evidence: every warm entry a positive integer n and a finite,
+// nonnegative p95, and each shape's hit counts agreeing with its hit and miss sample counts.
 export const evaluateGatesFromReport = ({ latency, warmHitRates }, gates = GATES) => {
+  if (!latency || typeof latency !== "object" || !warmHitRates || typeof warmHitRates !== "object") return ["the report has no latency stats or warm hit counts"];
+  const problems = [];
+  const entry = (tag, shape, cls) => {
+    const e = latency[`${tag}:${shape}:warm:${cls}`];
+    if (e === undefined) return undefined;
+    if (!e || !Number.isInteger(e.n) || e.n <= 0 || !usableMs(e.p95)) {
+      problems.push(`${tag}:${shape}:warm:${cls}: unusable (n ${JSON.stringify(e?.n)}, p95 ${JSON.stringify(e?.p95)})`);
+      return null;
+    }
+    return e;
+  };
+  for (const tag of ["off", "on"]) {
+    for (const shape of SHAPE_IDS) {
+      const hit = entry(tag, shape, "hit");
+      const miss = entry(tag, shape, "miss");
+      const all = entry(tag, shape, "all");
+      const h = warmHitRates[`${tag}:${shape}`];
+      if (hit === null || miss === null || all === null) continue;
+      const n = (hit?.n ?? 0) + (miss?.n ?? 0);
+      if (!usableHits(h) || h.n !== n || h.hit !== (hit?.n ?? 0) || (all && all.n !== n)) {
+        problems.push(`${tag}:${shape}: warm hit counts don't agree with the samples`);
+      }
+    }
+  }
+  if (problems.length) return problems;
   const p95 = (tag, shape, cls) => {
     if (cls) return latency[`${tag}:${shape}:warm:${cls}`]?.p95 ?? null;
     if (latency[`${tag}:${shape}:warm:all`]) return latency[`${tag}:${shape}:warm:all`].p95;
