@@ -276,7 +276,7 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
   app.use("/form", routes.buildFormRouter({ pingLang, getBaseUrlForLanguage: getPublicBaseUrlForLanguage })({ taskStorer }));
   app.use("/task", routes.tasks({ taskStorer }));
   app.use("/tasks", routes.tasks({ taskStorer }));
-  app.use("/publications", routes.publications({ taskStorer, artifactStorer, publications }));
+  app.use("/publications", routes.publications({ taskStorer, artifactStorer, publications, allocateInvocation }));
 
   // Error handling
   app.use((err, req, res, next) => runInRequestContext(req, () => {

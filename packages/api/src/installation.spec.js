@@ -13,6 +13,8 @@ import { buildValidateToken } from "./auth.js";
 import { buildCallerIdentity } from "./caller-identity.js";
 import { createApp } from "./app.js";
 import { buildReadArtifact } from "./read.js";
+import { buildPublicationClient } from "./publications.js";
+import publicationsRouter from "./routes/publications.js";
 import { generateKeyPair, exportJWK } from "jose";
 import {
   createPolicy, createPolicyApp, createLocalSigner, createMemoryConnectionStore, createMemoryInvocationStore,
@@ -244,6 +246,7 @@ describe("the api app", () => {
 describe("connection artifact reads, against Policy", () => {
   let server;
   let readArtifact;
+  let policyUrl;
   const STORED = { data: { secret: "graffiticode's" }, errors: [] };
   beforeAll(async () => {
     const pair = await generateKeyPair("ES256", { extractable: true });
@@ -271,7 +274,7 @@ describe("connection artifact reads, against Policy", () => {
       installations,
     });
     server = app.listen(0);
-    const policyUrl = `http://127.0.0.1:${/** @type {import("node:net").AddressInfo} */ (server.address()).port}`;
+    policyUrl = `http://127.0.0.1:${/** @type {import("node:net").AddressInfo} */ (server.address()).port}`;
     const artifactStorer = {
       getCurrent: async ({ uid, connectionId }) => (uid === "u" && connectionId === "conn-g"
         ? { status: "ok", artifact: { invocationId: "inv-g", content: STORED, registryVersion: REGISTRY_VERSION } }
@@ -306,5 +309,92 @@ describe("connection artifact reads, against Policy", () => {
 
   it("serves Graffiticode's own frontend", async () => {
     expect(await readAs("graffiticode-frontend")).toEqual(STORED);
+  });
+});
+
+// Review of #571: publishing answered 409 (no usable result) before Policy was
+// asked, and 403 only when there was one, so a caller Policy refuses could
+// tell whether Graffiticode's artifact existed. Policy now decides first.
+describe("publishing, against Policy", () => {
+  let server;
+  let policyUrl;
+  let current;
+  beforeAll(async () => {
+    const pair = await generateKeyPair("ES256", { extractable: true });
+    const signer = await createLocalSigner({ privateJwk: await exportJWK(pair.privateKey), kid: "k1" });
+    const jwks = { keys: [{ ...(await exportJWK(pair.publicKey)), kid: "k1", alg: "ES256", use: "sig" }] };
+    const installations = createInstallations(THREE);
+    const policy = createPolicy({
+      signer,
+      jwks,
+      protectedSwitch: createProtectedSwitch({ readFlag: async () => ({ enabled: true }) }),
+      connections: createMemoryConnectionStore([{ connectionId: "conn-g", ownerUid: "u", backend: "learnosity", status: "active" }]),
+      invocations: createMemoryInvocationStore(),
+      publications: createMemoryPublicationStore(),
+      installations,
+      audit: async () => {},
+    });
+    const app = createPolicyApp({
+      policy,
+      manager: null,
+      identifyCaller: async () => ({ role: "gateway", email: SA("api") }),
+      verifyUser: async () => ({ uid: "u" }),
+      publicJwks: { keys: [] },
+      audit: async () => {},
+      installations,
+    });
+    server = app.listen(0);
+    policyUrl = `http://127.0.0.1:${/** @type {import("node:net").AddressInfo} */ (server.address()).port}`;
+  });
+  afterAll(() => server.close());
+
+  // The api's publish route over that Policy, as `frontend`'s request.
+  const apiApp = () => {
+    const { id } = appWith();
+    const app = express();
+    app.use(express.json());
+    app.use(buildHttpHandler(id.middleware));
+    app.use((req, _res, next) => {
+      /** @type {any} */ (req).auth = { context: { uid: "u" } };
+      next();
+    });
+    const idToken = async () => "id";
+    app.use("/publications", publicationsRouter({
+      taskStorer: { get: async () => [{ lang: "0176" }] },
+      artifactStorer: { getCurrent: async () => current },
+      publications: buildPublicationClient({ policyUrl, idToken }),
+      allocateInvocation: buildAllocateInvocation({ policyUrl, idToken }),
+    }));
+    return app;
+  };
+  const publishAs = (app, frontend) => {
+    const r = request(app).post("/publications").set("Authorization", "Bearer user").send({ id: "task-1", connectionId: "conn-g" });
+    return frontend ? r.set("X-Caller-Identity", identity(SA(frontend))) : r;
+  };
+
+  it("refuses an unauthorized caller identically, whether the artifact is missing, incompatible or usable", async () => {
+    const app = apiApp();
+    // A genuine invocation for the usable artifact, allocated as Graffiticode.
+    const allocate = buildAllocateInvocation({ policyUrl, idToken: async () => "id" });
+    const { invocationId } = await allocate({ authToken: "user", connectionId: "conn-g", taskId: "task-1", options: {}, idempotencyKey: "run-1" });
+    const states = [
+      { status: "missing" },
+      { status: "incompatible" },
+      { status: "ok", artifact: { invocationId, content: { data: {}, errors: [] }, registryVersion: REGISTRY_VERSION } },
+    ];
+    const answers = { alpha: [], strict: [], graffiticode: [] };
+    for (const state of states) {
+      current = state;
+      const strip = res => ({ status: res.status, reason: res.body?.error?.reason ?? null, message: res.body?.error?.message ?? null });
+      answers.alpha.push(strip(await publishAs(app, "alpha-frontend")));
+      answers.strict.push(strip(await publishAs(app, null)));
+      answers.graffiticode.push((await publishAs(app, "graffiticode-frontend")).status);
+    }
+    expect(answers.alpha).toEqual(Array(3).fill(answers.alpha[0]));
+    expect(answers.alpha[0]).toMatchObject({ status: 403, reason: "connection-installation-mismatch" });
+    expect(answers.strict).toEqual(Array(3).fill(answers.strict[0]));
+    expect(answers.strict[0]).toMatchObject({ status: 403, reason: "caller-rejected" });
+    // Graffiticode's own frontend: asked to run first, then published.
+    expect(answers.graffiticode).toEqual([409, 409, 200]);
   });
 });
