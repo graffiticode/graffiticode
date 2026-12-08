@@ -1,6 +1,6 @@
 # C7: interpreting L0000
 
-**Status: plan merged (#550, 2026-12-07). C7.2's code merged inert (#552); C7.1 done; the next step is requested in §11.** Docs only. Nothing is released or activated by it. Every production read, release, staging and activation below needs its own approval.
+**Status: C7 complete (2026-12-08).** L0000 is interpreted in production: `api-rmxdyvyl2-af9303` (`INTERPRETER_L0000=on`, `COMPILE_GENERATION_L0000=interp-1`), promoted after B and verified (§11, "Activation"). Rollback target: `api-rmxdt0ck7-626d50`.
 
 C7 is the last Track C upgrade ([interpreter plan](graffiticode-interpreter-plan.md), Track C, item 7). It is last because L0000 is the kernel every other Rust language is built on, and because its data task is in almost every chain.
 
@@ -328,7 +328,7 @@ Two requests, each needing its own approval. Neither needs another inventory rea
 - **Drive 3** (candidate `api-rmxdyvyl2-af9303`, from `631d898c`) passed every correctness check, every cold attribution and the non-exempt gates. It failed the symmetric exempt gate with `c7-on` faster (shape 3: 174 against 315 ms; 4: 174 against 242; 6: 166 against 191).
   - **Re-evaluated offline** under the one-sided rule (`scripts/c7-gates.js`): it passes, with every warm sample a hit on both tags ([result](evidence/c7-plan/drives/drive-3-reevaluated.json)). The owner judged a fourth latency drive unnecessary.
   - My suggested reason for `c7-off`'s wider tails, production traffic on its revision, is unverified.
-- **Outstanding:** cache isolation. It is run alone, against the unchanged candidate, by `scripts/c7-isolation.js` (`runIsolation`: the drive's own isolation checks), with these bounds:
+- **Cache isolation** passed (2026-12-08, [report](evidence/c7-plan/drives/isolation-1-2026-12-08.json)). It was run alone, against the unchanged candidate, by `scripts/c7-isolation.js` (`runIsolation`: the drive's own isolation checks), with these bounds:
 
 | Line | Use | Cap |
 |---|---|---|
@@ -342,5 +342,9 @@ Two requests, each needing its own approval. Neither needs another inventory rea
 | Verification documents | 60 | 60 |
 | Key exchanges | 1 | 1 |
 
-Concurrency is at most 16 and the deadline 60 minutes. It runs once and stops on failure.
+Concurrency is at most 16 and the deadline 60 minutes. It ran once.
+
+### Activation (2026-12-08)
+
+The owner approved promoting the staged candidate's exact image. The drift check first refused it because of the operator's post-staging tag removal; the owner approved a one-time re-baseline of the receipt's fingerprint only. After promotion: the canary, 9/9 synthetic checks (interpreted, fallback, exempt `use`, repeat-cache hits), the thumbnail capture and replay, and a clean log scan all passed. The details are in the [closeout record](evidence/c7-plan/README.md#activation-and-closeout-2026-12-08).
 

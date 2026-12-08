@@ -1,0 +1,73 @@
+{
+  "attribution": "Operator verification (Claude) of its own checks; not an independent review. The owner reviewed code and artifacts, with no independent live probes.",
+  "release": {
+    "id": "rmxdyvyl2-af9303",
+    "revision": "api-rmxdyvyl2-af9303",
+    "commit": "631d898ce5d5b9d4372e56ea4344ebe11aebfe53",
+    "image": "us-central1-docker.pkg.dev/graffiticode/services/api@sha256:2e10bd124d2b18a82f18210df1e4d28fbe25c6d8b060b1a1c7c3f939fee69701",
+    "stagedAt": "2026-12-08T00:48:58.185Z",
+    "tagsRetiredAt": "2026-12-08T03:36:40.943Z",
+    "status": "released",
+    "evidenceHash": "9bc2d42140cecd6f9276216ab15ebfd6610f97c8cd66d371f073f3baab00b491",
+    "rebuilt": false,
+    "rollbackTarget": "api-rmxdt0ck7-626d50"
+  },
+  "evidenceFiles": {
+    "operator": "433cb68ac95322ac650ff200c2c26505103b639bc9fc7bb1318636fc4d11630f",
+    "rebaseline (used for promotion)": "90ef6ea30ec68937ed94e87a3c16194a95e58b1bcba4e991749f1fcdd0e79685"
+  },
+  "rebaselineException": {
+    "approval": "owner, 2026-12-08: option 1, one-time and narrowly scoped; update only stagedFingerprint; no rebuild, CLI guard change, Policy release or IAM change",
+    "cause": "the first promote was refused (service changed since staging): generation 355 -> 356 from the operator's approved removal of stale tag rmxduj1gf-116db2 after staging; template and traffic identical",
+    "verifiedBeforeChange": "re-read equal to the refusal-time read; generation 356; spec equal to the staged spec minus exactly that tag; traffic totals unchanged (api-rmxdt0ck7-626d50: 100)",
+    "oldFingerprintSha256": "c3cf63a41e871146152f2c6a318e04da4959ece3768c3b5f8ea7536b963a4b19",
+    "newFingerprintSha256": "c3bb77053374affb7ca0955a33871e0ff1f2eac2cb6bd9cbb28f466af1e60ff4",
+    "receiptOriginalSha256": "4372985ad87039482cc4be9e6559a784bd6b36c17f1d50364fe8f122ddd9ab63",
+    "receiptRebaselinedSha256": "a7ba513e3294324dd7f3076fa04211b97e1e44f5bcb438a1e975eab93ba47e36",
+    "preserved": "the original receipt and the original evidence, unchanged, beside the updated ones (local .gc-deploy)"
+  },
+  "postPromotion": {
+    "canary": {
+      "execution": "canary-hgsqk",
+      "passed": 33,
+      "of": 33,
+      "note": "production runs report 33; tag runs add 3 (as canary-gvmtx)"
+    },
+    "synthetic": {
+      "run1": "17 requests, every check failed from the operator script's own bug (compared the reply envelope, not data.data); no service fault",
+      "run2": {
+        "shapes": [
+          "1 interpreted L0000",
+          "2 interpreted L0000 under L0179",
+          "3 fallback D1c",
+          "6 exempt upstream use"
+        ],
+        "checks": 9,
+        "passed": 9,
+        "covered": "cold: expected value, stages run as designed, interpreted L0000 stage missed; repeat: interpreted stages hit the stage cache, exempt/fallback chains hit the whole-chain store; POST /compile with form state"
+      },
+      "budget": {
+        "apiRequests": 30,
+        "apiRequestsCap": 30,
+        "newTaskDocumentsAtMost": 16,
+        "newTaskDocumentsCap": 20,
+        "authExchanges": 2
+      },
+      "notCovered": "shape 4 (exempt data task under L0002) after promotion: it no longer fit the request budget after run 1; it passed drive 3 and isolation on the candidate"
+    },
+    "thumbnail": {
+      "wrapper": "database-read snap wrapper (as D4)",
+      "checks": 6,
+      "passed": 6,
+      "captureSequence": 41,
+      "sameKeyReplay": "same command and outcome; one reservation; next sequence 42 and generation unchanged"
+    },
+    "logScan": {
+      "from": "2026-12-08T03:30:00Z",
+      "api5xx": 0,
+      "errorSeverityEntries": 0
+    },
+    "formPurge": "pending: Cloudflare purge of api /form (with query variants) is done by the owner; no Cloudflare credentials in the operator environment"
+  },
+  "notIncluded": "no Policy release, no IAM grant; legacy command c:f54ea9f1... stays held"
+}
