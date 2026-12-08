@@ -875,6 +875,54 @@ test("Broker's I-installations floor is #566's merge: releasing or rolling back 
   assert.equal((await rollback(floored, latest, { ...h.deps, ...ibHistory })).status, "rolled-back");
 });
 
+// I3 (docs/installation-boundary-plan.md, I-2 and I-8): the api's
+// I-attestation floor is #571's merge, so no api release or rollback returns
+// to an api that takes any X-Caller-Identity on trust, attests nothing to
+// Policy, or serves a connection's artifacts and publishes before Policy
+// agrees. The commits are the real ones, in their real order: the merge, its
+// main parent (#561's merge), its branch commits, and Broker's I-installations
+// merge below them (history between collapsed).
+const I_ATTESTATION = "073e78f9a316070793e60276eb31f7f000b0c76a";
+const I3_MAIN = "c6cac2f8d97606cbc3749604b72da8e6ffd26a04";
+const I3_TIP = "1a88437ec3162fb988573349b49d8132e4d96b0d";
+const I3_READS = "0027f0aed4930da2de2a8998452c446d5c1c6f84";
+const I3_FIRST = "715c3980054b61d8bf58710561316637089d6196";
+const i3History = {
+  git: {
+    isAncestor: async (base, commit) => {
+      const parents = { [I_ATTESTATION]: [I3_MAIN, I3_TIP], [I3_TIP]: [I3_READS], [I3_READS]: [I3_FIRST], [I3_FIRST]: [I3_MAIN], [I3_MAIN]: [B_INSTALLATIONS] };
+      const seen = new Set();
+      const walk = at => at === base || (!seen.has(at) && (seen.add(at), (parents[at] ?? []).some(walk)));
+      if (walk(commit)) return true;
+      // Below Broker's I-installations merge, its history.
+      return seen.has(B_INSTALLATIONS) && ibHistory.git.isAncestor(base, B_INSTALLATIONS);
+    }
+  }
+};
+test("the api's I-attestation floor is #571's merge: releasing or rolling back below it is refused", async t => {
+  const raw = JSON.parse(await readFile(new URL("../../../deploy.json", import.meta.url), "utf8"));
+  const baselines = raw.services.api.baselines;
+  assert.deepEqual(baselines.at(-1), { milestone: "I-attestation", commit: I_ATTESTATION, floor: true });
+  // The api's earlier floors (B5, C5d-v9) are tested with their own histories.
+  const floored = withBaselines(baselines.filter(b => b.floor === true && b.milestone === "I-attestation"));
+  for (const older of [I3_MAIN, I3_TIP, I3_READS, I3_FIRST, B_INSTALLATIONS]) {
+    const h = await harness(t);
+    await release(context, { ...source, commit: older }, h.deps);
+    const latest = await release(context, { ...source, commit: I_ATTESTATION }, h.deps);
+    for (const allowBelowBaseline of [false, true]) {
+      await assert.rejects(rollback(floored, latest, { ...h.deps, ...i3History, allowBelowBaseline, switchState: switchOff }), /below the I-attestation floor; refusing, with no override/);
+    }
+    const fresh = await harness(t);
+    await assert.rejects(release(floored, { ...source, commit: older }, { ...fresh.deps, ...i3History }), /below the I-attestation floor; refusing to release it, with no override.*Nothing built/);
+    assert.deepEqual(fresh.calls, []);
+  }
+  // At the floor, both work as before.
+  const h = await harness(t);
+  await release(floored, { ...source, commit: I_ATTESTATION }, { ...h.deps, ...i3History });
+  const latest = await release(floored, { ...source, commit: I_ATTESTATION }, { ...h.deps, ...i3History });
+  assert.equal((await rollback(floored, latest, { ...h.deps, ...i3History })).status, "rolled-back");
+});
+
 test("Policy requires Broker's C5d-refusal and I-installations, resolved both ways from the repository's deploy.json", async () => {
   const root = new URL("../../../", import.meta.url).pathname;
   const policy = await loadConfig({ ...parseArgs(["--plan"]), service: "policy" }, root, {});
