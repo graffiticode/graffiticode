@@ -5,7 +5,7 @@
 import express from "express";
 import request from "supertest";
 import { buildCommandRouter, commandVersionOf, COMMAND_VERSION_HEADER, DEFAULT_COMMAND_VERSION } from "./command.js";
-import { PolicyRefused } from "../commands/policy-commands.js";
+import { PolicyRefused, PolicyUnavailable } from "../commands/policy-commands.js";
 import { buildChainEligibility, buildEligibility } from "../commands/bridge.js";
 import { INTERPRETER_DECLARATIONS } from "@graffiticode/common/interpreter-manifest";
 import { buildChainAdmission, PreflightRefused, PreflightUnavailable } from "../admission.js";
@@ -548,5 +548,83 @@ describe("the /command contract version", () => {
       expect([res.status, res.body.error.reason]).toEqual([400, "command-version-unsupported"]);
     }
     expect(calls).toEqual([]);
+  });
+});
+
+// Per-operation evidence (execution observation plan W1; commands/evidence.js):
+// opt-in, after the user's own read, never answered empty.
+describe("GET /command/:id?evidence=operations", () => {
+  const AT = "2026-12-08T10:00:00.000Z";
+  const STATE = { commandId: "c:1", kind: "command", status: "partial", admission: { stages: { s0: { intents: [{ id: "save:1", fn: "save-to-itembank", op: "learnosity.write-items" }] } } } };
+  const RECORDS = {
+    state: STATE,
+    occurrences: { occurrences: [{ stage: "s0", occurrenceId: "a", intentId: "save:1" }, { stage: "s0", occurrenceId: "b", intentId: "save:1" }] },
+    outcomes: { outcomes: [{ stage: "s0", occurrenceId: "a", outcome: "completed", source: "receipt", receipt: "inv/s0/a", final: true, reason: null, steps: ["items"], output: { secret: true }, at: AT }, { stage: "s0", occurrenceId: "b", outcome: "failed", source: "receipt", receipt: "inv/s0/b", final: true, reason: "provider-rejected", steps: [], at: AT }] },
+    refusals: { refusals: [] },
+    ledger: { ledger: [{ stage: "s0", occurrenceId: "b", commandId: "c:1", status: "pending", prior: "failed", repairId: "c:r1", claim: "admission", claimedAt: AT, attempts: [] }] },
+  };
+  const reads = [];
+  beforeEach(() => {
+    reads.length = 0;
+    policy.get = async args => { calls.push(["get", args]); return { commandId: "c:1", status: "partial", result: { state: "unavailable" } }; };
+    policy.read = async ({ commandId, what }) => { reads.push([commandId, what]); return RECORDS[what]; };
+  });
+  const get = query => request(build({})).get(`/command/c%3A1${query}`).set({ authorization: "Bearer t" });
+
+  it("reads Policy exactly as before without the parameter", async () => {
+    const res = await get("");
+    expect(res.body.data).toEqual({ commandId: "c:1", outcome: "partial", result: "unavailable", statusUrl: "/command/c%3A1" });
+    expect(calls.map(([name]) => name)).toEqual(["get"]);
+    expect(reads).toEqual([]);
+  });
+
+  it("adds one row per occurrence, keeping the command's own outcome its recorded settlement", async () => {
+    const res = await get("?evidence=operations");
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ commandId: "c:1", outcome: "partial", result: "unavailable", statusUrl: "/command/c%3A1" });
+    expect(res.body.data.operations.map(r => [r.occurrenceId, r.outcome, r.ledger?.status ?? null])).toEqual([["a", "completed", null], ["b", "failed", "pending"]]);
+    expect(res.body.data.operations[1].recorded.reason).toBe("provider-rejected");
+    expect(JSON.stringify(res.body)).not.toMatch(/secret/);
+    expect(reads.map(([, what]) => what).sort()).toEqual(["ledger", "occurrences", "outcomes", "refusals", "state"]);
+    expect(res.get("Cache-Control")).toContain("no-store");
+  });
+
+  it("names the original of a repair", async () => {
+    policy.read = async ({ what }) => (what === "state" ? { ...STATE, commandId: "c:r1", kind: "repair", repairOf: "c:1" } : RECORDS[what]);
+    const res = await get("?evidence=operations");
+    expect(res.body.data.repairOf).toBe("c:1");
+    // Only the ledger entries this repair holds.
+    expect(res.body.data.operations.find(r => r.occurrenceId === "b").ledger).toMatchObject({ repairId: "c:r1" });
+  });
+
+  it("refuses an empty, repeated or unknown selection with 400, before any Policy read", async () => {
+    for (const query of ["?evidence=", "?evidence=operations&evidence=operations", "?evidence=generations", "?evidence[]=operations"]) {
+      const res = await get(query);
+      expect(res.status).toBe(400);
+    }
+    expect(calls).toEqual([]);
+    expect(reads).toEqual([]);
+  });
+
+  it("answers another user's, or an unknown, command 404 before any service read", async () => {
+    policy.get = async () => { throw new PolicyRefused("command-not-found"); };
+    const res = await get("?evidence=operations");
+    expect([res.status, res.body.error.reason]).toEqual([404, "command-not-found"]);
+    expect(reads).toEqual([]);
+  });
+
+  it("fails the request, never answering empty evidence, when an evidence read fails", async () => {
+    policy.read = async ({ what }) => { if (what === "ledger") throw new PolicyRefused("bad-request"); return RECORDS[what]; };
+    const refused = await get("?evidence=operations");
+    expect([refused.status, refused.body.error.reason]).toEqual([503, "policy-unavailable"]);
+    expect(refused.body.error.recovery).toMatchObject({ action: "retry-same-key" });
+    expect(refused.body.data ?? null).toBeNull();
+    policy.read = async ({ what }) => { if (what === "outcomes") throw new PolicyUnavailable("policy-unavailable"); return RECORDS[what]; };
+    const unavailable = await get("?evidence=operations");
+    expect(unavailable.status).toBe(503);
+    expect(unavailable.body.data ?? null).toBeNull();
+    policy.read = async ({ what }) => (what === "refusals" ? {} : RECORDS[what]);
+    const malformed = await get("?evidence=operations");
+    expect(malformed.status).toBe(503);
   });
 });

@@ -1,4 +1,4 @@
-# /command: the contract version
+# /command: the contract version and per-operation evidence
 
 `POST /command`, `GET /command/:id`, `POST /command/:id/repair` and `POST /command/:id/materialize` share one HTTP contract. The routes themselves are described at the top of `src/routes/command.js`. This page covers how a caller chooses a version of that contract (execution observation plan W1; interpreter design §9, "Versions").
 
@@ -29,3 +29,49 @@ Policy versions its own tokens and admissions (`cv`, `POLICY_CONTRACT_VERSIONS`)
 ## Adding a version
 
 A new version is added to `COMMAND_VERSIONS` in `src/routes/command.js`, together with what it changes. The default stays `1` until a decision says otherwise. Removing a version is a breaking change for anyone who sends it.
+
+## Per-operation evidence
+
+```
+GET /command/:id?evidence=operations
+```
+
+The parameter is opt-in. Without it, `GET /command/:id` answers exactly as before, with the same Policy reads, so polling costs nothing extra. Any other value is refused with `400` before Policy is asked: an empty value, a repeated parameter, or an unknown selection.
+
+**Access.** The user's own read of the command comes first. Another user's command, or another installation's, is `404` before any record is read.
+
+**What's added to `data`:**
+- `operations`: one row per (stage, occurrence), sorted by stage number and then occurrence id. The rows come from the union of four records:
+  - the command's bound occurrences;
+  - its recorded outcomes;
+  - its refused binds;
+  - the ledger entries that apply to it.
+- `repairOf`, for a repair command.
+
+Each row has this shape:
+
+```
+{ stage, occurrenceId, fn, op,
+  outcome,
+  recorded: { outcome, source, final, reason, steps, operationId, at } | null,
+  refusal:  { reason, at } | null,
+  ledger:   { status, prior, repairId, claim, claimedAt, source, operationId, settledAt,
+              attempts: [{ repairId, status, source }] } | null,
+  reconciled }
+```
+
+**Two outcomes, kept apart:**
+- `data.outcome` is still the command's recorded settlement.
+- `operations[].outcome` is the occurrence's current outcome across repairs and reconciliation. It follows Policy's precedence: the settled ledger status, then `ledger.prior`, then the recorded outcome, then `failed` for a refused bind, and otherwise `pending`.
+- A pending repair claim stays visible through `ledger.status` and `ledger.repairId`.
+
+**Which ledger entries a row shows:**
+- **An original command** shows every entry, including occurrences that a repair added to a stage (ledger-only rows).
+- **A repair** shows only the entries it holds. When a later repair claims the same occurrence, the earlier repair still shows its own records, never the later repair's entry. The earlier attempt appears in the entry's `attempts`.
+
+**What's never returned.** Every field is allowlisted. Outputs, arguments and their digests, observations, expansion keys, generations and the request are never returned. A reason is shown in its registered public form, or as `null`.
+
+**An observation, not a decision:**
+- The records are read separately, so a read can straddle a settlement.
+- Whether a retry or a repair is allowed is still Policy's transactional decision, made when one is requested.
+- If any evidence read fails, the request fails with `503 policy-unavailable` (recovery: read again). It never answers with empty evidence.
