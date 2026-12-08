@@ -202,6 +202,14 @@
       "category": "conflict",
       "status": 409
     },
+    "command-version-unsupported": {
+      "category": "malformed",
+      "status": 400,
+      "details": {
+        "version": "token"
+      },
+      "recovery": "none"
+    },
     "commands-not-enabled": {
       "category": "permission",
       "status": 403

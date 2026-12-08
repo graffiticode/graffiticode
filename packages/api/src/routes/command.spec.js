@@ -4,7 +4,7 @@
 // what the caller gets.
 import express from "express";
 import request from "supertest";
-import { buildCommandRouter } from "./command.js";
+import { buildCommandRouter, commandVersionOf, COMMAND_VERSION_HEADER, DEFAULT_COMMAND_VERSION } from "./command.js";
 import { PolicyRefused } from "../commands/policy-commands.js";
 import { buildChainEligibility, buildEligibility } from "../commands/bridge.js";
 import { INTERPRETER_DECLARATIONS } from "@graffiticode/common/interpreter-manifest";
@@ -486,5 +486,67 @@ describe("POST /command's capability preflight", () => {
       const res = await post(app(chainOf(["save"]), ENV, withoutStart("0176")), BODY);
       expect([res.status, res.body.error.reason]).toEqual([409, "idempotency-key-reused"]);
     });
+  });
+});
+
+// The /command contract version (execution observation plan W1; design §9,
+// "Versions"; docs/command.md).
+describe("the /command contract version", () => {
+  const app = () => build({ COMMANDS_L0176: "on" });
+
+  it("reads only a supported plain decimal; no header is the documented default", () => {
+    expect(COMMAND_VERSION_HEADER).toBe("X-Graffiticode-Command-Version");
+    expect(DEFAULT_COMMAND_VERSION).toBe(1);
+    expect(commandVersionOf(undefined)).toBe(1);
+    expect(commandVersionOf("1")).toBe(1);
+    for (const raw of ["2", "0", "01", "1.0", " 1", "1 ", "1, 1", "", "v1", "-1", "99999999999"]) expect(commandVersionOf(raw)).toBeNull();
+    // A later version is served only once it is listed.
+    expect(commandVersionOf("2", [1, 2])).toBe(2);
+  });
+
+  it("serves a request with no header as the default, and names it", async () => {
+    const res = await post(app(), BODY);
+    expect(res.status).toBe(200);
+    expect(res.get(COMMAND_VERSION_HEADER)).toBe("1");
+    expect(calls.map(([name]) => name)).toEqual(["allocate"]);
+  });
+
+  it("serves a request that names a supported version, and names it", async () => {
+    const res = await post(app(), BODY, { authorization: "Bearer t", [COMMAND_VERSION_HEADER]: "1" });
+    expect(res.status).toBe(200);
+    expect(res.get(COMMAND_VERSION_HEADER)).toBe("1");
+  });
+
+  it("refuses an unsupported version before anything is read or allocated, never downgrading it", async () => {
+    const res = await post(app(), BODY, { authorization: "Bearer t", [COMMAND_VERSION_HEADER]: "2" });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatchObject({ reason: "command-version-unsupported", category: "malformed", details: { version: "2" } });
+    expect(res.body.error.recovery).toMatchObject({ action: "none" });
+    expect(res.get(COMMAND_VERSION_HEADER)).toBeUndefined();
+    expect(res.get("Cache-Control")).toContain("no-store");
+    expect(calls).toEqual([]);
+    expect(runs).toEqual([]);
+  });
+
+  it("refuses a value that isn't a plain decimal, naming no version", async () => {
+    for (const raw of ["01", "1.0", "", "v1"]) {
+      const res = await post(app(), BODY, { authorization: "Bearer t", [COMMAND_VERSION_HEADER]: raw });
+      expect([res.status, res.body.error.reason]).toEqual([400, "command-version-unsupported"]);
+      expect(res.body.error.details).toBeUndefined();
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses an unsupported version on every route, before the user, a lookup or a repair", async () => {
+    const headers = { [COMMAND_VERSION_HEADER]: "2" };
+    for (const res of [
+      await request(app()).get("/command/c%3A1").set({ authorization: "Bearer t", ...headers }),
+      await request(app()).post("/command/c%3A1/repair").set({ authorization: "Bearer t", ...headers }).send({ idempotencyKey: "r-1" }),
+      await request(app()).post("/command/c%3A1/materialize").set({ authorization: "Bearer t", ...headers }),
+      await request(app()).post("/command").set(headers).send(BODY),
+    ]) {
+      expect([res.status, res.body.error.reason]).toEqual([400, "command-version-unsupported"]);
+    }
+    expect(calls).toEqual([]);
   });
 });

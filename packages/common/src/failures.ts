@@ -114,6 +114,11 @@ export const REASON_CATEGORIES: Readonly<Record<string, FailureCategory>> = Obje
   // declare (POST /command and the compile bridge are implicitly `start`),
   // refused before anything is allocated.
   ...cat("malformed", ["event-not-understood"]),
+  // The /command HTTP contract (execution observation plan W1; design §9,
+  // "Versions"): a version the api doesn't serve, refused before anything is
+  // allocated and never downgraded. Not Policy's `contract-version-unsupported`
+  // (its token and admission versions, `conflict`), whose class is unchanged.
+  ...cat("malformed", ["command-version-unsupported"]),
   // B6 slice 2 (docs/b6-command-repair-plan.md decision 5 and 2): a pinned
   // input that isn't the output recorded below it, a stage output that
   // differs from the one installed, a lease asked by a worker that doesn't
@@ -315,6 +320,9 @@ const SPEC_EXTRAS: Readonly<Record<string, Omit<Partial<FailureSpec>, "category"
   // was allocated, and the chain won't run as it is: the same request is
   // refused again until the language implements the operation.
   "event-not-understood": { details: { lang: "token", operation: "token" }, recovery: "none" },
+  // The version asked for, when it is a plain number. Nothing was done; the
+  // request is refused again until it names a supported version.
+  "command-version-unsupported": { details: { version: "token" }, recovery: "none" },
 });
 
 // Legacy spellings of a reason, resolved before lookup. None are known yet;
