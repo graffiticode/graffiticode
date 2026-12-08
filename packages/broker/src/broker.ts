@@ -104,7 +104,8 @@
 
 import { randomUUID } from "node:crypto";
 import { isOperationAllowed, isStepRegistered, viewSafeFunctionsForLang, REGISTRY_VERSION, REGISTRY_WINDOW, isAcceptedRegistryVersion, OPERATIONS, credentialOf } from "@graffiticode/common/protected-registry";
-import { verifyToken, provenanceRefusal, opidParts, MAINTENANCE, admission } from "@graffiticode/policy";
+import { verifyToken, provenanceRefusal, opidParts, MAINTENANCE, admission, claimedInstallation } from "@graffiticode/policy";
+import { GRAFFITICODE } from "@graffiticode/common/installations";
 import { SUPPORTED_CONTRACT_VERSIONS, CONTRACT_VERSION_SCOPED } from "@graffiticode/common/contract";
 import { argsDigest } from "./canonical.js";
 import { DeadlineExceeded, PayloadRejected, ProviderRejected } from "./operations.js";
@@ -188,7 +189,9 @@ export class BrokerRefused extends Error {
 // match all of it; one recorded under another registry version is refused
 // rather than reinterpreted.
 // A v3 binding carries `scope` ({ kind, id }) in place of `connectionId`.
-const BINDING_FIELDS = ["principal", "ownerUid", "connectionId", "lang", "fn", "op", "registryVersion", "argsDigest"];
+// I2b: another installation's binding carries `installation` (the token's
+// verified `ins`); Graffiticode's has none, exactly as before.
+const BINDING_FIELDS = ["principal", "ownerUid", "connectionId", "installation", "lang", "fn", "op", "registryVersion", "argsDigest"];
 const scopeKeyOf = scope => (scope ? `${scope.kind}:${scope.id}` : null);
 const sameBinding = (a, b) => BINDING_FIELDS.every(f => a[f] === b[f]) && scopeKeyOf(a.scope) === scopeKeyOf(b.scope);
 
@@ -565,10 +568,12 @@ export const createBroker = ({
   // token's names the scope it selected; a v1/v2 token's, its connection.
   const writeBinding = (claims, op, digest) => {
     const scope = selectedScope(claims);
+    const installation = claimedInstallation(claims);
     return defined({
       principal: claims.sub,
       ownerUid: claims.own,
       ...(scope ? { scope } : { connectionId: claims.conn }),
+      ...(installation === GRAFFITICODE ? {} : { installation }),
       lang: claims.lang,
       fn: claims.fn,
       op,
@@ -653,7 +658,8 @@ export const createBroker = ({
     // and maps, exactly as before.
     // 7c: staged bytes are read only while no claim exists. With a claim,
     // the receipt answers and staging is never read again.
-    const context = { commandId: claims.cmd, operationId: claims.opid };
+    // The installation is the token's verified claim (I2b), never the payload's.
+    const context = { commandId: claims.cmd, operationId: claims.opid, installation: claimedInstallation(claims) };
     // 7e: the run this execution would start after an aborted one, or null.
     const reopens = operation.reopensBeforeDispatch === true;
     const reopenable = async claim => {
