@@ -959,10 +959,13 @@ test("a C5d requirer isn't promoted while a reachable Policy is below C5d-hold o
 // installation. A Policy candidate isn't promoted, and release-check fails,
 // while a reachable Broker is below I-installations.
 test("Policy isn't promoted while a reachable Broker is below I-installations", async t => {
-  const requiring = { ...context, requires: [
-    { service: "broker", cloudService: "broker", project: "graffiticode", region: "us-central1", milestone: "C5d-refusal", commit: C5D_REFUSAL },
-    { service: "broker", cloudService: "broker", project: "graffiticode", region: "us-central1", milestone: "I-installations", commit: B_INSTALLATIONS },
-  ] };
+  const requiring = {
+    ...context,
+    requires: [
+      { service: "broker", cloudService: "broker", project: "graffiticode", region: "us-central1", milestone: "C5d-refusal", commit: C5D_REFUSAL },
+      { service: "broker", cloudService: "broker", project: "graffiticode", region: "us-central1", milestone: "I-installations", commit: B_INSTALLATIONS },
+    ]
+  };
   // The Broker serving before I2b's release was above C5d-refusal and below I-installations.
   for (const older of [IB_BASE, IB_TIP, C5D_REFUSAL]) {
     const h = await harness(t);
