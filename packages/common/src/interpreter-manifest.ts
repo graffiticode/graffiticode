@@ -30,8 +30,27 @@
 //   interprets   other languages whose models this language interprets: the
 //                approved producer -> interpreter pairs. One mapping drives
 //                both routing and provenance checks.
+//   operations   the interpreter protocol operations the language's service
+//                implements (design §9, "Capability declarations"): `get`
+//                (evaluate a model), `start` (run a command's effects) and
+//                `dispatch` (deliver an event to a run). These are not Broker
+//                operations (`learnosity.write-items`, ...), which stay in
+//                the protected registry. A declaration says what is
+//                implemented, whatever the activation flags say now: L0176
+//                declares `start` while COMMANDS_L0176 is off as much as on.
+//                Every interpreter declares `get`; compile-only declares
+//                nothing (it has no /interpret).
+//   dispatchEvents  the events `dispatch` accepts. Only a language that
+//                declares `dispatch` may declare any.
+//
+// Preflight for new work (execution observation plan W1): the API refuses
+// new work in an operation a stage's language doesn't declare with
+// `event-not-understood`, before anything is allocated. POST /command and the
+// compile bridge are implicitly `start`, so every write stage of the chain
+// must declare it. A key that already holds a command is served from its
+// record whatever this says now (B5 §6).
 
-export const INTERPRETER_MANIFEST_VERSION = 13;
+export const INTERPRETER_MANIFEST_VERSION = 14;
 
 // From loosest to strictest.
 export const CACHE_CLASSES = Object.freeze(["immutable", "shared", "private", "no-store"] as const);
@@ -40,10 +59,16 @@ export type CacheClass = typeof CACHE_CLASSES[number];
 export const INTERPRET_MODES = Object.freeze(["evaluate", "present"] as const);
 export type InterpretMode = typeof INTERPRET_MODES[number];
 
+// The interpreter protocol's operations (design §9, §11).
+export const INTERPRET_OPERATIONS = Object.freeze(["get", "start", "dispatch"] as const);
+export type InterpretOperation = typeof INTERPRET_OPERATIONS[number];
+
 export type InterpreterDeclaration = Readonly<{
   interpreter: "compile-only" | "interpreter";
   cacheCaps: Readonly<Record<InterpretMode, CacheClass>>;
   interprets?: readonly string[];
+  operations: readonly InterpretOperation[];
+  dispatchEvents: readonly string[];
 }>;
 
 // Languages are added as each is upgraded (plan Track C). A declaration turns
@@ -113,82 +138,124 @@ export type InterpreterDeclaration = Readonly<{
 //         identical compile is served from the cache without snapping unless
 //         `refresh` is passed). Inert until INTERPRETER_L0013=on (C5d
 //         activation step 1).
+const GET: readonly InterpretOperation[] = Object.freeze(["get"]);
+const GET_START: readonly InterpretOperation[] = Object.freeze(["get", "start"]);
+const NO_EVENTS: readonly string[] = Object.freeze([]);
+
 export const INTERPRETER_DECLARATIONS: Readonly<Record<string, InterpreterDeclaration>> = Object.freeze({
   "0000": Object.freeze({
     interpreter: "interpreter",
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
+    operations: GET,
+    dispatchEvents: NO_EVENTS,
   }),
   "0003": Object.freeze({
     interpreter: "interpreter",
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
+    operations: GET,
+    dispatchEvents: NO_EVENTS,
   }),
   "0010": Object.freeze({
     interpreter: "interpreter",
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
+    operations: GET,
+    dispatchEvents: NO_EVENTS,
   }),
   "0013": Object.freeze({
     interpreter: "interpreter",
     cacheCaps: Object.freeze({ evaluate: "no-store", present: "no-store" }),
+    operations: GET_START,
+    dispatchEvents: NO_EVENTS,
   }),
   "0014": Object.freeze({
     interpreter: "interpreter",
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
+    operations: GET,
+    dispatchEvents: NO_EVENTS,
   }),
   "0174": Object.freeze({
     interpreter: "interpreter",
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
+    operations: GET,
+    dispatchEvents: NO_EVENTS,
   }),
   "0175": Object.freeze({
     interpreter: "interpreter",
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
+    operations: GET,
+    dispatchEvents: NO_EVENTS,
   }),
   "0176": Object.freeze({
     interpreter: "interpreter",
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "no-store" }),
+    operations: GET_START,
+    dispatchEvents: NO_EVENTS,
   }),
   "0177": Object.freeze({
     interpreter: "interpreter",
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
+    operations: GET,
+    dispatchEvents: NO_EVENTS,
   }),
   "0178": Object.freeze({
     interpreter: "interpreter",
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
+    operations: GET,
+    dispatchEvents: NO_EVENTS,
   }),
   "0179": Object.freeze({
     interpreter: "interpreter",
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
+    operations: GET,
+    dispatchEvents: NO_EVENTS,
   }),
   "0180": Object.freeze({
     interpreter: "interpreter",
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
+    operations: GET,
+    dispatchEvents: NO_EVENTS,
   }),
   "0181": Object.freeze({
     interpreter: "interpreter",
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
+    operations: GET,
+    dispatchEvents: NO_EVENTS,
   }),
   "0182": Object.freeze({
     interpreter: "interpreter",
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
+    operations: GET,
+    dispatchEvents: NO_EVENTS,
   }),
   "0183": Object.freeze({
     interpreter: "interpreter",
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
+    operations: GET,
+    dispatchEvents: NO_EVENTS,
   }),
   "0184": Object.freeze({
     interpreter: "interpreter",
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
+    operations: GET,
+    dispatchEvents: NO_EVENTS,
   }),
   "0185": Object.freeze({
     interpreter: "interpreter",
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
+    operations: GET,
+    dispatchEvents: NO_EVENTS,
   }),
   "0186": Object.freeze({
     interpreter: "interpreter",
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
+    operations: GET,
+    dispatchEvents: NO_EVENTS,
   }),
   "0187": Object.freeze({
     interpreter: "interpreter",
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
+    operations: GET,
+    dispatchEvents: NO_EVENTS,
   }),
 });
 
@@ -197,16 +264,27 @@ export const INTERPRETER_DECLARATIONS: Readonly<Record<string, InterpreterDeclar
 export const COMPILE_ONLY: InterpreterDeclaration = Object.freeze({
   interpreter: "compile-only",
   cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
+  operations: Object.freeze([]),
+  dispatchEvents: NO_EVENTS,
 });
 
 const normalizeLang = (lang: unknown): string => String(lang ?? "").replace(/^L/i, "").padStart(4, "0");
 const LANG_RE = /^\d{4}$/;
+const EVENT_RE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
 // A language's declaration, or COMPILE_ONLY when it has none.
 export const interpreterDeclarationFor = (
   lang: unknown,
   declarations: Readonly<Record<string, InterpreterDeclaration>> = INTERPRETER_DECLARATIONS,
 ): InterpreterDeclaration => declarations[normalizeLang(lang)] ?? COMPILE_ONLY;
+
+// Whether a language's declaration (COMPILE_ONLY when it has none) names an
+// interpreter protocol operation.
+export const declaresOperation = (
+  lang: unknown,
+  operation: InterpretOperation,
+  declarations: Readonly<Record<string, InterpreterDeclaration>> = INTERPRETER_DECLARATIONS,
+): boolean => interpreterDeclarationFor(lang, declarations).operations.includes(operation);
 
 // The language that interprets models `producer` produced: the one whose
 // declaration names it in `interprets`, else the producer itself.
@@ -256,6 +334,22 @@ export const manifestProblems = (declarations: Readonly<Record<string, unknown>>
       else if (producer === lang) problems.push(`${lang}: interprets itself`);
       else if (claimedBy.has(producer)) problems.push(`${producer}: interpreted by both ${claimedBy.get(producer)} and ${lang}`);
       else claimedBy.set(producer, lang);
+    }
+    // W1: interpreter protocol operations and dispatch events.
+    const operations: unknown = d.operations;
+    const events: unknown = d.dispatchEvents;
+    if (!Array.isArray(operations)) problems.push(`${lang}: operations must be a list`);
+    else {
+      for (const op of operations) if (!INTERPRET_OPERATIONS.includes(op as InterpretOperation)) problems.push(`${lang}: operation ${op} is not one of ${INTERPRET_OPERATIONS.join(", ")}`);
+      if (new Set(operations).size !== operations.length) problems.push(`${lang}: operations repeat`);
+      if (d.interpreter === "interpreter" && !operations.includes("get")) problems.push(`${lang}: an interpreter declares get`);
+      if (d.interpreter === "compile-only" && operations.length > 0) problems.push(`${lang}: compile-only declares no operations`);
+    }
+    if (!Array.isArray(events)) problems.push(`${lang}: dispatchEvents must be a list`);
+    else {
+      for (const ev of events) if (typeof ev !== "string" || !EVENT_RE.test(ev)) problems.push(`${lang}: dispatch event ${ev} is not a lowercase hyphenated name`);
+      if (new Set(events).size !== events.length) problems.push(`${lang}: dispatchEvents repeat`);
+      if (events.length > 0 && !(Array.isArray(operations) && operations.includes("dispatch"))) problems.push(`${lang}: dispatchEvents without dispatch`);
     }
     // C4's per-viewer get-or-create was retired with its assignment design (2026-12-03).
     if ("getOrCreate" in d) problems.push(`${lang}: getOrCreate is retired`);

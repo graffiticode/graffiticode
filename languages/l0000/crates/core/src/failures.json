@@ -273,6 +273,15 @@
       "category": "unavailable",
       "status": 503
     },
+    "event-not-understood": {
+      "category": "malformed",
+      "status": 400,
+      "details": {
+        "lang": "token",
+        "operation": "token"
+      },
+      "recovery": "none"
+    },
     "fn-not-in-session": {
       "category": "permission",
       "status": 403
