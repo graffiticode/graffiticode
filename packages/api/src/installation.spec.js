@@ -12,6 +12,13 @@ import { buildAllocateInvocation } from "./invocations.js";
 import { buildValidateToken } from "./auth.js";
 import { buildCallerIdentity } from "./caller-identity.js";
 import { createApp } from "./app.js";
+import { buildReadArtifact } from "./read.js";
+import { generateKeyPair, exportJWK } from "jose";
+import {
+  createPolicy, createPolicyApp, createLocalSigner, createMemoryConnectionStore, createMemoryInvocationStore,
+  createMemoryPublicationStore, createProtectedSwitch, createInstallations,
+} from "@graffiticode/policy";
+import { REGISTRY_VERSION } from "@graffiticode/common/protected-registry";
 
 const SA = name => `${name}@example.iam.gserviceaccount.com`;
 const entry = (id, frontend = SA(`${id}-frontend`)) => ({
@@ -229,5 +236,75 @@ describe("the api app", () => {
     expect((await request(app).get("/installations")).body).toEqual({ revision: 7, lenient: false });
     expect((await request(app).get("/task/abc").set("X-Caller-Identity", identity(SA("alpha-frontend"), "urn:graffiticode:0176"))).status).toBe(401);
     expect((await request(app).get("/installations").set("X-Caller-Identity", "garbage")).status).toBe(401);
+  });
+});
+
+// Review of #571: a read through a connection is Policy's to allow, for every
+// language: one that doesn't sign used to be served before Policy was asked.
+describe("connection artifact reads, against Policy", () => {
+  let server;
+  let readArtifact;
+  const STORED = { data: { secret: "graffiticode's" }, errors: [] };
+  beforeAll(async () => {
+    const pair = await generateKeyPair("ES256", { extractable: true });
+    const signer = await createLocalSigner({ privateJwk: await exportJWK(pair.privateKey), kid: "k1" });
+    const jwks = { keys: [{ ...(await exportJWK(pair.publicKey)), kid: "k1", alg: "ES256", use: "sig" }] };
+    const installations = createInstallations(THREE);
+    const policy = createPolicy({
+      signer,
+      jwks,
+      protectedSwitch: createProtectedSwitch({ readFlag: async () => ({ enabled: true }) }),
+      // Graffiticode's connection (untagged), owned by the same uid alpha's user has.
+      connections: createMemoryConnectionStore([{ connectionId: "conn-g", ownerUid: "u", backend: "learnosity", status: "active" }]),
+      invocations: createMemoryInvocationStore(),
+      publications: createMemoryPublicationStore(),
+      installations,
+      audit: async () => {},
+    });
+    const app = createPolicyApp({
+      policy,
+      manager: null,
+      identifyCaller: async () => ({ role: "gateway", email: SA("api") }),
+      verifyUser: async () => ({ uid: "u" }),
+      publicJwks: { keys: [] },
+      audit: async () => {},
+      installations,
+    });
+    server = app.listen(0);
+    const policyUrl = `http://127.0.0.1:${/** @type {import("node:net").AddressInfo} */ (server.address()).port}`;
+    const artifactStorer = {
+      getCurrent: async ({ uid, connectionId }) => (uid === "u" && connectionId === "conn-g"
+        ? { status: "ok", artifact: { invocationId: "inv-g", content: STORED, registryVersion: REGISTRY_VERSION } }
+        : { status: "missing" }),
+    };
+    readArtifact = buildReadArtifact({
+      compile: async () => { throw new Error("nothing is compiled"); },
+      artifactStorer,
+      allocateInvocation: buildAllocateInvocation({ policyUrl, idToken: async () => "id" }),
+    });
+  });
+  afterAll(() => server.close());
+
+  // A read of L0000 (a language that doesn't sign) as `frontend`'s request.
+  const readAs = frontend => new Promise((resolve, reject) => {
+    const { id } = appWith();
+    const req = { get: name => (name === "X-Caller-Identity" && frontend ? identity(SA(frontend)) : undefined) };
+    id.middleware(req, {}, () => readArtifact({ tasks: [{ lang: "0000" }], id: "task-1", uid: "u", authToken: "user", connectionId: "conn-g" }).then(resolve, reject)).catch(reject);
+  });
+
+  it("refuses alpha's frontend Graffiticode's artifact, for the same uid", async () => {
+    const read = await readAs("alpha-frontend");
+    expect(read.data).toBeUndefined();
+    expect(read.errors[0].code).toBe("connection-installation-mismatch");
+  });
+
+  it("refuses a strict request with no identity", async () => {
+    const read = await readAs(null);
+    expect(read.data).toBeUndefined();
+    expect(read.errors[0].code).toBe("caller-rejected");
+  });
+
+  it("serves Graffiticode's own frontend", async () => {
+    expect(await readAs("graffiticode-frontend")).toEqual(STORED);
   });
 });
