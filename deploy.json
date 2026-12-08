@@ -236,6 +236,11 @@
           "milestone": "I-attestation",
           "commit": "073e78f9a316070793e60276eb31f7f000b0c76a",
           "floor": true
+        },
+        {
+          "milestone": "I-preview-context",
+          "commit": "3d2f2851b0509e71fa8fa0677fb498e7c15864a3",
+          "floor": true
         }
       ],
       "secrets": {
@@ -254,6 +259,10 @@
         {
           "service": "policy",
           "milestone": "I-installations-2"
+        },
+        {
+          "service": "policy",
+          "milestone": "I-preview-context"
         }
       ]
     },
@@ -642,6 +651,11 @@
         {
           "milestone": "I-installations-2",
           "commit": "a080e724e17c6f092a49f575c1e8dd50bd6f13d6",
+          "floor": true
+        },
+        {
+          "milestone": "I-preview-context",
+          "commit": "3d2f2851b0509e71fa8fa0677fb498e7c15864a3",
           "floor": true
         }
       ],

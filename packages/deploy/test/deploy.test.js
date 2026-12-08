@@ -621,7 +621,7 @@ const history = {
 test("Policy's floor is B6 slice 4's merge: a rollback to slice 3's or slice 2's Policy is refused", async t => {
   const raw = JSON.parse(await readFile(new URL("../../../deploy.json", import.meta.url), "utf8"));
   const floors = raw.services.policy.baselines.filter(b => b.floor === true);
-  assert.deepEqual(floors.map(b => [b.milestone, b.commit]), [["B6-recording", RECORDING], ["B6-repairs", SLICE4], ["C5a-scopes", C5A], ["C5d-hold", C5D_HOLD], ["I-installations", I_INSTALLATIONS], ["I-installations-2", I_INSTALLATIONS_2]]);
+  assert.deepEqual(floors.map(b => [b.milestone, b.commit]), [["B6-recording", RECORDING], ["B6-repairs", SLICE4], ["C5a-scopes", C5A], ["C5d-hold", C5D_HOLD], ["I-installations", I_INSTALLATIONS], ["I-installations-2", I_INSTALLATIONS_2], ["I-preview-context", I_PREVIEW_CONTEXT]]);
   // B6's floors alone here: C5a's and C5d's are tested below.
   const policyFloors = withBaselines(floors.filter(b => b.milestone.startsWith("B6-")));
   for (const older of [SLICE3, SLICE2]) {
@@ -762,7 +762,7 @@ test("Policy's I-installations floor is #557's merge: releasing or rolling back 
   const baselines = raw.services.policy.baselines;
   assert.deepEqual(baselines.find(b => b.milestone === "I-installations"), { milestone: "I-installations", commit: I_INSTALLATIONS, floor: true });
   // The floors up to I2.1's: I2.2's is tested below.
-  const floored = withBaselines(baselines.filter(b => b.floor === true && b.milestone !== "I-installations-2"));
+  const floored = withBaselines(baselines.filter(b => b.floor === true && b.milestone !== "I-installations-2" && b.milestone !== "I-preview-context"));
   for (const older of [I_MAIN, I_TIP, I_FIX, I_FIRST, I_PLAN]) {
     const h = await harness(t);
     await release(context, { ...source, commit: older }, h.deps);
@@ -807,8 +807,9 @@ const i2History = {
 test("Policy's I-installations-2 floor is #563's merge: releasing or rolling back below it is refused", async t => {
   const raw = JSON.parse(await readFile(new URL("../../../deploy.json", import.meta.url), "utf8"));
   const baselines = raw.services.policy.baselines;
-  assert.deepEqual(baselines.at(-1), { milestone: "I-installations-2", commit: I_INSTALLATIONS_2, floor: true });
-  const floored = withBaselines(baselines.filter(b => b.floor === true));
+  assert.deepEqual(baselines.find(b => b.milestone === "I-installations-2"), { milestone: "I-installations-2", commit: I_INSTALLATIONS_2, floor: true });
+  // The floors up to I2.2's: I3p's is tested below.
+  const floored = withBaselines(baselines.filter(b => b.floor === true && b.milestone !== "I-preview-context"));
   // I2.1's floor's merge is below I2.2's too: I2.1's floor alone would allow it.
   for (const older of [I2_MAIN, I2_TIP, I2_FIRST, I2_BASE, I_INSTALLATIONS]) {
     const h = await harness(t);
@@ -902,7 +903,7 @@ const i3History = {
 test("the api's I-attestation floor is #571's merge: releasing or rolling back below it is refused", async t => {
   const raw = JSON.parse(await readFile(new URL("../../../deploy.json", import.meta.url), "utf8"));
   const baselines = raw.services.api.baselines;
-  assert.deepEqual(baselines.at(-1), { milestone: "I-attestation", commit: I_ATTESTATION, floor: true });
+  assert.deepEqual(baselines.find(b => b.milestone === "I-attestation"), { milestone: "I-attestation", commit: I_ATTESTATION, floor: true });
   // The api's earlier floors (B5, C5d-v9) are tested with their own histories.
   const floored = withBaselines(baselines.filter(b => b.floor === true && b.milestone === "I-attestation"));
   for (const older of [I3_MAIN, I3_TIP, I3_READS, I3_FIRST, B_INSTALLATIONS]) {
@@ -921,6 +922,70 @@ test("the api's I-attestation floor is #571's merge: releasing or rolling back b
   await release(floored, { ...source, commit: I_ATTESTATION }, { ...h.deps, ...i3History });
   const latest = await release(floored, { ...source, commit: I_ATTESTATION }, { ...h.deps, ...i3History });
   assert.equal((await rollback(floored, latest, { ...h.deps, ...i3History })).status, "rolled-back");
+});
+
+// I3p (docs/installation-boundary-plan.md, decision 3): Policy's and the
+// api's I-preview-context floors are #572's merge. Below it, Policy takes no
+// preview context and signs any system preview as Graffiticode's, and the api
+// sends none. The commits are the real ones, in their real order: the merge,
+// its main parent (#571's merge, the api's I-attestation floor) and its branch
+// commits, which sit on #571's branch tip.
+const I_PREVIEW_CONTEXT = "3d2f2851b0509e71fa8fa0677fb498e7c15864a3";
+const I3P_TIP = "53c30a67295569277c7c73f723ae338521fe5d95";
+const I3P_FIRST = "d724faa3abe49e32b31f269fad88d163784a439c";
+const i3pHistory = {
+  git: {
+    isAncestor: async (base, commit) => {
+      const parents = { [I_PREVIEW_CONTEXT]: [I_ATTESTATION, I3P_TIP], [I3P_TIP]: [I3P_FIRST], [I3P_FIRST]: [I3_TIP] };
+      const seen = new Set();
+      const walk = at => at === base || (!seen.has(at) && (seen.add(at), (parents[at] ?? []).some(walk)));
+      if (walk(commit)) return true;
+      // Below #571, its history.
+      for (const at of [I_ATTESTATION, I3_TIP]) {
+        if (seen.has(at) && await i3History.git.isAncestor(base, at)) return true;
+      }
+      return false;
+    }
+  }
+};
+test("Policy's and the api's I-preview-context floors are #572's merge: releasing or rolling back below them is refused", async t => {
+  const raw = JSON.parse(await readFile(new URL("../../../deploy.json", import.meta.url), "utf8"));
+  for (const service of ["policy", "api"]) {
+    const baselines = raw.services[service].baselines;
+    assert.deepEqual(baselines.at(-1), { milestone: "I-preview-context", commit: I_PREVIEW_CONTEXT, floor: true }, service);
+    // Each service's earlier floors are tested with their own histories.
+    const floored = withBaselines(baselines.filter(b => b.floor === true && b.milestone === "I-preview-context"));
+    for (const older of [I_ATTESTATION, I3P_TIP, I3P_FIRST, I3_TIP]) {
+      const h = await harness(t);
+      await release(context, { ...source, commit: older }, h.deps);
+      const latest = await release(context, { ...source, commit: I_PREVIEW_CONTEXT }, h.deps);
+      for (const allowBelowBaseline of [false, true]) {
+        await assert.rejects(rollback(floored, latest, { ...h.deps, ...i3pHistory, allowBelowBaseline, switchState: switchOff }), /below the I-preview-context floor; refusing, with no override/, `${service} ${older}`);
+      }
+      const fresh = await harness(t);
+      await assert.rejects(release(floored, { ...source, commit: older }, { ...fresh.deps, ...i3pHistory }), /below the I-preview-context floor; refusing to release it, with no override.*Nothing built/);
+      assert.deepEqual(fresh.calls, []);
+    }
+    const h = await harness(t);
+    await release(floored, { ...source, commit: I_PREVIEW_CONTEXT }, { ...h.deps, ...i3pHistory });
+    const latest = await release(floored, { ...source, commit: I_PREVIEW_CONTEXT }, { ...h.deps, ...i3pHistory });
+    assert.equal((await rollback(floored, latest, { ...h.deps, ...i3pHistory })).status, "rolled-back");
+  }
+});
+
+// I3p: the api sends preview contexts, which a Policy below I-preview-context
+// doesn't issue, so it requires Policy at that milestone.
+test("the api requires Policy's I-preview-context, and isn't promoted while a reachable Policy is below it", async t => {
+  const root = new URL("../../../", import.meta.url).pathname;
+  const policy = await loadConfig({ ...parseArgs(["--plan"]), service: "policy" }, root, {});
+  assert.deepEqual(policy.requiredBy.filter(r => r.milestone === "I-preview-context").map(r => r.service), ["api"]);
+  const requiring = { ...context, requires: [{ service: "policy", cloudService: "policy", project: "graffiticode", region: "us-central1", milestone: "I-preview-context", commit: I_PREVIEW_CONTEXT }] };
+  const h = await harness(t);
+  const services = { policy: { "policy-i3p": { commit: I_PREVIEW_CONTEXT, percent: 100 }, "policy-old": { commit: I_ATTESTATION, tag: "old" } } };
+  const cloud = withServices(h, services);
+  await assert.rejects(release(requiring, source, { ...h.deps, cloud, ...i3pHistory }), /Requires policy at its I-preview-context milestone, but policy-old is reachable below it\. Not promoted/);
+  delete services.policy["policy-old"];
+  assert.equal((await release(requiring, source, { ...h.deps, cloud, ...i3pHistory })).status, "released");
 });
 
 test("Policy requires Broker's C5d-refusal and I-installations, resolved both ways from the repository's deploy.json", async () => {
@@ -1040,6 +1105,7 @@ test("the api requires Policy's I-installations-2, resolved both ways from the r
   const api = await loadConfig({ ...parseArgs(["--plan"]), service: "api" }, root, {});
   assert.deepEqual(api.requires.map(r => [r.service, r.milestone, r.commit]), [
     ["policy", "C5d-hold", C5D_HOLD], ["broker", "C5d-refusal", C5D_REFUSAL], ["policy", "I-installations-2", I_INSTALLATIONS_2],
+    ["policy", "I-preview-context", I_PREVIEW_CONTEXT],
   ]);
   const policy = await loadConfig({ ...parseArgs(["--plan"]), service: "policy" }, root, {});
   assert.deepEqual(policy.requiredBy.filter(r => r.milestone === "I-installations-2").map(r => r.service), ["api"]);
