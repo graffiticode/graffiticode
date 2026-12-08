@@ -87,7 +87,7 @@ import { UnauthenticatedError, UnauthorizedError, UnavailableError } from "@graf
 import { classify } from "@graffiticode/common/failures";
 import { PolicyDenied, PolicyMaintenance, PolicyUnavailable } from "./policy.js";
 import { withPublicFields } from "@graffiticode/common/public-error";
-import { INSTALLATION_HEADER, PREVIEW_CONTEXT_HEADER, createInstallations } from "./installations.js";
+import { CALLER_HEADER, INSTALLATION_HEADER, PREVIEW_CONTEXT_HEADER, createInstallations } from "./installations.js";
 
 const ROUTE_ROLES = Object.freeze({
   invocations: ["gateway"],
@@ -252,35 +252,79 @@ export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, p
     });
   }));
   // Commands (B5). Only allocation reads a user token.
-  router.post("/commands", buildHttpHandler(async (req, res) => {
+  // D-3 (docs/service-scope-contract.md): a scoped allocation has its own
+  // route, so an older Policy answers it 404 and allocates nothing. Its
+  // issuer is the API caller the gateway names in X-Graffiticode-Caller,
+  // checked against the registry. A scope on the unscoped route is refused,
+  // never dropped.
+  const allocateCommand = (scoped: boolean) => buildHttpHandler(async (req, res) => {
     const caller = await authorize("commands")(req);
-    const { connectionId = null, taskId, inputDigest, idempotencyKey, lang, request, worker, create = true, anonymous = false, scopes = 0, installations: knows = 0 } = req.body ?? {};
+    const {
+      connectionId = null, taskId, inputDigest, idempotencyKey, lang, request, worker, create = true, anonymous = false, scopes = 0, installations: knows = 0,
+      serviceScope = undefined, deadline = undefined, serviceScopes = 0
+    } = req.body ?? {};
     // C5 (decision 4): an anonymous capture, from the bridge, carries no user
     // token; any token that is present must still verify.
     const u = anonymous === true ? await optionalUser(req) : await user(req);
     res.set("Cache-Control", "no-store");
     await decide(res, async () => {
       const { installation } = await gatewayInstallation(req, caller, "command");
-      return policy.allocateCommand({ caller, user: u, connectionId, taskId, inputDigest, idempotencyKey, lang, request, worker, create, anonymous, scopes, installation, installations: knows });
+      return policy.allocateCommand({
+        caller,
+        user: u,
+        connectionId,
+        taskId,
+        inputDigest,
+        idempotencyKey,
+        lang,
+        request,
+        worker,
+        create,
+        anonymous,
+        scopes,
+        installation,
+        installations: knows,
+        scoped,
+        serviceScope,
+        deadline,
+        serviceScopes,
+        callerHeader: req.get(CALLER_HEADER) ?? undefined,
+        preview: req.get(PREVIEW_CONTEXT_HEADER) !== undefined,
+      });
     });
-  }));
+  });
+  router.post("/commands", allocateCommand(false));
+  router.post("/commands/scoped", allocateCommand(true));
   // A repair of the command (B6 slice 3): reads the user's token, as
   // allocation does.
   router.post("/commands/:id/repairs", buildHttpHandler(async (req, res) => {
     const caller = await authorize("commands")(req);
     const u = await user(req);
-    const { idempotencyKey, occurrences = null, worker, installations: knows = 0 } = req.body ?? {};
+    const { idempotencyKey, occurrences = null, worker, installations: knows = 0, serviceScope = undefined, deadline = undefined, serviceScopes = 0 } = req.body ?? {};
     res.set("Cache-Control", "no-store");
     await decide(res, async () => {
       const { installation } = await gatewayInstallation(req, caller, "command-repair");
-      return policy.allocateRepair({ caller, user: u, commandId: req.params.id, idempotencyKey, occurrences, worker, installation, installations: knows });
+      return policy.allocateRepair({
+        caller,
+        user: u,
+        commandId: req.params.id,
+        idempotencyKey,
+        occurrences,
+        worker,
+        installation,
+        installations: knows,
+        serviceScope,
+        deadline,
+        serviceScopes,
+        callerHeader: req.get(CALLER_HEADER) ?? undefined,
+      });
     });
   }));
   router.post("/commands/:id/lease", buildHttpHandler(async (req, res) => {
     const caller = await authorize("commands")(req);
-    const { worker, generation, takeOver = false, recording = 0, repairs = 0, scopes = 0, installations: knows = 0 } = req.body ?? {};
+    const { worker, generation, takeOver = false, recording = 0, repairs = 0, scopes = 0, installations: knows = 0, serviceScopes = 0 } = req.body ?? {};
     res.set("Cache-Control", "no-store");
-    await decide(res, () => policy.leaseCommand({ caller, commandId: req.params.id, worker, generation, takeOver, recording, repairs, scopes, installations: knows }));
+    await decide(res, () => policy.leaseCommand({ caller, commandId: req.params.id, worker, generation, takeOver, recording, repairs, scopes, installations: knows, serviceScopes }));
   }));
   router.get("/commands/:id", buildHttpHandler(async (req, res) => {
     const caller = await authorize("commands")(req);
@@ -336,7 +380,8 @@ export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, p
     const repairs = req.query.repairs === undefined ? 0 : Number(req.query.repairs);
     const scopes = req.query.scopes === undefined ? 0 : Number(req.query.scopes);
     const knows = capability(req.query.installations);
-    await decide(res, () => policy.dueCommands({ caller, limit, recording, repairs, scopes, installations: knows }));
+    const serviceScopes = capability(req.query.serviceScopes);
+    await decide(res, () => policy.dueCommands({ caller, limit, recording, repairs, scopes, installations: knows, serviceScopes }));
   }));
   router.post("/command-occurrences", buildHttpHandler(async (req, res) => {
     const caller = await authorize("command-compiler")(req);

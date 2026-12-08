@@ -125,7 +125,8 @@ export const itemObjectName = (installation: string, item: string): string =>
 //     {
 //       "id": "graffiticode",
 //       "callers": {                       service-account email -> role
-//         "api":    { "app-run@p.iam.gserviceaccount.com": { "role": "frontend" } },
+//         "api":    { "app-run@p.iam.gserviceaccount.com": { "role": "frontend" },
+//                     "jobs-run@p.iam.gserviceaccount.com": { "role": "frontend", "serviceRuntime": true } },
 //         "policy": { "console-run@p.iam.gserviceaccount.com": { "role": "console" } },
 //         "actAs":  { "console-run@p.iam.gserviceaccount.com": { "role": "console" } }
 //       },
@@ -166,7 +167,11 @@ const SERVICE_ACCOUNT_RE = /^[^@\s]+@[^@\s]+\.iam\.gserviceaccount\.com$/;
 // A pinned Secret Manager reference, as deploy.json's secrets are written.
 const SECRET_REF_RE = /^[A-Za-z0-9_-]{1,255}:[1-9][0-9]{0,9}$/;
 
-export type RegistryCaller = { role: string };
+// `serviceRuntime` (D-3, docs/service-scope-contract.md): an API caller that
+// may issue a service scope. Only `true` marks one; missing means false. A
+// service runtime and a REST proxy are separate identities, so a proxy that
+// forwards user requests never can. Only API callers may carry it.
+export type RegistryCaller = { role: string; serviceRuntime?: true };
 
 export type InstallationEntry = {
   id: string;
@@ -276,14 +281,17 @@ export const parseInstallationRegistry = (input: unknown, { secretExists }: Pars
       for (const [email, spec] of Object.entries(map)) {
         if (!SERVICE_ACCOUNT_RE.test(email)) throw new InstallationError(`${where} callers.${service}: ${email} is not a service account`);
         if (!isPlainObject(spec)) throw new InstallationError(`${where} callers.${service}: ${email} must be an object`);
-        onlyKeys(`${where} callers.${service} ${email}`, spec, ["role"]);
+        onlyKeys(`${where} callers.${service} ${email}`, spec, service === "api" ? ["role", "serviceRuntime"] : ["role"], ["role"]);
+        if (spec.serviceRuntime !== undefined && typeof spec.serviceRuntime !== "boolean") {
+          throw new InstallationError(`${where} callers.${service}: ${email} serviceRuntime must be a boolean`);
+        }
         if (!ROLE_CHECK[service](spec.role)) throw new InstallationError(`${where} callers.${service}: ${email} has a role it may not hold`);
         const owner = callerOwner.get(email);
         if (owner !== undefined && owner !== id) {
           throw new InstallationError(`callers.${service}: ${email} is mapped to both ${owner} and ${id}`);
         }
         callerOwner.set(email, id);
-        callers[service][email] = { role: spec.role as string };
+        callers[service][email] = { role: spec.role as string, ...(spec.serviceRuntime === true ? { serviceRuntime: true as const } : {}) };
       }
     }
 

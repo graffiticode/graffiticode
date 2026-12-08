@@ -3,7 +3,7 @@
 // secret — the broker holds that.
 
 import { InvocationConflict, ProtocolMismatch, newInvocationId, sameInvocationBinding, AdmissionRefused } from "./invocations.js";
-import { COMMAND_LEASE_MS, CommandRefused, commandIdIn, newCommandRecord, ownableBy, renewedLease, takenOverLease } from "./commands.js";
+import { COMMAND_LEASE_MS, CommandRefused, commandIdIn, newCommandRecord, ownableBy, renewedLease, serviceBinding, takenOverLease } from "./commands.js";
 import { leaseRef, leaseIsActive } from "./revisions.js";
 import { GRAFFITICODE, installationKeyDigest, installationTag } from "@graffiticode/common/installations";
 
@@ -131,8 +131,8 @@ export const createFirestoreCommandStore = (db, { duePage = DUE_PAGE } = {}) => 
     return next;
   });
   return {
-    async allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey, lang, request, worker, now, leaseMs = COMMAND_LEASE_MS, create = true, repair = null, scopes = 0, installation = GRAFFITICODE }) {
-      const binding = { connectionId, taskId, inputDigest };
+    async allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey, lang, request, worker, now, leaseMs = COMMAND_LEASE_MS, create = true, repair = null, scopes = 0, installation = GRAFFITICODE, service = null, refuseNew = null }) {
+      const binding = { connectionId, taskId, inputDigest, ...serviceBinding(service) };
       const tag = installationTag(installation);
       const keyRef = db.collection("idempotency-keys").doc(keyId(installation, [uid, idempotencyKey]));
       const seqRef = db.collection("invocation-sequences").doc(keyId(installation, [uid, taskId, connectionId]));
@@ -146,12 +146,14 @@ export const createFirestoreCommandStore = (db, { duePage = DUE_PAGE } = {}) => 
           return { protocol: "command", reused: true, command: command.data() };
         }
         if (!create) return { protocol: "none" };
+        // D-3: refuses a new command only; a held key answered above.
+        if (refuseNew) throw new CommandRefused(refuseNew.reason, refuseNew.detail ?? null);
         const seqSnap = await tx.get(seqRef);
         const seq = (seqSnap.exists ? seqSnap.data().seq : 0) + 1;
         const invocationId = newInvocationId();
         const commandId = commandIdIn(installation, uid, idempotencyKey);
         const at = new Date(now).toISOString();
-        const command = newCommandRecord({ commandId, uid, idempotencyKey, invocationId, seq, lang, connectionId, taskId, inputDigest, worker, now, leaseMs, repair, scopes, installation });
+        const command = newCommandRecord({ commandId, uid, idempotencyKey, invocationId, seq, lang, connectionId, taskId, inputDigest, worker, now, leaseMs, repair, scopes, installation, service });
         tx.set(seqRef, { seq, ...tag, updatedAt: at });
         tx.set(db.collection("invocations").doc(invocationId), { uid, ...binding, seq, contract: 2, protocol: "command", commandId, ...tag, createdAt: at });
         tx.set(keyRef, { binding, invocationId, seq, protocol: "command", commandId, ...tag, createdAt: at });
@@ -169,11 +171,11 @@ export const createFirestoreCommandStore = (db, { duePage = DUE_PAGE } = {}) => 
       const snap = await requestRef(commandId).get();
       return snap.exists ? snap.data().text : null;
     },
-    async renewLease({ commandId, worker, generation, now, leaseMs = COMMAND_LEASE_MS, recording = 0, repairs = 0, scopes = 0, installations = 0 }) {
-      return change(commandId, c => renewedLease(c, { worker, generation, now, leaseMs, recording, repairs, scopes, installations }));
+    async renewLease({ commandId, worker, generation, now, leaseMs = COMMAND_LEASE_MS, recording = 0, repairs = 0, scopes = 0, installations = 0, serviceScopes = 0 }) {
+      return change(commandId, c => renewedLease(c, { worker, generation, now, leaseMs, recording, repairs, scopes, installations, serviceScopes }));
     },
-    async takeOver({ commandId, worker, expectedGeneration, now, leaseMs = COMMAND_LEASE_MS, recording = 0, repairs = 0, scopes = 0, installations = 0 }) {
-      return change(commandId, c => takenOverLease(c, { worker, expectedGeneration, now, leaseMs, recording, repairs, scopes, installations }));
+    async takeOver({ commandId, worker, expectedGeneration, now, leaseMs = COMMAND_LEASE_MS, recording = 0, repairs = 0, scopes = 0, installations = 0, serviceScopes = 0 }) {
+      return change(commandId, c => takenOverLease(c, { worker, expectedGeneration, now, leaseMs, recording, repairs, scopes, installations, serviceScopes }));
     },
     // Two queries, each on its composite index in the policy database
     // (configs/firestore-policy-indexes.json): pending, and publication due,
@@ -188,9 +190,9 @@ export const createFirestoreCommandStore = (db, { duePage = DUE_PAGE } = {}) => 
     // `eligible` is applied, like the worker's capabilities, before a record
     // counts toward the limit, and the scan pages on past what it rejects:
     // withdrawn commands (I2.1) can't fill a sweep ahead of eligible ones.
-    async listDue({ now, limit, recording = 0, repairs = 0, scopes = 0, installations = 0, eligible = null }: { now: number, limit: number, recording?: number, repairs?: number, scopes?: number, installations?: number, eligible?: ((c: unknown) => boolean) | null }) {
-      const caps = { recording, repairs, scopes, installations };
-      const page = eligible === null && recording === 1 && repairs === 1 && scopes === 1 && installations === 1 ? limit : Math.max(limit, duePage);
+    async listDue({ now, limit, recording = 0, repairs = 0, scopes = 0, installations = 0, serviceScopes = 0, eligible = null }: { now: number, limit: number, recording?: number, repairs?: number, scopes?: number, installations?: number, serviceScopes?: number, eligible?: ((c: unknown) => boolean) | null }) {
+      const caps = { recording, repairs, scopes, installations, serviceScopes };
+      const page = eligible === null && recording === 1 && repairs === 1 && scopes === 1 && installations === 1 && serviceScopes === 1 ? limit : Math.max(limit, duePage);
       const scan = async (field, value) => {
         const found = [];
         let after = null;

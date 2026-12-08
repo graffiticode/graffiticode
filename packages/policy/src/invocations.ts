@@ -64,8 +64,12 @@ export class AdmissionRefused extends Error {
   }
 }
 
+// D-3: a service scope's digest and its deadline are part of the binding
+// when present; a binding without them (every legacy and unscoped one) has
+// neither, so it never matches one that has them.
 export const sameInvocationBinding = (a, b) =>
-  a.connectionId === b.connectionId && a.taskId === b.taskId && a.inputDigest === b.inputDigest;
+  a.connectionId === b.connectionId && a.taskId === b.taskId && a.inputDigest === b.inputDigest &&
+  (a.scopeDigest ?? null) === (b.scopeDigest ?? null) && (a.deadline ?? null) === (b.deadline ?? null);
 
 export const newInvocationId = () => `inv-${randomUUID()}`;
 

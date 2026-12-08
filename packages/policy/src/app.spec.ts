@@ -566,6 +566,53 @@ describe("user token verification when auth can't be reached", () => {
   });
 });
 
+// D-3: a scoped allocation has its own route; the gateway's
+// X-Graffiticode-Caller and the claim reach Policy only there, and the
+// worker's `serviceScopes` reaches lease, sweep and repair.
+describe("service-scope routes over http", () => {
+  let calls;
+  let stubbed;
+  beforeEach(() => {
+    calls = [];
+    const record = name => async args => { calls.push([name, args]); return { ok: true }; };
+    const identifyCaller = createCallerIdentity({ verifyIdToken, audience: AUD, callers: { [SA.gateway]: { role: "gateway" } } });
+    stubbed = createPolicyApp({
+      policy: { allocateCommand: record("allocate"), allocateRepair: record("repair"), leaseCommand: record("lease"), dueCommands: record("due") },
+      manager: {},
+      identifyCaller,
+      verifyUser,
+      publicJwks: { keys: [] },
+      audit: async () => {},
+    });
+  });
+  const command = { taskId: "t", inputDigest: "b".repeat(64), idempotencyKey: "k", lang: "0176", request: "{}", worker: "api-1", connectionId: "conn-1" };
+  const scope = { serviceId: "s", definitionVersion: "7".repeat(64), serviceJobId: "j", actions: ["learnosity.write-items"], limits: { maxOperations: 1 } };
+  const runtime = "jobs@p.iam.gserviceaccount.com";
+
+  it("allocates scoped work only on /commands/scoped, with the named caller", async () => {
+    const scoped = await as(request(stubbed).post("/v1/commands/scoped"), SA.gateway).set("X-Graffiticode-Caller", runtime)
+      .send({ ...command, serviceScope: scope, deadline: "2026-12-08T13:00:00Z", serviceScopes: 1 });
+    expect(scoped.status).toBe(200);
+    expect(calls[0][1]).toMatchObject({ scoped: true, serviceScope: scope, deadline: "2026-12-08T13:00:00Z", serviceScopes: 1, callerHeader: runtime, preview: false });
+    await as(request(stubbed).post("/v1/commands"), SA.gateway).set("X-Graffiticode-Caller", runtime).send({ ...command, serviceScope: scope });
+    // The unscoped route passes the claim on, so Policy refuses it rather
+    // than dropping it.
+    expect(calls[1][1]).toMatchObject({ scoped: false, serviceScope: scope });
+    await as(request(stubbed).post("/v1/commands/scoped"), SA.gateway).set("X-Graffiticode-Preview-Context", "ctx").send({ ...command, serviceScope: scope });
+    expect(calls[2][1]).toMatchObject({ preview: true, callerHeader: undefined });
+  });
+
+  it("passes a repair's claim and caller, and the worker's serviceScopes on lease and sweep", async () => {
+    await as(request(stubbed).post("/v1/commands/c:x/repairs"), SA.gateway).set("X-Graffiticode-Caller", runtime)
+      .send({ idempotencyKey: "r", worker: "w", deadline: "2026-12-08T13:00:00Z", serviceScopes: 1 });
+    expect(calls[0]).toEqual(["repair", expect.objectContaining({ deadline: "2026-12-08T13:00:00Z", serviceScopes: 1, callerHeader: runtime, serviceScope: undefined })]);
+    await as(request(stubbed).post("/v1/commands/c:x/lease"), SA.gateway, { user: null }).send({ worker: "w", generation: 1, serviceScopes: 1 });
+    expect(calls[1][1]).toMatchObject({ serviceScopes: 1 });
+    await as(request(stubbed).get("/v1/commands-due?serviceScopes=1"), SA.gateway, { user: null });
+    expect(calls[2][1]).toMatchObject({ serviceScopes: 1 });
+  });
+});
+
 // C5 (§3, decision 4): the command routes carry the worker's `scopes`, and an
 // anonymous allocation (the bridge's) needs no user token.
 describe("v3 command routes over http", () => {

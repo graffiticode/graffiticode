@@ -23,7 +23,8 @@
     "./verified-tokens": "./dist/verified-tokens.js",
     "./act-as": "./dist/act-as.js",
     "./installations": "./dist/installations.js",
-    "./installation-auth": "./dist/installation-auth.js"
+    "./installation-auth": "./dist/installation-auth.js",
+    "./service-scope": "./dist/service-scope.js"
   },
   "files": [
     "dist/**/*.js",

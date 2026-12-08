@@ -204,6 +204,19 @@ const sameCaptureArgs = (text, reservation) => {
 // The render grants kept on a reservation (C5): the most recent issuances.
 const MAX_RECORDED_GRANTS = 10;
 
+// D-3: the service scope's operation budget, `maxOperations` logical
+// occurrences, each counted once, when it is first bound: an original's bound
+// occurrences, and those its repairs bound new to their stage
+// (`repairCounts`). A rebind, a mint, a per-effect check and a token retry
+// count nothing; a repair never resets it. A repair's own narrower budget
+// applies to the same total. Whether one more would exceed it:
+export const overBudget = (original, repair) => {
+  const limits = [original?.serviceScope?.limits?.maxOperations, repair?.serviceScope?.limits?.maxOperations].filter(n => Number.isInteger(n));
+  if (limits.length === 0) return false;
+  const resumed = Object.values(original?.repairCounts?.byIntent ?? {}).reduce((sum: number, n) => sum + (Number(n) || 0), 0);
+  return (original?.counts?.bound ?? 0) + resumed >= Math.min(...limits);
+};
+
 export const createCommandRecords = ({ backend, now = () => Date.now() }) => {
   const cmdPath = id => ["commands", id];
   const sub = (id, collection, docId) => ["commands", id, collection, docId];
@@ -484,6 +497,9 @@ export const createCommandRecords = ({ backend, now = () => Date.now() }) => {
         if (!counted) {
           const total = (original.counts?.byIntent?.[countKey] ?? 0) + (original.repairCounts?.byIntent?.[countKey] ?? 0);
           if (total >= max) return refuse("bounds-exceeded");
+          // D-3: one resumed new to its stage counts against the original's
+          // scope budget too, never reset by a repair.
+          if (overBudget(original, command)) return refuse("service-scope-exceeded");
           const repairCounts = { byIntent: { ...(original.repairCounts?.byIntent ?? {}), [countKey]: (original.repairCounts?.byIntent?.[countKey] ?? 0) + 1 } };
           tx.set(cmdPath(original.commandId), { ...original, repairCounts, updatedAt: at() });
         }
@@ -503,6 +519,7 @@ export const createCommandRecords = ({ backend, now = () => Date.now() }) => {
         return { stage, occurrenceId, argsDigest, bound: true };
       }
       if ((byIntent[countKey] ?? 0) >= max) return refuse("bounds-exceeded");
+      if (overBudget(command, null)) return refuse("service-scope-exceeded");
       byIntent[countKey] = (byIntent[countKey] ?? 0) + 1;
       tx.set(path, { stage, occurrenceId, intentId, expansionKey, args, argsDigest, argd, observations, minted: [], boundAt: new Date(now()).toISOString(), generation, ...(captured ?? {}) });
       touch(tx, command, { counts: { ...counts, byIntent, bound: (counts.bound ?? 0) + 1 } });

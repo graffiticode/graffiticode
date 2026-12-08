@@ -171,6 +171,14 @@ fn detail_fits(kind: &str, value: &Value) -> bool {
                 && v.split('-')
                     .all(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
         }),
+        // A Broker operation name: lowercase words joined by hyphens or dots,
+        // at most 128 characters.
+        "operation" => value.as_str().is_some_and(|v| {
+            v.len() <= 128
+                && !v.is_empty()
+                && v.split(['-', '.'])
+                    .all(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
+        }),
         "flag" => value.is_boolean(),
         _ => false,
     }

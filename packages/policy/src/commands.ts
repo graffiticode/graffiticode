@@ -51,7 +51,7 @@
 // owner that didn't, its lease ends at once (command-records.js), so that
 // owner's next request is refused `lease-expired`, which every worker,
 // however old, takes as lost ownership, and it never finishes the command.
-//   listDue({ now, limit, recording, repairs, scopes, installations, eligible }) -> [command]
+//   listDue({ now, limit, recording, repairs, scopes, installations, serviceScopes, eligible }) -> [command]
 //     (`eligible`, a predicate applied before the limit: I2.1's registry check)   the commands recovery takes over (§7):
 //     pending with an expired lease, or with a publication due and an expired lease,
 //     that a worker with these capabilities may own (ownableBy), chosen before the limit
@@ -119,7 +119,14 @@ export const ownerRefusal = (command, { generation, now }) => {
 // The lease's owner, and whether it runs v3 commands (only when it does).
 const ownerOf = ({ worker, generation, leaseExpiresAt, scopes = 0 }) => ({ worker, generation, leaseExpiresAt, ...(scopes === 1 ? { scopes: 1 } : {}) });
 
-export const newCommandRecord = ({ commandId, uid, idempotencyKey, invocationId, seq, lang, connectionId, taskId, inputDigest, worker, now, leaseMs, repair = null, scopes = 0, installation = GRAFFITICODE }) => ({
+// D-3 (docs/service-scope-contract.md): a command's service scope, its
+// digest, its admission deadline and its issuer, bound at allocation and
+// never changed: `service` is { scope, scopeDigest, deadline, issuer }. The
+// binding carries the digest and the deadline, so a key reused with another
+// is refused. Such a record carries `serviceScopes: 1`; an unscoped record is
+// unchanged.
+export const serviceBinding = service => (service ? { scopeDigest: service.scopeDigest, deadline: service.deadline } : {});
+export const newCommandRecord = ({ commandId, uid, idempotencyKey, invocationId, seq, lang, connectionId, taskId, inputDigest, worker, now, leaseMs, repair = null, scopes = 0, installation = GRAFFITICODE, service = null }) => ({
   schema: COMMAND_SCHEMA,
   commandId,
   // I2.1: the installation it belongs to, Graffiticode's included (I-6's
@@ -139,7 +146,8 @@ export const newCommandRecord = ({ commandId, uid, idempotencyKey, invocationId,
   lang,
   taskId,
   connectionId,
-  binding: { connectionId, taskId, inputDigest },
+  binding: { connectionId, taskId, inputDigest, ...serviceBinding(service) },
+  ...(service ? { serviceScopes: 1, serviceScope: { ...service.scope, digest: service.scopeDigest }, deadline: service.deadline, issuer: service.issuer } : {}),
   // C5: a command with no connection runs only on a worker that runs v3
   // commands. A connection command's record is unchanged.
   ...(connectionId === null ? { scopes: 1 } : {}),
@@ -165,14 +173,16 @@ export const newCommandRecord = ({ commandId, uid, idempotencyKey, invocationId,
 // by a worker that runs them (C5). A held command, by no worker (C5d
 // decision 7): it never fills a sweep.
 // Another installation's, only by a worker that knows installations (I2.1).
-export const ownableBy = (command, { recording = 0, repairs = 0, scopes = 0, installations = 0 } = {}) =>
+// One with a service scope (and so a deadline), only by a worker that
+// enforces them (D-3, `serviceScopes: 1`).
+export const ownableBy = (command, { recording = 0, repairs = 0, scopes = 0, installations = 0, serviceScopes = 0 } = {}) =>
   (command?.admission?.recording !== 1 || recording === 1) && (command?.kind !== "repair" || repairs === 1) && (command?.scopes !== 1 || scopes === 1) &&
-  (command?.installations !== 1 || installations === 1) && !command?.hold;
+  (command?.installations !== 1 || installations === 1) && (command?.serviceScopes !== 1 || serviceScopes === 1) && !command?.hold;
 // A held command is refused by its own reason, before any capability's.
 const requireNotHeld = command => {
   if (command.hold) throw new CommandRefused("command-held");
 };
-const requireCapableWorker = (command, caps: { recording?: number, repairs?: number, scopes?: number, installations?: number }) => {
+const requireCapableWorker = (command, caps: { recording?: number, repairs?: number, scopes?: number, installations?: number, serviceScopes?: number }) => {
   if (!ownableBy(command, caps)) throw new CommandRefused("worker-unsupported");
 };
 
@@ -180,17 +190,17 @@ const requireCapableWorker = (command, caps: { recording?: number, repairs?: num
 // command is refused `command-held` by ownerRefusal, before the capability
 // check.
 
-export const renewedLease = (command, { worker, generation, now, leaseMs, recording = 0, repairs = 0, scopes = 0, installations = 0 }) => {
+export const renewedLease = (command, { worker, generation, now, leaseMs, recording = 0, repairs = 0, scopes = 0, installations = 0, serviceScopes = 0 }) => {
   const refusal = ownerRefusal(command, { generation, now });
   if (refusal) throw new CommandRefused(refusal);
   if (command.owner.worker !== worker) throw new CommandRefused("stale-generation");
   if (command.status !== "pending") throw new CommandRefused("command-finished");
-  requireCapableWorker(command, { recording, repairs, scopes, installations });
+  requireCapableWorker(command, { recording, repairs, scopes, installations, serviceScopes });
   return { ...command, owner: ownerOf({ worker, generation, leaseExpiresAt: now + leaseMs, scopes }), updatedAt: new Date(now).toISOString() };
 };
 
 // Ownership taken over once the lease has expired: the next generation.
-export const takenOverLease = (command, { worker, expectedGeneration, now, leaseMs, recording = 0, repairs = 0, scopes = 0, installations = 0 }) => {
+export const takenOverLease = (command, { worker, expectedGeneration, now, leaseMs, recording = 0, repairs = 0, scopes = 0, installations = 0, serviceScopes = 0 }) => {
   if (!command) throw new CommandRefused("command-not-found");
   if (command.owner.generation !== expectedGeneration) throw new CommandRefused("stale-generation");
   if (command.owner.leaseExpiresAt > now) throw new CommandRefused("lease-live");
@@ -198,7 +208,7 @@ export const takenOverLease = (command, { worker, expectedGeneration, now, lease
   // due has nothing to own.
   if (command.status !== "pending" && command.publication?.state !== "due") throw new CommandRefused("command-finished");
   requireNotHeld(command);
-  requireCapableWorker(command, { recording, repairs, scopes, installations });
+  requireCapableWorker(command, { recording, repairs, scopes, installations, serviceScopes });
   return { ...command, owner: ownerOf({ worker, generation: expectedGeneration + 1, leaseExpiresAt: now + leaseMs, scopes }), updatedAt: new Date(now).toISOString() };
 };
 
@@ -227,6 +237,9 @@ export const commandSummary = command => command && ({
   protocol: command.protocol,
   kind: command.kind ?? "command",
   ...(command.repairOf ? { repairOf: command.repairOf, selection: command.selection } : {}),
+  // D-3: a scoped command's scope digest and deadline, echoed so the API
+  // can check what was bound. An unscoped command's summary is unchanged.
+  ...(command.serviceScope ? { scopeDigest: command.serviceScope.digest, deadline: command.deadline } : {}),
   lang: command.lang,
   taskId: command.taskId,
   connectionId: command.connectionId,
@@ -259,8 +272,8 @@ export const createMemoryCommandStore = ({ invocationStore }) => {
   };
   return {
     commands,
-    async allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey, lang, request, worker, now, leaseMs = COMMAND_LEASE_MS, create = true, repair = null, scopes = 0, installation = GRAFFITICODE }) {
-      const binding = { connectionId, taskId, inputDigest };
+    async allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey, lang, request, worker, now, leaseMs = COMMAND_LEASE_MS, create = true, repair = null, scopes = 0, installation = GRAFFITICODE, service = null, refuseNew = null }) {
+      const binding = { connectionId, taskId, inputDigest, ...serviceBinding(service) };
       const hit = invocationStore.keyRecord(uid, idempotencyKey, installation);
       if (!hit && !create) return { protocol: "none" };
       if (hit) {
@@ -268,9 +281,12 @@ export const createMemoryCommandStore = ({ invocationStore }) => {
         if ((hit.protocol ?? "legacy") === "legacy") return { protocol: "legacy", invocationId: hit.invocation.invocationId, seq: hit.invocation.seq };
         return { protocol: "command", reused: true, command: structuredClone(commands.get(hit.commandId)) };
       }
+      // D-3: what refuses a new command, but not a key it already holds (a
+      // replay after the deadline resolves its record, renewing nothing).
+      if (refuseNew) throw new CommandRefused(refuseNew.reason, refuseNew.detail ?? null);
       const commandId = commandIdIn(installation, uid, idempotencyKey);
       const { invocationId, seq } = invocationStore.createInvocation({ uid, binding, protocol: "command", commandId, idempotencyKey, installation });
-      const command = newCommandRecord({ commandId, uid, idempotencyKey, invocationId, seq, lang, connectionId, taskId, inputDigest, worker, now, leaseMs, repair, scopes, installation });
+      const command = newCommandRecord({ commandId, uid, idempotencyKey, invocationId, seq, lang, connectionId, taskId, inputDigest, worker, now, leaseMs, repair, scopes, installation, service });
       commands.set(commandId, command);
       requests.set(commandId, request);
       return { protocol: "command", reused: false, command: structuredClone(command) };
@@ -281,15 +297,15 @@ export const createMemoryCommandStore = ({ invocationStore }) => {
     async getRequest(commandId) {
       return requests.get(commandId) ?? null;
     },
-    async renewLease({ commandId, worker, generation, now, leaseMs = COMMAND_LEASE_MS, recording = 0, repairs = 0, scopes = 0, installations = 0 }) {
-      return update(commandId, c => renewedLease(c, { worker, generation, now, leaseMs, recording, repairs, scopes, installations }));
+    async renewLease({ commandId, worker, generation, now, leaseMs = COMMAND_LEASE_MS, recording = 0, repairs = 0, scopes = 0, installations = 0, serviceScopes = 0 }) {
+      return update(commandId, c => renewedLease(c, { worker, generation, now, leaseMs, recording, repairs, scopes, installations, serviceScopes }));
     },
-    async takeOver({ commandId, worker, expectedGeneration, now, leaseMs = COMMAND_LEASE_MS, recording = 0, repairs = 0, scopes = 0, installations = 0 }) {
-      return update(commandId, c => takenOverLease(c, { worker, expectedGeneration, now, leaseMs, recording, repairs, scopes, installations }));
+    async takeOver({ commandId, worker, expectedGeneration, now, leaseMs = COMMAND_LEASE_MS, recording = 0, repairs = 0, scopes = 0, installations = 0, serviceScopes = 0 }) {
+      return update(commandId, c => takenOverLease(c, { worker, expectedGeneration, now, leaseMs, recording, repairs, scopes, installations, serviceScopes }));
     },
-    async listDue({ now, limit, recording = 0, repairs = 0, scopes = 0, installations = 0, eligible = (_c: unknown) => true }) {
+    async listDue({ now, limit, recording = 0, repairs = 0, scopes = 0, installations = 0, serviceScopes = 0, eligible = (_c: unknown) => true }) {
       return [...commands.values()]
-        .filter(c => (c.status === "pending" || c.publication?.state === "due") && c.owner.leaseExpiresAt < now && ownableBy(c, { recording, repairs, scopes, installations }) && eligible(c))
+        .filter(c => (c.status === "pending" || c.publication?.state === "due") && c.owner.leaseExpiresAt < now && ownableBy(c, { recording, repairs, scopes, installations, serviceScopes }) && eligible(c))
         .sort((a, b) => a.owner.leaseExpiresAt - b.owner.leaseExpiresAt)
         .slice(0, limit)
         .map(c => structuredClone(c));

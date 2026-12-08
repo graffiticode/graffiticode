@@ -65,6 +65,7 @@ import { issueToken, verifyToken, installationClaim, claimedInstallation } from 
 import { grantIdFor, isExpired } from "./grants.js";
 import { InvocationConflict, AdmissionRefused, ProtocolMismatch } from "./invocations.js";
 import { CommandRefused, COMMAND_ID_RE, WORKER_RE, commandIdIn, commandSummary, ownerRefusal, pendingReasonOf, requestProblem } from "./commands.js";
+import { deadlinePassed, deadlineProblem, isScopeProblem, narrowsScope, parseServiceScope } from "@graffiticode/common/service-scope";
 import { RUNTIME_PREFIX, runtimeOccurrenceId, repairGate, canonicalStages } from "./command-records.js";
 import { newPublicationId } from "./publications.js";
 import { MAINTENANCE, admission } from "./maintenance.js";
@@ -233,6 +234,11 @@ export const createPolicy = ({
   // public-capture limit: `perWindow` captures of one item in `windowMs`
   // across every non-owner caller (decision 4: 12 an hour).
   staging = null, publicCaptureLimit = PUBLIC_CAPTURE_LIMIT,
+  // D-3 (docs/service-scope-contract.md): whether service scopes are
+  // accepted. Off (main reads SERVICE_SCOPES=on), every scope and deadline is
+  // refused `service-scopes-disabled`, so no scoped record exists before
+  // activation, whatever a caller sends.
+  serviceScopes: serviceScopesEnabled = false,
 }) => {
   const acceptedRegistry = v => isAcceptedRegistryVersion(v, { current: registryVersion, window: registryWindow });
   // No default: a policy built without the switch would run ungated.
@@ -401,11 +407,44 @@ export const createPolicy = ({
   // Broker's I2b (its I-installations floor, which Policy requires), it may be
   // item-scoped: its items go to its own item authority, capture records and
   // thumbnails.
-  const allocateCommand = async ({ caller, user, connectionId = null, taskId, inputDigest, idempotencyKey, lang, request, worker, create = true, anonymous = false, scopes = 0, installation = GRAFFITICODE, installations = 0 }) => {
+  // D-3 (docs/service-scope-contract.md): a scoped allocation comes only by
+  // its own route (`scoped`), so an older Policy, which would drop the claim,
+  // answers 404 and allocates nothing. Its claim and deadline are checked in
+  // this order: accepted at all (SERVICE_SCOPES), well formed, issued by a
+  // `serviceRuntime` caller of this installation (`callerHeader`, the API's
+  // X-Graffiticode-Caller), by a worker that enforces them. The deadline's
+  // horizon, by this clock, refuses only a new command: an identical-key
+  // replay resolves its record, renewing nothing.
+  const scopedService = ({ caller, callerHeader, installation, serviceScope, deadline, serviceScopes }) => {
+    if (!serviceScopesEnabled) return { refusal: "service-scopes-disabled" };
+    const parsed = parseServiceScope(serviceScope, deadline);
+    if (isScopeProblem(parsed)) return { refusal: "service-scope-invalid", detail: { field: parsed.field } };
+    const { issuer, refusal } = installationsRegistry.serviceRuntime(caller, callerHeader, installation);
+    if (refusal) return { refusal };
+    if (serviceScopes !== 1) return { refusal: "worker-unsupported" };
+    const late = deadlineProblem(parsed.deadline, now());
+    const refuseNew = late === "passed" ? { reason: "admission-deadline-passed" } : late === "horizon" ? { reason: "service-scope-invalid", detail: { field: "deadline" } } : null;
+    return { service: { scope: parsed.scope, scopeDigest: parsed.scopeDigest, deadline: parsed.deadline, issuer }, refuseNew };
+  };
+  const allocateCommand = async ({
+    caller, user, connectionId = null, taskId, inputDigest, idempotencyKey, lang, request, worker, create = true, anonymous = false, scopes = 0, installation = GRAFFITICODE, installations = 0,
+    scoped = false, serviceScope = undefined, deadline = undefined, callerHeader = undefined, serviceScopes = 0, preview = false
+  }) => {
     const uid = anonymous === true ? ANONYMOUS_SUBJECT : user?.uid;
     const record = { event: "command", uid, connectionId, callerRole: caller?.role, installation };
     if (!commands) return deny("unavailable", record);
     if (caller?.role !== "gateway") return deny("caller-not-entry-point", record);
+    // A scope never rides the unscoped route, where it would be dropped, nor
+    // a preview, nor an anonymous capture.
+    if (!scoped && (serviceScope !== undefined || deadline !== undefined)) return deny("service-scope-invalid", record, { detail: { field: "service-scope" } });
+    let service = null;
+    let refuseNew = null;
+    if (scoped) {
+      if (preview || anonymous === true) return deny("service-scope-invalid", record, { detail: { field: "service-scope" } });
+      const decided = scopedService({ caller, callerHeader, installation, serviceScope, deadline, serviceScopes });
+      if (decided.refusal) return deny(decided.refusal, record, decided.detail ? { detail: decided.detail } : undefined);
+      ({ service, refuseNew } = decided);
+    }
     if (typeof anonymous !== "boolean" || (anonymous && (user || connectionId !== null))) return deny("bad-request", record);
     if (!uid) return deny("no-user", record);
     if ((connectionId !== null && !isId(connectionId)) || !isTaskId(taskId) || typeof inputDigest !== "string" || !DIGEST_RE.test(inputDigest) ||
@@ -431,9 +470,10 @@ export const createPolicy = ({
     }
     let allocated;
     try {
-      allocated = await commands.allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey, lang, request, worker, now: now(), create, scopes, installation });
+      allocated = await commands.allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey, lang, request, worker, now: now(), create, scopes, installation, service, refuseNew });
     } catch (e) {
       if (e instanceof InvocationConflict) return deny("idempotency-key-reused", record);
+      if (e instanceof CommandRefused) return deny(e.reason, record, e.detail ? { detail: e.detail } : undefined);
       throw e;
     }
     if (allocated.protocol === "none") return { protocol: "none" };
@@ -458,7 +498,16 @@ export const createPolicy = ({
     list.some(o => !o || typeof o.stage !== "string" || !/^s\d{1,3}$/.test(o.stage) || typeof o.occurrenceId !== "string" || !/^[A-Za-z0-9_:.-]{1,200}$/.test(o.occurrenceId)) ||
     new Set(list.map(o => `${o.stage}:${o.occurrenceId}`)).size !== list.length;
   // I2.1: only within the original's installation, which the repair inherits.
-  const allocateRepair = async ({ caller, user, commandId, idempotencyKey, occurrences = null, worker, installation = GRAFFITICODE, installations = 0 }) => {
+  // D-3: a repair of a scoped original is an explicitly authorized new
+  // admission. Its issuer is verified as a submission's is; it binds its own
+  // deadline (within the horizon, by this clock), and a scope that can only
+  // narrow the original's: the original's when it names none. A scope can't
+  // be added to an unscoped original's repair. The original's budget, ledger
+  // exclusions and claims apply as to any repair.
+  const allocateRepair = async ({
+    caller, user, commandId, idempotencyKey, occurrences = null, worker, installation = GRAFFITICODE, installations = 0,
+    serviceScope = undefined, deadline = undefined, callerHeader = undefined, serviceScopes = 0
+  }) => {
     const record = { event: "command-repair", uid: user?.uid, callerRole: caller?.role, repairOf: commandId, installation };
     if (!commands || !commandRecords) return deny("unavailable", record);
     if (caller?.role !== "gateway") return deny("caller-not-entry-point", record);
@@ -475,6 +524,17 @@ export const createPolicy = ({
     Object.assign(record, { connectionId: original.connectionId, invocationId: original.invocationId });
     // C5: repairs of v3 commands aren't part of C5a.
     if (original.scopes === 1) return deny("not-supported", record);
+    let service = null;
+    let refuseNew = null;
+    if (original.serviceScope) {
+      const { digest: _digest, ...originalScope } = original.serviceScope;
+      const decided = scopedService({ caller, callerHeader, installation, serviceScope: serviceScope ?? originalScope, deadline, serviceScopes });
+      if (decided.refusal) return deny(decided.refusal, record, decided.detail ? { detail: decided.detail } : undefined);
+      if (!narrowsScope(originalScope, decided.service.scope)) return deny("service-scope-exceeded", record);
+      ({ service, refuseNew } = decided);
+    } else if (serviceScope !== undefined || deadline !== undefined) {
+      return deny("service-scope-invalid", record, { detail: { field: "service-scope" } });
+    }
     const connection = await connections.get(original.connectionId);
     const access = await accessFor(connection, user.uid, { installation });
     if (access.refusal) return deny(access.refusal, { ...record, ownerUid: connection?.ownerUid });
@@ -488,6 +548,7 @@ export const createPolicy = ({
       const named = occurrences === null ? null : JSON.stringify(occurrences.map(({ stage, occurrenceId }) => ({ stage, occurrenceId })));
       const same = existing.kind === "repair" && existing.repairOf === commandId && existing.uid === user.uid &&
         existing.connectionId === original.connectionId && existing.taskId === original.taskId && existing.binding?.inputDigest === original.binding?.inputDigest &&
+        (existing.binding?.scopeDigest ?? null) === (service?.scopeDigest ?? null) && (existing.binding?.deadline ?? null) === (service?.deadline ?? null) &&
         (named === null || JSON.stringify(existing.selection) === named);
       if (!same) return deny("idempotency-key-reused", record);
       await audit({ ...record, ownerUid: connection.ownerUid, commandId: existing.commandId, outcome: "allowed", reason: "reused" });
@@ -532,9 +593,12 @@ export const createPolicy = ({
         now: now(),
         repair: { repairOf: commandId, selection },
         installation,
+        service,
+        refuseNew,
       });
     } catch (e) {
       if (e instanceof InvocationConflict) return deny("idempotency-key-reused", record);
+      if (e instanceof CommandRefused) return deny(e.reason, record, e.detail ? { detail: e.detail } : undefined);
       throw e;
     }
     // The key names one repair, of one original and one selection.
@@ -548,12 +612,13 @@ export const createPolicy = ({
 
   // The lease, renewed by its owner or taken over once expired. Service only:
   // no user token, so recovery never depends on one (decision 3).
-  const leaseCommand = async ({ caller, commandId, worker, generation, takeOver = false, recording = 0, repairs = 0, scopes = 0, installations: workerInstallations = 0 }) => {
+  const leaseCommand = async ({ caller, commandId, worker, generation, takeOver = false, recording = 0, repairs = 0, scopes = 0, installations: workerInstallations = 0, serviceScopes = 0 }) => {
     const record = { event: "command-lease", callerRole: caller?.role };
     if (!commands) return deny("unavailable", record);
     if (caller?.role !== "gateway") return deny("caller-not-entry-point", record);
     if (typeof commandId !== "string" || !COMMAND_ID_RE.test(commandId) || typeof worker !== "string" || !WORKER_RE.test(worker) ||
-      !Number.isInteger(generation) || generation < 1 || typeof takeOver !== "boolean" || (scopes !== 0 && scopes !== 1) || (workerInstallations !== 0 && workerInstallations !== 1)) {
+      !Number.isInteger(generation) || generation < 1 || typeof takeOver !== "boolean" || (scopes !== 0 && scopes !== 1) || (workerInstallations !== 0 && workerInstallations !== 1) ||
+      (serviceScopes !== 0 && serviceScopes !== 1)) {
       return deny("bad-request", record);
     }
     // A withdrawn installation's command waits, unchanged, until it is
@@ -562,8 +627,8 @@ export const createPolicy = ({
     if (current && !installations.registered(installationOf(current))) return deny("installation-unknown", { ...record, commandId });
     try {
       const command = takeOver
-        ? await commands.takeOver({ commandId, worker, expectedGeneration: generation, now: now(), recording, repairs, scopes, installations: workerInstallations })
-        : await commands.renewLease({ commandId, worker, generation, now: now(), recording, repairs, scopes, installations: workerInstallations });
+        ? await commands.takeOver({ commandId, worker, expectedGeneration: generation, now: now(), recording, repairs, scopes, installations: workerInstallations, serviceScopes })
+        : await commands.renewLease({ commandId, worker, generation, now: now(), recording, repairs, scopes, installations: workerInstallations, serviceScopes });
       if (takeOver) await audit({ ...record, commandId, invocationId: command.invocationId, outcome: "allowed", reason: "takeover" });
       return commandSummary(command);
     } catch (e) {
@@ -727,6 +792,15 @@ export const createPolicy = ({
       throw e;
     }
   };
+  // D-3: why a scoped command's admission is refused, or null: its deadline
+  // has passed, by this clock, or an intent's operation is outside its
+  // scope. An unscoped command is never refused here.
+  const serviceScopeAdmission = (command, intents: { op?: string }[]) => {
+    if (!command?.serviceScope) return null;
+    if (deadlinePassed(command.deadline, now())) return { reason: "admission-deadline-passed" };
+    const outside = intents.find(i => !command.serviceScope.actions.includes(i?.op));
+    return outside ? { reason: "service-scope-exceeded", detail: { operation: outside.op ?? null } } : null;
+  };
   // A repair's admission (B6 decisions 4, 7a, 11): the original's, with the
   // same plan, models, revisions, intents and bounds. Only the authority is
   // checked again (protected execution, the connection, the user's access,
@@ -738,6 +812,10 @@ export const createPolicy = ({
     Object.assign(record, { uid: command.uid, repairOf: command.repairOf, connectionId: command.connectionId });
     const original = await commands.get(command.repairOf);
     if (original?.scopes === 1) return deny("not-supported", record);
+    // D-3: the repair's own deadline. Its operations are checked against its
+    // scope at every effect, as an original's are.
+    const late = serviceScopeAdmission(command, []);
+    if (late) return deny(late.reason, record);
     const gate = repairGate(original, command.selection ?? []);
     if (gate) return deny(gate, record);
     await requireProtectedExecution(record, { uid: command.uid, connectionId: command.connectionId });
@@ -802,6 +880,10 @@ export const createPolicy = ({
       const reported = stages.find(m => m?.stage === pinned.stage);
       admission.stages[pinned.stage] = { lang: pinned.lang, modelDigest: model.digest, revision: pinned.revision, tagUrl: admitted.stages[i].tagUrl, intents: declared.intents, replay: reported?.replay === 1 ? 1 : 0 };
     }
+    // D-3: a scoped command is admitted only before its deadline, and only
+    // with intents whose operations its scope allows.
+    const scopeRefusal = serviceScopeAdmission(command, Object.values(admission.stages).flatMap(st => st.intents as { op?: string }[]));
+    if (scopeRefusal) return deny(scopeRefusal.reason, record, scopeRefusal.detail ? { detail: scopeRefusal.detail } : undefined);
     try {
       await commandRecords.admit({ commandId, generation, admission });
     } catch (e) {
@@ -947,6 +1029,15 @@ export const createPolicy = ({
     if (command.kind === "repair") {
       const entry = (await commandRecords.listLedger(command.repairOf)).find(e => e.stage === stage && e.occurrenceId === occurrenceId);
       if (entry?.status !== "pending" || entry.repairId !== command.commandId) return { refusal: "occurrence-not-claimed", command, occurrence };
+    }
+    // D-3: a scoped command's effect, only for an operation its scope (a
+    // repair's own) allows and only before its deadline, at every mint and
+    // every authorize-execution. Definite, so a mint's refusal goes through
+    // settleRefusal: a receipt decides, and nothing is recorded while any
+    // earlier token can still be used.
+    if (command.serviceScope) {
+      if (!command.serviceScope.actions.includes(op)) return { refusal: "service-scope-exceeded", definite: true, command, occurrence };
+      if (deadlinePassed(command.deadline, now())) return { refusal: "admission-deadline-passed", definite: true, command, occurrence };
     }
     return { command, occurrence, scope };
   };
@@ -1205,7 +1296,7 @@ export const createPolicy = ({
   // `recording` is the sweeping worker's capability (B6 slice 2): without it,
   // a command admitted as recording is neither listed nor counted toward the
   // limit, since its takeover would be refused.
-  const dueCommands = async ({ caller, limit = 20, recording = 0, repairs = 0, scopes = 0, installations: workerInstallations = 0 }) => {
+  const dueCommands = async ({ caller, limit = 20, recording = 0, repairs = 0, scopes = 0, installations: workerInstallations = 0, serviceScopes = 0 }) => {
     const record = { event: "command-sweep", callerRole: caller?.role };
     if (!commands) return deny("unavailable", record);
     if (caller?.role !== "gateway") return deny("caller-not-entry-point", record);
@@ -1214,11 +1305,12 @@ export const createPolicy = ({
     if (repairs !== 0 && repairs !== 1) return deny("bad-request", record);
     if (scopes !== 0 && scopes !== 1) return deny("bad-request", record);
     if (workerInstallations !== 0 && workerInstallations !== 1) return deny("bad-request", record);
+    if (serviceScopes !== 0 && serviceScopes !== 1) return deny("bad-request", record);
     // Not a withdrawn installation's: it waits, unchanged (I2.1). The store
     // applies this before its limit, so withdrawn commands never crowd out
     // registered ones.
     const eligible = c => installations.registered(installationOf(c));
-    const due = await commands.listDue({ now: now(), limit, recording, repairs, scopes, installations: workerInstallations, eligible });
+    const due = await commands.listDue({ now: now(), limit, recording, repairs, scopes, installations: workerInstallations, serviceScopes, eligible });
     return { commands: due.map(c => ({ commandId: c.commandId, generation: c.owner.generation, status: c.status, publication: c.publication?.state ?? "none" })) };
   };
 
@@ -2229,10 +2321,22 @@ export const createPolicy = ({
   // Broker, and reconciling again records it then.
   const ledgerFromReconciliation = async ({ invocation, result, record }) => {
     if (!commandRecords || invocation.protocol !== "command" || typeof invocation.commandId !== "string") return;
+    // D-3: a scoped command's verdicts are recorded only for operations its
+    // scope allows; one outside is refused, not recorded. The binding is
+    // never changed.
+    const command = commands ? await commands.get(invocation.commandId).catch(() => null) : null;
     for (const op of result?.operations ?? []) {
       if (op?.verdict !== "applied" || op.final !== true) continue;
       const [inv, stage, occurrenceId] = String(op.operationId).split("/");
       if (inv !== invocation.invocationId || !stage || !occurrenceId) continue;
+      if (command?.serviceScope) {
+        const occurrence = await commandRecords.getOccurrence(command.commandId, stage, occurrenceId).catch(() => null);
+        const admitted = command.admission?.stages?.[stage]?.intents?.find(i => i.id === occurrence?.intentId);
+        if (!admitted || !command.serviceScope.actions.includes(admitted.op)) {
+          await audit({ ...record, event: "command-ledger", commandId: command.commandId, stage, outcome: "denied", reason: "service-scope-exceeded" });
+          continue;
+        }
+      }
       try {
         const out = await commandRecords.recordReconciliation({ commandId: invocation.commandId, stage, occurrenceId, operationId: op.operationId, result: op.result ?? null, resultSource: op.resultSource ?? null });
         if (out.recorded) await audit({ ...record, event: "command-ledger", commandId: invocation.commandId, stage, outcome: "allowed", reason: "reconciled" });

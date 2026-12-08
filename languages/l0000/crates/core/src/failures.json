@@ -22,6 +22,7 @@
   "detailKinds": [
     "seconds",
     "token",
+    "operation",
     "flag"
   ],
   "messageLimit": 500,
@@ -46,6 +47,11 @@
     "act-id-reused": {
       "category": "conflict",
       "status": 409
+    },
+    "admission-deadline-passed": {
+      "category": "conflict",
+      "status": 409,
+      "recovery": "none"
     },
     "admission-refused": {
       "category": "permission",
@@ -713,6 +719,32 @@
     "self-grant": {
       "category": "permission",
       "status": 403
+    },
+    "service-scope-exceeded": {
+      "category": "permission",
+      "status": 403,
+      "details": {
+        "operation": "operation"
+      },
+      "recovery": "none"
+    },
+    "service-scope-invalid": {
+      "category": "malformed",
+      "status": 400,
+      "details": {
+        "field": "token"
+      },
+      "recovery": "none"
+    },
+    "service-scope-unverified": {
+      "category": "permission",
+      "status": 403,
+      "recovery": "none"
+    },
+    "service-scopes-disabled": {
+      "category": "permission",
+      "status": 403,
+      "recovery": "none"
     },
     "session-exhausted": {
       "category": "unavailable",

@@ -161,6 +161,10 @@ describe("recoveryFor", () => {
     expect([-1, 1.5, "30", 604801, null, { a: 1 }].some(DETAIL_KINDS.seconds)).toBe(false);
     expect(DETAIL_KINDS.token("not-granted")).toBe(true);
     expect(["Not Granted", "a".repeat(65), { x: 1 }, ""].some(DETAIL_KINDS.token)).toBe(false);
+    expect(DETAIL_KINDS.operation("learnosity.write-items")).toBe(true);
+    expect(DETAIL_KINDS.operation("gcs.put-thumbnail")).toBe(true);
+    expect(["Learnosity.Write", "a..b", ".a", "a.", "a".repeat(129), 1].some(DETAIL_KINDS.operation)).toBe(false);
+    expect(DETAIL_KINDS.token("learnosity.write-items")).toBe(false);
     expect(DETAIL_KINDS.flag(false)).toBe(true);
     expect(DETAIL_KINDS.flag("true")).toBe(false);
   });
