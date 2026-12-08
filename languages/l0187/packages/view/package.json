@@ -4,7 +4,7 @@
   },
   "name": "@graffiticode/l0187-view",
   "version": "0.1.0",
-  "description": "L0187 view \u2014 paints a compiled, positioned FigJam board (no layout of its own), rendered through the shared View inherited from @graffiticode/l0000-view",
+  "description": "L0187 view — paints a compiled, positioned FigJam board (no layout of its own), rendered through the shared View inherited from @graffiticode/l0000-view",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -33,7 +33,7 @@
     "react-dom": "^17.0.0 || ^18.0.0 || ^19.0.0"
   },
   "dependencies": {
-    "@graffiticode/l0000-view": "^0.5.0"
+    "@graffiticode/l0000-view": "^0.6.0"
   },
   "devDependencies": {
     "@microsoft/api-extractor": "^7.59.1",
