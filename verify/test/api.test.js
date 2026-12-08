@@ -20,7 +20,7 @@ const ANONYMOUS_404 = {
   body: { status: "error", error: { code: 404, message: "", category: "malformed", version: 1, recovery: { action: "none", operation: null }, requestRef: anonymousRef } },
   headers: { "X-Request-Id": anonymousRef },
 };
-const service = ({ private: isPrivate, anonymous = ANONYMOUS_404 }) => {
+const service = ({ private: isPrivate, anonymous = ANONYMOUS_404, installations = null }) => {
   const calls = [];
   let value;
   const json = (status, body, extra = {}) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...extra } });
@@ -35,6 +35,7 @@ const service = ({ private: isPrivate, anonymous = ANONYMOUS_404 }) => {
     }
     assert.equal(u.origin, base.origin);
     if (isPrivate && headers.get("x-serverless-authorization") !== INVOCATION) return new Response("Cloud Run: Forbidden", { status: 403 });
+    if (u.pathname === "/installations") return installations ?? json(200, { revision: 1, lenient: true });
     if (u.pathname === "/task") {
       const body = JSON.parse(init.body);
       if (typeof body.task.code === "string") return json(400, { status: "error", error: { message: "task.code must be a pre-parsed object, not a source string" } });
@@ -108,5 +109,13 @@ test("refuses an anonymous 404 that isn't exactly the contract", async () => {
       /GET \/data \(anonymous, private task\)/,
       name,
     );
+  }
+});
+
+// I3: a candidate that didn't load its pinned registry isn't promoted.
+test("refuses a candidate that reports no registry revision", async () => {
+  for (const answer of [new Response("Not Found", { status: 404 }), new Response(JSON.stringify({ revision: "1" }), { status: 200, headers: { "Content-Type": "application/json" } })]) {
+    const { fetch } = service({ private: false, installations: answer });
+    await assert.rejects(verify({ candidateUrl: base, headers: {}, config: { env: { AUTH_URL: AUTH } }, cloud: async () => "k", fetch, log: () => {} }), /GET \/installations: expected a registry revision/);
   }
 });

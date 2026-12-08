@@ -33,9 +33,10 @@ import { buildPublicationClient } from "./publications.js";
 import { buildLang } from "./lang/index.js";
 import { buildChainAdmission, parseChainAdmission } from "./admission.js";
 import * as routes from "./routes/index.js";
-import { bodyParseRefusal } from "./routes/utils.js";
+import { bodyParseRefusal, buildHttpHandler } from "./routes/utils.js";
 import { createStorers } from "./storage/index.js";
 import { deadlineMiddleware, withinDeadline } from "./deadline.js";
+import { buildInstallationIdentity, loadApiRegistry } from "./installation.js";
 
 const require = createRequire(import.meta.url);
 
@@ -54,7 +55,14 @@ const env = process.env.NODE_ENV || "development";
 // @ts-expect-error TS-MIGRATE: checkJs infers a destructured parameter's type from its default; optional fields read as missing
 // Tests may supply `validateToken`, `callerIdToken` (the api's ID-token
 // minter for compiles, caller-identity.js), `audit` and `signingLimiter`.
-export const createApp = ({ authUrl, validateToken: givenValidateToken, callerIdToken, audit: givenAudit, signingLimiter: givenLimiter, renderGrantVerifier: givenRenderGrantVerifier } = {}) => {
+export const createApp = ({ authUrl, validateToken: givenValidateToken, callerIdToken, audit: givenAudit, signingLimiter: givenLimiter, renderGrantVerifier: givenRenderGrantVerifier, installationRegistry, verifyIdToken: givenVerifyIdToken } = {}) => {
+  // I3: the registry and the inbound service-identity verifier, first: an
+  // invalid registry, or leniency beside a second installation, refuses to
+  // start (installation.js).
+  const installationIdentity = buildInstallationIdentity({
+    registry: installationRegistry ?? loadApiRegistry(process.env),
+    verifyIdToken: givenVerifyIdToken ?? buildGoogleIdTokenVerifier({ OAuth2Client }),
+  });
   const { taskStorer, compileStorer, langOverrideStorer, artifactStorer, stageResultStorer } = createStorers();
   const { compile: langCompile, validateOutput, getBaseUrlForLanguage, getPublicBaseUrlForLanguage, getLangAsset, pingLang } = buildLang({ langOverrideStorer });
   // POLICY_URL (the policy service's run.app URL) enables compiles through a
@@ -237,7 +245,13 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
   const validateToken = givenValidateToken ?? cacheVerifications(buildValidateToken({ authUrl }));
 
   // Authentication
+  // I3: every route below (not the sweep, which verifies its own identity)
+  // runs in the request's installation context; an invalid service identity
+  // is refused here, public reads included.
+  app.use(buildHttpHandler(installationIdentity.middleware));
+  app.get("/installations", (_req, res) => res.status(200).json({ revision: installationIdentity.revision, lenient: installationIdentity.lenient }));
   app.use(routes.auth({ validateToken }));
+  app.use(buildHttpHandler(installationIdentity.actCheck));
 
   // Routes
   app.use("/", routes.root());

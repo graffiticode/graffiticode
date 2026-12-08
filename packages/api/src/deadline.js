@@ -12,6 +12,7 @@
 // would be today: a lost answer, an unreachable preflight or an unreachable
 // Policy. No refusal, pending-command or uncertain-effect rule changes.
 
+import { attestingFetch } from "./installation.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 export const CLOUD_RUN_REQUEST_TIMEOUT_MS = 300_000;
@@ -146,8 +147,10 @@ export const boundedIdToken = idToken => audience => withinBudget(() => idToken(
 // A Policy client (`buildPolicyRequest`) whose every call, the caller's two
 // identity tokens, the request and its body included, is one operation held to
 // POLICY_CALL_DEADLINE_MS and the request's budget.
+// Within a request, each call also attests the request's installation
+// (installation.js, I3).
 export const budgetedPolicyRequest = (buildPolicyRequest, { policyUrl, idToken, fetch: doFetch }) => {
-  const request = buildPolicyRequest({ policyUrl, idToken: boundedIdToken(idToken), fetch: budgetedFetch(doFetch, { capMs: Infinity }) });
+  const request = buildPolicyRequest({ policyUrl, idToken: boundedIdToken(idToken), fetch: budgetedFetch(attestingFetch(doFetch ?? ((url, init) => fetch(url, init))), { capMs: Infinity }) });
   return (...args) => runBounded(POLICY_CALL_DEADLINE_MS, () => request(...args));
 };
 

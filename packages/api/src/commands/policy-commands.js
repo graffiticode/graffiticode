@@ -40,8 +40,12 @@ export const buildPolicyCommands = ({ policyUrl, idToken, fetch: doFetch = fetch
     return json.data;
   };
   const at = commandId => `/v1/commands/${encodeURIComponent(commandId)}`;
-  // The one capability statement, on every call that decides ownership.
-  const declared = scopes ? { scopes: 1 } : {};
+  // The one capability statement, on every call that decides ownership. I3:
+  // this api knows installations (`installations: 1`): it attests each
+  // request's, and Policy may hand it another installation's command.
+  const declared = scopes ? { scopes: 1, installations: 1 } : { installations: 1 };
+  // Admission reads only scopes: it acts on a command already allocated.
+  const admitted = scopes ? { scopes: 1 } : {};
   return {
     // Whether this client declares `scopes`: the bridge and POST /command run
     // connectionless chains only when it does.
@@ -53,17 +57,17 @@ export const buildPolicyCommands = ({ policyUrl, idToken, fetch: doFetch = fetch
     get: ({ commandId, authToken = null }) => call("GET", at(commandId), { authToken }),
     // A repair of a command (B6 slice 4), with the user's token, as allocation.
     allocateRepair: ({ authToken, commandId, idempotencyKey, occurrences = null, worker }) =>
-      call("POST", `${at(commandId)}/repairs`, { authToken, body: { idempotencyKey, occurrences, worker } }),
+      call("POST", `${at(commandId)}/repairs`, { authToken, body: { idempotencyKey, occurrences, worker, installations: 1 } }),
     // This worker records stage outputs (B6, decision 5) and runs repairs
     // (slice 4), and says so on every lease and sweep: Policy gives a
     // recording command, or a repair, only to a worker that does, and lists it
     // as due only to one.
-    due: ({ limit = 20 } = {}) => call("GET", `/v1/commands-due?limit=${limit}&recording=1&repairs=1${scopes ? "&scopes=1" : ""}`),
+    due: ({ limit = 20 } = {}) => call("GET", `/v1/commands-due?limit=${limit}&recording=1&repairs=1${scopes ? "&scopes=1" : ""}&installations=1`),
     lease: ({ commandId, worker, generation, takeOver = false }) => call("POST", `${at(commandId)}/lease`, { body: { worker, generation, takeOver, recording: 1, repairs: 1, ...declared } }),
     read: ({ commandId, what, stage = null }) => call("GET", `${at(commandId)}/records/${what}${stage ? `?stage=${encodeURIComponent(stage)}` : ""}`),
     installModel: ({ commandId, generation, stage, text, revision = null, tagUrl = null }) =>
       call("PUT", `${at(commandId)}/models/${stage}`, { body: { generation, text, revision, tagUrl } }),
-    admit: ({ commandId, generation, taskIds, stages, recording = 0 }) => call("POST", `${at(commandId)}/admit`, { body: { generation, taskIds, stages, recording, ...declared } }),
+    admit: ({ commandId, generation, taskIds, stages, recording = 0 }) => call("POST", `${at(commandId)}/admit`, { body: { generation, taskIds, stages, recording, ...admitted } }),
     session: ({ commandId, generation, stage }) => call("POST", `${at(commandId)}/session`, { body: { generation, stage } }),
     installInput: ({ commandId, generation, stage, text }) => call("PUT", `${at(commandId)}/inputs/${stage}`, { body: { generation, text } }),
     installOutput: ({ commandId, generation, stage, text }) => call("PUT", `${at(commandId)}/outputs/${stage}`, { body: { generation, text } }),
