@@ -375,13 +375,15 @@ test("wrong runtime identity and public invocation on private services fail befo
 // Installation boundary, decision A: the CLI writes PINNED_SECRETS, and a
 // candidate whose map isn't deploy.json's, or whose mounts don't match it,
 // never serves.
-test("PINNED_SECRETS is deploy.json's secrets, keys sorted, and written only for a service with secrets", () => {
+test("PINNED_SECRETS is deploy.json's secrets, keys sorted, and {} for a service without any", () => {
   const withTwo = { ...config, secrets: { ZED: "zed:2", ALPHA: "alpha:1" } };
   assert.equal(pinnedSecretsValue(withTwo), "{\"ALPHA\":\"alpha:1\",\"ZED\":\"zed:2\"}");
   const args = deployArgs(withTwo, { id: "release", commit: source.commit, image: `image@${digest}` });
   assert.ok(args.find(a => a.startsWith("--update-env-vars=")).endsWith("|PINNED_SECRETS={\"ALPHA\":\"alpha:1\",\"ZED\":\"zed:2\"}"));
-  const none = deployArgs({ ...config, secrets: undefined }, { id: "release", commit: source.commit, image: `image@${digest}` });
-  assert.ok(!none.find(a => a.startsWith("--update-env-vars=")).includes("PINNED_SECRETS"));
+  for (const secrets of [undefined, {}]) {
+    const none = deployArgs({ ...config, secrets }, { id: "release", commit: source.commit, image: `image@${digest}` });
+    assert.ok(none.find(a => a.startsWith("--update-env-vars=")).endsWith("|PINNED_SECRETS={}"), JSON.stringify(secrets));
+  }
 });
 
 test("deploy.json can't set, remove or forbid PINNED_SECRETS", async t => {
@@ -413,6 +415,49 @@ test("a released candidate carries PINNED_SECRETS matching its mounts; an inheri
   assert.deepEqual(env.find(e => e.name === "KEY").valueFrom.secretKeyRef, { name: "key", key: "3" });
   assert.ok(env.some(e => e.name === "OLD_KEY"));
   assert.deepEqual(await pinnedSecretsProblems(context, receipt.revision, h.deps), []);
+});
+
+// Review of #581: removing the last secret must not leave the earlier map
+// trusted. The next release overwrites it with {}, which pins nothing, so the
+// mount the template keeps can't be resolved through the map; a candidate
+// still carrying the earlier map is refused.
+test("removing the last secret overwrites PINNED_SECRETS with {}; the kept mount is no longer pinned", async t => {
+  const h = await harness(t);
+  const envOf = async revision => (await h.deps.cloud(["run", "revisions", "describe", revision])).spec.containers[0].env;
+  const first = await release(context, source, h.deps);
+  assert.equal((await envOf(first.revision)).find(e => e.name === "PINNED_SECRETS").value, "{\"KEY\":\"key:3\"}");
+  const bare = { ...context, config: { ...config, secrets: undefined } };
+  const second = await release(bare, source, h.deps);
+  assert.equal(second.status, "released");
+  const env = await envOf(second.revision);
+  assert.equal(env.find(e => e.name === "PINNED_SECRETS").value, "{}");
+  // The template still mounts KEY (no removeSecrets), but nothing pins key:3.
+  assert.deepEqual(env.find(e => e.name === "KEY").valueFrom.secretKeyRef, { name: "key", key: "3" });
+  assert.ok(!Object.values(JSON.parse(env.find(e => e.name === "PINNED_SECRETS").value)).includes("key:3"));
+  assert.deepEqual(await pinnedSecretsProblems(bare, second.revision, h.deps), []);
+});
+
+test("after the last secret is removed, a candidate still carrying the earlier map, or none, is never promoted", async t => {
+  /** @type {Array<[string, (env: any[]) => any[], RegExp]>} */
+  const cases = [
+    ["the earlier map", env => env.map(e => (e.name === "PINNED_SECRETS" ? { ...e, value: "{\"KEY\":\"key:3\"}" } : e)), /PINNED_SECRETS that isn't deploy.json's/],
+    ["no map", env => env.filter(e => e.name !== "PINNED_SECRETS"), /has no PINNED_SECRETS value/],
+  ];
+  for (const [label, tamper, message] of cases) {
+    const h = await harness(t);
+    await release(context, source, h.deps);
+    const original = h.deps.cloud;
+    const before = h.calls.length;
+    h.deps.cloud = async args => {
+      const answer = await original(args);
+      if (args[1] === "revisions" && args[2] === "describe" && answer?.spec?.containers) {
+        answer.spec.containers[0].env = tamper(answer.spec.containers[0].env);
+      }
+      return answer;
+    };
+    await assert.rejects(release({ ...context, config: { ...config, secrets: undefined } }, source, /** @type {any} */ (h.deps)), message, label);
+    assert.ok(!h.calls.slice(before).some(c => c.includes("update-traffic") && c.some(a => a.startsWith("--to-revisions="))), label);
+  }
 });
 
 /** @type {Array<[string, (env: any[]) => any[], RegExp]>} */

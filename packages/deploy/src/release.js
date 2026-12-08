@@ -50,7 +50,9 @@ export const servingTag = (config, revision) => `${config.image}:serving-${revis
 // PINNED_SECRETS (installation boundary, decision A): a non-secret JSON map
 // from each secret-mounted variable in deploy.json's `secrets` to the
 // reference it pins, keys sorted. The CLI alone writes it, on every release of
-// a service with secrets, overwriting any value already there; a service reads
+// every service, overwriting any value already there: `{}` for a service with
+// no secrets, so a map an earlier release wrote never outlives the secrets it
+// named (a mount kept on the template stays unpinned). A service reads
 // it to know which reference each variable holds (common's
 // pinnedSecretResolver). candidateChecks verifies it against the candidate's
 // actual mounts before any traffic.
@@ -77,7 +79,7 @@ export function deployArgs(config, receipt) {
     ...(imageDigest ? { GC_IMAGE_DIGEST: imageDigest } : {}),
     ...networkEnv(config.network),
     ...(binding ? bindingEnv(binding) : {}),
-    ...(Object.keys(config.secrets || {}).length ? { [PINNED_SECRETS]: pinnedSecretsValue(config) } : {})
+    [PINNED_SECRETS]: pinnedSecretsValue(config)
   };
   args.push(`--update-env-vars=${envFlag(env)}`);
   const secrets = { ...(config.secrets || {}), ...(config.network ? { [config.network.ca.path]: config.network.ca.secret } : {}) };
@@ -719,14 +721,14 @@ export async function networkProblems(context, names, { cloud }) {
 }
 const describeNetwork = problems => problems.map(p => `${p.revision} (${p.problems.join(", ")})`).join(", ");
 
-// What's wrong with a revision's PINNED_SECRETS, for a service with secrets:
-// it must be a plain value equal to deploy.json's map, and each variable it
-// names must be mounted from the very reference it pins (Cloud Run's
-// valueFrom.secretKeyRef { name, key }). A service without secrets is
-// checked for nothing. Returns problem strings; empty when it holds.
+// What's wrong with a revision's PINNED_SECRETS: it must be a plain value
+// equal to deploy.json's map (`{}` for a service without secrets, so a map
+// left by an earlier release is refused), and each variable it names must be
+// mounted from the very reference it pins (Cloud Run's
+// valueFrom.secretKeyRef { name, key }). Returns problem strings; empty when
+// it holds.
 export async function pinnedSecretsProblems(context, name, { cloud }) {
   const config = context.config;
-  if (!Object.keys(config.secrets || {}).length) return [];
   const revision = await cloud(["run", "revisions", "describe", name]);
   const containers = revision.spec?.containers;
   if (!Array.isArray(containers) || containers.length === 0) return ["has no readable environment"];
