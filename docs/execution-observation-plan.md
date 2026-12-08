@@ -35,7 +35,11 @@ This section surveys `graffiticode` at `18a1ec43` and `graffiticode-app` at `445
   - `RECORDED_STATE_RECOVERY` and `recoveryFor`, so a recorded outcome decides before a reason's default, as this plan requires;
   - `routes/utils.js` already sends `reason` and `category`.
 
-  W1's error item shrinks. It registers the new reasons (`event-not-understood`, `event-not-applicable`, `cursor-expired`, stale interrupt revision) with their details and recovery, and checks that `HttpError` carries the details. It doesn't build the mechanism again.
+  W1's error item shrinks. W1 doesn't build the mechanism again, and it has no error PR of its own.
+  - **A reason is registered in the PR that emits it.** `failures-inventory.test.js` rejects an emitted reason that isn't registered and a registered reason that nothing emits. So a reason can't be registered ahead of its emitter, or in a later PR.
+  - In W1, the preflight PR registers `event-not-understood`, and the contract-version PR registers its own refusal (see "Names already taken").
+  - `event-not-applicable`, `cursor-expired` and the stale interrupt revision are emitted by run dispatch and run reads, so W2 and W4 register them.
+  - Each PR that registers a reason also gives its details and recovery, and checks that `HttpError` carries the details.
 - **The interpreter manifest is at v13**, not v9. `InterpreterDeclaration` is still `{ interpreter, cacheCaps, interprets? }`, so `operations` and `dispatchEvents` are still to add.
 - **`runCommand` moved** to `packages/api/src/commands/bridge.js:120`. It is still synchronous for a command the request owns.
 
@@ -45,7 +49,8 @@ Three W1 terms collide with things that now exist. Each W1 slice uses a distinct
 - **Scopes.** C5 added per-intent *authorization scopes* (`COMMAND_SCOPES`, `scopesEnabled`, the `scopes: 1` record marker, `policy/src/scopes.spec.ts`). W1's *service-scope claim* (D-3) is a different thing: it narrows what a service job may do. Name it `serviceScope` on the wire and in records, never `scope` or `scopes`.
 - **Contract version.** Policy already has contract versions for its tokens and admissions (`POLICY_CONTRACT_VERSIONS`, `minContractVersion`, the reason `contract-version-unsupported`). W1's header versions the `/command` HTTP contract for callers.
   - It gets its own header and its own version sequence.
-  - The W1 slice decides whether a refused header reuses `contract-version-unsupported` or gets a reason of its own. It records why in `failures.ts`. Either way it is `malformed` to the caller, and is never downgraded.
+  - A refused header gets a reason of its own, classified `malformed`. It never reuses Policy's `contract-version-unsupported`. That reason is classified `conflict`, and reusing it as `malformed` would break the rule that existing reasons keep their classifications.
+  - An unsupported version is refused, never downgraded.
 - **Deadline.** `packages/api/src/deadline.js` (error-handling PR 2e) is a per-request time budget for outbound calls. W1's deadline is a caller-supplied deadline that joins the admission binding (D-3). The two never share a field. The admission deadline never shortens a request's budget, and a request budget never settles a command (rule 1).
 
 ### Frontend work that shipped
@@ -68,20 +73,22 @@ The W6 slice confirms each of these against the code before building it.
 ### W1 order
 
 Each W1 item is its own PR, in this order:
-1. **Capability declarations** with preflight (`event-not-understood`, decided before allocation).
-2. **The `/command` contract-version header.**
+1. **Capability declarations with preflight.**
+   - This PR registers `event-not-understood`.
+   - The preflight refuses undeclared *new* work before allocation.
+   - A key that already holds a record bypasses it and is served from that record (rule 4, B5 §6).
+2. **The `/command` contract-version header.** This PR registers the header's own `malformed` reason.
 3. **Per-operation evidence on `GET /command/:id`.** Today `answer()` in `routes/command.js` returns the outcome, result state, reason, failure and pending reason. The per-(stage, occurrence) outcomes, ledger and reconciliation evidence aren't on it.
-4. **The remaining FAIL-01 reasons.**
-5. **Service scope and deadline** (D-3), on I3's attestation.
-6. **Nonblocking submission** (D-4).
+4. **Service scope and deadline** (D-3), on I3's attestation.
+5. **Nonblocking submission** (D-4).
 
-Items 1–4 don't touch I3's code. Items 5 and 6 change Policy's admission and allocation.
+Items 1–3 don't touch I3's code. Items 4 and 5 change Policy's admission and allocation.
 
 ### Release gate
 
 W1 PRs merge on review, but none is released before the boundary's rollout is complete. That rollout runs Policy → l0176r → API, including the API's registry IAM prerequisite.
-- The boundary work is still preparing its rollback floors (#573, #574). W1 coordinates any `deploy.json` change with it.
-- W1's Policy changes (items 5 and 6) then release after the boundary's Policy release, with their own floor. A scoped record's rollback floor (D-3) is the same kind of floor as the installation floors.
+- The boundary's rollback floors have merged (#573, #574). The rest of its rollout hasn't finished, and it is the gate. W1 coordinates any `deploy.json` change with the boundary work.
+- W1's Policy changes (items 4 and 5) then release after the boundary's Policy release, with their own floor. A scoped record's rollback floor (D-3) is the same kind of floor as the installation floors.
 
 ### M1 beyond W1
 
