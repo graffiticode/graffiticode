@@ -101,7 +101,7 @@ export const buildEligibility = ({ preflight, baseUrlFor, env = process.env }) =
     const first = await writeStageAt(index);
     if (!first) continue;
     const later = tasks.map((t, i) => i).filter(i => i > index && commandsEnabled(tasks[i].lang, env));
-    const rest = later.length === 0 ? null : async () => {
+    const scanRest = async () => {
       const stages = [first];
       for (const i of later) {
         const found = await writeStageAt(i);
@@ -109,7 +109,7 @@ export const buildEligibility = ({ preflight, baseUrlFor, env = process.env }) =
       }
       return stages;
     };
-    return { lang: first.lang, writes: null, stages: [first], rest };
+    return { lang: first.lang, writes: null, stages: [first], rest: later.length === 0 ? null : scanRest };
   }
   return false;
 };
