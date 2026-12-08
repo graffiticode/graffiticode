@@ -231,6 +231,11 @@
           "milestone": "C5d-v9",
           "commit": "3b6b4a50d25d5d7ed8f510c51b68483c71202f78",
           "floor": true
+        },
+        {
+          "milestone": "I-attestation",
+          "commit": "073e78f9a316070793e60276eb31f7f000b0c76a",
+          "floor": true
         }
       ],
       "secrets": {
