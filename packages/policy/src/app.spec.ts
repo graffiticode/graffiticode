@@ -610,6 +610,9 @@ describe("service-scope routes over http", () => {
     expect(calls[1][1]).toMatchObject({ serviceScopes: 1 });
     await as(request(stubbed).get("/v1/commands-due?serviceScopes=1"), SA.gateway, { user: null });
     expect(calls[2][1]).toMatchObject({ serviceScopes: 1 });
+    await as(request(stubbed).post("/v1/commands/c:x/repairs"), SA.gateway).set("X-Graffiticode-Preview-Context", "ctx").send({ idempotencyKey: "r", worker: "w" });
+    expect(calls[3]).toEqual(["repair", expect.objectContaining({ preview: true })]);
+    expect(calls[0][1]).toMatchObject({ preview: false });
   });
 });
 

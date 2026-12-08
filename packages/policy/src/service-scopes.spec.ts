@@ -27,6 +27,7 @@ import {
   ownableBy,
   parseServiceScopes,
 } from "./index.js";
+import { overBudget, budgetExceeded } from "./command-records.js";
 
 const OWNER = "0xowner";
 const GATEWAY = { role: "gateway" };
@@ -330,6 +331,20 @@ describe("the operation budget", () => {
   });
 });
 
+describe("the budget helpers", () => {
+  const lineage = { serviceScope: { limits: { maxOperations: 3 } }, counts: { bound: 2 }, repairCounts: { byIntent: { "s1/batch": 1 } } };
+  const narrowed = n => ({ serviceScope: { limits: { maxOperations: n } } });
+  it("are cumulative over the original and its repairs, under the narrower limit", () => {
+    expect(overBudget(lineage, null)).toBe(true);
+    expect(budgetExceeded(lineage, null)).toBe(false);
+    expect(budgetExceeded(lineage, narrowed(3))).toBe(false);
+    // Past a repair's narrower budget: bind refuses it even an occurrence
+    // counted already.
+    expect(budgetExceeded(lineage, narrowed(2))).toBe(true);
+    expect(budgetExceeded({ counts: { bound: 9 } }, null)).toBe(false);
+  });
+});
+
 describe("effect authorization", () => {
   it("refuses a mint after the deadline without recording an outcome while an earlier token can still be used", async () => {
     const out = await admitted({ deadline: SOON });
@@ -431,6 +446,46 @@ describe("repairs", () => {
     expect((await read(repair.commandId, "refusals")).map(r => [r.occurrenceId, r.reason])).toEqual([[B(2), "service-scope-exceeded"]]);
   });
 
+  it("never comes with a preview, and allocates nothing", async () => {
+    const original = await runOriginal();
+    const before = commandStore.commands.size;
+    await denied(repairOf(original, { preview: true }), "service-scope-invalid", { field: "service-scope" });
+    expect(commandStore.commands.size).toBe(before);
+  });
+
+  it("can't narrow the budget below what the lineage consumed; a replay and a rebind still answer", async () => {
+    // n1.0 and b1 are bound: two of three consumed.
+    const original = await runOriginal({ ...SCOPE, limits: { maxOperations: 3 } });
+    const at = (maxOperations, idempotencyKey) => repairOf(original, { idempotencyKey, serviceScope: { ...SCOPE, limits: { maxOperations } } });
+    const before = commandStore.commands.size;
+    await denied(at(1, "repair-narrow"), "service-scope-exceeded");
+    expect(commandStore.commands.size).toBe(before);
+    // Exactly what was consumed is allowed.
+    const narrow = await at(2, "repair-b");
+    await policy.admitCommand({ caller: GATEWAY, commandId: narrow.commandId, generation: 1 });
+    expect(await bindBatch(narrow.commandId, 1)).toMatchObject({ bound: true });
+    // Another repair raises the lineage's total to three, past this one's two.
+    const raise = () => {
+      const stored = commandStore.commands.get(original.commandId);
+      commandStore.commands.set(original.commandId, { ...stored, repairCounts: { byIntent: { "s1/batch": 1 } } });
+    };
+    raise();
+    // Its key still answers from its record, and its rebind is acknowledged;
+    // a new repair that narrow is refused.
+    expect(await at(2, "repair-b")).toMatchObject({ commandId: narrow.commandId, reused: true });
+    expect(await bindBatch(narrow.commandId, 1)).toMatchObject({ bound: false });
+    await denied(at(2, "repair-c"), "service-scope-exceeded");
+  });
+
+  it("refuses, at bind, an occurrence counted already once the total passed its narrower budget", async () => {
+    const original = await runOriginal({ ...SCOPE, limits: { maxOperations: 3 } });
+    const narrow = await repairOf(original, { serviceScope: { ...SCOPE, limits: { maxOperations: 2 } } });
+    await policy.admitCommand({ caller: GATEWAY, commandId: narrow.commandId, generation: 1 });
+    const stored = commandStore.commands.get(original.commandId);
+    commandStore.commands.set(original.commandId, { ...stored, repairCounts: { byIntent: { "s1/batch": 1 } } });
+    await denied(bindBatch(narrow.commandId, 1), "service-scope-exceeded");
+  });
+
   it("checks its own effects against its own scope, and refuses after its own deadline", async () => {
     const original = await runOriginal();
     const repair = await repairOf(original, { deadline: new Date(clock + 30_000).toISOString() });
@@ -464,5 +519,46 @@ describe("reconciliation", () => {
     await policy.reconcile({ caller: CONSOLE, user: { uid: OWNER }, connectionId: "conn-1", invocationId: out.invocationId });
     expect((await read(out.commandId, "ledger")).map(e => e.source)).toEqual(["reconciliation"]);
     expect(commandStore.commands.get(out.commandId).binding).toEqual(stored.binding);
+  });
+
+  // An uncertain occurrence of an operation outside the stored scope.
+  const outOfScope = async () => {
+    const out = await admitted({ serviceScope: { ...SCOPE, actions: [THUMB, WRITE] } });
+    await bindBatch(out.commandId, 1);
+    const { operationId } = await mint(await session(out.commandId), B(1));
+    await policy.settleCommand({ caller: GATEWAY, commandId: out.commandId, generation: 1 });
+    await writeAs(out.commandId)("recordLost", { stage: "s1" });
+    const stored = commandStore.commands.get(out.commandId);
+    commandStore.commands.set(out.commandId, { ...stored, serviceScope: { ...stored.serviceScope, actions: [THUMB] } });
+    reconciled = () => [{ operationId, verdict: "applied", final: true, result: { saved: true } }];
+    return out;
+  };
+
+  it("fails closed when the command can't be read: nothing is recorded", async () => {
+    const out = await outOfScope();
+    const get = commandStore.get;
+    commandStore.get = async () => { throw new Error("unavailable"); };
+    try {
+      await policy.reconcile({ caller: CONSOLE, user: { uid: OWNER }, connectionId: "conn-1", invocationId: out.invocationId });
+    } finally {
+      commandStore.get = get;
+    }
+    expect(await read(out.commandId, "ledger")).toEqual([]);
+  });
+
+  it("fails closed when the occurrence can't be read, without calling it out of scope", async () => {
+    const out = await outOfScope();
+    const stored = commandStore.commands.get(out.commandId);
+    // In scope, so only the failed read keeps it from the ledger.
+    commandStore.commands.set(out.commandId, { ...stored, serviceScope: { ...stored.serviceScope, actions: [THUMB, WRITE] } });
+    const getOccurrence = records.getOccurrence;
+    records.getOccurrence = async () => { throw new Error("unavailable"); };
+    try {
+      await policy.reconcile({ caller: CONSOLE, user: { uid: OWNER }, connectionId: "conn-1", invocationId: out.invocationId });
+    } finally {
+      records.getOccurrence = getOccurrence;
+    }
+    expect(await read(out.commandId, "ledger")).toEqual([]);
+    expect(audits.some(a => a.event === "command-ledger")).toBe(false);
   });
 });

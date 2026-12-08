@@ -317,6 +317,7 @@ export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, p
         deadline,
         serviceScopes,
         callerHeader: req.get(CALLER_HEADER) ?? undefined,
+        preview: req.get(PREVIEW_CONTEXT_HEADER) !== undefined,
       });
     });
   }));

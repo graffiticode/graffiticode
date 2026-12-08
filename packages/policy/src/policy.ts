@@ -66,7 +66,7 @@ import { grantIdFor, isExpired } from "./grants.js";
 import { InvocationConflict, AdmissionRefused, ProtocolMismatch } from "./invocations.js";
 import { CommandRefused, COMMAND_ID_RE, WORKER_RE, commandIdIn, commandSummary, ownerRefusal, pendingReasonOf, requestProblem } from "./commands.js";
 import { deadlinePassed, deadlineProblem, isScopeProblem, narrowsScope, parseServiceScope } from "@graffiticode/common/service-scope";
-import { RUNTIME_PREFIX, runtimeOccurrenceId, repairGate, canonicalStages } from "./command-records.js";
+import { RUNTIME_PREFIX, runtimeOccurrenceId, repairGate, canonicalStages, budgetExceeded } from "./command-records.js";
 import { newPublicationId } from "./publications.js";
 import { MAINTENANCE, admission } from "./maintenance.js";
 import { SYSTEM_PREVIEW_SUBJECT, ANONYMOUS_SUBJECT, sessionProvenance, provenanceRefusal } from "./provenance.js";
@@ -506,7 +506,7 @@ export const createPolicy = ({
   // exclusions and claims apply as to any repair.
   const allocateRepair = async ({
     caller, user, commandId, idempotencyKey, occurrences = null, worker, installation = GRAFFITICODE, installations = 0,
-    serviceScope = undefined, deadline = undefined, callerHeader = undefined, serviceScopes = 0
+    serviceScope = undefined, deadline = undefined, callerHeader = undefined, serviceScopes = 0, preview = false
   }) => {
     const record = { event: "command-repair", uid: user?.uid, callerRole: caller?.role, repairOf: commandId, installation };
     if (!commands || !commandRecords) return deny("unavailable", record);
@@ -527,6 +527,8 @@ export const createPolicy = ({
     let service = null;
     let refuseNew = null;
     if (original.serviceScope) {
+      // A submission's guard: a scoped admission never comes with a preview.
+      if (preview) return deny("service-scope-invalid", record, { detail: { field: "service-scope" } });
       const { digest: _digest, ...originalScope } = original.serviceScope;
       const decided = scopedService({ caller, callerHeader, installation, serviceScope: serviceScope ?? originalScope, deadline, serviceScopes });
       if (decided.refusal) return deny(decided.refusal, record, decided.detail ? { detail: decided.detail } : undefined);
@@ -554,6 +556,9 @@ export const createPolicy = ({
       await audit({ ...record, ownerUid: connection.ownerUid, commandId: existing.commandId, outcome: "allowed", reason: "reused" });
       return { ...commandSummary(existing), reused: true, owned: false, ownerUid: connection.ownerUid };
     }
+    // The budget is cumulative: a new repair can't narrow it below what the
+    // lineage has consumed (a replay of its key answered above).
+    if (service && budgetExceeded(original, { serviceScope: service.scope })) return deny("service-scope-exceeded", record);
     // The gates on the command itself first; the selection's after it.
     const commandGate = repairGate(original);
     if (commandGate) return deny(commandGate, record);
@@ -2324,13 +2329,27 @@ export const createPolicy = ({
     // D-3: a scoped command's verdicts are recorded only for operations its
     // scope allows; one outside is refused, not recorded. The binding is
     // never changed.
-    const command = commands ? await commands.get(invocation.commandId).catch(() => null) : null;
+    // Fail closed: without the command, its scope can't be checked, so
+    // nothing is recorded; reconciling again records it then.
+    if (!commands) return;
+    let command;
+    try {
+      command = await commands.get(invocation.commandId);
+    } catch {
+      return;
+    }
+    if (!command) return;
     for (const op of result?.operations ?? []) {
       if (op?.verdict !== "applied" || op.final !== true) continue;
       const [inv, stage, occurrenceId] = String(op.operationId).split("/");
       if (inv !== invocation.invocationId || !stage || !occurrenceId) continue;
-      if (command?.serviceScope) {
-        const occurrence = await commandRecords.getOccurrence(command.commandId, stage, occurrenceId).catch(() => null);
+      if (command.serviceScope) {
+        let occurrence;
+        try {
+          occurrence = await commandRecords.getOccurrence(command.commandId, stage, occurrenceId);
+        } catch {
+          continue;
+        }
         const admitted = command.admission?.stages?.[stage]?.intents?.find(i => i.id === occurrence?.intentId);
         if (!admitted || !command.serviceScope.actions.includes(admitted.op)) {
           await audit({ ...record, event: "command-ledger", commandId: command.commandId, stage, outcome: "denied", reason: "service-scope-exceeded" });
