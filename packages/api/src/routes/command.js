@@ -16,6 +16,18 @@
 //     here: an anonymous capture runs through the compile bridge only.
 //   GET  /command/:id -> the same, for the command's own user
 //
+// Contract version (execution observation plan W1; design §9, "Versions";
+// packages/api/docs/command.md). Every /command request may name the
+// version of this HTTP contract it speaks in X-Graffiticode-Command-Version.
+// With no header it gets DEFAULT_COMMAND_VERSION, today's contract, so
+// existing callers are unchanged. A version this api doesn't serve (any
+// value other than a supported one, written as a plain decimal) is refused
+// `command-version-unsupported` (400, malformed), before anything else is
+// read or allocated: never served as another version. Every answer from a
+// supported version names it in the same header. This is not Policy's
+// contract version (`cv` in its tokens and admissions, refused
+// `contract-version-unsupported`), which callers never send.
+//
 // The key is required. A new key allocates a command only when the chain is
 // command-eligible (C6, decision 7: a stage whose COMMANDS_LNNNN is on and
 // that writes; commands/bridge.js), the same rule the compile bridge uses; a
@@ -106,6 +118,23 @@ const answer = state => {
   };
 };
 
+// The /command contract's versions: those this api serves, and the one a
+// request with no header gets.
+export const COMMAND_VERSION_HEADER = "X-Graffiticode-Command-Version";
+export const COMMAND_VERSIONS = Object.freeze([1]);
+export const DEFAULT_COMMAND_VERSION = 1;
+const COMMAND_VERSION_REASON = "command-version-unsupported";
+// The version a header value names, DEFAULT_COMMAND_VERSION when there is
+// none, or null when it names none this api serves. Only a plain decimal is
+// read: "01", "1.0", " 1", a repeated header ("1, 1") and an empty one are
+// unsupported, never read as a nearby version.
+const PLAIN_VERSION_RE = /^[1-9][0-9]{0,8}$/;
+export const commandVersionOf = (raw, versions = COMMAND_VERSIONS) => {
+  if (raw === undefined) return DEFAULT_COMMAND_VERSION;
+  const version = typeof raw === "string" && PLAIN_VERSION_RE.test(raw) ? Number(raw) : null;
+  return version !== null && versions.includes(version) ? version : null;
+};
+
 // `policy`: commands/policy-commands.js. `run`: commands/worker.js's run.
 // `worker`: this instance's name in leases.
 // `eligible(tasks)`: commands/bridge.js's buildEligibility. Without one (tests
@@ -130,6 +159,19 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
     const error = { code: status, message: "command refused", reason, category, ...(detail ? { detail } : {}) };
     return res.status(status).json({ status: "error", error: withPublicFields(error, { ...error, status }), data: null });
   };
+
+  // The contract version, first, for every route: an unsupported one is
+  // refused before anything is read, looked up or allocated.
+  router.use((req, res, next) => {
+    const raw = req.get(COMMAND_VERSION_HEADER);
+    const version = commandVersionOf(raw);
+    if (version === null) {
+      setNoStoreCacheHeaders(res);
+      return refused(res, 400, COMMAND_VERSION_REASON, PLAIN_VERSION_RE.test(raw ?? "") ? { version: raw } : null);
+    }
+    res.set(COMMAND_VERSION_HEADER, String(version));
+    next();
+  });
 
   router.post("/", buildHttpHandler(async (req, res) => {
     setNoStoreCacheHeaders(res);
