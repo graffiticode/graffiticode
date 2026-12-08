@@ -72,6 +72,35 @@
 // over what the Form sees only: it is not in the model, so it is never posted or compiled.
 // Whether feedback also shows WITHOUT a check (instant feedback) is the program's to say, and
 // the Form reads that from the model itself.
+//
+// ── Host protocol v2 ───────────────────────────────────────────────────────────────────────
+//
+// Everything is posted to `?origin=` only. v1 hosts read `onload`, `data-updated` and
+// `data-expired` and ignore the rest; v2 adds what a host needs to say what the data IS:
+//
+// `view-status` `loading`           on mount (and on Retry) when there is an item to load.
+// `view-status` `loaded`            the initial load was accepted: carries `editSeq: 0`, the
+//                                   committed `data` and any non-blocking `errors`. Posted once
+//                                   per load even when the load is `{}` or `null`.
+// `view-status` `load-diagnostics`  the initial load carried a blocking diagnostic: `errors`,
+//                                   no data, and nothing is accepted.
+// `view-status` `load-failed`       the load request failed: `reason`.
+// `update-result`                   the outcome of the compile for edit `editSeq`: `accepted`
+//                                   (with the merged `data` and any warnings), `diagnostics`
+//                                   (blocking `errors`, no data) or `failed` (`reason`). Only
+//                                   the latest edit's outcome is posted.
+// `data-updated`                    unchanged for v1, plus `v`, `phase`, `version`, `editSeq`
+//                                   (the edit count) and `source`: `initial` for the empty
+//                                   model posted before anything loads, then `load`, `edit` or
+//                                   `compiled` for what last changed it.
+//
+// Every load and compile outcome goes through the reducer, which records it (`outcome`,
+// `outcomeCount`) and the Form's `errors` in the same transition as the merge. The posted
+// payload is that record, never `state.data`: a local edit that lands in the same batch as the
+// acknowledgement must not leak into what is reported as accepted. A compile carries the edit
+// count it started from (`editSeq`); the reducer ignores ANY outcome for an edit a later one
+// has superseded (accepted, diagnostics or failed, and its errors with it). The request
+// counter (`latestCompile`) is separate and only decides which response the async path keeps.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ComponentType, CSSProperties } from "react";
 import useSWR from "swr";
@@ -84,12 +113,52 @@ export interface CompileError {
   message: string;
   from?: number;
   to?: number;
+  severity?: string;
 }
 
 export interface StateAction {
   type: string;
   args?: any;
 }
+
+/**
+ * The harness's own fields on `loaded`, `compiled` and `compile-failed`. A Form never sets
+ * them; an action without `editSeq` merges as it always did and is never reported.
+ */
+interface HarnessAction extends StateAction {
+  /** The edit count a compile started from, or 0 for the initial load. */
+  editSeq?: number;
+  /** The result carried a blocking diagnostic: merge as before, never accept. */
+  blocked?: boolean;
+  /** The diagnostics that came back with the result. */
+  errors?: CompileError[];
+  /** Why a compile request failed (`compile-failed`). */
+  reason?: string;
+}
+
+/** The View's load phase, as `view-status` and `data-updated` report it. */
+export type ViewPhase = "none" | "loading" | "loaded" | "load-diagnostics" | "load-failed";
+
+/** What last changed the model. `initial` is the empty model before anything loaded. */
+export type DataSource = "initial" | "load" | "edit" | "compiled";
+
+/**
+ * What the harness last reported about a load or a compile, exactly as the reducer recorded it
+ * in the transition that applied it. `load` and `accepted` carry the committed data.
+ */
+export type Outcome =
+  | { kind: "load"; editSeq: 0; data: any; errors: CompileError[] }
+  | { kind: "load-diagnostics"; editSeq: 0; errors: CompileError[] }
+  | { kind: "accepted"; editSeq: number; data: any; errors: CompileError[] }
+  | { kind: "diagnostics"; editSeq: number; errors: CompileError[] }
+  | { kind: "failed"; editSeq: number; reason: string };
+
+// Only a warning or a note doesn't block; anything else does, including a diagnostic with no
+// severity. The same rule as `isBlocking` in graffiticode-app's
+// packages/core/src/lib/compile-problems.ts, which is the source of truth.
+const NON_BLOCKING_SEVERITIES = ["warning", "info"];
+export const hasBlocking = (errors: readonly unknown[]): boolean =>
+  errors.some((e: any) => !(e && typeof e === "object" && NON_BLOCKING_SEVERITIES.includes(e.severity)));
 
 /**
  * A language's extra reducer cases. Return the next data model to claim an action, or
@@ -236,23 +305,70 @@ interface ViewState {
    * instead of off a serialization of the whole model.
    */
   version: number;
+  /** What last changed `data`. */
+  source: DataSource;
+  /** The diagnostics the Form shows: from the last load or compile outcome. */
+  errors: CompileError[];
+  /** The last load or compile outcome. Edits never touch it. */
+  outcome?: Outcome;
+  /** Bumped by every outcome, including one that left `data` unchanged. */
+  outcomeCount: number;
 }
+
+const sourceOf = (type: string): DataSource =>
+  type === "compiled" ? "compiled" : EXTERNAL_LOAD.has(type) ? "load" : "edit";
 
 const makeReducer =
   (reduce: LanguageReducer | undefined, formModel: FormModel) =>
-  (prev: ViewState, action: StateAction): ViewState => {
-    const claimed = reduce ? reduce(prev.data, action) : undefined;
-    const data = claimed !== undefined ? claimed : baseReduce(prev.data, action);
-    if (data === prev.data || deepEqual(data, prev.data)) {
+  (prev: ViewState, action: HarnessAction): ViewState => {
+    const harness = typeof action.editSeq === "number";
+    const fromCompile = action.type === "compiled" || action.type === "compile-failed";
+    // An outcome for an edit a later one has superseded: the later edit's own compile answers
+    // for it. Compared with the edit count, never with the request counter.
+    if (harness && fromCompile && action.editSeq! < prev.compileSeq) {
       return prev;
     }
-    return {
-      data,
-      renderData:
-        formModel === "live" || EXTERNAL_LOAD.has(action.type) ? data : prev.renderData,
-      compileSeq: prev.compileSeq + (RECOMPILE_ON.has(action.type) ? 1 : 0),
-      version: prev.version + 1,
-    };
+    if (action.type === "compile-failed") {
+      // The harness's own action: never seen by a language reducer, and changes no data.
+      if (!harness) return prev;
+      const reason = action.reason ?? "compile failed";
+      return {
+        ...prev,
+        errors: [{ message: reason }],
+        outcome: { kind: "failed", editSeq: action.editSeq!, reason },
+        outcomeCount: prev.outcomeCount + 1,
+      };
+    }
+    const claimed = reduce ? reduce(prev.data, action) : undefined;
+    const data = claimed !== undefined ? claimed : baseReduce(prev.data, action);
+    const changed = !(data === prev.data || deepEqual(data, prev.data));
+    const reports = harness && (action.type === "compiled" || action.type === "loaded");
+    if (!changed && !reports) {
+      return prev;
+    }
+    const next: ViewState = changed
+      ? {
+          ...prev,
+          data,
+          renderData:
+            formModel === "live" || EXTERNAL_LOAD.has(action.type) ? data : prev.renderData,
+          compileSeq: prev.compileSeq + (RECOMPILE_ON.has(action.type) ? 1 : 0),
+          version: prev.version + 1,
+          source: sourceOf(action.type),
+        }
+      : prev;
+    if (!reports) return next;
+    const errors = action.errors ?? [];
+    const editSeq = action.editSeq!;
+    const load = action.type === "loaded";
+    const outcome: Outcome = action.blocked
+      ? load
+        ? { kind: "load-diagnostics", editSeq: 0, errors }
+        : { kind: "diagnostics", editSeq, errors }
+      : load
+        ? { kind: "load", editSeq: 0, data: next.data, errors }
+        : { kind: "accepted", editSeq, data: next.data, errors };
+    return { ...next, errors, outcome, outcomeCount: prev.outcomeCount + 1 };
   };
 
 export const View = ({
@@ -293,16 +409,25 @@ export const View = ({
   // Opened by a camera (C5): load and render, never recompile (lib/capture.ts). Read once:
   // the camera sets it before any page script runs.
   const [displayOnly] = useState(() => isDisplayOnlyCapture());
-  const [errors, setErrors] = useState<CompileError[]>([]);
 
   const reducer = useMemo(() => makeReducer(reduce, formModel), [reduce, formModel]);
-  const [state, apply] = useReducer(reducer, undefined, () => ({
+  const [state, apply] = useReducer(reducer, undefined, (): ViewState => ({
     data: {},
     renderData: {},
     compileSeq: 0,
     version: 0,
+    source: "initial",
+    errors: [],
+    outcomeCount: 0,
   }));
-  const { data, renderData, compileSeq, version } = state;
+  const { data, renderData, compileSeq, version, source, errors, outcome, outcomeCount } = state;
+
+  const post = (message: any) => {
+    if (targetOrigin) window.parent.postMessage(message, targetOrigin);
+  };
+  // The load phase. A ref, set before the action it describes is dispatched, so the
+  // `data-updated` that action causes reports the phase it reached.
+  const phase = useRef<ViewPhase>(id ? "loading" : "none");
 
   // Initialize from a `data` search param on first load.
   useEffect(() => {
@@ -312,9 +437,8 @@ export const View = ({
 
   // Announce load to the host.
   useEffect(() => {
-    if (targetOrigin) {
-      window.parent.postMessage({ type: "onload", data }, targetOrigin);
-    }
+    post({ type: "onload", data });
+    if (id) post({ type: "view-status", v: 2, phase: "loading" });
   }, []);
 
   // Post state to the host whenever it changes.
@@ -324,10 +448,30 @@ export const View = ({
   // and the reducer already knows the answer, because it returns `prev` untouched when an action
   // changes nothing.
   useEffect(() => {
-    if (targetOrigin) {
-      window.parent.postMessage({ type: "data-updated", data }, targetOrigin);
-    }
+    post({ type: "data-updated", data, v: 2, phase: phase.current, version, editSeq: compileSeq, source });
   }, [version]);
+
+  // Post each load and compile outcome, from the record the reducer committed with it.
+  useEffect(() => {
+    if (outcomeCount === 0 || !outcome) return;
+    switch (outcome.kind) {
+      case "load":
+        post({ type: "view-status", v: 2, phase: "loaded", editSeq: 0, data: outcome.data, errors: outcome.errors });
+        break;
+      case "load-diagnostics":
+        post({ type: "view-status", v: 2, phase: "load-diagnostics", errors: outcome.errors });
+        break;
+      case "accepted":
+        post({ type: "update-result", v: 2, outcome: "accepted", editSeq: outcome.editSeq, data: outcome.data, errors: outcome.errors });
+        break;
+      case "diagnostics":
+        post({ type: "update-result", v: 2, outcome: "diagnostics", editSeq: outcome.editSeq, errors: outcome.errors });
+        break;
+      case "failed":
+        post({ type: "update-result", v: 2, outcome: "failed", editSeq: outcome.editSeq, reason: outcome.reason });
+        break;
+    }
+  }, [outcomeCount]);
 
   // Fetch stored data when an id is present.
   //
@@ -364,13 +508,26 @@ export const View = ({
   const [expired, setExpired] = useState(false);
   // Why a reload before initialization failed, if it did.
   const [reloadError, setReloadError] = useState<unknown>(undefined);
+  const reasonOf = (err: unknown) => String((err as { message?: string })?.message ?? err);
+  // A reload (the expired-before-init reload, or Retry) failed. Posted here, once per failure:
+  // an effect keyed on the error would miss a failure the earlier SWR error masks.
+  const failReload = (err: unknown) => {
+    const error = err ?? new Error("reload failed");
+    setReloadError(error);
+    if (initialized.current) return;
+    phase.current = "load-failed";
+    post({ type: "view-status", v: 2, phase: "load-failed", reason: reasonOf(error) });
+  };
   const initializeFrom = (raw: any) => {
     if (initialized.current || raw === undefined) return;
     initialized.current = true;
     const load = raw instanceof DataLoad ? raw : new DataLoad(raw);
     const env = asEnvelope(load.payload);
-    apply({ type: "loaded", args: env.data });
-    setErrors(env.errors);
+    // A blocking diagnostic is reported even when the load has no data, and nothing is
+    // accepted; the Form still gets what came back, as before.
+    const blocked = hasBlocking(env.errors);
+    phase.current = blocked ? "load-diagnostics" : "loaded";
+    apply({ type: "loaded", args: env.data, editSeq: 0, blocked, errors: env.errors } as HarnessAction);
     setExpiresAt(load.refreshAt);
   };
   useEffect(() => {
@@ -387,7 +544,7 @@ export const View = ({
             getDataResp.mutate(fresh, { revalidate: false });
             initializeFrom(fresh);
           },
-          (err) => setReloadError(err ?? new Error("reload failed")),
+          failReload,
         );
       }
       return;
@@ -434,10 +591,14 @@ export const View = ({
   //
   // Never in the display-only capture context: there the model the Form reports is rendered
   // as it stands, and nothing is posted.
+  //
+  // `seq` is the REQUEST counter and only decides which response is kept. `editSeq` is the
+  // edit count this request answers; every outcome reported to the host carries it.
   const latestCompile = useRef(0);
   useEffect(() => {
     if (compileSeq === 0 || !id || displayOnly) return;
     const seq = ++latestCompile.current;
+    const editSeq = compileSeq;
     if (targetOrigin) {
       window.parent.postMessage({ focus: { type: "update", value: data } }, targetOrigin);
     }
@@ -448,12 +609,15 @@ export const View = ({
         // Drop a response that a newer edit has already superseded, so a slow compile can
         // never overwrite a faster one that started later.
         if (cancelled || seq !== latestCompile.current) return;
+        // Every outcome, and the errors it shows, goes through the reducer, which drops it if a
+        // later edit has already been applied (it may be queued in this same batch, before
+        // this request's successor has even started).
         const env = asEnvelope(out);
-        apply({ type: "compiled", args: env.data });
-        setErrors(env.errors);
+        const blocked = hasBlocking(env.errors);
+        apply({ type: "compiled", args: env.data, editSeq, blocked, errors: env.errors } as HarnessAction);
       } catch (err: any) {
         if (!cancelled && seq === latestCompile.current) {
-          setErrors([{ message: String(err?.message ?? err) }]);
+          apply({ type: "compile-failed", editSeq, reason: reasonOf(err) } as HarnessAction);
         }
       }
     })();
@@ -495,15 +659,26 @@ export const View = ({
   const retry = useCallback(() => {
     setReloadError(undefined);
     if (!dataKey) return;
+    phase.current = "loading";
+    post({ type: "view-status", v: 2, phase: "loading" });
     getData(dataKey).then(
       (fresh) => {
         getDataResp.mutate(fresh, { revalidate: false });
         initializeFrom(fresh);
       },
-      (err) => setReloadError(err ?? new Error("reload failed")),
+      failReload,
     );
   }, [getDataResp, dataKey]);
-  const loadError = getDataResp.error ?? reloadError;
+  // The latest failure first: after a failed Retry, its reason, not the original one.
+  const loadError = reloadError ?? getDataResp.error;
+
+  // The initial load failed. Reload failures post their own (`failReload`). A failure after
+  // content was initialized is ignored here as it is on screen.
+  useEffect(() => {
+    if (!getDataResp.error || initialized.current) return;
+    phase.current = "load-failed";
+    post({ type: "view-status", v: 2, phase: "load-failed", reason: reasonOf(getDataResp.error) });
+  }, [getDataResp.error]);
 
   if (hasRenderable(data, errors)) {
     if (!result) return <Form state={formState} />;
@@ -519,7 +694,7 @@ export const View = ({
       <div role="alert" style={MESSAGE_STYLE}>
         <p style={{ margin: 0, fontWeight: 600 }}>Couldn’t load this form.</p>
         <p style={{ margin: "4px 0 12px", color: "#555" }}>
-          {String((loadError as { message?: string })?.message ?? loadError)}
+          {reasonOf(loadError)}
         </p>
         <button type="button" style={RETRY_STYLE} onClick={retry}>
           Retry
