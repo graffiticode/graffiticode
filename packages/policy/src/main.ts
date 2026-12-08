@@ -61,6 +61,7 @@ import {
 import { requireEnv, parseCallers, parseSystemConnections, refuseRemovedSettings, parseMinContractVersion, parseSystemSigningLimits, auditSink, createIdTokenSource } from "./config.js";
 import { createFirestoreApprovals, createFirestoreLeaseFence } from "./revisions.js";
 import { checkGraffiticodeItemAuthority, checkRegistryCallers, createInstallations, itemAuthoritiesFrom, loadInstallationRegistry } from "./installations.js";
+import { identityLeniency } from "@graffiticode/common/installations";
 
 const env = process.env;
 const keyVersionName = requireEnv(env, "POLICY_KMS_KEY_VERSION");
@@ -79,8 +80,11 @@ const registry = loadInstallationRegistry(env);
 checkRegistryCallers(registry, callers);
 // I2.2: Graffiticode's item authority is its registry entry's, exactly.
 checkGraffiticodeItemAuthority(registry, env);
-const installations = createInstallations(registry);
-console.log(JSON.stringify({ event: "installation-registry", revision: registry.revision, installations: Object.keys(registry.installations) }));
+// I-8: a system preview without a preview context (I3p) is Graffiticode's
+// only while INSTALLATION_IDENTITY_LENIENT=1, refused (at startup) beside a
+// second installation.
+const installations = createInstallations(registry, { lenient: identityLeniency(registry, env) });
+console.log(JSON.stringify({ event: "installation-registry", revision: registry.revision, installations: Object.keys(registry.installations), lenient: installations.lenient }));
 
 const app = admin.apps.length ? admin.app() : admin.initializeApp();
 const db = getFirestore(app, env.POLICY_FIRESTORE_DB || "policy");

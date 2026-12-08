@@ -200,6 +200,8 @@ struct Policy {
     /// What `/v1/preview-session` answers: the functions it allows, or `None` to refuse.
     preview: Option<Vec<String>>,
     previews: Arc<AtomicUsize>,
+    /// The preview context each `/v1/preview-session` request carried (I3p).
+    preview_contexts: Arc<Mutex<Vec<Option<String>>>>,
     sessions: Arc<Mutex<Vec<String>>>,
 }
 
@@ -241,8 +243,13 @@ impl PolicyClient for Policy {
         if outcomes.is_empty() { Ok(json!({ "receipt": call.occurrence_id })) } else { outcomes.remove(0) }
     }
 
-    async fn preview_session(&self, _lang_id: &str) -> Result<PreviewSession, ProtectedCallError> {
+    async fn preview_session(
+        &self,
+        _lang_id: &str,
+        preview_context: Option<&str>,
+    ) -> Result<PreviewSession, ProtectedCallError> {
         self.previews.fetch_add(1, Ordering::Relaxed);
+        self.preview_contexts.lock().unwrap().push(preview_context.map(str::to_owned));
         match &self.preview {
             Some(allowed) => {
                 Ok(PreviewSession { allowed: allowed.clone(), session_token: Some("system-session".to_owned()) })
@@ -520,6 +527,19 @@ mod without_a_connection {
         let run = degraded("edit-it 1..", refused, anonymous()).await;
         let expected = format!("unsigned: {:?}", SystemSessionRefusal::Unavailable(Some("not-configured".into())));
         assert_eq!(run.result.unwrap(), Value::from(expected));
+    }
+
+    /// I3p: the gateway's preview context, as the server read it, goes with the request for a
+    /// system session; with none, none goes.
+    #[tokio::test]
+    async fn a_system_session_request_carries_the_gateways_preview_context() {
+        let with = Identity { preview_context: Some("ctx-1".into()), ..anonymous() };
+        let run = degraded("[edit-it 1 edit-it 2]..", previewing(&["edit-it"]), with).await;
+        assert!(run.result.is_ok());
+        assert_eq!(*run.policy.preview_contexts.lock().unwrap(), [Some("ctx-1".to_owned())]);
+        let run = degraded("edit-it 1..", previewing(&["edit-it"]), anonymous()).await;
+        assert!(run.result.is_ok());
+        assert_eq!(*run.policy.preview_contexts.lock().unwrap(), [None]);
     }
 
     #[tokio::test]

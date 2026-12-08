@@ -111,7 +111,11 @@ impl PolicyClient for Fake {
         (self.broker)(call)
     }
 
-    async fn preview_session(&self, lang_id: &str) -> Result<PreviewSession, ProtectedCallError> {
+    async fn preview_session(
+        &self,
+        lang_id: &str,
+        _preview_context: Option<&str>,
+    ) -> Result<PreviewSession, ProtectedCallError> {
         self.previews.lock().unwrap().push(lang_id.to_owned());
         (self.preview)()
     }

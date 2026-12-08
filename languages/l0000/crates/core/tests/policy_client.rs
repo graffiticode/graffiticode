@@ -420,7 +420,7 @@ mod preview_sessions {
         let fake = Arc::new(Fake::default());
         *fake.session_token.lock().unwrap() = Some("system-session".into());
         let url = serve(fake.clone()).await;
-        let session = client(&url, None).preview_session("0176").await.unwrap();
+        let session = client(&url, None).preview_session("0176", None).await.unwrap();
         assert_eq!(
             (session.allowed, session.session_token.as_deref()),
             (vec!["init".to_owned()], Some("system-session"))
@@ -430,6 +430,20 @@ mod preview_sessions {
         let headers = &sent[0].1;
         assert_eq!(headers["x-caller-identity"], "id-urn:graffiticode:policy");
         assert!(headers.get("authorization").is_none(), "a system session carries no user token");
+        assert!(headers.get("x-graffiticode-preview-context").is_none(), "no context, no header");
+    }
+
+    /// I3p: the gateway's preview context goes to policy in its header, as it came, and never in
+    /// the body.
+    #[tokio::test]
+    async fn carry_the_gateways_preview_context_in_its_header_only() {
+        let fake = Arc::new(Fake::default());
+        *fake.session_token.lock().unwrap() = Some("system-session".into());
+        let url = serve(fake.clone()).await;
+        client(&url, None).preview_session("0176", Some("context-token")).await.unwrap();
+        let sent = fake.sent("/v1/preview-session");
+        assert_eq!(sent[0].0, json!({ "lang": "0176" }));
+        assert_eq!(sent[0].1["x-graffiticode-preview-context"], "context-token");
     }
 
     #[tokio::test]
@@ -438,9 +452,9 @@ mod preview_sessions {
         fake.execute.lock().unwrap().push(success(json!({ "allowed": "init", "sessionToken": "" })));
         fake.execute.lock().unwrap().push(refusal(403, json!({ "reason": "not-configured" })));
         let url = serve(fake).await;
-        let session = client(&url, None).preview_session("0176").await.unwrap();
+        let session = client(&url, None).preview_session("0176", None).await.unwrap();
         assert_eq!((session.allowed.len(), session.session_token), (0, None));
-        let refused = client(&url, None).preview_session("0176").await.unwrap_err();
+        let refused = client(&url, None).preview_session("0176", None).await.unwrap_err();
         assert_eq!(refused.reason(), Some("not-configured"));
     }
 }

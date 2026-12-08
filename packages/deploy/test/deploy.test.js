@@ -999,6 +999,9 @@ test("the api requires Policy's I-installations-2, resolved both ways from the r
   const raw = JSON.parse(await readFile(new URL("../../../deploy.json", import.meta.url), "utf8"));
   assert.equal(raw.services.api.secrets.INSTALLATION_REGISTRY, "installation-registry:1");
   assert.equal(raw.services.api.env.INSTALLATION_IDENTITY_LENIENT, "1");
+  // I3p: Policy reads a system preview with no preview context as
+  // Graffiticode's only while lenient; every pinned L0176 sends none.
+  assert.equal(raw.services.policy.env.INSTALLATION_IDENTITY_LENIENT, "1");
 });
 
 test("the api isn't promoted while a reachable Policy is below I-installations-2", async t => {

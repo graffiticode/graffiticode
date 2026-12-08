@@ -29,6 +29,9 @@ import { GRAFFITICODE, isInstallationId, parseInstallationRegistry, registeredIn
 import type { InstallationRegistry } from "@graffiticode/common/installations";
 
 export const INSTALLATION_HEADER = "X-Graffiticode-Installation";
+// I3p: a preview context (tokens.ts previewContext), from the gateway, as the
+// language server forwards it to /v1/preview-session.
+export const PREVIEW_CONTEXT_HEADER = "X-Graffiticode-Preview-Context";
 export const INSTALLATION_REGISTRY_ENV = "INSTALLATION_REGISTRY";
 
 export type InstallationContext = { installation: string, attested: boolean };
@@ -62,11 +65,16 @@ export const checkRegistryCallers = (registry: InstallationRegistry, callers: Re
 // Graffiticode alone, with no registered callers.
 const GRAFFITICODE_ONLY = { revision: 0, callers: Object.create(null) as Record<string, { role: string, installation: string }> };
 
-export const createInstallations = (registry: InstallationRegistry | null = null) => {
+// `lenient` (I-8, common identityLeniency): a system preview with no preview
+// context (I3p) is Graffiticode's only while it is set. Main reads it from
+// INSTALLATION_IDENTITY_LENIENT; a Policy built without a registry (tests,
+// local runs) is lenient, as it is Graffiticode alone.
+export const createInstallations = (registry: InstallationRegistry | null = null, { lenient = registry === null }: { lenient?: boolean } = {}) => {
   const callers = registry ? registryCallers(registry, "policy") : GRAFFITICODE_ONLY.callers;
   const known = (id: unknown) => (registry ? registeredInstallation(registry, id) !== null : id === GRAFFITICODE);
   return Object.freeze({
     revision: registry ? registry.revision : GRAFFITICODE_ONLY.revision,
+    lenient,
     // Whether an installation is in this registry now. Work that continues
     // from a durable record or a token (snapshot, mint, execution, leases,
     // sweeps) checks its record's installation here, so withdrawing an

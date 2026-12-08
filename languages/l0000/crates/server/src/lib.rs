@@ -32,7 +32,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 /// For a child language's own clients (ISOLATE-01): build them with `egress::client_builder()`.
 pub use graffiticode_l0000::egress;
-use graffiticode_l0000::policy_client::{HttpPolicyClient, MetadataIdTokens};
+use graffiticode_l0000::policy_client::{HttpPolicyClient, MetadataIdTokens, PREVIEW_CONTEXT_HEADER};
 use graffiticode_l0000::public_error;
 use graffiticode_l0000::schema::HttpSchemas;
 use graffiticode_l0000::{Compiler, Dialect, Identity, Keyring, Lexicon, Mode, Model, Recorded, RevisionIdentity};
@@ -255,8 +255,13 @@ async fn request_identity(
     };
     let field = |name: &str| body.get(name).and_then(Value::as_str).map(str::to_owned);
     let connection_id = field("connectionId");
+    let system_session_permitted = system_session_permitted(state, headers, connection_id.as_deref()).await;
     Ok(Identity {
-        system_session_permitted: system_session_permitted(state, headers, connection_id.as_deref()).await,
+        system_session_permitted,
+        // I3p: the gateway's preview context, from its header and only for a compile permitted a
+        // system session (for L0176, a verified gateway's); never from the body. Policy verifies
+        // it.
+        preview_context: if system_session_permitted { preview_context(headers) } else { None },
         // Policy re-verifies the user token, so it is forwarded only alongside a verified uid.
         user_token: uid.as_ref().and(token),
         uid,
@@ -271,6 +276,12 @@ async fn request_identity(
         // Read only by `/interpret`'s `start` (B5); every other route runs without one.
         command_session: None,
     })
+}
+
+/// The gateway's preview context header, if it sent a non-empty one.
+fn preview_context(headers: &HeaderMap) -> Option<String> {
+    let value = headers.get(PREVIEW_CONTEXT_HEADER)?.to_str().ok()?.trim();
+    (!value.is_empty()).then(|| value.to_owned())
 }
 
 /// Whether this compile may open a system session. A compile with a connection never uses one.

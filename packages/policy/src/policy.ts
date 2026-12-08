@@ -1529,11 +1529,36 @@ export const createPolicy = ({
   // the system connection. No user, no invocation; the session carries only
   // the system-preview functions and is marked `sys`, which mint confines to
   // them.
-  const previewSession = async ({ caller, lang }) => {
-    const record = { event: "preview-session", lang, registryVersion, callerRole: caller?.role };
+  //
+  // I3p: the installation it is for comes only from a preview context, the
+  // token the gateway got for it (issuePreviewContext), which the language
+  // server carries. Nothing the compiler says, and nothing in a body, names
+  // one. Without a context it is Graffiticode's only while leniency lasts
+  // (I-8); with one, it must verify, be for this language, and name an
+  // installation that is registered. Only Graffiticode has a system
+  // connection (decision 3), so any other installation is refused
+  // `no-system-connection`.
+  const previewSession = async ({ caller, lang, previewContext = null }) => {
+    const record: Record<string, unknown> = { event: "preview-session", lang, registryVersion, callerRole: caller?.role };
     await requireProtectedExecution(record);
     if (caller?.role !== "compiler" || !caller.lang || caller.lang !== lang) return deny("caller-language-mismatch", record);
     if (!isLang(lang)) return deny("bad-request", record);
+    let installation = GRAFFITICODE;
+    if (previewContext === null || previewContext === undefined || previewContext === "") {
+      if (!installations.lenient) return deny("preview-context-missing", record);
+    } else {
+      let claims;
+      try {
+        ({ claims } = await verifyToken(jwks, "previewContext", previewContext));
+      } catch {
+        return deny("bad-preview-context", record);
+      }
+      if (claims.lang !== lang) return deny("bad-preview-context", record);
+      installation = claimedInstallation(claims);
+      record.installation = installation;
+      if (!installations.registered(installation)) return deny("installation-unknown", record);
+    }
+    if (installation !== GRAFFITICODE) return deny("no-system-connection", record);
     const fns = systemPreviewFunctionsForLang(lang);
     const backend = systemPreviewBackend(lang);
     if (fns.length === 0 || !backend) return deny("no-system-preview-functions", record);
@@ -1562,6 +1587,19 @@ export const createPolicy = ({
     });
     await audit({ ...record, connectionId, ownerUid: connection.ownerUid, invocationId: systemInvocation, stage: "preview", outcome: "allowed", reason: "system-preview" });
     return { allowed: fns, sessionToken };
+  };
+
+  // I3p: the gateway's preview context, for every compile it sends a
+  // language with system-preview functions. It records the installation the
+  // gateway attested (app.js gatewayInstallation) and the language, nothing
+  // else; the decision is previewSession's.
+  const issuePreviewContext = async ({ caller, lang, installation }) => {
+    const record = { event: "preview-context", lang, registryVersion, callerRole: caller?.role, installation };
+    if (caller?.role !== "gateway") return deny("caller-rejected", record);
+    if (!isLang(lang)) return deny("bad-request", record);
+    if (systemPreviewFunctionsForLang(lang).length === 0) return deny("no-system-preview-functions", record);
+    const previewContext = await issueToken(signer, "previewContext", { lang, ...installationClaim(installation) });
+    return { previewContext };
   };
 
   // Is `fn` still reachable, right now, by this authority? Re-reads live
@@ -2266,5 +2304,5 @@ export const createPolicy = ({
     return { enabled, source };
   };
 
-  return { allocateInvocation, allocateCommand, allocateRepair, leaseCommand, getCommand, commandWrite, settleCommand, commandRead, transitionCommand, admitCommand, commandSession, commandBind, commandObserve, commandReserve, commandStage, dueCommands, createPublication, deletePublication, authorizeView, snapshot, previewSession, mint, authorizeExecution, planLookup, admit, reconcile, protectedExecution };
+  return { allocateInvocation, allocateCommand, allocateRepair, leaseCommand, getCommand, commandWrite, settleCommand, commandRead, transitionCommand, admitCommand, commandSession, commandBind, commandObserve, commandReserve, commandStage, dueCommands, createPublication, deletePublication, authorizeView, snapshot, previewSession, issuePreviewContext, mint, authorizeExecution, planLookup, admit, reconcile, protectedExecution };
 };

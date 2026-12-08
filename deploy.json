@@ -540,6 +540,7 @@
         }
       ],
       "env": {
+        "INSTALLATION_IDENTITY_LENIENT": "1",
         "AUTH_URL": "https://auth-sja7fatcta-uc.a.run.app",
         "POLICY_FIRESTORE_DB": "policy",
         "POLICY_KMS_KEY_VERSION": "projects/graffiticode/locations/us-central1/keyRings/policy/cryptoKeys/token-signing/cryptoKeyVersions/1",

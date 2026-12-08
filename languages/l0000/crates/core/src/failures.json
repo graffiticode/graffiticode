@@ -116,6 +116,10 @@
       "category": "malformed",
       "status": 400
     },
+    "bad-preview-context": {
+      "category": "authentication",
+      "status": 401
+    },
     "bad-provenance": {
       "category": "permission",
       "status": 403
@@ -580,6 +584,10 @@
     "preview-consumer-unconfigured": {
       "category": "unavailable",
       "status": 503
+    },
+    "preview-context-missing": {
+      "category": "authentication",
+      "status": 401
     },
     "provider-account-changed": {
       "category": "conflict",

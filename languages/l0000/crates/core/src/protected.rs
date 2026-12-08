@@ -189,7 +189,12 @@ pub trait PolicyClient: Send + Sync {
     /// A system session for previews in `lang_id`, for a compile that selected no connection.
     /// It carries no user: policy issues it to this compiler's own identity, on the connection
     /// it has configured for the language, if any. See [`ExecContext::open_system_session`].
-    async fn preview_session(&self, _lang_id: &str) -> Result<PreviewSession, ProtectedCallError> {
+    /// `preview_context`: the gateway's preview context (I3p), forwarded unread, if it sent one.
+    async fn preview_session(
+        &self,
+        _lang_id: &str,
+        _preview_context: Option<&str>,
+    ) -> Result<PreviewSession, ProtectedCallError> {
         Err(ProtectedCallError::NoClient)
     }
 

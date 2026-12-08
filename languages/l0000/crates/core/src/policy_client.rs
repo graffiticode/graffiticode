@@ -27,6 +27,9 @@ use crate::protected::{
 
 pub const POLICY_AUDIENCE: &str = "urn:graffiticode:policy";
 pub const BROKER_AUDIENCE: &str = "urn:graffiticode:broker";
+/// The gateway's preview context (installation boundary I3p): read by the server from the
+/// gateway's request, forwarded to policy's `/v1/preview-session` under the same name.
+pub const PREVIEW_CONTEXT_HEADER: &str = "X-Graffiticode-Preview-Context";
 
 const EXECUTE: &str = "/v1/execute";
 /// Policy's session profile: a session is accepted as policy's only if policy signed it, for
@@ -73,6 +76,19 @@ impl<T: IdTokenSource> HttpPolicyClient<T> {
         body: &Json,
         bearer: Option<&str>,
     ) -> Result<Json, ProtectedCallError> {
+        self.post_with(base_url, urn, path, body, bearer, None).await
+    }
+
+    /// [`Self::post`], with one more header.
+    async fn post_with(
+        &self,
+        base_url: &str,
+        urn: &str,
+        path: &str,
+        body: &Json,
+        bearer: Option<&str>,
+        extra: Option<(&str, &str)>,
+    ) -> Result<Json, ProtectedCallError> {
         let (invoker, caller) = tokio::try_join!(self.id_tokens.id_token(base_url), self.id_tokens.id_token(urn))
             .map_err(|err| ProtectedCallError::Unavailable(format!("{path}: no service identity: {err}")))?;
         let mut request = self
@@ -83,6 +99,9 @@ impl<T: IdTokenSource> HttpPolicyClient<T> {
             .json(body);
         if let Some(bearer) = bearer {
             request = request.bearer_auth(bearer);
+        }
+        if let Some((name, value)) = extra {
+            request = request.header(name, value);
         }
         // No answer at all. Asking the broker to act may have acted.
         let response = request
@@ -306,10 +325,16 @@ impl<T: IdTokenSource> PolicyClient for HttpPolicyClient<T> {
     }
 
     /// `POST /v1/preview-session`, as this compiler's own identity and with no user token: the
-    /// session is the system's.
-    async fn preview_session(&self, lang_id: &str) -> Result<PreviewSession, ProtectedCallError> {
+    /// session is the system's. The gateway's preview context (I3p), if any, goes in
+    /// `X-Graffiticode-Preview-Context`, as the gateway sent it; never in the body.
+    async fn preview_session(
+        &self,
+        lang_id: &str,
+        preview_context: Option<&str>,
+    ) -> Result<PreviewSession, ProtectedCallError> {
         let body = json!({ "lang": lang_id });
-        let data = self.post(&self.policy_url, POLICY_AUDIENCE, "/v1/preview-session", &body, None).await?;
+        let extra = preview_context.map(|context| (PREVIEW_CONTEXT_HEADER, context));
+        let data = self.post_with(&self.policy_url, POLICY_AUDIENCE, "/v1/preview-session", &body, None, extra).await?;
         Ok(PreviewSession {
             allowed: PolicySnapshot::parse_allowed(&data).unwrap_or_default(),
             session_token: data["sessionToken"].as_str().filter(|token| !token.is_empty()).map(str::to_owned),

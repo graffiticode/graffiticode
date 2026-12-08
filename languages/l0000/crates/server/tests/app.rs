@@ -981,6 +981,71 @@ async fn a_gateway_only_dialect_permits_a_system_session_only_to_the_verified_ga
     assert_eq!(permitted(&app, Some(&gateway), connected).await, json!(false));
 }
 
+/// A dialect whose program's value is the preview context the server read (I3p).
+struct Context;
+
+#[async_trait]
+impl graffiticode_l0000::Dialect for Context {
+    fn lang_id(&self) -> &str {
+        "0000"
+    }
+
+    fn overrides(&self, op: &graffiticode_l0000::Op) -> bool {
+        *op == graffiticode_l0000::Op::Prog
+    }
+
+    fn system_sessions_gateway_only(&self) -> bool {
+        true
+    }
+
+    async fn eval(
+        &self,
+        cx: &mut graffiticode_l0000::Evaluator<'_>,
+        _id: graffiticode_l0000::NodeId,
+        _op: &graffiticode_l0000::Op,
+        _elts: &[graffiticode_l0000::NodeId],
+    ) -> Option<graffiticode_l0000::Value> {
+        Some(match cx.exec().preview_context() {
+            Some(context) => graffiticode_l0000::Value::Str(context.to_owned()),
+            None => graffiticode_l0000::Value::Null,
+        })
+    }
+}
+
+async fn context_read(app: &Router, caller: Option<&str>, context: Option<&str>, body: Value) -> Value {
+    let mut request = post_compile("/compile");
+    if let Some(token) = caller {
+        request = request.header("x-caller-identity", token);
+    }
+    if let Some(context) = context {
+        request = request.header("x-graffiticode-preview-context", context);
+    }
+    send(app, request.body(Body::from(body.to_string())).unwrap()).await.json()["data"].clone()
+}
+
+/// I3p: the preview context is the verified gateway's header, for a compile permitted a system
+/// session; never the body's, a direct caller's, or a connected compile's.
+#[tokio::test]
+async fn the_preview_context_is_read_only_from_the_verified_gateways_header() {
+    let app = server_for(Compiler::new(Context)).app;
+    let body = json!({ "code": add_1_2(), "data": {} });
+    let gateway = GOOGLE.id_token(json!({}));
+    assert_eq!(context_read(&app, Some(&gateway), Some("ctx-1"), body.clone()).await, json!("ctx-1"));
+    assert_eq!(context_read(&app, Some(&gateway), None, body.clone()).await, Value::Null);
+    assert_eq!(context_read(&app, Some(&gateway), Some("  "), body.clone()).await, Value::Null);
+    // A direct caller, or another audience's identity, forwards nothing.
+    assert_eq!(context_read(&app, None, Some("ctx-1"), body.clone()).await, Value::Null);
+    let elsewhere = GOOGLE.id_token(json!({ "aud": "urn:graffiticode:api" }));
+    assert_eq!(context_read(&app, Some(&elsewhere), Some("ctx-1"), body.clone()).await, Value::Null);
+    // Nothing in the body counts, gateway or not.
+    let claimed = json!({ "code": add_1_2(), "data": {}, "previewContext": "ctx-body", "installation": "alpha" });
+    assert_eq!(context_read(&app, Some(&gateway), None, claimed.clone()).await, Value::Null);
+    assert_eq!(context_read(&app, None, None, claimed).await, Value::Null);
+    // A compile with a connection opens no system session, so carries no context.
+    let connected = json!({ "code": add_1_2(), "data": {}, "connectionId": "conn-1" });
+    assert_eq!(context_read(&app, Some(&gateway), Some("ctx-1"), connected).await, Value::Null);
+}
+
 #[tokio::test]
 async fn system_preview_direct_permits_any_direct_compile() {
     let app = server_configured(Compiler::new(Permission { gated: true }), HttpCaching::default(), true).app;

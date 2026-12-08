@@ -45,6 +45,12 @@
 //                                 system connection for the lang's backend, carrying only its
 //                                 system-preview functions (sub "system-preview", sys: true)
 //                                                                 -> { allowed, sessionToken }
+//                                 I3p: the installation is the preview context's, from
+//                                 X-Graffiticode-Preview-Context (absent: Graffiticode only
+//                                 while lenient); never from the body or the compiler
+//   POST /v1/preview-contexts gateway  { lang }  the attested installation (X-Graffiticode-
+//                                 Installation) for a system preview of lang, signed, 60 s
+//                                                                 -> { previewContext }
 //   POST /v1/mint      compiler   { sessionToken, fn, op, occurrenceId, argsDigest }
 //                                                                 -> { executionToken, operationId }
 //                                 (429 `rate-limited` with Retry-After when this instance's
@@ -81,7 +87,7 @@ import { UnauthenticatedError, UnauthorizedError, UnavailableError } from "@graf
 import { classify } from "@graffiticode/common/failures";
 import { PolicyDenied, PolicyMaintenance, PolicyUnavailable } from "./policy.js";
 import { withPublicFields } from "@graffiticode/common/public-error";
-import { INSTALLATION_HEADER, createInstallations } from "./installations.js";
+import { INSTALLATION_HEADER, PREVIEW_CONTEXT_HEADER, createInstallations } from "./installations.js";
 
 const ROUTE_ROLES = Object.freeze({
   invocations: ["gateway"],
@@ -91,6 +97,7 @@ const ROUTE_ROLES = Object.freeze({
   publications: ["gateway"],
   snapshot: ["compiler"],
   "preview-session": ["compiler"],
+  "preview-contexts": ["gateway"],
   mint: ["compiler"],
   "authorize-execution": ["broker"],
   connections: ["console"],
@@ -424,10 +431,22 @@ export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, p
     await decide(res, () => policy.snapshot({ caller, user: u, lang, connectionId, fns, invocationToken, stage, admissionToken, manifest }));
   }));
   // No user token is read: the session is the system's, not a user's.
+  // I3p: the preview context only from its header, which the language
+  // server forwards from the gateway; anything else in the body is ignored.
   router.post("/preview-session", buildHttpHandler(async (req, res) => {
     const caller = await authorize("preview-session")(req);
     const { lang } = req.body ?? {};
-    await decide(res, () => policy.previewSession({ caller, lang }));
+    const previewContext = req.get(PREVIEW_CONTEXT_HEADER) ?? null;
+    await decide(res, () => policy.previewSession({ caller, lang, previewContext }));
+  }));
+  router.post("/preview-contexts", buildHttpHandler(async (req, res) => {
+    const caller = await authorize("preview-contexts")(req);
+    const { lang } = req.body ?? {};
+    res.set("Cache-Control", "no-store");
+    await decide(res, async () => {
+      const { installation } = await gatewayInstallation(req, caller, "preview-context");
+      return policy.issuePreviewContext({ caller, lang, installation });
+    });
   }));
   // Broker only. A decision is for one step, now: never cacheable.
   router.post("/authorize-execution", buildHttpHandler(async (req, res) => {

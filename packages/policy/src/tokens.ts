@@ -13,6 +13,10 @@
 //   admission aud=policy  typ=gc-admission+jwt 15 min  one admitted plan,
 //                                                      held by the gateway and
 //                                                      presented at each snapshot
+//   preview-context aud=policy typ=gc-preview-context+jwt 60 s  the installation
+//                                                      the gateway attests for a
+//                                                      system preview of one
+//                                                      language (I3p)
 //
 // PROFILES is the one schema both issuance (every signer) and verification
 // use (spec TOKEN-01): `typ`, audience, issued and maximum lifetime, and the
@@ -196,6 +200,19 @@ export const PROFILES = Object.freeze({
     required: { sub: STRING, inv: STRING, pld: STRING, cv: NUMBER },
     optional: { conn: STRING },
     rule: connectionUnlessScoped,
+  }),
+  // I3p: the installation the gateway attested (`ins`; absent, Graffiticode)
+  // for a system preview of one language. Issued to the gateway
+  // (POST /v1/preview-contexts), carried by the language server, and read
+  // only by /v1/preview-session, which takes the installation from it and
+  // from nothing the compiler says. Its own typ, so no other token is read as
+  // one. A minute: it names no user, connection or invocation, only what the
+  // gateway attests for every request of that installation.
+  previewContext: profile({
+    typ: "gc-preview-context+jwt",
+    audience: "urn:graffiticode:policy",
+    ttlSeconds: 60,
+    required: { lang: STRING },
   }),
 });
 
