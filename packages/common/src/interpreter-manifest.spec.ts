@@ -4,16 +4,21 @@ import {
   INTERPRETER_DECLARATIONS,
   INTERPRETER_MANIFEST_VERSION,
   capCacheClass,
+  declaresOperation,
   interpreterDeclarationFor,
   interpreterLangFor,
   manifestProblems,
   stricterCacheClass,
 } from "./interpreter-manifest.js";
 
+// What a language implements of the interpreter protocol (W1).
+const GET = { operations: ["get"], dispatchEvents: [] } as const;
+const GET_START = { operations: ["get", "start"], dispatchEvents: [] } as const;
+
 // Synthetic declarations for the helpers' tests.
 const DECLARED = {
-  "0176": { interpreter: "interpreter", cacheCaps: { evaluate: "shared", present: "no-store" }, interprets: ["0158"] },
-  "0182": { interpreter: "interpreter", cacheCaps: { evaluate: "private", present: "private" } },
+  "0176": { interpreter: "interpreter", cacheCaps: { evaluate: "shared", present: "no-store" }, interprets: ["0158"], ...GET_START },
+  "0182": { interpreter: "interpreter", cacheCaps: { evaluate: "private", present: "private" }, ...GET },
 } as const;
 
 describe("interpreter-manifest", () => {
@@ -36,7 +41,7 @@ describe("interpreter-manifest", () => {
 
   it("declares the C1 and C2 interpreters (L0003, L0010, L0014, L0174, L0175, L0177, L0178, L0179, L0180, L0181, L0183, L0184, L0186, L0187), uncapped in both modes", () => {
     for (const lang of ["0003", "0010", "0014", "0174", "0175", "0177", "0178", "0179", "0180", "0181", "0183", "0184", "0186", "0187"]) {
-      expect(interpreterDeclarationFor(lang)).toEqual({ interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "immutable" } });
+      expect(interpreterDeclarationFor(lang)).toEqual({ interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "immutable" }, ...GET });
     }
     expect(capCacheClass("immutable", "0184", "present")).toBe("immutable");
     expect(capCacheClass("shared", "0184", "evaluate")).toBe("shared");
@@ -44,48 +49,48 @@ describe("interpreter-manifest", () => {
   });
 
   it("declares L0000 (C7) an interpreter, immutable in both modes; inert until its flag", () => {
-    expect(INTERPRETER_MANIFEST_VERSION).toBe(13);
+    expect(INTERPRETER_MANIFEST_VERSION).toBe(14);
     for (const lang of ["0000", "L0000", "0"]) {
-      expect(interpreterDeclarationFor(lang)).toEqual({ interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "immutable" } });
+      expect(interpreterDeclarationFor(lang)).toEqual({ interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "immutable" }, ...GET });
     }
   });
 
   it("declares L0182 as an ordinary identity interpreter, with no get-or-create state", () => {
-    expect(INTERPRETER_MANIFEST_VERSION).toBe(13);
+    expect(INTERPRETER_MANIFEST_VERSION).toBe(14);
     for (const lang of ["0182", "L0182", "182"]) {
       expect(interpreterDeclarationFor(lang)).toEqual({
-        interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "immutable" }
+        interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "immutable" }, ...GET,
       });
       expect("getOrCreate" in interpreterDeclarationFor(lang)).toBe(false);
     }
   });
 
   it("declares L0185 (C3) with immutable caps, so its own claim decides: shared with an expiry when it fetched, immutable otherwise", () => {
-    expect(interpreterDeclarationFor("0185")).toEqual({ interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "immutable" } });
+    expect(interpreterDeclarationFor("0185")).toEqual({ interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "immutable" }, ...GET });
     expect(capCacheClass("shared", "0185", "present")).toBe("shared");
     expect(capCacheClass("immutable", "0185", "evaluate")).toBe("immutable");
   });
 
   it("declares L0176 (C6 part 2): evaluate immutable, present no-store, whatever the result claims, and interprets nothing else", () => {
-    expect(interpreterDeclarationFor("0176")).toEqual({ interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "no-store" } });
+    expect(interpreterDeclarationFor("0176")).toEqual({ interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "no-store" }, ...GET_START });
     for (const claim of ["immutable", "shared", "private", undefined]) {
       expect(capCacheClass(claim, "0176", "present")).toBe("no-store");
     }
     expect(capCacheClass("immutable", "0176", "evaluate")).toBe("immutable");
     expect(capCacheClass("shared", "0176", "evaluate")).toBe("shared");
     expect(interpreterLangFor("0158")).toBe("0158");
-    expect(INTERPRETER_MANIFEST_VERSION).toBe(13);
+    expect(INTERPRETER_MANIFEST_VERSION).toBe(14);
   });
 
   it("declares L0013 (C5d): no-store in both modes, whatever a result claims, and interprets nothing else", () => {
-    expect(interpreterDeclarationFor("0013")).toEqual({ interpreter: "interpreter", cacheCaps: { evaluate: "no-store", present: "no-store" } });
+    expect(interpreterDeclarationFor("0013")).toEqual({ interpreter: "interpreter", cacheCaps: { evaluate: "no-store", present: "no-store" }, ...GET_START });
     for (const mode of ["evaluate", "present"] as const) {
       for (const claim of ["immutable", "shared", "private", "no-store", undefined]) {
         expect(capCacheClass(claim, "0013", mode)).toBe("no-store");
       }
     }
     expect(interpreterLangFor("0013")).toBe("0013");
-    expect(INTERPRETER_MANIFEST_VERSION).toBe(13);
+    expect(INTERPRETER_MANIFEST_VERSION).toBe(14);
   });
 
   it("finds a declaration by any spelling of the language", () => {
@@ -119,11 +124,11 @@ describe("interpreter-manifest", () => {
   it("finds problems in a declaration set", () => {
     expect(manifestProblems(DECLARED)).toEqual([]);
     expect(manifestProblems({
-      176: { interpreter: "interpreter", cacheCaps: { evaluate: "shared", present: "no-store" } },
-      "0001": { interpreter: "maybe", cacheCaps: { evaluate: "forever" } },
-      "0002": { interpreter: "interpreter", cacheCaps: { evaluate: "shared", present: "shared" }, interprets: ["0002", "abc", "0158"] },
-      "0003": { interpreter: "interpreter", cacheCaps: { evaluate: "shared", present: "shared" }, interprets: ["0158"] },
-      "0004": { interpreter: "interpreter", cacheCaps: { evaluate: "shared", present: "shared" }, getOrCreate: false },
+      176: { interpreter: "interpreter", cacheCaps: { evaluate: "shared", present: "no-store" }, ...GET },
+      "0001": { interpreter: "maybe", cacheCaps: { evaluate: "forever" }, ...GET },
+      "0002": { interpreter: "interpreter", cacheCaps: { evaluate: "shared", present: "shared" }, interprets: ["0002", "abc", "0158"], ...GET },
+      "0003": { interpreter: "interpreter", cacheCaps: { evaluate: "shared", present: "shared" }, interprets: ["0158"], ...GET },
+      "0004": { interpreter: "interpreter", cacheCaps: { evaluate: "shared", present: "shared" }, getOrCreate: false, ...GET },
       "0005": null,
     })).toEqual([
       "176: not a four-digit language id",
@@ -135,6 +140,45 @@ describe("interpreter-manifest", () => {
       "0158: interpreted by both 0002 and 0003",
       "0004: getOrCreate is retired",
       "0005: not a declaration",
+    ]);
+  });
+
+  it("declares interpreter protocol operations, independent of activation: every interpreter gets, L0176 and L0013 also start, none dispatches", () => {
+    expect(INTERPRETER_MANIFEST_VERSION).toBe(14);
+    for (const [lang, d] of Object.entries(INTERPRETER_DECLARATIONS)) {
+      expect(d.operations).toEqual(["0013", "0176"].includes(lang) ? ["get", "start"] : ["get"]);
+      expect(d.dispatchEvents).toEqual([]);
+    }
+    expect(COMPILE_ONLY.operations).toEqual([]);
+    expect(declaresOperation("L0176", "start")).toBe(true);
+    expect(declaresOperation("13", "start")).toBe(true);
+    expect(declaresOperation("0000", "start")).toBe(false);
+    expect(declaresOperation("0000", "get")).toBe(true);
+    expect(declaresOperation("0158", "get")).toBe(false);
+    expect(declaresOperation("0176", "dispatch")).toBe(false);
+    expect(declaresOperation("0182", "start", DECLARED)).toBe(false);
+  });
+
+  it("finds problems in operations and dispatch events", () => {
+    const caps = { evaluate: "immutable", present: "immutable" };
+    expect(manifestProblems({
+      "0001": { interpreter: "interpreter", cacheCaps: caps, operations: ["start"], dispatchEvents: [] },
+      "0002": { interpreter: "interpreter", cacheCaps: caps, operations: ["get", "stop", "get"], dispatchEvents: [] },
+      "0003": { interpreter: "compile-only", cacheCaps: caps, operations: ["get"], dispatchEvents: [] },
+      "0004": { interpreter: "interpreter", cacheCaps: caps, operations: ["get", "start"], dispatchEvents: ["answer"] },
+      "0005": { interpreter: "interpreter", cacheCaps: caps, operations: ["get", "dispatch"], dispatchEvents: ["answer", "Bad_Event", "answer"] },
+      "0006": { interpreter: "interpreter", cacheCaps: caps },
+      "0007": { interpreter: "interpreter", cacheCaps: caps, operations: ["get", "dispatch"], dispatchEvents: ["answer", "stop"] },
+    })).toEqual([
+      "0001: an interpreter declares get",
+      "0002: operation stop is not one of get, start, dispatch",
+      "0002: operations repeat",
+      "0003: compile-only declares no operations",
+      "0004: dispatchEvents without dispatch",
+      "0005: dispatch event Bad_Event is not a lowercase hyphenated name",
+      "0005: dispatchEvents repeat",
+      "0006: operations must be a list",
+      "0006: dispatchEvents must be a list",
     ]);
   });
 });

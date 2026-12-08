@@ -21,9 +21,9 @@ import { dataTask } from "./routes/chain.js";
 // 0900, 0901 and 0902 are interpreters; 0000 is not declared, so it is legacy.
 /** @type {Record<string, import("@graffiticode/common/interpreter-manifest").InterpreterDeclaration>} */
 const DECLARATIONS = {
-  "0900": { interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "immutable" } },
-  "0901": { interpreter: "interpreter", cacheCaps: { evaluate: "shared", present: "private" } },
-  "0902": { interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "immutable" } },
+  "0900": { interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "immutable" }, operations: ["get"], dispatchEvents: [] },
+  "0901": { interpreter: "interpreter", cacheCaps: { evaluate: "shared", present: "private" }, operations: ["get"], dispatchEvents: [] },
+  "0902": { interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "immutable" }, operations: ["get"], dispatchEvents: [] },
 };
 const ON = { INTERPRETER_L0900: "on", INTERPRETER_L0901: "on", INTERPRETER_L0902: "on" };
 

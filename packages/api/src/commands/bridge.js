@@ -47,6 +47,7 @@
 
 import { PROTECTED_FUNCTIONS, credentialOf, protectedFunctionsForLang, writesOutsideCommandControl } from "@graffiticode/common/protected-registry";
 import { classify } from "@graffiticode/common/failures";
+import { INTERPRETER_DECLARATIONS, declaresOperation } from "@graffiticode/common/interpreter-manifest";
 import { diagnosticFor } from "@graffiticode/common/public-error";
 import { randomUUID } from "node:crypto";
 import { normalizeLang, PreflightRefused, PreflightUnavailable } from "../admission.js";
@@ -76,14 +77,22 @@ export const keyKindOf = key => (!key ? "generated" : (/^(save|recompile|canary|
 // `preflight`: admission.js's (no effects). A stage that can't be preflighted
 // throws (PreflightUnavailable): whether to run a command can't be decided,
 // and a new allocation is never guessed.
+// Answers false, or { lang, writes: null, stages: [{ stage, lang }] }: `lang`
+// is the first flagged stage that writes, as before, and decides eligibility
+// alone. `stages` is every flagged stage that writes (W1), for the capability
+// preflight (undeclaredStart), so every flagged stage is preflighted, not only
+// those up to the first write. `writes` stays null: the C6 rule names only
+// the first write's language (retirement, connections).
 export const buildEligibility = ({ preflight, baseUrlFor, env = process.env }) => async tasks => {
+  const stages = [];
   for (const [index, task] of tasks.entries()) {
     if (!commandsEnabled(task.lang, env)) continue;
-    const out = await preflight({ baseUrl: await baseUrlFor(task.lang), lang: task.lang, stage: `s${index}`, code: task.code });
+    const stage = `s${index}`;
+    const out = await preflight({ baseUrl: await baseUrlFor(task.lang), lang: task.lang, stage, code: task.code });
     const required = out?.manifest?.requiredFunctions ?? [];
-    if (required.some(fn => isWriteFunction(task.lang, fn))) return task.lang;
+    if (required.some(fn => isWriteFunction(task.lang, fn))) stages.push({ stage, lang: normalizeLang(task.lang) });
   }
-  return false;
+  return stages.length === 0 ? false : { lang: stages[0].lang, writes: null, stages };
 };
 
 // C5: the whole chain decides. Every stage in a language with a write
@@ -108,9 +117,29 @@ export const buildChainEligibility = ({ preflight, baseUrlFor, env = process.env
   const verdict = { lang: enabled[0].lang, writes };
   return enabled.length === writes.length ? verdict : { ...verdict, refusal: "commands-not-enabled" };
 };
-// Either eligibility's answer, as one shape: null, or { lang, writes, refusal? }
+// Either eligibility's answer, as one shape: null, or { lang, writes, stages?, refusal? }
 // (`writes` null from the C6 rule, which preflights only flagged languages).
 export const eligibilityOf = answer => (!answer ? null : typeof answer === "string" ? { lang: answer, writes: null } : answer);
+
+// The capability preflight (execution observation plan W1; design §9,
+// "Capability declarations"). A command, from POST /command or the compile
+// bridge, is implicitly the interpreter protocol's `start`, so every stage
+// that writes must be in a language whose manifest declares `start`. Only
+// those stages: an L0000 head over an L0176 save needs no `start` of its own.
+// Answers the first write stage that doesn't, as { stage, lang, operation },
+// or null. Called only for new work: a key that already holds a command is
+// served from its record before this, whatever the manifest says now.
+// The stages are the chain rule's writes (C5), else the C6 rule's flagged
+// write stages, else (a verdict that names only its language) that language.
+export const UNDECLARED_OPERATION_REASON = "event-not-understood";
+export const undeclaredStart = (verdict, declarations = INTERPRETER_DECLARATIONS) => {
+  if (!verdict || typeof verdict !== "object") return null;
+  const stages = verdict.writes ?? verdict.stages ?? (verdict.lang ? [{ stage: null, lang: verdict.lang }] : []);
+  const missing = stages.find(s => !declaresOperation(s.lang, "start", declarations));
+  return missing ? { stage: missing.stage ?? null, lang: normalizeLang(missing.lang), operation: "start" } : null;
+};
+export const undeclaredMessage = ({ lang, operation }) =>
+  `Error: L${lang} doesn't implement the interpreter's ${operation} operation, so this chain can't run as a command`;
 // Why a chain can't run with no connection, or null: a write that needs one.
 export const connectionRequired = verdict => (verdict?.writes ?? []).some(w => w.credential === "connection");
 
@@ -205,7 +234,8 @@ export const buildCompileEnvelope = ({ policy }) => async ({ state, reused }) =>
 // compile of a command-only chain (commandOnlyChain) never answers null: a
 // refusal answers instead, so it can't reach the legacy compile and its
 // direct upload.
-export const buildCommandBridge = ({ eligible, getRunner, compileEnvelope, newKey = () => `bridge:${randomUUID()}`, env = process.env, log = line => console.log(line), scopes = scopesEnabled(env) }) =>
+// `declarations`: the interpreter manifest's, for the capability preflight.
+export const buildCommandBridge = ({ eligible, getRunner, compileEnvelope, newKey = () => `bridge:${randomUUID()}`, env = process.env, log = line => console.log(line), scopes = scopesEnabled(env), declarations = INTERPRETER_DECLARATIONS }) =>
   async ({ tasks, id, auth = null, authToken, connectionId = null, options, idempotencyKey, client = null }) => {
     const refusal = (message, code, category = undefined) => ({ errors: [failure(message, code, category)] });
     const commandOnly = commandOnlyChain(tasks, env);
@@ -307,6 +337,35 @@ export const buildCommandBridge = ({ eligible, getRunner, compileEnvelope, newKe
         ? `Error: anonymous writes through POST /compile are retired for L${normalizeLang(retired)}; sign in and send them as POST /command`
         : `Error: saves through POST /compile are retired for L${normalizeLang(retired)}, send them as POST /command`;
       return { errors: [failure(message, "bridge-retired")] };
+    }
+    // The capability preflight (W1), for new work only, after everything
+    // above: a key that holds a command was served before this (C5's lookup
+    // first), and a retired bridge has answered. The C6 order looked nothing
+    // up yet, so it looks the key up now, and a key that holds a command is
+    // served from its record, a legacy one as the legacy path; only then is
+    // the chain refused, with nothing allocated.
+    const undeclared = undeclaredStart(verdict, declarations);
+    if (undeclared) {
+      if (!scopes && idempotencyKey && !anonymous) {
+        let found;
+        try {
+          found = await run(false);
+        } catch (e) {
+          if (!(e instanceof PolicyRefused)) throw e;
+          await note(`refused:${e.reason}`, lang);
+          return refusal(`Error: permission denied (${e.reason})`, e.reason);
+        }
+        if (found?.protocol === "command") {
+          await note("held-served", lang);
+          return compileEnvelope(found);
+        }
+        if (found?.protocol === "legacy") {
+          if (commandOnly) await note("refused:legacy-protocol", lang);
+          return noFallback("Error: this key belongs to a legacy compile; send a new key", "legacy-protocol");
+        }
+      }
+      await note(`refused:${UNDECLARED_OPERATION_REASON}`, undeclared.lang);
+      return refusal(undeclaredMessage(undeclared), UNDECLARED_OPERATION_REASON);
     }
     let ran;
     try {

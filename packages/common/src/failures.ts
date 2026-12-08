@@ -109,6 +109,11 @@ export const REASON_CATEGORIES: Readonly<Record<string, FailureCategory>> = Obje
   ...cat("conflict", ["command-admitted", "not-admitted", "stage-closed", "close-mismatch", "occurrences-unsettled", "nothing-to-publish", "observation-not-recorded", "occurrence-not-bound"]),
   ...cat("permission", ["intent-not-admitted", "occurrence-mismatch", "bounds-exceeded"]),
   ...cat("malformed", ["not-supported"]),
+  // Capability declarations (execution observation plan W1; design §9): new
+  // work in an interpreter protocol operation a stage's language doesn't
+  // declare (POST /command and the compile bridge are implicitly `start`),
+  // refused before anything is allocated.
+  ...cat("malformed", ["event-not-understood"]),
   // B6 slice 2 (docs/b6-command-repair-plan.md decision 5 and 2): a pinned
   // input that isn't the output recorded below it, a stage output that
   // differs from the one installed, a lease asked by a worker that doesn't
@@ -306,6 +311,10 @@ const SPEC_EXTRAS: Readonly<Record<string, Omit<Partial<FailureSpec>, "category"
   // a retry is a new invocation, so the caller offers none (data.js).
   "artifact-storage-unavailable": { recovery: "retry-same-key" },
   "command-not-found": { status: 404 },
+  // The language (four digits) and the operation it doesn't declare. Nothing
+  // was allocated, and the chain won't run as it is: the same request is
+  // refused again until the language implements the operation.
+  "event-not-understood": { details: { lang: "token", operation: "token" }, recovery: "none" },
 });
 
 // Legacy spellings of a reason, resolved before lookup. None are known yet;

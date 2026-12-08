@@ -6,7 +6,8 @@ import express from "express";
 import request from "supertest";
 import { buildCommandRouter } from "./command.js";
 import { PolicyRefused } from "../commands/policy-commands.js";
-import { buildChainEligibility } from "../commands/bridge.js";
+import { buildChainEligibility, buildEligibility } from "../commands/bridge.js";
+import { INTERPRETER_DECLARATIONS } from "@graffiticode/common/interpreter-manifest";
 import { buildChainAdmission, PreflightRefused, PreflightUnavailable } from "../admission.js";
 
 const UID = "0xuser";
@@ -365,5 +366,89 @@ describe("POST /command with COMMAND_SCOPES", () => {
     expect((await post(app(chainOf(["snap"])), { id: "task-chain" })).status).toBe(400);
     expect((await post(app(chainOf(["snap"]), { COMMANDS_L0013: "on" }), CONNECTIONLESS)).status).toBe(400);
     expect(calls).toEqual([]);
+  });
+});
+
+// W1's capability preflight (execution observation plan; design §9): POST
+// /command is implicitly `start`, so every write stage's language must
+// declare it; new work that doesn't is refused before anything is allocated,
+// and a key that holds a command still follows its binding.
+describe("POST /command's capability preflight", () => {
+  const withoutStart = lang => Object.freeze({ ...INTERPRETER_DECLARATIONS, [lang]: { ...INTERPRETER_DECLARATIONS[lang], operations: ["get"] } });
+  const REQUIRED = { snap: ["snap"], save: ["init", "save-to-itembank"], data: [] };
+  const chainOf = roots => roots.map(root => ({ lang: root === "snap" ? "0013" : root === "save" ? "0176" : "0000", code: { root } }));
+  const preflight = async ({ code }) => ({ manifest: { requiredFunctions: REQUIRED[code.root] } });
+  const baseUrlFor = async lang => `https://${lang}`;
+  /** @type {(tasks: object[], env: Record<string, string>, declarations?: object) => any} */
+  const app = (tasks, env, declarations = INTERPRETER_DECLARATIONS) => {
+    const a = express();
+    a.use(express.json());
+    a.use((/** @type {any} */ req, _res, next) => { req.auth = { context: { uid: UID } }; next(); });
+    const eligible = (env.COMMAND_SCOPES === "on" ? buildChainEligibility : buildEligibility)({ preflight, baseUrlFor, env });
+    a.use("/command", buildCommandRouter({ taskStorer: { get: async () => tasks, create: async () => "task-data" }, policy, run: async args => { runs.push(args); return { commandId: args.commandId, status: "completed", result: { state: "available" } }; }, worker: "w1", env, eligible, declarations }));
+    return a;
+  };
+  const BODY = { id: "task-chain", connectionId: "conn-1", idempotencyKey: "save:1" };
+  const HELD = { protocol: "command", commandId: "c:held", generation: 1, owned: false, reused: true, status: "completed", result: { state: "available" }, leaseExpiresAt: Date.now() + 60_000 };
+  const nothingHeld = () => { policy.allocate = async args => { calls.push(["allocate", args]); return args.create ? { protocol: "command", commandId: "c:1", generation: 1, owned: true, status: "pending", leaseExpiresAt: Date.now() + 60_000 } : { protocol: "none" }; }; };
+  const held = () => { policy.allocate = async args => { calls.push(["allocate", args]); return HELD; }; };
+
+  describe("with COMMAND_SCOPES (C5)", () => {
+    const ENV = { COMMANDS_L0013: "on", COMMANDS_L0176: "on", COMMAND_SCOPES: "on" };
+
+    it("refuses new work whose later write stage doesn't declare start: 400, malformed, naming the language and operation, nothing allocated", async () => {
+      nothingHeld();
+      const res = await post(app(chainOf(["data", "snap", "save"]), ENV, withoutStart("0176")), BODY);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toMatchObject({ reason: "event-not-understood", category: "malformed", details: { lang: "0176", operation: "start" } });
+      expect(res.body.error.recovery).toMatchObject({ action: "none" });
+      expect(calls.map(([, a]) => a.create)).toEqual([false]);
+      expect(runs).toEqual([]);
+    });
+
+    it("needs no start from an L0000 head that only wraps the write stages", async () => {
+      nothingHeld();
+      const res = await post(app(chainOf(["data", "snap", "save"]), ENV), BODY);
+      expect(res.status).toBe(200);
+      expect(calls.map(([, a]) => a.create)).toEqual([false, true]);
+    });
+
+    it("replays a key that holds a command after its language's declaration is removed", async () => {
+      held();
+      const res = await post(app(chainOf(["snap", "save"]), ENV, withoutStart("0176")), BODY);
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ commandId: "c:held", outcome: "completed" });
+      expect(calls.map(([, a]) => a.create)).toEqual([false]);
+      expect(runs).toEqual([]);
+    });
+  });
+
+  describe("in the C6 order (no COMMAND_SCOPES)", () => {
+    const ENV = { COMMANDS_L0176: "on" };
+
+    it("looks the key up only when the preflight would refuse, then refuses with nothing created", async () => {
+      nothingHeld();
+      const res = await post(app(chainOf(["save", "data", "save"]), ENV, withoutStart("0176")), BODY);
+      expect([res.status, res.body.error.reason]).toEqual([400, "event-not-understood"]);
+      expect(calls.map(([, a]) => a.create)).toEqual([false]);
+      // Declared: one allocation that creates, as before W1.
+      calls.length = 0;
+      expect((await post(app(chainOf(["save", "data", "save"]), ENV), BODY)).status).toBe(200);
+      expect(calls.map(([, a]) => a.create)).toEqual([true]);
+    });
+
+    it("replays a key that holds a command after the declaration is removed", async () => {
+      held();
+      const res = await post(app(chainOf(["data", "save"]), ENV, withoutStart("0176")), BODY);
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ commandId: "c:held", outcome: "completed" });
+      expect(runs).toEqual([]);
+    });
+
+    it("keeps the lookup's mismatch check: a key reused for another binding is refused as before", async () => {
+      policy.allocate = async () => { throw new PolicyRefused("idempotency-key-reused"); };
+      const res = await post(app(chainOf(["save"]), ENV, withoutStart("0176")), BODY);
+      expect([res.status, res.body.error.reason]).toEqual([409, "idempotency-key-reused"]);
+    });
   });
 });

@@ -2,6 +2,12 @@
 //
 //   POST /command { id, connectionId, idempotencyKey, data?, options? }
 //     -> { commandId, outcome, result, statusUrl }
+//     Implicitly the interpreter protocol's `start` (design §9): a new key
+//     runs only when every stage that writes is in a language whose manifest
+//     declares `start` (W1's capability preflight, bridge.js undeclaredStart);
+//     otherwise it is refused `event-not-understood` (400), naming the
+//     language and operation, before anything is allocated. Fields naming an
+//     operation or a dispatch event come with the dispatch route.
 //     C5 (COMMAND_SCOPES=on): `connectionId` may be omitted for a chain none
 //     of whose writes needs a connection (an L0013 capture, or an L0000 head
 //     over one); a chain with a write that does is refused
@@ -41,7 +47,8 @@ import { toPublicError, withPublicFields } from "@graffiticode/common/public-err
 import { PolicyRefused } from "../commands/policy-commands.js";
 import { normalizeLang, PreflightRefused, PreflightUnavailable } from "../admission.js";
 import { legacyOutcome } from "../commands/dispatch.js";
-import { commandsEnabled, connectionRequired, eligibilityOf, runCommand, scopesEnabled } from "../commands/bridge.js";
+import { commandsEnabled, connectionRequired, eligibilityOf, runCommand, scopesEnabled, undeclaredStart, UNDECLARED_OPERATION_REASON } from "../commands/bridge.js";
+import { INTERPRETER_DECLARATIONS } from "@graffiticode/common/interpreter-manifest";
 
 export { commandsEnabled };
 
@@ -105,7 +112,8 @@ const answer = state => {
 // that predate it), the chain is eligible when any stage's flag is on.
 // `materialize({ commandId })`: commands/records.js's materializeCommand, bound
 // to this api's interpreter and artifact store.
-export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${randomUUID()}`, env = process.env, legacy = null, eligible = null, materialize = null, now = Date.now }) => {
+// `declarations`: the interpreter manifest's, for the capability preflight.
+export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${randomUUID()}`, env = process.env, legacy = null, eligible = null, materialize = null, now = Date.now, declarations = INTERPRETER_DECLARATIONS }) => {
   // express's Router is callable; its types reject `new`, which works.
   const router = new (/** @type {any} */ (Router))();
   const postTasks = buildPostTasks({ taskStorer });
@@ -189,8 +197,27 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
       }
       restricted = verdict?.refusal ?? (!connectionId && connectionRequired(verdict) ? "connection-required" : null);
       if (restricted) return refused(res, statusFor(restricted), restricted);
+      // The capability preflight (W1), for new work only: a write stage whose
+      // language doesn't declare `start` is refused before anything is
+      // allocated. C5 looked the key up above; the C6 order looks it up now,
+      // so a key that already holds a command (or a legacy compile) follows
+      // its binding, Policy's mismatch checks included, whatever the manifest
+      // says now.
+      const undeclared = undeclaredStart(verdict, declarations);
+      if (undeclared && !scopes) {
+        try {
+          const held = await allocate(false);
+          if (held.protocol !== "none") outcome = held;
+        } catch (e) {
+          if (policyRefusal(e)) return;
+          throw e;
+        }
+      }
+      if (undeclared && !outcome) return refused(res, 400, UNDECLARED_OPERATION_REASON, { lang: undeclared.lang, operation: undeclared.operation });
       const create = Boolean(verdict);
-      if (scopes && !create) {
+      if (outcome) {
+        // The key holds a command or a legacy compile: served below.
+      } else if (scopes && !create) {
         // Looked up above: nothing holds the key, and nothing is created.
         outcome = { protocol: "none" };
       } else {
