@@ -4,7 +4,16 @@
 // execution token selects the item (`scp`), and the payload names the same
 // item.
 //
-// The published object `{item}.png` is its own pointer: its custom metadata
+// The published object is `{item}.png` for Graffiticode and
+// `{installation}/{item}.png` for every other installation (common's
+// itemObjectName; docs/installation-boundary-plan.md I2b). The installation is
+// the execution token's verified `ins` claim, never the payload's: absent, it
+// is Graffiticode. A Graffiticode name never contains "/" (item ids exclude
+// it) and every other installation's always does, so they can't collide.
+// Evidence records the object, and, outside Graffiticode, the installation,
+// so reconciliation reads the object that was written.
+//
+// The published object is its own pointer: its custom metadata
 // carries the capture's `captureSequence` (with `commandId` and `sha256`), and
 // it is replaced only by one generation-precondition write whose sequence is
 // newer. So the bytes and the sequence change together or not at all.
@@ -36,6 +45,7 @@
 // and attempts, never in the result.
 
 import { createHash } from "node:crypto";
+import { GRAFFITICODE, INSTALLATION_ID_RE, ITEM_ID_RE, itemObjectName } from "@graffiticode/common/installations";
 import { PayloadRejected, ProviderRejected } from "./operations.js";
 
 // A precondition failed: the object changed since it was read, and nothing
@@ -62,7 +72,9 @@ export const PUBLIC_STORAGE_URL = "https://storage.googleapis.com";
 // (decision 8): no fenced writer may share a bucket with an unfenced one.
 export const LEGACY_THUMBNAIL_BUCKET = "graffiticode.appspot.com";
 
-const ITEM_RE = /^[A-Za-z0-9_-]{1,128}$/;
+// Policy's item ids, one pattern for both (common). It excludes "/", so an
+// object name's only "/" is the installation's.
+const ITEM_RE = ITEM_ID_RE;
 const SHA256_RE = /^[a-f0-9]{64}$/;
 const BUCKET_RE = /^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$/;
 const OBSERVED = ["published", "newer-present", "precondition-failed"] as const;
@@ -96,7 +108,7 @@ const validateThumbnail = payload => {
   if (!Number.isSafeInteger(payload.captureSequence) || payload.captureSequence < 1) throw new PayloadRejected("thumbnail.captureSequence must be a positive integer");
 };
 
-export const objectName = (item: string) => `${item}.png`;
+export const objectName = (item: string, installation: string = GRAFFITICODE) => itemObjectName(installation, item);
 // Keyed exactly as the operation id is: the command, then the operation id's
 // stage and occurrence.
 export const stagedObjectName = ({ commandId, operationId }: { commandId: string, operationId: string }) => {
@@ -104,13 +116,17 @@ export const stagedObjectName = ({ commandId, operationId }: { commandId: string
   if (parts.length !== 3 || !commandId) throw new Error("a staged object needs a command and an operation id");
   return `${commandId}/${parts[1]}/${parts[2]}.png`;
 };
-export const thumbnailUrl = ({ bucket, item, sha256 }) => `${PUBLIC_STORAGE_URL}/${bucket}/${objectName(item)}?v=${sha256.slice(0, 16)}`;
+// Each path segment encoded; Graffiticode's existing items' URLs are unchanged.
+export const thumbnailUrl = ({ bucket, item, sha256, installation = GRAFFITICODE }) =>
+  `${PUBLIC_STORAGE_URL}/${bucket}/${objectName(item, installation).split("/").map(encodeURIComponent).join("/")}?v=${sha256.slice(0, 16)}`;
 
-// Recorded on the claim, before any provider request.
-export const thumbnailEvidence = ({ item, sha256, captureSequence }, { bucket, commandId, operationId }) => ({
+// Recorded on the claim, before any provider request. Graffiticode's evidence
+// is exactly as before: no installation field.
+export const thumbnailEvidence = ({ item, sha256, captureSequence }, { bucket, commandId, operationId, installation = GRAFFITICODE }) => ({
   format: THUMBNAIL_EVIDENCE_FORMAT,
   bucket,
-  object: objectName(item),
+  object: objectName(item, installation),
+  ...(installation === GRAFFITICODE ? {} : { installation }),
   item,
   captureSequence,
   sha256,
@@ -118,12 +134,21 @@ export const thumbnailEvidence = ({ item, sha256, captureSequence }, { bucket, c
   staged: stagedObjectName({ commandId, operationId }),
 });
 
+// The installation evidence names: absent, Graffiticode (all evidence before
+// I2b); otherwise another installation's id. Null when it is neither.
+export const evidenceInstallation = evidence => {
+  if (evidence?.installation === undefined) return GRAFFITICODE;
+  const { installation } = evidence;
+  return typeof installation === "string" && installation !== GRAFFITICODE && INSTALLATION_ID_RE.test(installation) ? installation : null;
+};
+
 const readableEvidence = evidence =>
   isPlainObject(evidence) &&
   evidence.format === THUMBNAIL_EVIDENCE_FORMAT &&
   typeof evidence.bucket === "string" && BUCKET_RE.test(evidence.bucket) &&
   typeof evidence.item === "string" && ITEM_RE.test(evidence.item) &&
-  evidence.object === objectName(evidence.item) &&
+  evidenceInstallation(evidence) !== null &&
+  evidence.object === objectName(evidence.item, evidenceInstallation(evidence)) &&
   typeof evidence.sha256 === "string" && SHA256_RE.test(evidence.sha256) &&
   Number.isSafeInteger(evidence.captureSequence) && evidence.captureSequence >= 1;
 
@@ -132,7 +157,7 @@ const readableEvidence = evidence =>
 export const thumbnailResultFromEvidence = evidence => {
   if (!readableEvidence(evidence)) return null;
   const { bucket, item, sha256, captureSequence } = evidence;
-  return { item, captureSequence, sha256, url: thumbnailUrl({ bucket, item, sha256 }) };
+  return { item, captureSequence, sha256, url: thumbnailUrl({ bucket, item, sha256, installation: evidenceInstallation(evidence) }) };
 };
 
 // A published object's sequence. An object with none (the one-time migration
@@ -221,7 +246,7 @@ export const buildThumbnailOperations = ({ storage, buckets, attempts }: { stora
         if (!bytes || sha256Hex(bytes) !== payload.sha256) return null;
         return bytes;
       },
-      evidence: (payload, { commandId, operationId }) => thumbnailEvidence(payload, { bucket: buckets.thumbnails, commandId, operationId }),
+      evidence: (payload, { commandId, operationId, installation }) => thumbnailEvidence(payload, { bucket: buckets.thumbnails, commandId, operationId, installation }),
       resultFromEvidence: thumbnailResultFromEvidence,
       // Reconciliation: the effect holds if the published sequence is at
       // least this capture's. A lower one, or none, is unresolved: an upload
@@ -253,7 +278,7 @@ export const buildThumbnailOperations = ({ storage, buckets, attempts }: { stora
             try {
               request = await storage.prepareUpload(bucket, object, staged, {
                 ifGenerationMatch: head === null ? "0" : head.generation,
-                metadata: { captureSequence: String(captureSequence), commandId, sha256, item },
+                metadata: { captureSequence: String(captureSequence), commandId, sha256, item, ...(evidence.installation === undefined ? {} : { installation: evidence.installation }) },
                 contentType: "image/png",
                 cacheControl: "no-cache",
               });

@@ -113,6 +113,16 @@ The complete slice list after these two, with I3p, is in the Sequencing table.
 
 **I2.2's floor (decision 6).** I2.2 gets its own Policy floor, `I-installations-2`, at its merge commit. A rollback below it would remove its item, publication and token enforcement while the I2.1 floor still allowed it. I-7 lists it, and I7 can't register a second installation until it is installed.
 
+**I2b as built** (2026-12-08). Broker only; Policy is unchanged and still refuses item-scoped work outside Graffiticode:
+- **Where the installation comes from.** The execution or replay token's `ins` claim, which Broker's verifier (Policy's `verifyToken`) already checks: absent is Graffiticode, and `graffiticode` spelled out is refused. A payload field naming one is `payload-rejected`.
+- **Object names.** Common's `itemObjectName`: `{item}.png` for Graffiticode, `{installation}/{item}.png` for any other. The result URL encodes each path segment, which leaves every existing Graffiticode URL unchanged.
+- **Evidence and bindings.** Another installation's evidence carries `installation` beside the object it names, and its receipt binding carries `installation`, so a retry, replay or reopen under another installation's token is `operation-id-reused`. The upload's metadata names it too. Graffiticode's evidence, binding and metadata have exactly the fields they had, so receipts claimed before I2b replay and reconcile as before.
+- **Reconciliation.** `POST /v1/reconcile` takes an optional `installation` (another installation's id; absent is Graffiticode, and `graffiticode` spelled out is a 400). Only receipts bound to that installation are reconciled, and an observed receipt whose evidence names another installation than its binding stays `unresolved` (`evidence-format-unknown`). Policy sends the field when it lifts its refusal; until then it reconciles only Graffiticode's.
+- **Item ids.** Broker validates with common's `ITEM_ID_RE`, Policy's. Graffiticode items containing `:` or `.` now publish; `/` is still refused, so a Graffiticode object name never contains one.
+- **New failure reasons:** none.
+
+**I2b's floor (I-7).** Broker gets its `I-installations` floor at I2b's merge commit, so no Broker release or rollback can return to the narrower pattern and shared object names once Policy relies on them. Policy lifts its item-scope refusal for registered installations, and sends `installation` to reconciliation, only in a later Policy slice, after Broker's enforcing release and this floor are installed.
+
 Neither slice changes anything for Graffiticode. Neither needs an API release: without attestation every gateway call is Graffiticode's, which is today's behavior. Preparing I2.1 can overlap C7 while the production registry lists only Graffiticode. Creating the registry secret is a separate approval, needed before I2.1's release.
 
 ### Decisions taken (owner, 2026-12-07)
