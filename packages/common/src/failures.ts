@@ -200,6 +200,9 @@ export const REASON_CATEGORIES: Readonly<Record<string, FailureCategory>> = Obje
   // installation, refused for every other one until its own slice (item
   // resources until I2b).
   ...cat("permission", ["connection-installation-mismatch", "installation-unknown", "anonymous-not-allowed"]),
+  // I3p: a system preview with no preview context once leniency has ended,
+  // or one that doesn't verify or is for another language.
+  ...cat("authentication", ["preview-context-missing", "bad-preview-context"]),
   ...cat("unavailable", ["item-scope-unavailable"]),
   // C5 slice 3b: a bound item's occurrence minted before its reservation.
   ...cat("conflict", ["occurrence-not-reserved"]),

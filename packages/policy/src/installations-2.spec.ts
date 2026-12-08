@@ -146,7 +146,7 @@ const compile = async (installation, p = policy) => {
 
 describe("the installation claim in every token profile (item 5)", () => {
   it("lets every profile carry `ins`, another installation's id only", async () => {
-    expect(Object.keys(PROFILES).sort()).toEqual(["admission", "execution", "invocation", "render", "replay", "session"]);
+    expect(Object.keys(PROFILES).sort()).toEqual(["admission", "execution", "invocation", "previewContext", "render", "replay", "session"]);
     for (const prof of Object.values(PROFILES)) expect(prof.optional).toHaveProperty("ins", "string");
     const claims = { sub: USER, inv: "inv-1", seq: 1, conn: "conn-a" };
     expect((await claimsOf("invocation", await issueToken(signer, "invocation", { ...claims, ins: ALPHA }))).ins).toBe(ALPHA);

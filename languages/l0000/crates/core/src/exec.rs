@@ -195,6 +195,13 @@ pub struct Identity {
     /// ([`crate::Dialect::system_sessions_gateway_only`]) only a verified gateway caller gets
     /// it. Off by default, so a session is never opened without the server's say.
     pub system_session_permitted: bool,
+    /// The gateway's preview context (installation boundary I3p): a token policy issued to the
+    /// gateway, naming the installation a system preview is for. Read by the server from the
+    /// gateway's `X-Graffiticode-Preview-Context` header, only with
+    /// [`Self::system_session_permitted`], never from the body; forwarded to policy as it came
+    /// with the system session request, and nothing else reads it. Policy verifies it; the
+    /// compiler names no installation.
+    pub preview_context: Option<String>,
 }
 
 impl fmt::Debug for Identity {
@@ -382,6 +389,7 @@ impl ExecContext {
                 admission_token: present(identity.admission_token),
                 command_session: present(identity.command_session),
                 system_session_permitted: identity.system_session_permitted,
+                preview_context: present(identity.preview_context),
             },
             compile_id: Uuid::new_v4(),
             occurrences: HashMap::new(),
@@ -473,7 +481,7 @@ impl ExecContext {
         if !self.identity.system_session_permitted {
             return Err(SystemSessionRefusal::NotPermitted);
         }
-        let session = match policy.preview_session(lang_id).await {
+        let session = match policy.preview_session(lang_id, self.identity.preview_context.as_deref()).await {
             Ok(session) => session,
             Err(ProtectedCallError::NoClient) => return Err(SystemSessionRefusal::NotConfigured),
             Err(error) => return Err(SystemSessionRefusal::Unavailable(error.reason().map(str::to_owned))),
@@ -517,6 +525,11 @@ impl ExecContext {
     /// The invocation token a policy client forwards.
     pub fn invocation_token(&self) -> Option<&str> {
         self.identity.invocation_token.as_deref()
+    }
+
+    /// The gateway's preview context (I3p), forwarded with a system session request.
+    pub fn preview_context(&self) -> Option<&str> {
+        self.identity.preview_context.as_deref()
     }
 
     /// The admission token a policy client forwards.

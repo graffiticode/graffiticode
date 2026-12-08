@@ -26,6 +26,7 @@ import { OAuth2Client } from "google-auth-library";
 import { buildDataApi } from "./data.js";
 import { createApiAudit } from "./audit.js";
 import { buildCallerIdentity } from "./caller-identity.js";
+import { buildPreviewContexts } from "./preview-context.js";
 import { buildSigningLimiter, parseSigningLimitConfig } from "./signing-limit.js";
 import { requestContextMiddleware, runInRequestContext, withinRequestContext } from "@graffiticode/common/request-context";
 import { buildAllocateInvocation, buildMetadataIdToken } from "./invocations.js";
@@ -76,7 +77,10 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
   const identityMinter = callerIdToken !== undefined
     ? callerIdToken
     : (idToken ?? (process.env.K_SERVICE ? buildMetadataIdToken() : null));
-  const callerIdentity = buildCallerIdentity({ idToken: identityMinter });
+  // I3p: with Policy, each L0176 compile also carries the request's preview
+  // context (preview-context.js).
+  const previewContext = policyUrl ? buildPreviewContexts({ policyUrl, idToken }) : undefined;
+  const callerIdentity = buildCallerIdentity({ idToken: identityMinter, previewContext });
   const compile = buildCompile({ langCompile, callerIdentity });
   // The interpreter pass (plan B3): used only for languages declared in the
   // interpreter manifest and turned on with INTERPRETER_LNNNN.
