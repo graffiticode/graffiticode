@@ -11,14 +11,18 @@
 //   POLICY_SYSTEM_CONNECTIONS  optional backend -> system connection id (see config.js)
 //   SYSTEM_SIGNINGS_PER_MINUTE, SYSTEM_SIGNINGS_BURST  optional; this instance's bucket on
 //                           system preview mints (rate-limit.js; defaults 120 and 60)
-//   ITEM_AUTHORITY_URL      optional; the console's item-authority route (C5 decision 3,
-//                           item-authority.js), asked as this service's account with
-//                           an ID token for ITEM_AUTHORITY_AUDIENCE (default: the URL).
-//                           Absent: every item scope is refused item-authority-unavailable.
+//   ITEM_AUTHORITY_URL      required (I2.2); the console's item-authority route (C5
+//                           decision 3, item-authority.js), asked as this service's account
+//                           with an ID token for ITEM_AUTHORITY_AUDIENCE (default: the URL).
+//                           Both must be Graffiticode's registry itemAuthority, or this
+//                           service refuses to start (checkGraffiticodeItemAuthority).
 //   COMMAND_STAGING_BUCKET  optional; the bucket a capture's rendered PNG is staged in
 //                           (C5 decision 9, staging.js), written as this service's
 //                           account (objectCreator and objectViewer there only).
 //                           Absent: staging is refused unavailable.
+//   INSTALLATION_REGISTRY   the installation registry (I2.1, installations.js), a pinned
+//                           Secret Manager document; missing or invalid stops startup.
+//                           Its Policy callers must match POLICY_CALLERS' roles.
 //   PROTECTED_EXECUTION     optional; "disabled" hard-disables protected execution.
 //                           Otherwise controls/protected-execution in this database
 //                           decides, and a missing flag means off (see maintenance.js)
@@ -56,6 +60,7 @@ import {
 } from "./index.js";
 import { requireEnv, parseCallers, parseSystemConnections, refuseRemovedSettings, parseMinContractVersion, parseSystemSigningLimits, auditSink, createIdTokenSource } from "./config.js";
 import { createFirestoreApprovals, createFirestoreLeaseFence } from "./revisions.js";
+import { checkGraffiticodeItemAuthority, checkRegistryCallers, createInstallations, itemAuthoritiesFrom, loadInstallationRegistry } from "./installations.js";
 
 const env = process.env;
 const keyVersionName = requireEnv(env, "POLICY_KMS_KEY_VERSION");
@@ -69,6 +74,13 @@ refuseRemovedSettings(env);
 // Contract v2 (W4): 1 until the cutover raises it.
 const minContractVersion = parseMinContractVersion(env.POLICY_MIN_CONTRACT_VERSION);
 const systemSigning = parseSystemSigningLimits(env);
+// I2.1: the registry this instance runs under; nothing starts without it.
+const registry = loadInstallationRegistry(env);
+checkRegistryCallers(registry, callers);
+// I2.2: Graffiticode's item authority is its registry entry's, exactly.
+checkGraffiticodeItemAuthority(registry, env);
+const installations = createInstallations(registry);
+console.log(JSON.stringify({ event: "installation-registry", revision: registry.revision, installations: Object.keys(registry.installations) }));
 
 const app = admin.apps.length ? admin.app() : admin.initializeApp();
 const db = getFirestore(app, env.POLICY_FIRESTORE_DB || "policy");
@@ -95,6 +107,8 @@ const brokerAdmin = createBrokerAdminClient({ brokerUrl, idToken });
 const itemAuthority = env.ITEM_AUTHORITY_URL
   ? buildItemAuthority({ url: env.ITEM_AUTHORITY_URL, audience: env.ITEM_AUTHORITY_AUDIENCE || env.ITEM_AUTHORITY_URL, idToken })
   : null;
+// I2.2: every other installation's item authority, from its registry entry.
+const itemAuthorities = itemAuthoritiesFrom(registry, ({ url, audience }) => buildItemAuthority({ url, audience, idToken }));
 const storageAuth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/devstorage.read_write"] });
 const staging = env.COMMAND_STAGING_BUCKET
   ? buildStagingStore({
@@ -107,7 +121,10 @@ const staging = env.COMMAND_STAGING_BUCKET
   })
   : null;
 const policy = createPolicy({
+  // The same registry the routes resolve installations from (I2.1).
+  installations,
   itemAuthority,
+  itemAuthorities,
   staging,
   brokerReconcile: brokerAdmin.reconcile,
   signer,
@@ -139,7 +156,8 @@ const server = createPolicyApp({
   identifyCaller: createCallerIdentity({ verifyIdToken, audience: "urn:graffiticode:policy", callers }),
   verifyUser,
   publicJwks,
-  audit
+  audit,
+  installations
 });
 const port = Number(env.PORT || 8080);
 server.listen(port, () => console.log(`policy listening on ${port}`));

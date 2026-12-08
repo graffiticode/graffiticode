@@ -78,3 +78,35 @@ So 146 compile records contain an authored L0000 stage. Across them, authored st
   - Interpreted chains (for example an L0179 item over a data task) and connection chains aren't in that store, so they aren't counted.
   - So these counts understate how often data tasks run, and don't measure L0000 use in those chains.
 - **The six `use` tasks** describe L0000 only. They can't size the pre-existing schema-cache issue across the other kernel languages, which needs its own measurement.
+
+## The B drives (2026-12-07/08)
+
+`drives/`: each drive's report as the CLI wrote it. They hold counts, latencies, the failure and the budget used, and no ids, tokens or programs.
+- `drive-1-2026-12-07.json`: stopped at a `c7-off` cold expected-value check (the drive's L0002 fixture; #562).
+- `drive-2-2026-12-07.json`: gates failed on shape 3 (an interpreted L0000 stage cost the chain its whole-chain store; D1c, #564) and shape 4. Its report predates saved latency stats.
+- `drive-3-2026-12-08.json`: candidate `api-rmxdyvyl2-af9303`. Correctness, attribution and the non-exempt gates passed; the symmetric exempt gate failed with `c7-on` faster. **This result is kept as recorded.**
+- `drive-3-reevaluated.json`: the same report re-judged offline under the owner's amended, one-sided exempt rule (2026-12-08). It passes. This re-evaluation is not a new drive.
+- `isolation-1-2026-12-08.json`: cache isolation, run once (02:11:20Z, 39 s) from `8e95465e` after its seven CI checks, against the unchanged candidate and production `api-rmxdt0ck7-626d50`. It passed:
+  - 60 fresh chains, each read off → on → off with the expected value;
+  - the first `c7-on` read missed for all 50 chains with an L0000 stage;
+  - the second `c7-off` read hit for all 40 all-legacy chains;
+  - separate `rust-1` and `interp-1` compile documents for all 30 exempt or fallback chains;
+  - 0 of 230 requests answered 5xx, and every budget line was exactly at its cap.
+
+## Activation and closeout (2026-12-08)
+
+`closeout-2026-12-08.json` records the promotion of `api-rmxdyvyl2-af9303` (the staged image, not rebuilt) and the checks after it.
+
+**A re-baseline exception.** The first `promote` was refused by the drift check. The service had moved from generation 355 to 356 because the operator removed the stale tag `rmxduj1gf-116db2` after staging; that removal was approved, and the template and traffic were identical. The owner approved a one-time re-baseline: only the receipt's `stagedFingerprint` was updated, after a fresh read showed that exact state. The original receipt and evidence are preserved. The record holds the old and new fingerprint and receipt hashes. Every other promotion check ran unchanged.
+
+**After promotion:**
+- **Canary** `canary-hgsqk`: 33/33 (production runs report 33; tag runs add 3).
+- **Synthetic checks**, 9/9 on the second run: interpreted L0000 (shapes 1 and 2), fallback (3) and exempt upstream `use` (6), cold and repeat, plus a form-state compile. Totals: 30 of 30 api requests and at most 16 of 20 new task documents. The first run failed every check because of the operator script's own bug: it compared the reply envelope instead of `data.data`. Shape 4 didn't fit the remaining budget; it passed drive 3 and isolation on the candidate.
+- **Thumbnail capture and same-key replay**, through the database-read wrapper: 6/6.
+- **Log scan:** no 5xx responses and no error-severity entries since promotion.
+- **The `/form` purge** in Cloudflare is the owner's step; no Cloudflare credentials are in the operator environment.
+
+No Policy release or IAM grant was part of this. The legacy command stays held.
+
+Operator verification, not independent review.
+

@@ -5,6 +5,7 @@ import { buildGetTasks } from "./tasks.js";
 import { renderReadAuth, requireReadOnlyChain } from "../render-grant.js";
 import {
   buildHttpHandler,
+  createSuccessResponse,
   parseIdsFromRequest,
   parseOriginFromRequest,
   parseConnectionId,
@@ -27,78 +28,86 @@ const checkLangParam = async ({ lang, pingLang, uid }) => {
   return lang;
 };
 
+// Where a view of this request is served: the language host's base URL and
+// the query its /form page is opened with. GET /form redirects there and
+// GET /form/origin names its origin, from this one path so the two can't
+// disagree (a host checking the View's messages trusts that origin).
+const resolveFormTarget = async ({ req, getTasks, pingLang, getBaseUrlForLanguage }) => {
+  const ids = parseIdsFromRequest(req);
+  const params = new URLSearchParams();
+  if (req.auth.token) {
+    params.set("access_token", req.auth.token);
+  }
+  const origin = parseOriginFromRequest(req);
+  if (origin) {
+    params.set("origin", origin);
+  }
+  // A view through a connection (the caller's stored result) or of a
+  // publication. The View reads these from its own URL for its data load.
+  const connection = parseConnectionId(req.query.connection, { auth: req.auth.context });
+  const publication = parsePublicationId(req.query.publication);
+  if (connection && publication) {
+    throw new InvalidArgumentError("choose a connection or a publication, not both");
+  }
+  const protocol = req.headers.host.indexOf("localhost") !== -1 && "http" || "https";
+  let lang;
+  if (ids.length === 1) {
+    const id = ids[0];
+    const dataParams = new URLSearchParams();
+    dataParams.set("id", id);
+    if (req.auth.token) {
+      dataParams.set("access_token", req.auth.token);
+    }
+    if (connection) {
+      params.set("connection", connection);
+      dataParams.set("connection", connection);
+    }
+    if (publication) {
+      params.set("publication", publication);
+      dataParams.set("publication", publication);
+    }
+    // Under a render grant, the pinned chain's tasks are read under its
+    // subject's ACLs, and nothing else is (render-grant.js).
+    const auth = req.renderGrant ? renderReadAuth(req.renderGrant) : req.auth.context;
+    const tasks = await getTasks({ auth, ids, req });
+    if (req.renderGrant) requireReadOnlyChain(tasks);
+    lang = tasks[0].lang;
+    // With a compile generation active, an L0158 item renders in L0176's
+    // View, which signs its preview through Broker for L0176's host, and
+    // reads the item's data under that generation (generation.js). Unset,
+    // nothing changes.
+    const generation = getActiveGeneration();
+    if (generation && allInGenerationLang(tasks)) {
+      // L0158 isn't connectable; a connection must not reach L0176's View
+      // with an L0158 item.
+      if (connection) {
+        throw new InvalidArgumentError(`L${GENERATION_LANG} items can't be viewed through a connection`);
+      }
+      lang = RENDER_LANG;
+      dataParams.set("generation", generation);
+    }
+    // The switch generations the item's data is answered under (B4), so the
+    // data URL names its namespace and a new one is a new URL. None set, the
+    // URL is as before.
+    const suffix = languageGenerationSuffix(tasks, getLanguageGenerations());
+    if (suffix) {
+      dataParams.set("generations", suffix);
+    }
+    params.set("id", id);
+    params.set("url", `${protocol}://${req.headers.host}/data?${dataParams.toString()}`);
+  } else {
+    throw new InvalidArgumentError("Missing or invalid parameters");
+  }
+  const uid = req.auth?.uid;
+  lang = await checkLangParam({ lang, pingLang, uid });
+  const baseUrl = await getBaseUrlForLanguage(lang, { uid });
+  return { baseUrl, params };
+};
+
 const buildGetFormHandler = ({ pingLang, getBaseUrlForLanguage }) => ({ taskStorer }) => {
   const getTasks = buildGetTasks({ taskStorer });
   return buildHttpHandler(async (req, res) => {
-    const ids = parseIdsFromRequest(req);
-    const params = new URLSearchParams();
-    if (req.auth.token) {
-      params.set("access_token", req.auth.token);
-    }
-    const origin = parseOriginFromRequest(req);
-    if (origin) {
-      params.set("origin", origin);
-    }
-    // A view through a connection (the caller's stored result) or of a
-    // publication. The View reads these from its own URL for its data load.
-    const connection = parseConnectionId(req.query.connection, { auth: req.auth.context });
-    const publication = parsePublicationId(req.query.publication);
-    if (connection && publication) {
-      throw new InvalidArgumentError("choose a connection or a publication, not both");
-    }
-    const protocol = req.headers.host.indexOf("localhost") !== -1 && "http" || "https";
-    let lang;
-    if (ids.length === 1) {
-      const id = ids[0];
-      const dataParams = new URLSearchParams();
-      dataParams.set("id", id);
-      if (req.auth.token) {
-        dataParams.set("access_token", req.auth.token);
-      }
-      if (connection) {
-        params.set("connection", connection);
-        dataParams.set("connection", connection);
-      }
-      if (publication) {
-        params.set("publication", publication);
-        dataParams.set("publication", publication);
-      }
-      // Under a render grant, the pinned chain's tasks are read under its
-      // subject's ACLs, and nothing else is (render-grant.js).
-      const auth = req.renderGrant ? renderReadAuth(req.renderGrant) : req.auth.context;
-      // @ts-expect-error TS-MIGRATE: checkJs infers a destructured parameter's type from its default; optional fields read as missing
-      const tasks = await getTasks({ auth, ids, req });
-      if (req.renderGrant) requireReadOnlyChain(tasks);
-      lang = tasks[0].lang;
-      // With a compile generation active, an L0158 item renders in L0176's
-      // View, which signs its preview through Broker for L0176's host, and
-      // reads the item's data under that generation (generation.js). Unset,
-      // nothing changes.
-      const generation = getActiveGeneration();
-      if (generation && allInGenerationLang(tasks)) {
-        // L0158 isn't connectable; a connection must not reach L0176's View
-        // with an L0158 item.
-        if (connection) {
-          throw new InvalidArgumentError(`L${GENERATION_LANG} items can't be viewed through a connection`);
-        }
-        lang = RENDER_LANG;
-        dataParams.set("generation", generation);
-      }
-      // The switch generations the item's data is answered under (B4), so the
-      // data URL names its namespace and a new one is a new URL. None set, the
-      // URL is as before.
-      const suffix = languageGenerationSuffix(tasks, getLanguageGenerations());
-      if (suffix) {
-        dataParams.set("generations", suffix);
-      }
-      params.set("id", id);
-      params.set("url", `${protocol}://${req.headers.host}/data?${dataParams.toString()}`);
-    } else {
-      throw new InvalidArgumentError("Missing or invalid parameters");
-    }
-    const uid = req.auth?.uid;
-    lang = await checkLangParam({ lang, pingLang, uid });
-    const baseUrl = await getBaseUrlForLanguage(lang, { uid });
+    const { baseUrl, params } = await resolveFormTarget({ req, getTasks, pingLang, getBaseUrlForLanguage });
     const formUrl = `${baseUrl}/form?${params.toString()}`;
     // The redirect names the chain's current generations in its data URL, so it
     // must never be kept: a CDN that cached it (Cloudflare did, for an hour, the
@@ -109,9 +118,25 @@ const buildGetFormHandler = ({ pingLang, getBaseUrlForLanguage }) => ({ taskStor
   });
 };
 
+// GET /form/origin: the origin GET /form would redirect this request to, so a
+// host embedding the View can accept its postMessages from that origin alone.
+// Same parameters and authorization as /form. Not under a render grant: the
+// grant's allowlist names /form and /data only (render-grant.js), and a host
+// verifying messages is a signed-in console, not a grant holder.
+const buildGetFormOriginHandler = ({ pingLang, getBaseUrlForLanguage }) => ({ taskStorer }) => {
+  const getTasks = buildGetTasks({ taskStorer });
+  return buildHttpHandler(async (req, res) => {
+    const { baseUrl } = await resolveFormTarget({ req, getTasks, pingLang, getBaseUrlForLanguage });
+    // Like the redirect, it follows generation and override flags: never kept.
+    res.set("Cache-Control", "no-store");
+    res.status(200).json(createSuccessResponse({ data: { origin: new URL(baseUrl).origin } }));
+  });
+};
+
 export const buildFormRouter = ({ pingLang, getBaseUrlForLanguage }) => ({ taskStorer }) => {
   // @ts-expect-error TS-MIGRATE: express Router is callable; its types reject `new`
   const router = new Router();
   router.get("/", buildGetFormHandler({ pingLang, getBaseUrlForLanguage })({ taskStorer }));
+  router.get("/origin", buildGetFormOriginHandler({ pingLang, getBaseUrlForLanguage })({ taskStorer }));
   return router;
 };

@@ -193,6 +193,14 @@ export const REASON_CATEGORIES: Readonly<Record<string, FailureCategory>> = Obje
   ...cat("permission", ["item-not-found"]),
   ...cat("conflict", ["item-ambiguous"]),
   ...cat("unavailable", ["item-authority-unavailable"]),
+  // Installation boundary I2.1 (docs/installation-boundary-plan.md): a
+  // connection or grant from another installation; an attested installation
+  // the registry doesn't list; an anonymous allocation outside Graffiticode
+  // (owner decision 1, 2026-12-07); a capability not yet scoped by
+  // installation, refused for every other one until its own slice (item
+  // resources until I2b).
+  ...cat("permission", ["connection-installation-mismatch", "installation-unknown", "anonymous-not-allowed"]),
+  ...cat("unavailable", ["item-scope-unavailable"]),
   // C5 slice 3b: a bound item's occurrence minted before its reservation.
   ...cat("conflict", ["occurrence-not-reserved"]),
   ...cat("conflict", ["staging-unavailable", "precondition-contention"]),

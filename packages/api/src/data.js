@@ -1,5 +1,6 @@
 import { taskRequiresProtected, artifactRegistryVersion } from "@graffiticode/common/protected-registry";
 import { commandOnlyChain, scopesEnabled } from "./commands/bridge.js";
+import { HttpError, InvalidArgumentError, NotFoundError, UnavailableError } from "./errors/http.js";
 import { InvocationRefused } from "./invocations.js";
 import { buildReadArtifact, buildReadPublished } from "./read.js";
 import { ArtifactConflict } from "./storage/artifacts.js";
@@ -16,7 +17,7 @@ import { chainGenerations, checkGeneration, checkGenerationWithDataTask, compile
 import { INTERPRETER_DECLARATIONS, interpreterLangFor } from "@graffiticode/common/interpreter-manifest";
 import {
   NO_STORE, PERMANENT, authorityFor, combineRestrictions, getInterpreterLanguages as readInterpreterLanguages,
-  interpretedRestrictions, legacyOnlyTask, legacyRestrictions, permanent, sharable, stageCacheKey, withoutStageMetadata,
+  interpretedRestrictions, l0000FallsBack, legacyOnlyTask, legacyRestrictions, permanent, sharable, stageCacheKey, withoutStageMetadata,
 } from "./interpret.js";
 
 // A result with a blocking error: any error but a warning or a note
@@ -37,6 +38,85 @@ const hasBlockingError = out =>
 // have happened). Without it, the call is taken as a write with no record.
 // The shared builder (common/public-error diagnosticFor, step 4c).
 const failedWith = (message, code, category = undefined, recovery = {}) => diagnosticFor(message, code, { category, ...recovery });
+
+// The model of an interpreted stage's program (interpreter plan B3), shared by
+// GET /data (interpretStage) and GET /model: from the model cache when it may
+// be shared (model-cache.js), never for a user testing an override; otherwise
+// the language's `form: "model"` compile. A model is the program compiled with
+// no input, so it reads no other stage and runs nothing. A reply is kept only
+// when nothing in it blocks, it carries a model with a digest, and it names the
+// revision that compiled it. `timed` wraps the compile, for interpretStage's log.
+export const modelForStage = async ({
+  interpreter, modelCache, lang, code, options, authToken, uid, baseUrl, generation, overriding,
+  timed = (_name, call) => call(),
+}) => {
+  const key = modelCache && !overriding ? modelCacheKey({ lang, code, options, baseUrl, generation }) : null;
+  const cached = key ? modelCache.get(key) : null;
+  const compiled = cached ?? await timed("model", () => interpreter.model({ lang, code, auth: authToken, options, uid, baseUrl }));
+  if (key && !cached && !hasBlockingError(compiled) && typeof compiled?.model?.digest === "string" && typeof compiled.revision === "string") {
+    const warnings = Array.isArray(compiled.errors) ? compiled.errors : [];
+    modelCache.put(key, { model: compiled.model, revision: compiled.revision, ...(warnings.length ? { errors: warnings } : {}) });
+  }
+  return { compiled, key, cached, cache: key ? (cached ? "hit" : "miss") : "skip" };
+};
+
+// GET /model (console Model tab, plan PR B): one stage's model, never its
+// data. Stage 0 is the chain's head. Only an interpreter-active stage has a
+// model to inspect: any other answers available: false, and nothing is
+// compiled or interpreted, upstream stages included. A completed inspection
+// is a result (diagnostics in `errors`, `model` null when one blocks); a
+// failed request throws.
+const buildInspectModel = ({ interpreter, modelCache, langOverrideStorer, getLanguageGenerations, getInterpreterLanguages }) =>
+  async ({ taskStorer, id, stage = 0, auth, authToken }) => {
+    const tasks = await taskStorer.get({ id, auth });
+    if (!tasks) throw new NotFoundError("Task not found");
+    if (!Number.isInteger(stage) || stage < 0 || stage >= tasks.length) {
+      throw new InvalidArgumentError(`stage must be an integer from 0 to ${tasks.length - 1}`);
+    }
+    const task = tasks[stage];
+    const lang = normalizeLang(task.lang);
+    const about = { lang: `L${lang}`, taskId: id, stage, stageCount: tasks.length };
+    const interpreterLangs = interpreter ? getInterpreterLanguages() : new Set();
+    if (!interpreterLangs.has(lang)) {
+      return { available: false, reason: "model-inspection-unsupported", ...about, kind: null, revision: null, digest: null, model: null, errors: [] };
+    }
+    // Routed and cached exactly as /data routes and caches the same stage.
+    const uid = auth?.uid;
+    const override = uid && langOverrideStorer ? await langOverrideStorer.get({ uid }) : undefined;
+    const { compiled } = await modelForStage({
+      interpreter,
+      modelCache,
+      lang,
+      code: task.code,
+      options: undefined,
+      authToken,
+      uid,
+      baseUrl: bindingFor(override?.bindings, task.lang),
+      generation: getLanguageGenerations()[lang] ?? null,
+      overriding: hasBindings(override),
+    });
+    if (compiled?.notSent || compiled?.responseLost) throw new UnavailableError(`stage s${stage}'s compiler didn't answer`);
+    // A refusal (a 4xx the language answered: the caller's token, a malformed
+    // request) says nothing about the program, so it is never reported as its
+    // diagnostics: the request fails with the refusal's status and reason, and
+    // so its category (lang/compile.js refusalEnvelope).
+    if (compiled?.refused) {
+      const refusal = Array.isArray(compiled.errors) ? compiled.errors[0] ?? {} : {};
+      throw new HttpError({
+        code: Number.isInteger(refusal.status) ? refusal.status : 502,
+        message: typeof refusal.message === "string" ? refusal.message : `stage s${stage}'s compiler refused the call`,
+        reason: typeof refusal.code === "string" ? refusal.code : undefined,
+      });
+    }
+    const errors = Array.isArray(compiled?.errors) ? compiled.errors : [];
+    const revision = typeof compiled?.revision === "string" ? compiled.revision : null;
+    if (hasBlockingError(compiled)) {
+      return { available: true, ...about, kind: null, revision, digest: null, model: null, errors };
+    }
+    const model = compiled?.model;
+    if (!model || typeof model.digest !== "string") throw new UnavailableError(`stage s${stage}'s compiler returned no model`);
+    return { available: true, ...about, kind: model.kind === "value" ? "value" : "plan", revision, digest: model.digest, model, errors };
+  };
 
 const ARTIFACT_WRITE_ATTEMPTS = 3;
 const ARTIFACT_RETRY_MS = 100;
@@ -337,7 +417,11 @@ const buildGetData = ({
     // class or authority. Its stages use the stage cache instead.
     // L0000's JSON data-task shape and its `use` programs never are (C7,
     // interpret.js legacyOnlyTask).
-    const isInterpreted = task => !connectionId && interpreterLangs.has(normalizeLang(task.lang)) && !legacyOnlyTask(task);
+    const interpretable = task => !connectionId && interpreterLangs.has(normalizeLang(task.lang)) && !legacyOnlyTask(task);
+    // And L0000 not in a chain whose only other languages are legacy (C7 D1c,
+    // interpret.js l0000FallsBack): it would cost that chain its whole-chain store.
+    const l0000Legacy = l0000FallsBack(tasks, interpretable);
+    const isInterpreted = task => interpretable(task) && !(l0000Legacy && normalizeLang(task.lang) === "0000");
     const interpretedChain = tasks.some(isInterpreted);
     const bypassCache =
       overriding || Boolean(refresh) || Boolean(connectionId) || requiresProtected || interpretedChain;
@@ -487,16 +571,24 @@ const buildGetData = ({
       const record = { stage, lang, interpreterLang, mode, run: "interpret", ms };
       const failure = (message, code) =>
         ({ out: { data: null, errors: [failedWith(message, code)] }, own: NO_STORE, baseUrl, record: { ...record, cache: "skip", outcome: code } });
-      // The model, from the model cache when it may be shared (model-cache.js): never for a
-      // user testing an override. A protected task's model may be (C6 part 2): a model is
-      // the program, compiled without running anything, so it carries no signature, and
-      // an interpreted stage is never through a connection, so no admission is skipped.
-      const modelKey = modelCache && !overriding
-        ? modelCacheKey({ lang, code: task.code, options, baseUrl: modelBaseUrl, generation: generations[lang] ?? null })
-        : null;
-      const cachedModel = modelKey ? modelCache.get(modelKey) : null;
-      record.modelCache = modelKey ? (cachedModel ? "hit" : "miss") : "skip";
-      const compiled = cachedModel ?? await timed("model", () => interpreter.model({ lang, code: task.code, auth: authToken, options, uid, baseUrl: modelBaseUrl }));
+      // The model (modelForStage). A protected task's model may be cached (C6 part 2): a
+      // model is the program, compiled without running anything, so it carries no
+      // signature, and an interpreted stage is never through a connection, so no
+      // admission is skipped.
+      const { compiled, key: modelKey, cached: cachedModel, cache: modelCacheState } = await modelForStage({
+        interpreter,
+        modelCache,
+        lang,
+        code: task.code,
+        options,
+        authToken,
+        uid,
+        baseUrl: modelBaseUrl,
+        generation: generations[lang] ?? null,
+        overriding,
+        timed,
+      });
+      record.modelCache = modelCacheState;
       if (compiled?.notSent) return failure(`Error: stage ${stage}'s compiler call was never sent`, "compile-not-sent");
       if (compiled?.responseLost) return failure(`Error: stage ${stage}'s compiler didn't answer`, "compile-response-lost");
       // A blocking diagnostic stops the stage; warnings and notes don't
@@ -511,8 +603,6 @@ const buildGetData = ({
       // The model's kind, for the B5 usage gate's counts by kind (plan, "Gates for B5 and B6").
       record.kind = model.kind === "value" ? "value" : "plan";
       const revision = typeof compiled.revision === "string" ? compiled.revision : null;
-      // Only a model that names the revision that compiled it is kept.
-      if (modelKey && !cachedModel && revision) modelCache.put(modelKey, { model, revision, ...(modelWarnings.length ? { errors: modelWarnings } : {}) });
       // The stage cache is shared: never for a user testing an override, never
       // without the revision that keys it, and only for input that may itself
       // be shared (not private or no-store, and not expired). A protected task's
@@ -603,6 +693,8 @@ const buildGetData = ({
         // its input's, on a cache hit as on a fresh result.
         upstream = combineRestrictions(upstream, own);
         await onStage({ ...record, own, result: upstream });
+        // ?evidence=generations: what this stage did, attributable to this request.
+        if (evidence) (evidence.stages ??= []).push({ stage: record.stage, lang: record.lang, run: "interpret", cache: record.cache });
         // A declared stage's no-store result never feeds another stage
         // (design §5 rule 2): what it carries (a signature, say) must not
         // reach a compiler that could keep or pass it on. Only legacy stages
@@ -699,6 +791,7 @@ const buildGetData = ({
       const own = legacyRestrictions(out);
       upstream = combineRestrictions(upstream, own);
       if (interpretedChain) await onStage({ stage: `s${index}`, lang: normalizeLang(lang), run: "legacy", cache: "skip", own, result: upstream });
+      if (evidence) (evidence.stages ??= []).push({ stage: `s${index}`, lang: normalizeLang(lang), run: "legacy" });
       // Before L0176 is upgraded (plan C6), every chain where a no-store
       // stage's output feeds another stage is recorded, to confirm none
       // relies on a signed intermediate.
@@ -840,6 +933,7 @@ export const buildDataApi = ({
   onStage = logStage, now = Date.now, commandEnvelope = null, commandBridge = null
 }) => {
   return {
-    get: buildGetData({ compile, langOverrideStorer, validateOutput, allocateInvocation, artifactStorer, publications, audit, chainAdmission, admissionWanted, getActiveGeneration, getLanguageGenerations, interpreter, stageResults, modelCache, getInterpreterLanguages, declarations, onStage, now, commandEnvelope, commandBridge })
+    get: buildGetData({ compile, langOverrideStorer, validateOutput, allocateInvocation, artifactStorer, publications, audit, chainAdmission, admissionWanted, getActiveGeneration, getLanguageGenerations, interpreter, stageResults, modelCache, getInterpreterLanguages, declarations, onStage, now, commandEnvelope, commandBridge }),
+    model: buildInspectModel({ interpreter, modelCache, langOverrideStorer, getLanguageGenerations, getInterpreterLanguages })
   };
 };

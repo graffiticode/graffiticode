@@ -59,6 +59,10 @@
       "category": "conflict",
       "status": 409
     },
+    "anonymous-not-allowed": {
+      "category": "permission",
+      "status": 403
+    },
     "args-mismatch": {
       "category": "malformed",
       "status": 400
@@ -228,6 +232,10 @@
       "status": 403,
       "recovery": "change-connection"
     },
+    "connection-installation-mismatch": {
+      "category": "permission",
+      "status": 403
+    },
     "connection-not-found": {
       "category": "permission",
       "status": 403,
@@ -293,6 +301,10 @@
       "category": "malformed",
       "status": 400
     },
+    "installation-unknown": {
+      "category": "permission",
+      "status": 403
+    },
     "intent-mismatch": {
       "category": "permission",
       "status": 403
@@ -324,6 +336,10 @@
     "item-not-found": {
       "category": "permission",
       "status": 403
+    },
+    "item-scope-unavailable": {
+      "category": "unavailable",
+      "status": 503
     },
     "kind-mismatch": {
       "category": "malformed",

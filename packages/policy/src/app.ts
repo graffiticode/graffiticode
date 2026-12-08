@@ -66,6 +66,13 @@
 //   DELETE /v1/shared/:id                        console  the recipient leaves
 //   POST   /v1/grants/claim                      console  { emailHashes } pending grants for the user's emails
 //   GET  /v1/jwks      anyone     the public keys that verify policy tokens
+//   GET  /v1/installations anyone { revision }  the installation registry revision this instance runs under (I2.1)
+//
+// Installations (I2.1, installations.js): a gateway route acts for the
+// installation the API attests in X-Graffiticode-Installation (absent:
+// Graffiticode), a console route for the caller's own registry entry. A
+// worker says it knows installations with `installations: 1` (allocation,
+// repair, lease, commands-due), as it says `scopes: 1`.
 //   GET  /v1/protected-execution  anyone  { enabled, source } (maintenance.js)
 
 import { Router } from "express";
@@ -74,6 +81,7 @@ import { UnauthenticatedError, UnauthorizedError, UnavailableError } from "@graf
 import { classify } from "@graffiticode/common/failures";
 import { PolicyDenied, PolicyMaintenance, PolicyUnavailable } from "./policy.js";
 import { withPublicFields } from "@graffiticode/common/public-error";
+import { INSTALLATION_HEADER, createInstallations } from "./installations.js";
 
 const ROUTE_ROLES = Object.freeze({
   invocations: ["gateway"],
@@ -128,7 +136,7 @@ export const verifyUserWithRetry = (verifyUser, { timeoutMs = 5000 } = {}) => as
   }
 };
 
-export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, publicJwks, audit, log = line => console.warn(line) }) => {
+export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, publicJwks, audit, installations = createInstallations(), log = line => console.warn(line) }) => {
   const authorize = route => async req => {
     let caller;
     try {
@@ -206,44 +214,75 @@ export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, p
     }
   };
 
+  // A gateway request's installation (attested) and a console caller's
+  // (registered). An unknown one is refused before any decision, audited.
+  // Called inside `decide`, so the refusal has the usual body.
+  const refuseInstallation = async (route, reason) => {
+    await audit({ event: route, outcome: "denied", reason });
+    throw new PolicyDenied(reason);
+  };
+  const gatewayInstallation = async (req, caller, route) => {
+    const { context, refusal } = installations.gateway(caller, req.get(INSTALLATION_HEADER) ?? undefined);
+    if (refusal) return refuseInstallation(route, refusal);
+    return context;
+  };
+  const consoleInstallation = async (caller, route) => {
+    const { installation, refusal } = installations.console(caller);
+    if (refusal) return refuseInstallation(route, refusal);
+    return installation;
+  };
+  const capability = value => (value === undefined ? 0 : Number(value));
+
   // express's Router is callable; its types reject `new`, which works.
   const router = new (Router as unknown as new () => ReturnType<typeof Router>)();
   router.post("/invocations", buildHttpHandler(async (req, res) => {
     const caller = await authorize("invocations")(req);
     const u = await user(req);
     const { connectionId, taskId, inputDigest, idempotencyKey = null, admission = false } = req.body ?? {};
-    await decide(res, () => policy.allocateInvocation({ caller, user: u, connectionId, taskId, inputDigest, idempotencyKey, admission }));
+    await decide(res, async () => {
+      const { installation } = await gatewayInstallation(req, caller, "invocation");
+      return policy.allocateInvocation({ caller, user: u, connectionId, taskId, inputDigest, idempotencyKey, admission, installation });
+    });
   }));
   // Commands (B5). Only allocation reads a user token.
   router.post("/commands", buildHttpHandler(async (req, res) => {
     const caller = await authorize("commands")(req);
-    const { connectionId = null, taskId, inputDigest, idempotencyKey, lang, request, worker, create = true, anonymous = false, scopes = 0 } = req.body ?? {};
+    const { connectionId = null, taskId, inputDigest, idempotencyKey, lang, request, worker, create = true, anonymous = false, scopes = 0, installations: knows = 0 } = req.body ?? {};
     // C5 (decision 4): an anonymous capture, from the bridge, carries no user
     // token; any token that is present must still verify.
     const u = anonymous === true ? await optionalUser(req) : await user(req);
     res.set("Cache-Control", "no-store");
-    await decide(res, () => policy.allocateCommand({ caller, user: u, connectionId, taskId, inputDigest, idempotencyKey, lang, request, worker, create, anonymous, scopes }));
+    await decide(res, async () => {
+      const { installation } = await gatewayInstallation(req, caller, "command");
+      return policy.allocateCommand({ caller, user: u, connectionId, taskId, inputDigest, idempotencyKey, lang, request, worker, create, anonymous, scopes, installation, installations: knows });
+    });
   }));
   // A repair of the command (B6 slice 3): reads the user's token, as
   // allocation does.
   router.post("/commands/:id/repairs", buildHttpHandler(async (req, res) => {
     const caller = await authorize("commands")(req);
     const u = await user(req);
-    const { idempotencyKey, occurrences = null, worker } = req.body ?? {};
+    const { idempotencyKey, occurrences = null, worker, installations: knows = 0 } = req.body ?? {};
     res.set("Cache-Control", "no-store");
-    await decide(res, () => policy.allocateRepair({ caller, user: u, commandId: req.params.id, idempotencyKey, occurrences, worker }));
+    await decide(res, async () => {
+      const { installation } = await gatewayInstallation(req, caller, "command-repair");
+      return policy.allocateRepair({ caller, user: u, commandId: req.params.id, idempotencyKey, occurrences, worker, installation, installations: knows });
+    });
   }));
   router.post("/commands/:id/lease", buildHttpHandler(async (req, res) => {
     const caller = await authorize("commands")(req);
-    const { worker, generation, takeOver = false, recording = 0, repairs = 0, scopes = 0 } = req.body ?? {};
+    const { worker, generation, takeOver = false, recording = 0, repairs = 0, scopes = 0, installations: knows = 0 } = req.body ?? {};
     res.set("Cache-Control", "no-store");
-    await decide(res, () => policy.leaseCommand({ caller, commandId: req.params.id, worker, generation, takeOver, recording, repairs, scopes }));
+    await decide(res, () => policy.leaseCommand({ caller, commandId: req.params.id, worker, generation, takeOver, recording, repairs, scopes, installations: knows }));
   }));
   router.get("/commands/:id", buildHttpHandler(async (req, res) => {
     const caller = await authorize("commands")(req);
     const u = await optionalUser(req);
     res.set("Cache-Control", "no-store");
-    await decide(res, () => policy.getCommand({ caller, user: u, commandId: req.params.id }));
+    await decide(res, async () => {
+      const { installation, attested } = await gatewayInstallation(req, caller, "command-read");
+      return policy.getCommand({ caller, user: u, commandId: req.params.id, installation, attested });
+    });
   }));
   const write = (fn, args = req => ({})) => buildHttpHandler(async (req, res) => {
     const caller = await authorize("commands")(req);
@@ -289,7 +328,8 @@ export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, p
     const recording = req.query.recording === undefined ? 0 : Number(req.query.recording);
     const repairs = req.query.repairs === undefined ? 0 : Number(req.query.repairs);
     const scopes = req.query.scopes === undefined ? 0 : Number(req.query.scopes);
-    await decide(res, () => policy.dueCommands({ caller, limit, recording, repairs, scopes }));
+    const knows = capability(req.query.installations);
+    await decide(res, () => policy.dueCommands({ caller, limit, recording, repairs, scopes, installations: knows }));
   }));
   router.post("/command-occurrences", buildHttpHandler(async (req, res) => {
     const caller = await authorize("command-compiler")(req);
@@ -326,7 +366,10 @@ export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, p
     const caller = await authorize("commands")(req);
     res.set("Cache-Control", "no-store");
     const stage = typeof req.query.stage === "string" ? req.query.stage : null;
-    await decide(res, () => policy.commandRead({ caller, commandId: req.params.id, what: req.params.what, stage }));
+    await decide(res, async () => {
+      const { installation, attested } = await gatewayInstallation(req, caller, "command-read");
+      return policy.commandRead({ caller, commandId: req.params.id, what: req.params.what, stage, installation, attested });
+    });
   }));
   // Chain admission (W4): the invocation's plan, if any, before a retry
   // resolves compiler URLs; and one decision for every stage of the chain.
@@ -335,29 +378,44 @@ export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, p
     const u = await user(req);
     const { invocationToken } = req.body ?? {};
     res.set("Cache-Control", "no-store");
-    await decide(res, () => policy.planLookup({ caller, user: u, invocationToken }));
+    await decide(res, async () => {
+      const { installation } = await gatewayInstallation(req, caller, "plan-lookup");
+      return policy.planLookup({ caller, user: u, invocationToken, installation });
+    });
   }));
   router.post("/admissions", buildHttpHandler(async (req, res) => {
     const caller = await authorize("admissions")(req);
     const u = await user(req);
     const { invocationToken, taskIds, stages } = req.body ?? {};
     res.set("Cache-Control", "no-store");
-    await decide(res, () => policy.admit({ caller, user: u, invocationToken, taskIds, stages }));
+    await decide(res, async () => {
+      const { installation } = await gatewayInstallation(req, caller, "admission");
+      return policy.admit({ caller, user: u, invocationToken, taskIds, stages, installation });
+    });
   }));
   router.post("/publications", buildHttpHandler(async (req, res) => {
     const caller = await authorize("publications")(req);
     const u = await user(req);
     const { connectionId, taskId, lang, artifactInvocationId } = req.body ?? {};
-    await decide(res, () => policy.createPublication({ caller, user: u, connectionId, taskId, lang, artifactInvocationId }));
+    await decide(res, async () => {
+      const { installation } = await gatewayInstallation(req, caller, "publication-create");
+      return policy.createPublication({ caller, user: u, connectionId, taskId, lang, artifactInvocationId, installation });
+    });
   }));
   router.delete("/publications/:id", buildHttpHandler(async (req, res) => {
     const caller = await authorize("publications")(req);
     const u = await user(req);
-    await decide(res, () => policy.deletePublication({ caller, user: u, publicationId: req.params.id }));
+    await decide(res, async () => {
+      const { installation } = await gatewayInstallation(req, caller, "publication-delete");
+      return policy.deletePublication({ caller, user: u, publicationId: req.params.id, installation });
+    });
   }));
   router.post("/publications/:id/view", buildHttpHandler(async (req, res) => {
     const caller = await authorize("publications")(req);
-    await decide(res, () => policy.authorizeView({ caller, publicationId: req.params.id }));
+    await decide(res, async () => {
+      const { installation } = await gatewayInstallation(req, caller, "publication-view");
+      return policy.authorizeView({ caller, publicationId: req.params.id, installation });
+    });
   }));
   router.post("/snapshot", buildHttpHandler(async (req, res) => {
     const caller = await authorize("snapshot")(req);
@@ -388,29 +446,30 @@ export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, p
   const manage = handler => buildHttpHandler(async (req, res) => {
     const caller = await authorize("connections")(req);
     const u = await user(req);
-    await decide(res, () => handler({ caller, user: u, body: req.body ?? {}, id: req.params.id }));
+    await decide(res, async () => handler({ caller, user: u, body: req.body ?? {}, id: req.params.id, installation: await consoleInstallation(caller, "connections") }));
   });
-  router.get("/connections", manage(({ caller, user }) => manager.list({ caller, user })));
+  router.get("/connections", manage(({ caller, user, installation }) => manager.list({ caller, user, installation })));
   // Reconciliation (WRITE-02, W5): the console, for the signed-in user's save.
-  router.post("/receipts/reconcile", manage(({ caller, user, body }) => policy.reconcile({
-    caller, user, connectionId: body.connectionId, itemId: body.itemId ?? null, idempotencyKey: body.idempotencyKey ?? null, invocationId: body.invocationId ?? null,
+  router.post("/receipts/reconcile", manage(({ caller, user, body, installation }) => policy.reconcile({
+    caller, user, connectionId: body.connectionId, itemId: body.itemId ?? null, idempotencyKey: body.idempotencyKey ?? null, invocationId: body.invocationId ?? null, installation,
   })));
-  router.post("/connections", manage(({ caller, user, body }) =>
-    manager.create({ caller, user, backend: body.backend, label: body.label ?? null, credential: body.credential })));
-  router.post("/connections/:id/rotate", manage(({ caller, user, id, body }) =>
-    manager.rotate({ caller, user, connectionId: id, credential: body.credential })));
-  router.post("/connections/:id/disable", manage(({ caller, user, id }) =>
-    manager.disable({ caller, user, connectionId: id })));
-  router.delete("/connections/:id", manage(({ caller, user, id }) =>
-    manager.remove({ caller, user, connectionId: id })));
-  router.get("/connections/:id/shareable", manage(({ caller, user, id }) => manager.shareable({ caller, user, connectionId: id })));
-  router.get("/connections/:id/functions", manage(({ caller, user, id }) => manager.functions({ caller, user, connectionId: id })));
-  router.put("/connections/:id/owner-permissions", manage(({ caller, user, id, body }) =>
-    manager.setOwnerPermissions({ caller, user, connectionId: id, permissions: body.permissions ?? null })));
-  router.get("/connections/:id/grants", manage(({ caller, user, id }) => manager.grants({ caller, user, connectionId: id })));
-  router.post("/connections/:id/grants", manage(({ caller, user, id, body }) => manager.share({
+  router.post("/connections", manage(({ caller, user, body, installation }) =>
+    manager.create({ caller, user, backend: body.backend, label: body.label ?? null, credential: body.credential, installation })));
+  router.post("/connections/:id/rotate", manage(({ caller, user, id, body, installation }) =>
+    manager.rotate({ caller, user, connectionId: id, credential: body.credential, installation })));
+  router.post("/connections/:id/disable", manage(({ caller, user, id, installation }) =>
+    manager.disable({ caller, user, connectionId: id, installation })));
+  router.delete("/connections/:id", manage(({ caller, user, id, installation }) =>
+    manager.remove({ caller, user, connectionId: id, installation })));
+  router.get("/connections/:id/shareable", manage(({ caller, user, id, installation }) => manager.shareable({ caller, user, connectionId: id, installation })));
+  router.get("/connections/:id/functions", manage(({ caller, user, id, installation }) => manager.functions({ caller, user, connectionId: id, installation })));
+  router.put("/connections/:id/owner-permissions", manage(({ caller, user, id, body, installation }) =>
+    manager.setOwnerPermissions({ caller, user, connectionId: id, permissions: body.permissions ?? null, installation })));
+  router.get("/connections/:id/grants", manage(({ caller, user, id, installation }) => manager.grants({ caller, user, connectionId: id, installation })));
+  router.post("/connections/:id/grants", manage(({ caller, user, id, body, installation }) => manager.share({
     caller,
     user,
+    installation,
     connectionId: id,
     recipientUid: body.recipientUid ?? null,
     recipientEmailHash: body.recipientEmailHash ?? null,
@@ -422,9 +481,10 @@ export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, p
     const caller = await authorize("connections")(req);
     const u = await user(req);
     const body = req.body ?? {};
-    await decide(res, () => manager.update({
+    await decide(res, async () => manager.update({
       caller,
       user: u,
+      installation: await consoleInstallation(caller, "connections"),
       connectionId: req.params.id,
       grantId: req.params.grantId,
       permissions: body.permissions ?? null,
@@ -434,12 +494,13 @@ export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, p
   router.delete("/connections/:id/grants/:grantId", buildHttpHandler(async (req, res) => {
     const caller = await authorize("connections")(req);
     const u = await user(req);
-    await decide(res, () => manager.revoke({ caller, user: u, connectionId: req.params.id, grantId: req.params.grantId }));
+    await decide(res, async () => manager.revoke({ caller, user: u, connectionId: req.params.id, grantId: req.params.grantId, installation: await consoleInstallation(caller, "connections") }));
   }));
-  router.get("/shared", manage(({ caller, user }) => manager.shared({ caller, user })));
-  router.delete("/shared/:id", manage(({ caller, user, id }) => manager.leave({ caller, user, connectionId: id })));
-  router.post("/grants/claim", manage(({ caller, user, body }) => manager.claim({ caller, user, emailHashes: body.emailHashes })));
+  router.get("/shared", manage(({ caller, user, installation }) => manager.shared({ caller, user, installation })));
+  router.delete("/shared/:id", manage(({ caller, user, id, installation }) => manager.leave({ caller, user, connectionId: id, installation })));
+  router.post("/grants/claim", manage(({ caller, user, body, installation }) => manager.claim({ caller, user, emailHashes: body.emailHashes, installation })));
   router.get("/jwks", (req, res) => res.status(200).json(publicJwks));
+  router.get("/installations", (req, res) => res.status(200).json({ revision: installations.revision }));
   router.get("/protected-execution", buildHttpHandler(async (req, res) => {
     res.status(200).json(await policy.protectedExecution());
   }));

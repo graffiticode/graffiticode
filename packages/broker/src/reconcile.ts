@@ -50,6 +50,7 @@
 import { randomUUID } from "node:crypto";
 import { observeRecord, EVIDENCE_FORMAT } from "./operations.js";
 import { isStagingRefusal, STAGING_REFUSAL } from "./stores.js";
+import { GRAFFITICODE } from "@graffiticode/common/installations";
 
 export const RECONCILE_GRACE_MS = 60_000;
 
@@ -79,16 +80,21 @@ export class ReconcileRefused extends Error {
   }
 }
 
-// Is a claim's binding for this scope?
-const boundTo = (binding, { connectionId, itemId }) => {
+// Is a claim's binding for this scope, in this installation (I2b)? A binding
+// without one is Graffiticode's, as is a request without one.
+const boundTo = (binding, { connectionId, itemId, installation }) => {
+  if ((binding?.installation ?? GRAFFITICODE) !== installation) return false;
   if (itemId !== undefined) return binding?.scope?.kind === "item" && binding.scope.id === itemId;
   return binding?.connectionId === connectionId || (binding?.scope?.kind === "connection" && binding.scope.id === connectionId);
 };
 
+// An observed operation's evidence must name its binding's installation.
+const evidenceMatches = (evidence, binding) => (evidence?.installation ?? GRAFFITICODE) === (binding?.installation ?? GRAFFITICODE);
+
 export const createReconciler = ({ receipts, secrets, operations, limits, audit, now = Date.now, newId = randomUUID }) =>
-  async ({ connectionId = undefined, itemId = undefined, invocationId, decisionId }) => {
+  async ({ connectionId = undefined, itemId = undefined, installation = GRAFFITICODE, invocationId, decisionId }) => {
     if ((connectionId === undefined) === (itemId === undefined)) throw new Error("reconcile one scope: a connection or an item");
-    const record = { event: "reconcile", ...(itemId !== undefined ? { itemId } : { connectionId }), invocationId, decisionId };
+    const record = { event: "reconcile", ...(itemId !== undefined ? { itemId } : { connectionId }), ...(installation === GRAFFITICODE ? {} : { installation }), invocationId, decisionId };
     const refuse = async (reason, status = 403) => {
       await audit({ ...record, outcome: "denied", reason });
       throw new ReconcileRefused(reason, status);
@@ -97,7 +103,7 @@ export const createReconciler = ({ receipts, secrets, operations, limits, audit,
     // service operations'.
     const service = itemId !== undefined;
     const bound = (await receipts.listClaims(invocationId))
-      .filter(c => boundTo(c.binding, { connectionId, itemId }) && operations[c.binding?.op]?.kind === "write" && (operations[c.binding.op].credential === "service") === service);
+      .filter(c => boundTo(c.binding, { connectionId, itemId, installation }) && operations[c.binding?.op]?.kind === "write" && (operations[c.binding.op].credential === "service") === service);
     // An aborted latest run (broker.js 7e) wrote nothing: never claimed.
     const claims = [];
     for (const c of bound) {
@@ -135,7 +141,7 @@ export const createReconciler = ({ receipts, secrets, operations, limits, audit,
         await receipts.putAttempt(operationId, attemptId, { verdict, decisionId, ...extra });
         return attemptId;
       };
-      if (!evidence || (operation.observe ? !operation.readsEvidence?.(evidence) : evidence.format !== EVIDENCE_FORMAT)) {
+      if (!evidence || (operation.observe ? !(operation.readsEvidence?.(evidence) && evidenceMatches(evidence, claim.binding)) : evidence.format !== EVIDENCE_FORMAT)) {
         const reason = evidence ? "evidence-format-unknown" : "no-evidence";
         await attempt("unresolved", { reason });
         await audit({ ...opRecord, outcome: "allowed", reason });

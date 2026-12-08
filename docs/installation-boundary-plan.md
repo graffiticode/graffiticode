@@ -88,9 +88,47 @@ I2 as tabled below is Policy's whole share. It is large, and it now has more sur
 
 The complete slice list after these two, with I3p, is in the Sequencing table.
 
+**I2.1 as built** (2026-12-08, `packages/policy/src/installations.ts`). Choices the plan left open:
+- **The attestation** is the header `X-Graffiticode-Installation`. It is read only from a `gateway` caller. Absent, the request is Graffiticode's; present, it must name a registered installation (`installation-unknown`). I3's API sends it.
+- **Reads without a user.** `getCommand` and `commandRead` check the installation when the request names a user or carries an attestation. The API's unattested internal reads (sweep, recovery) act on the record.
+- **Registration is checked now, against the record.** Every `accessFor` requires the connection's own installation, from its durable tag, to be in the registry Policy runs under. This includes snapshot, mint and execution, whose token binds the connection. Leases refuse, and sweeps skip, a command whose installation isn't registered. The sweep's stores apply that check before the limit, and Firestore's scan pages past what it rejects, so withdrawn commands never fill a sweep ahead of registered work. So withdrawing an installation, or rolling back to a registry that predates it, stops its tokens and its commands with `installation-unknown`. Its records stay unchanged, and the work resumes if it is registered again. Request-driven paths also check that the connection belongs to the installation the request acts for.
+- **Console callers.** A console caller's installation comes from the registry's `policy` callers. Under a registry, a caller it doesn't list is refused, even when POLICY_CALLERS still lists it and Graffiticode is the only installation. Only a Policy built without a registry (tests, local runs) reads it as Graffiticode. At startup, every registry caller must be in `POLICY_CALLERS` with the same role.
+- **The worker capability** is `installations: 1`, sent like `scopes: 1` (allocation, repair, lease, `commands-due`). Another installation's command carries the marker `installations: 1`.
+- **Grants** are tagged with their connection's installation. A claim skips another installation's pending grant and leaves it in place.
+- **New reasons:** `connection-installation-mismatch`, `installation-unknown` and `anonymous-not-allowed` (permission); `item-scope-unavailable` (unavailable). The kernel's generated table (`languages/l0000/crates/core/src/failures.json`) is regenerated with them.
+- **Deployment.** `deploy.json` mounts `INSTALLATION_REGISTRY` from `installation-registry:1`, and `GET /v1/installations` reports the revision. Until that secret exists (a separate approval), no Policy release from main can start. The floor `I-installations` is added to `deploy.json` after merge, at the merge commit.
+
 **I2.2 (policy)** then adds per-installation item authority, the per-installation capture hierarchy (`installation-item-captures/...`, ready for I2b), publications scoped by their connection's installation, and the token claims from item 5. Publication views are served only through the publishing installation's frontend (decision 2). Policy keeps refusing item-scoped intents for others until Broker's I2b ships.
 
+**I2.2 as built** (2026-12-08). Choices the plan left open:
+- **Token claim.** All six profiles accept an optional `ins` claim (`policy/src/tokens.ts`). It is another installation's id and never `graffiticode`, so Graffiticode's tokens carry the same claims as before. Policy issues it from the record's installation, and wherever Policy verifies a token it requires the claim to match that record, read now:
+  - the invocation, for `invocation` and `admission` tokens;
+  - the command, publication or connection, for `session`, `execution` and `replay` tokens.
+- **Refusals.** A token whose claim disagrees with its record is that profile's bad token (`bad-invocation`, `bad-session`, `bad-token`). A record whose installation isn't registered now is `installation-unknown`.
+- **Unchanged verifiers.** The API's render verifier and today's Broker don't read `ins`, which verification of unknown claims allows. Broker's use of it is I2b's.
+- **Publications.** A publication is tagged with its connection's installation, which must be the publishing installation's. Views and deletes from any other installation read as `publication-not-found`. A view's invocation is the publication's installation's. Untagged publications are Graffiticode's.
+- **Capture records.** Every other installation's capture record is at `installation-item-captures/{installation}/items/{item}`, and Graffiticode's stays at `item-captures/{item}`. Policy still refuses item-scoped work for other installations, so only the records layer reaches the new path until I2b.
+- **Item authority.** Graffiticode's stays `ITEM_AUTHORITY_URL`/`ITEM_AUTHORITY_AUDIENCE`, and Policy refuses to start unless those equal Graffiticode's registry `itemAuthority`. A missing or empty URL refuses too: it would leave Graffiticode's item work without an authority, which candidate checks don't exercise. Every other installation's is built from its registry entry.
+- **New failure reasons:** none.
+
 **I2.2's floor (decision 6).** I2.2 gets its own Policy floor, `I-installations-2`, at its merge commit. A rollback below it would remove its item, publication and token enforcement while the I2.1 floor still allowed it. I-7 lists it, and I7 can't register a second installation until it is installed.
+
+**I2b as built** (2026-12-08). Broker only; Policy is unchanged and still refuses item-scoped work outside Graffiticode:
+- **Where the installation comes from.** The execution or replay token's `ins` claim, which Broker's verifier (Policy's `verifyToken`) already checks: absent is Graffiticode, and `graffiticode` spelled out is refused. A payload field naming one is `payload-rejected`.
+- **Object names.** Common's `itemObjectName`: `{item}.png` for Graffiticode, `{installation}/{item}.png` for any other. The result URL encodes each path segment, which leaves every existing Graffiticode URL unchanged.
+- **Evidence and bindings.** Another installation's evidence carries `installation` beside the object it names, and its receipt binding carries `installation`, so a retry, replay or reopen under another installation's token is `operation-id-reused`. The upload's metadata names it too. Graffiticode's evidence, binding and metadata have exactly the fields they had, so receipts claimed before I2b replay and reconcile as before.
+- **Reconciliation.** `POST /v1/reconcile` takes an optional `installation` (another installation's id; absent is Graffiticode, and `graffiticode` spelled out is a 400). Only receipts bound to that installation are reconciled, and an observed receipt whose evidence names another installation than its binding stays `unresolved` (`evidence-format-unknown`). Policy sends the field when it lifts its refusal; until then it reconciles only Graffiticode's.
+- **Item ids.** Broker validates with common's `ITEM_ID_RE`, Policy's. Graffiticode items containing `:` or `.` now publish; `/` is still refused, so a Graffiticode object name never contains one.
+- **New failure reasons:** none.
+
+**I2b's floor (I-7).** Broker gets its `I-installations` floor at I2b's merge commit, so no Broker release or rollback can return to the narrower pattern and shared object names once Policy relies on them. Policy lifts its item-scope refusal for registered installations, and sends `installation` to reconciliation, only in a later Policy slice, after Broker's enforcing release and this floor are installed.
+
+**Policy after I2b, as built** (2026-12-08). Policy `requires` Broker's `I-installations`, so a Policy release isn't promoted, and `release-check policy` fails, while a reachable Broker is below it:
+- **Item work for registered installations.** Policy no longer refuses item-scoped commands, reservations, captures or admission for another installation. They go to that installation's item authority, capture records (`installation-item-captures/...`) and thumbnails (`{installation}/{item}.png`). Anonymous work outside Graffiticode stays refused (decision 1), and so does an older worker (`installations: 1`).
+- **Registration, again.** `allocateCommand` and `reconcile` refuse an installation that isn't registered (`installation-unknown`), even with no connection to check. The gateway's attestation and the console's registry entry already refuse one over HTTP.
+- **Reconciliation.** Policy names another installation to Broker for both connection and item reconciliation, and Graffiticode's requests are byte for byte as before. An item reconciliation's invocation must be the caller's installation's (`invocation-not-found`).
+- **No new floor.** A Policy rollback below this slice refuses item work outside Graffiticode again, which is the safe direction, and is still bounded by `I-installations-2`.
+- **New failure reasons:** none. `item-scope-unavailable` is no longer emitted, but stays registered (and in the kernel's table): a Policy rolled back below this slice emits it again.
 
 Neither slice changes anything for Graffiticode. Neither needs an API release: without attestation every gateway call is Graffiticode's, which is today's behavior. Preparing I2.1 can overlap C7 while the production registry lists only Graffiticode. Creating the registry secret is a separate approval, needed before I2.1's release.
 

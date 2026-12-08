@@ -1,0 +1,11 @@
+{
+  "gates": {
+    "ratio": 1.5,
+    "slackMs": 100,
+    "exemptTolerance": 0.1,
+    "minClassSamples": 20
+  },
+  "exemptRule": "p95(on) <= 1.1 x p95(off), same warm hit rate",
+  "passed": true,
+  "failures": []
+}

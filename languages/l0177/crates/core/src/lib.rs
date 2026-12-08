@@ -24,7 +24,7 @@ pub mod vocab;
 use std::sync::LazyLock;
 
 use async_trait::async_trait;
-use graffiticode_l0000::{Dialect, Evaluator, Lexicon, NodeId, Op, Value};
+use graffiticode_l0000::{Ast, Dialect, Evaluator, Lexicon, NodeId, Op, Value};
 use indexmap::IndexMap;
 use serde_json::{Value as Json, json};
 
@@ -76,6 +76,15 @@ impl Dialect for L0177 {
 
     fn overrides(&self, op: &Op) -> bool {
         *op == Op::Prog
+    }
+
+    /// L0177's words are pure functions of their arguments and none reads the input, so a design
+    /// that reaches no `data` compiles to a value model: the resolved design itself, with its
+    /// paths, picker restriction and holes. That is what a spec is written from (console plan D),
+    /// and it is definitional — no interpret call is needed to see it. A design that reads its
+    /// input stays a plan.
+    fn input_independent(&self, ast: &Ast) -> bool {
+        !ast.reads_input()
     }
 
     async fn eval(&self, cx: &mut Evaluator<'_>, id: NodeId, op: &Op, elts: &[NodeId]) -> Option<Value> {

@@ -592,6 +592,15 @@ test("every api entry in the repository's deploy.json sets COMMAND_SCOPES or rem
     "the api's L0013 commands need the C5d-v9 floor");
 });
 
+// C7 activation (docs/c7-l0000-interpreter-plan.md, D3): L0000's interpreter comes on with
+// its own generation, interp-1, never without one; the manifest declares 0000, and the api
+// keeps its JSON data-task shape and `use` programs on the legacy path.
+test("deploy.json: production interprets L0000 under interp-1", async () => {
+  const raw = JSON.parse(await readFile(new URL("../../../deploy.json", import.meta.url), "utf8"));
+  const api = raw.services.api;
+  assert.deepEqual([api.env.INTERPRETER_L0000, api.env.COMPILE_GENERATION_L0000], ["on", "interp-1"]);
+});
+
 // B6 slice 5 (the owner's review of #389): before any repair exists, Policy's
 // floor is slice 4's merge, the first Policy that guards and settles repairs.
 // Rolling back to slice 3's or slice 2's Policy is refused, with or without
@@ -612,7 +621,7 @@ const history = {
 test("Policy's floor is B6 slice 4's merge: a rollback to slice 3's or slice 2's Policy is refused", async t => {
   const raw = JSON.parse(await readFile(new URL("../../../deploy.json", import.meta.url), "utf8"));
   const floors = raw.services.policy.baselines.filter(b => b.floor === true);
-  assert.deepEqual(floors.map(b => [b.milestone, b.commit]), [["B6-recording", RECORDING], ["B6-repairs", SLICE4], ["C5a-scopes", C5A], ["C5d-hold", C5D_HOLD]]);
+  assert.deepEqual(floors.map(b => [b.milestone, b.commit]), [["B6-recording", RECORDING], ["B6-repairs", SLICE4], ["C5a-scopes", C5A], ["C5d-hold", C5D_HOLD], ["I-installations", I_INSTALLATIONS], ["I-installations-2", I_INSTALLATIONS_2]]);
   // B6's floors alone here: C5a's and C5d's are tested below.
   const policyFloors = withBaselines(floors.filter(b => b.milestone.startsWith("B6-")));
   for (const older of [SLICE3, SLICE2]) {
@@ -651,8 +660,8 @@ test("Policy's and Broker's floor is C5a slice 3's merge: rolling back, or relea
   for (const service of ["policy", "broker"]) {
     const floor = raw.services[service].baselines.find(b => b.milestone === "C5a-scopes");
     assert.deepEqual(floor, { milestone: "C5a-scopes", commit: C5A, floor: true }, service);
-    // The floors up to C5a's: C5d's are tested below.
-    const floored = withBaselines(raw.services[service].baselines.filter(b => b.floor === true && !b.milestone.startsWith("C5d-")));
+    // The floors up to C5a's: C5d's and I2.1's are tested below.
+    const floored = withBaselines(raw.services[service].baselines.filter(b => b.floor === true && !b.milestone.startsWith("C5d-") && !b.milestone.startsWith("I-")));
     for (const older of [SLICE3B, SLICE3A]) {
       // A rollback to Policy or Broker from before slice 3's merge.
       const h = await harness(t);
@@ -703,8 +712,9 @@ test("C5d's floors: Broker's at the refusal's merge, Policy's at the hold's; rel
   ];
   for (const { service, expected, olders } of cases) {
     const baselines = raw.services[service].baselines;
-    assert.deepEqual(baselines.at(-1), expected, service);
-    const floored = withBaselines(baselines.filter(b => b.floor === true));
+    assert.deepEqual(baselines.find(b => b.milestone === expected.milestone), expected, service);
+    // The floors up to C5d's: I2.1's is tested below.
+    const floored = withBaselines(baselines.filter(b => b.floor === true && !b.milestone.startsWith("I-")));
     for (const older of olders) {
       const h = await harness(t);
       await release(context, { ...source, commit: older }, h.deps);
@@ -723,13 +733,157 @@ test("C5d's floors: Broker's at the refusal's merge, Policy's at the hold's; rel
   }
 });
 
-test("Policy requires Broker's C5d-refusal, resolved both ways from the repository's deploy.json", async () => {
+// I2.1 (docs/installation-boundary-plan.md, I-7): Policy's installation
+// enforcement may not be rolled back, or released, below #557's merge: a
+// Policy without it would serve another installation's records unscoped. The
+// floor is the merge; its branch commits and main before it are below it.
+// The commits are the real ones, in their real order (main's history between
+// #554's merge and the C5d hold collapsed).
+const I_INSTALLATIONS = "ba8f487d3610f6c79c2340b53a52f93f28c70de7";
+const I_MAIN = "96a6a4d36854b3e16663cf58a19007963bd71e5b";
+const I_TIP = "a2f6afe12a7b9205d79bd2ee9785cc851bba670f";
+const I_FIX = "fd3541cd9fabb818120b2c5f90aea7d53d3c207b";
+const I_FIRST = "78e297df125d10f8dff198e4bb107c3aaa67958f";
+const I_PLAN = "d899a93013c1c714befc40f3c12bb86b8544a8ac";
+const iHistory = {
+  git: {
+    isAncestor: async (base, commit) => {
+      const parents = { [I_INSTALLATIONS]: [I_MAIN, I_TIP], [I_TIP]: [I_FIX], [I_FIX]: [I_FIRST], [I_FIRST]: [I_PLAN], [I_MAIN]: [I_PLAN], [I_PLAN]: [C5D_HOLD] };
+      const seen = new Set();
+      const walk = at => at === base || (!seen.has(at) && (seen.add(at), (parents[at] ?? []).some(walk)));
+      if (walk(commit)) return true;
+      // Below #554's merge, C5d's history.
+      return seen.has(C5D_HOLD) && c5dHistory.git.isAncestor(base, C5D_HOLD);
+    }
+  }
+};
+test("Policy's I-installations floor is #557's merge: releasing or rolling back below it is refused", async t => {
+  const raw = JSON.parse(await readFile(new URL("../../../deploy.json", import.meta.url), "utf8"));
+  const baselines = raw.services.policy.baselines;
+  assert.deepEqual(baselines.find(b => b.milestone === "I-installations"), { milestone: "I-installations", commit: I_INSTALLATIONS, floor: true });
+  // The floors up to I2.1's: I2.2's is tested below.
+  const floored = withBaselines(baselines.filter(b => b.floor === true && b.milestone !== "I-installations-2"));
+  for (const older of [I_MAIN, I_TIP, I_FIX, I_FIRST, I_PLAN]) {
+    const h = await harness(t);
+    await release(context, { ...source, commit: older }, h.deps);
+    const latest = await release(context, { ...source, commit: I_INSTALLATIONS }, h.deps);
+    for (const allowBelowBaseline of [false, true]) {
+      await assert.rejects(rollback(floored, latest, { ...h.deps, ...iHistory, allowBelowBaseline, switchState: switchOff }), /below the I-installations floor; refusing, with no override/);
+    }
+    const fresh = await harness(t);
+    await assert.rejects(release(floored, { ...source, commit: older }, { ...fresh.deps, ...iHistory }), /below the I-installations floor; refusing to release it, with no override.*Nothing built/);
+    assert.deepEqual(fresh.calls, []);
+  }
+  // At the floor, both work as before.
+  const h = await harness(t);
+  await release(floored, { ...source, commit: I_INSTALLATIONS }, { ...h.deps, ...iHistory });
+  const latest = await release(floored, { ...source, commit: I_INSTALLATIONS }, { ...h.deps, ...iHistory });
+  assert.equal((await rollback(floored, latest, { ...h.deps, ...iHistory })).status, "rolled-back");
+});
+
+// I2.2 (docs/installation-boundary-plan.md, decision 6): Policy's item,
+// publication and token enforcement may not be rolled back, or released,
+// below #563's merge, while I2.1's floor alone would allow it. The floor is
+// the merge; its branch commits and main before it are below it. The commits
+// are the real ones, in their real order (main's history between #556's
+// merge and I2.1's floor collapsed).
+const I_INSTALLATIONS_2 = "a080e724e17c6f092a49f575c1e8dd50bd6f13d6";
+const I2_MAIN = "a806ffa2573d39ac81761e09a501c92c376d3290";
+const I2_TIP = "8e1ea95010667bb48fd53e439771d10d17a20d98";
+const I2_FIRST = "3ea90a1619759e8f0f85083444b5bddd01d8cb53";
+const I2_BASE = "e1708eef4e175cefadcb0e24f7222d0b487d2724";
+const i2History = {
+  git: {
+    isAncestor: async (base, commit) => {
+      const parents = { [I_INSTALLATIONS_2]: [I2_MAIN, I2_TIP], [I2_TIP]: [I2_FIRST], [I2_FIRST]: [I2_BASE], [I2_MAIN]: [I2_BASE], [I2_BASE]: [I_INSTALLATIONS] };
+      const seen = new Set();
+      const walk = at => at === base || (!seen.has(at) && (seen.add(at), (parents[at] ?? []).some(walk)));
+      if (walk(commit)) return true;
+      // Below I2.1's merge, its history.
+      return seen.has(I_INSTALLATIONS) && iHistory.git.isAncestor(base, I_INSTALLATIONS);
+    }
+  }
+};
+test("Policy's I-installations-2 floor is #563's merge: releasing or rolling back below it is refused", async t => {
+  const raw = JSON.parse(await readFile(new URL("../../../deploy.json", import.meta.url), "utf8"));
+  const baselines = raw.services.policy.baselines;
+  assert.deepEqual(baselines.at(-1), { milestone: "I-installations-2", commit: I_INSTALLATIONS_2, floor: true });
+  const floored = withBaselines(baselines.filter(b => b.floor === true));
+  // I2.1's floor's merge is below I2.2's too: I2.1's floor alone would allow it.
+  for (const older of [I2_MAIN, I2_TIP, I2_FIRST, I2_BASE, I_INSTALLATIONS]) {
+    const h = await harness(t);
+    await release(context, { ...source, commit: older }, h.deps);
+    const latest = await release(context, { ...source, commit: I_INSTALLATIONS_2 }, h.deps);
+    for (const allowBelowBaseline of [false, true]) {
+      await assert.rejects(rollback(floored, latest, { ...h.deps, ...i2History, allowBelowBaseline, switchState: switchOff }), /below the I-installations-2 floor; refusing, with no override/);
+    }
+    const fresh = await harness(t);
+    await assert.rejects(release(floored, { ...source, commit: older }, { ...fresh.deps, ...i2History }), /below the I-installations-2 floor; refusing to release it, with no override.*Nothing built/);
+    assert.deepEqual(fresh.calls, []);
+  }
+  // At the floor, both work as before.
+  const h = await harness(t);
+  await release(floored, { ...source, commit: I_INSTALLATIONS_2 }, { ...h.deps, ...i2History });
+  const latest = await release(floored, { ...source, commit: I_INSTALLATIONS_2 }, { ...h.deps, ...i2History });
+  assert.equal((await rollback(floored, latest, { ...h.deps, ...i2History })).status, "rolled-back");
+});
+
+// I2b (docs/installation-boundary-plan.md, I-7): Broker's I-installations
+// floor is #566's merge, so no Broker release or rollback returns to shared
+// object names and the narrower item pattern once Policy relies on them.
+// The commits are the real ones, in their real order: the merge, its main
+// parent (#568's merge), its branch commit, their base (#565's merge), and
+// Broker's previous floor below them (history between collapsed).
+const B_INSTALLATIONS = "356df6bae438d4453a8e860e7beca57a71db4f25";
+const IB_MAIN = "35d2878ea55d145e61b8aecc893f26d7dc8f836f";
+const IB_TIP = "caaef4a7b437f88117f1c62c1c8882ac36e8421c";
+const IB_BASE = "bd227835da69b5bd7029a38495559ea707cc1213";
+const ibHistory = {
+  git: {
+    isAncestor: async (base, commit) => {
+      const parents = { [B_INSTALLATIONS]: [IB_MAIN, IB_TIP], [IB_MAIN]: [IB_BASE], [IB_TIP]: [IB_BASE], [IB_BASE]: [C5D_REFUSAL] };
+      const seen = new Set();
+      const walk = at => at === base || (!seen.has(at) && (seen.add(at), (parents[at] ?? []).some(walk)));
+      if (walk(commit)) return true;
+      // Below C5d's refusal, its history.
+      return seen.has(C5D_REFUSAL) && c5dHistory.git.isAncestor(base, C5D_REFUSAL);
+    }
+  }
+};
+test("Broker's I-installations floor is #566's merge: releasing or rolling back below it is refused", async t => {
+  const raw = JSON.parse(await readFile(new URL("../../../deploy.json", import.meta.url), "utf8"));
+  const baselines = raw.services.broker.baselines;
+  assert.deepEqual(baselines.map(b => b.milestone).slice(-3), ["C5a-scopes", "C5d-refusal", "I-installations"]);
+  assert.deepEqual(baselines.at(-1), { milestone: "I-installations", commit: B_INSTALLATIONS, floor: true });
+  const floored = withBaselines(baselines.filter(b => b.floor === true));
+  // C5d-refusal's merge is below it too: Broker's earlier floor alone would allow it.
+  for (const older of [IB_MAIN, IB_TIP, IB_BASE, C5D_REFUSAL]) {
+    const h = await harness(t);
+    await release(context, { ...source, commit: older }, h.deps);
+    const latest = await release(context, { ...source, commit: B_INSTALLATIONS }, h.deps);
+    for (const allowBelowBaseline of [false, true]) {
+      await assert.rejects(rollback(floored, latest, { ...h.deps, ...ibHistory, allowBelowBaseline, switchState: switchOff }), /below the I-installations floor; refusing, with no override/);
+    }
+    const fresh = await harness(t);
+    await assert.rejects(release(floored, { ...source, commit: older }, { ...fresh.deps, ...ibHistory }), /below the I-installations floor; refusing to release it, with no override.*Nothing built/);
+    assert.deepEqual(fresh.calls, []);
+  }
+  // At the floor, both work as before.
+  const h = await harness(t);
+  await release(floored, { ...source, commit: B_INSTALLATIONS }, { ...h.deps, ...ibHistory });
+  const latest = await release(floored, { ...source, commit: B_INSTALLATIONS }, { ...h.deps, ...ibHistory });
+  assert.equal((await rollback(floored, latest, { ...h.deps, ...ibHistory })).status, "rolled-back");
+});
+
+test("Policy requires Broker's C5d-refusal and I-installations, resolved both ways from the repository's deploy.json", async () => {
   const root = new URL("../../../", import.meta.url).pathname;
   const policy = await loadConfig({ ...parseArgs(["--plan"]), service: "policy" }, root, {});
-  assert.deepEqual(policy.requires.map(r => [r.service, r.milestone, r.commit]), [["broker", "C5d-refusal", C5D_REFUSAL]]);
+  assert.deepEqual(policy.requires.map(r => [r.service, r.milestone, r.commit]), [["broker", "C5d-refusal", C5D_REFUSAL], ["broker", "I-installations", B_INSTALLATIONS]]);
   const broker = await loadConfig({ ...parseArgs(["--plan"]), service: "broker" }, root, {});
   // Policy's requirement (the api, l0013r and l0176r add theirs for C5d activation, below).
-  assert.deepEqual(broker.requiredBy.filter(r => r.service === "policy").map(r => [r.service, r.milestone, r.commit]), [["policy", "C5d-refusal", C5D_REFUSAL]]);
+  assert.deepEqual(broker.requiredBy.filter(r => r.service === "policy").map(r => [r.service, r.milestone, r.commit]), [["policy", "C5d-refusal", C5D_REFUSAL], ["policy", "I-installations", B_INSTALLATIONS]]);
+  // Only Policy requires Broker's I-installations.
+  assert.deepEqual(broker.requiredBy.filter(r => r.milestone === "I-installations").map(r => r.service), ["policy"]);
   // Broker's own requirement on Policy is unchanged.
   assert.deepEqual(broker.requires.map(r => [r.service, r.milestone]), [["policy", "sexp"]]);
 });
@@ -797,6 +951,34 @@ test("a C5d requirer isn't promoted while a reachable Policy is below C5d-hold o
     assert.equal((await release(c5dRequiring, source, { ...h.deps, cloud, ...c5dHistory })).status, "released", below);
     const after = await releaseCheck(c5dRequiring, { ...h.deps, cloud, ...c5dHistory });
     assert.deepEqual([after.requires, after.ok], [[], true], below);
+  }
+});
+
+// The Policy slice after I2b: Policy lifts its item-scope refusal outside
+// Graffiticode only while every reachable Broker names item objects per
+// installation. A Policy candidate isn't promoted, and release-check fails,
+// while a reachable Broker is below I-installations.
+test("Policy isn't promoted while a reachable Broker is below I-installations", async t => {
+  const requiring = {
+    ...context,
+    requires: [
+      { service: "broker", cloudService: "broker", project: "graffiticode", region: "us-central1", milestone: "C5d-refusal", commit: C5D_REFUSAL },
+      { service: "broker", cloudService: "broker", project: "graffiticode", region: "us-central1", milestone: "I-installations", commit: B_INSTALLATIONS },
+    ]
+  };
+  // The Broker serving before I2b's release was above C5d-refusal and below I-installations.
+  for (const older of [IB_BASE, IB_TIP, C5D_REFUSAL]) {
+    const h = await harness(t);
+    const services = { broker: { "broker-i2b": { commit: B_INSTALLATIONS, percent: 100 }, "broker-old": { commit: older, tag: "old" } } };
+    const cloud = withServices(h, services);
+    await assert.rejects(release(requiring, source, { ...h.deps, cloud, ...ibHistory }), /Requires broker at its I-installations milestone, but broker-old is reachable below it\. Not promoted/, older);
+    assert.equal(promotions(h).length, 0, older);
+    const check = await releaseCheck(requiring, { ...h.deps, cloud, ...ibHistory });
+    assert.deepEqual([check.ok, check.requires], [false, [{ service: "broker", milestone: "I-installations", below: ["broker-old"] }]], older);
+    delete services.broker["broker-old"];
+    assert.equal((await release(requiring, source, { ...h.deps, cloud, ...ibHistory })).status, "released", older);
+    const after = await releaseCheck(requiring, { ...h.deps, cloud, ...ibHistory });
+    assert.deepEqual([after.requires, after.ok], [[], true], older);
   }
 });
 

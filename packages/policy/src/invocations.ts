@@ -18,19 +18,26 @@
 // runs without its plan. A retry reports the invocation's own marker and plan.
 //
 // A store implements:
-//   allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey?, admission? })
+//   allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey?, admission?, installation? })
 //     -> { invocationId, seq, reused, contract, planDigest, protocol: "legacy" }
 //     throws InvocationConflict, or ProtocolMismatch for a key a command holds (D2a)
 //
 // An idempotency key records its execution protocol (D2a, B5): `legacy` for a
 // key allocated here, `command` for one commands.js allocated. A key recorded
 // before the field existed reads as `legacy`.
+//
+// Installations (I2.1, I-3): the key, the sequence and the invocation belong
+// to an installation (default Graffiticode). Graffiticode's keys are derived
+// exactly as before; every other installation's from parts prefixed with its
+// id, so the same uid and key in two installations name two records. New
+// records carry the installation's tag.
 //   get(invocationId) -> { invocationId, uid, connectionId, taskId, inputDigest, seq, contract, planDigest } | null
 //   getPlan(planDigest) -> plan | null
 //   commitPlan({ leaseId, invocationId, planDigest, plan, revisions, readTime, maxAgeMs, now? })
 //     -> { created }   throws AdmissionRefused(reason)
 
 import { randomUUID } from "node:crypto";
+import { GRAFFITICODE, installationKeyParts, installationTag } from "@graffiticode/common/installations";
 
 export class InvocationConflict extends Error {}
 
@@ -69,21 +76,22 @@ export const createMemoryInvocationStore = ({ leases = new Map() } = {}) => {
   const invocations = new Map();
   const plans = new Map();
   // A new invocation, and its key with the protocol, at once.
-  const createInvocation = ({ uid, binding, contract = 2, protocol, idempotencyKey = null, commandId = undefined }) => {
-    const seqId = JSON.stringify([uid, binding.taskId, binding.connectionId]);
+  const keyOf = (installation, uid, idempotencyKey) => JSON.stringify(installationKeyParts(installation, [uid, idempotencyKey]));
+  const createInvocation = ({ uid, binding, contract = 2, protocol, idempotencyKey = null, commandId = undefined, installation = GRAFFITICODE }) => {
+    const seqId = JSON.stringify(installationKeyParts(installation, [uid, binding.taskId, binding.connectionId]));
     const seq = (seqs.get(seqId) ?? 0) + 1;
     seqs.set(seqId, seq);
     const invocation = { invocationId: newInvocationId(), seq };
-    invocations.set(invocation.invocationId, { invocationId: invocation.invocationId, uid, ...binding, seq, contract, planDigest: null, protocol, ...(commandId ? { commandId } : {}) });
-    if (idempotencyKey) keys.set(JSON.stringify([uid, idempotencyKey]), { binding, invocation, protocol, ...(commandId ? { commandId } : {}) });
+    invocations.set(invocation.invocationId, { invocationId: invocation.invocationId, uid, ...binding, seq, contract, planDigest: null, protocol, ...(commandId ? { commandId } : {}), ...installationTag(installation) });
+    if (idempotencyKey) keys.set(keyOf(installation, uid, idempotencyKey), { binding, invocation, protocol, ...(commandId ? { commandId } : {}), ...installationTag(installation) });
     return invocation;
   };
   return {
     invocations,
     plans,
-    async allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey = null, admission = false }) {
+    async allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey = null, admission = false, installation = GRAFFITICODE }) {
       const binding = { connectionId, taskId, inputDigest };
-      const keyId = idempotencyKey ? JSON.stringify([uid, idempotencyKey]) : null;
+      const keyId = idempotencyKey ? keyOf(installation, uid, idempotencyKey) : null;
       if (keyId && keys.has(keyId)) {
         const hit = keys.get(keyId);
         if (!sameInvocationBinding(hit.binding, binding)) throw new InvocationConflict("idempotency key reused");
@@ -92,12 +100,12 @@ export const createMemoryInvocationStore = ({ leases = new Map() } = {}) => {
         return { ...hit.invocation, reused: true, contract: stored.contract, planDigest: stored.planDigest, protocol: "legacy" };
       }
       const contract = admission ? 2 : 1;
-      const invocation = createInvocation({ uid, binding, contract, protocol: "legacy", idempotencyKey });
+      const invocation = createInvocation({ uid, binding, contract, protocol: "legacy", idempotencyKey, installation });
       return { ...invocation, reused: false, contract, planDigest: null, protocol: "legacy" };
     },
     // Shared with the command store (commands.js), as Policy's database is.
-    keyRecord(uid, idempotencyKey) {
-      return keys.get(JSON.stringify([uid, idempotencyKey])) ?? null;
+    keyRecord(uid, idempotencyKey, installation = GRAFFITICODE) {
+      return keys.get(keyOf(installation, uid, idempotencyKey)) ?? null;
     },
     createInvocation,
     async get(invocationId) {
@@ -105,8 +113,8 @@ export const createMemoryInvocationStore = ({ leases = new Map() } = {}) => {
       return found ? { ...found } : null;
     },
     // The invocation a user's idempotency key named, if any (reconciliation).
-    async findByKey(uid, idempotencyKey) {
-      const hit = keys.get(JSON.stringify([uid, idempotencyKey]));
+    async findByKey(uid, idempotencyKey, installation = GRAFFITICODE) {
+      const hit = keys.get(keyOf(installation, uid, idempotencyKey));
       return hit ? { ...invocations.get(hit.invocation.invocationId) } : null;
     },
     async getPlan(planDigest) {

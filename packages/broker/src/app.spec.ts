@@ -352,6 +352,19 @@ describe("broker http: reconcile", () => {
     expect((await send(base)).status).toBe(400);
     expect(reconciled).toHaveLength(1);
   });
+
+  // I2b: Policy names another installation; absent, Graffiticode's.
+  it("passes on another installation, and refuses a malformed one or graffiticode spelled out", async () => {
+    const base = { invocationId: "inv-0001", decisionId: "decision-0001" };
+    const send = body => ask(SA.policy, body as any);
+    expect((await send({ ...base, scope: { kind: "item", id: "item-1" }, installation: "alpha" })).status).toBe(200);
+    expect((await send({ ...base, connectionId: "conn-1", installation: "alpha" })).status).toBe(200);
+    expect(reconciled).toEqual([{ itemId: "item-1", installation: "alpha", ...base }, { connectionId: "conn-1", installation: "alpha", ...base }]);
+    for (const installation of ["graffiticode", "Alpha", "a", "", 7, null, "alpha/x"]) {
+      expect((await send({ ...base, scope: { kind: "item", id: "item-1" }, installation })).status).toBe(400);
+    }
+    expect(reconciled).toHaveLength(2);
+  });
 });
 
 // Receipt reads (B5 settlement): Policy only, with no token.

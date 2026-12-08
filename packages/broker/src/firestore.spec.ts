@@ -219,6 +219,19 @@ run("firestore broker stores", () => {
     expect((await receipts.getOutcome(op)).status).toBe("succeeded");
   });
 
+  // I2b: another installation's binding and evidence round-trip whole, and
+  // reconciliation's listing returns them as written.
+  it("keeps another installation's binding and evidence on its claim, and lists them by invocation", async () => {
+    const receipts = createFirestoreReceiptStore(db);
+    const inv = `inv-${randomUUID()}`;
+    const op = `${inv}/s0/o1`;
+    const binding = { principal: "u", scope: { kind: "item", id: "example" }, installation: "alpha", lang: "0013", fn: "snap", op: "gcs.put-thumbnail", registryVersion: 1, argsDigest: "d" };
+    const evidence = { format: "gcs-thumbnail-1", bucket: "b", object: "alpha/example.png", installation: "alpha", item: "example", captureSequence: 1, sha256: "a".repeat(64), commandId: "c", staged: "c/s0/o1.png" };
+    await receipts.claim(op, binding, { evidence });
+    expect(await receipts.getClaim(op)).toMatchObject({ binding, evidence });
+    expect((await receipts.listClaims(inv)).map(c => [c.operationId, c.binding, c.evidence])).toEqual([[op, binding, evidence]]);
+  });
+
   // P1b: a replay token reads a claim and must never create one.
   it("reads a receipt's claim without ever creating one", async () => {
     const receipts = createFirestoreReceiptStore(db);

@@ -107,7 +107,8 @@
         "COMPILE_GENERATION_L0158": "l0158-cutover-1",
         "BASE_URL_L0000": "https://l0000r-sja7fatcta-uc.a.run.app",
         "PUBLIC_URL_L0000": "https://l0000.graffiticode.org",
-        "COMPILE_GENERATION_L0000": "rust-1",
+        "COMPILE_GENERATION_L0000": "interp-1",
+        "INTERPRETER_L0000": "on",
         "BASE_URL_L0176": "https://l0176r-sja7fatcta-uc.a.run.app",
         "PUBLIC_URL_L0176": "https://l0176.graffiticode.org",
         "COMPILE_GENERATION_L0176": "interp-1",
@@ -457,6 +458,11 @@
           "milestone": "C5d-refusal",
           "commit": "769d8e9e27fdeb2adcb2f6c4db4ea17319c80c3d",
           "floor": true
+        },
+        {
+          "milestone": "I-installations",
+          "commit": "356df6bae438d4453a8e860e7beca57a71db4f25",
+          "floor": true
         }
       ],
       "requires": [
@@ -558,7 +564,8 @@
       },
       "secrets": {
         "POLICY_CALLERS": "policy-callers:7",
-        "AUDIT_PSEUDONYM_SECRET": "audit-pseudonym-secret:1"
+        "AUDIT_PSEUDONYM_SECRET": "audit-pseudonym-secret:1",
+        "INSTALLATION_REGISTRY": "installation-registry:1"
       },
       "retireTags": true,
       "enforcesSwitch": true,
@@ -614,12 +621,26 @@
           "milestone": "C5d-hold",
           "commit": "33d662d03b1a052ac6d4700914d5b0579537725b",
           "floor": true
+        },
+        {
+          "milestone": "I-installations",
+          "commit": "ba8f487d3610f6c79c2340b53a52f93f28c70de7",
+          "floor": true
+        },
+        {
+          "milestone": "I-installations-2",
+          "commit": "a080e724e17c6f092a49f575c1e8dd50bd6f13d6",
+          "floor": true
         }
       ],
       "requires": [
         {
           "service": "broker",
           "milestone": "C5d-refusal"
+        },
+        {
+          "service": "broker",
+          "milestone": "I-installations"
         }
       ],
       "minInstances": 0,

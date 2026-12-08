@@ -55,20 +55,22 @@ import {
   credentialOf
 } from "@graffiticode/common/protected-registry";
 import { CONTRACT_VERSION_SCOPED, canonicalScopes, scopeProblems, CONTRACT_VERSION, SUPPORTED_CONTRACT_VERSIONS, manifestProblems, pinnedStage, planDigest as digestOf, stageBinding, sameStage } from "@graffiticode/common/contract";
-import { itemAccess, ITEM_ID_RE } from "./item-authority.js";
+import { itemAccess } from "./item-authority.js";
+import { GRAFFITICODE, ITEM_ID_RE, belongsTo, installationOf, installationTag } from "@graffiticode/common/installations";
 import { MAX_STAGED_BYTES, isPng, sha256Hex, stagedName } from "./staging.js";
 import { createHash, randomUUID } from "node:crypto";
 import { decodeJwt } from "jose";
 import { decodeChainId } from "@graffiticode/common/chain";
-import { issueToken, verifyToken } from "./tokens.js";
+import { issueToken, verifyToken, installationClaim, claimedInstallation } from "./tokens.js";
 import { grantIdFor, isExpired } from "./grants.js";
 import { InvocationConflict, AdmissionRefused, ProtocolMismatch } from "./invocations.js";
-import { CommandRefused, COMMAND_ID_RE, WORKER_RE, commandIdFor, commandSummary, ownerRefusal, pendingReasonOf, requestProblem } from "./commands.js";
+import { CommandRefused, COMMAND_ID_RE, WORKER_RE, commandIdIn, commandSummary, ownerRefusal, pendingReasonOf, requestProblem } from "./commands.js";
 import { RUNTIME_PREFIX, runtimeOccurrenceId, repairGate, canonicalStages } from "./command-records.js";
 import { newPublicationId } from "./publications.js";
 import { MAINTENANCE, admission } from "./maintenance.js";
 import { SYSTEM_PREVIEW_SUBJECT, ANONYMOUS_SUBJECT, sessionProvenance, provenanceRefusal } from "./provenance.js";
 import { DEFAULT_SYSTEM_SIGNING, createTokenBucket } from "./rate-limit.js";
+import { createInstallations } from "./installations.js";
 
 // Decision 4: at most 12 captures of one item an hour under the public-capture
 // exception, across every non-owner caller. Owners have no per-item limit.
@@ -213,6 +215,9 @@ export const createPolicy = ({
   // The per-instance bucket on system preview mints (config.js
   // parseSystemSigningLimits), on the same clock.
   systemSigning = DEFAULT_SYSTEM_SIGNING,
+  // The installation registry (I2.1): which installations may still act.
+  // Without one, Graffiticode alone.
+  installations = createInstallations(),
   // The registry this instance runs under, and the earlier versions it still
   // accepts during a bump's rollout (P1b). Injectable for tests.
   registryVersion = REGISTRY_VERSION, registryWindow = REGISTRY_WINDOW,
@@ -220,6 +225,10 @@ export const createPolicy = ({
   // buildItemAuthority). Without it, every item scope is refused
   // `item-authority-unavailable`.
   itemAuthority = null,
+  // I2.2: another installation's item authority, from its registry entry:
+  // installation -> lookup, or null when it has none. Graffiticode's is
+  // `itemAuthority`, today's ITEM_AUTHORITY_URL.
+  itemAuthorities = null,
   // C5 (decision 9): the command staging bucket (staging.js), and the
   // public-capture limit: `perWindow` captures of one item in `windowMs`
   // across every non-owner caller (decision 4: 12 an hour).
@@ -260,9 +269,52 @@ export const createPolicy = ({
   // A configured system connection serves only system preview sessions: no
   // user, publication or grant reaches it, its owner included, so it can never
   // write, sign Author or back a publication.
+  // I2.1 (I-4): a connection serves only the installation that created it,
+  // and a grant on it only that installation's callers. Every caller names
+  // the installation it acts for: the attested one, or the one of the record
+  // it continues. `null` only where a token already binds the connection: a
+  // token is issued only after this check, and a connection's installation
+  // never changes, so repeating it can't refuse anything.
   const isSystemConnection = connectionId => Object.values(systemConnections).includes(connectionId);
-  const accessFor = async (connection, uid, { ownerUid, readTime }: { ownerUid?: string, readTime?: unknown } = {}) => {
+  // The item authority of an installation's items (I2.2): Graffiticode's is
+  // today's; another's comes from its registry entry, and none means
+  // item-authority-unavailable, which never allows.
+  // The registry, under a name allocateCommand's `installations` (the
+  // worker's capability) doesn't shadow.
+  const installationsRegistry = installations;
+  // What Broker's reconcile is told (I2b): nothing for Graffiticode.
+  const brokerInstallation = installation => (installation === GRAFFITICODE ? {} : { installation });
+  const itemAuthorityFor = installation => (installation === GRAFFITICODE ? itemAuthority : (itemAuthorities ? itemAuthorities(installation) ?? null : null));
+  // I2.2: a token's installation claim against the record it names, read
+  // now. "mismatch" (the caller answers its profile's bad token), or
+  // installation-unknown when that installation isn't registered any more,
+  // or null. A missing record is the caller's own refusal to make, unless the
+  // token claims another installation.
+  const installationRefusal = (claims, recordOrNull) => {
+    if (!recordOrNull) return claims.ins === undefined ? null : "mismatch";
+    const own = installationOf(recordOrNull);
+    if (claimedInstallation(claims) !== own) return "mismatch";
+    return installations.registered(own) ? null : "installation-unknown";
+  };
+  // The record a session or execution token rests on: its command's, its
+  // publication's, or its connection's (the system connection included).
+  const tokenRecord = async claims => {
+    if (claims.cmd !== undefined) return commands && typeof claims.cmd === "string" && COMMAND_ID_RE.test(claims.cmd) ? commands.get(claims.cmd) : null;
+    if (claims.pub !== undefined) return isId(claims.pub) ? publications.get(claims.pub) : null;
+    if (claims.conn !== undefined) return isId(claims.conn) ? connections.get(claims.conn) : null;
+    return null;
+  };
+  // `installation` is the installation the request acts for, or null where a
+  // token or record already binds the connection (snapshot, mint,
+  // execution). Either way the connection's own installation, from its
+  // durable tag, must be in the registry now (I2.1): a token issued before
+  // an installation was withdrawn, or under a registry that this one
+  // predates, stops here.
+  const accessFor = async (connection, uid, { ownerUid, readTime, installation }: { ownerUid?: string, readTime?: unknown, installation: string | null }) => {
+    if (installation === undefined) throw new Error("accessFor needs an installation");
     if (!connection) return { refusal: "connection-not-found" };
+    if (installation !== null && !belongsTo(connection, installation)) return { refusal: "connection-installation-mismatch" };
+    if (!installations.registered(installationOf(connection))) return { refusal: "installation-unknown" };
     if (isSystemConnection(connection.connectionId)) return { refusal: "system-connection" };
     if (connection.status !== "active") return { refusal: "connection-disabled" };
     if (ownerUid !== undefined && connection.ownerUid !== ownerUid) return { refusal: "owner-changed" };
@@ -293,9 +345,9 @@ export const createPolicy = ({
     return permitted && (access.owner || spec.delegable === true);
   };
 
-  const allocateInvocation = async ({ caller, user, connectionId, taskId, inputDigest, idempotencyKey = null, admission = false }) => {
+  const allocateInvocation = async ({ caller, user, connectionId, taskId, inputDigest, idempotencyKey = null, admission = false, installation = GRAFFITICODE }) => {
     // callerRole is the verified caller's (the app's identifyCaller).
-    const record = { event: "invocation", uid: user?.uid, connectionId, callerRole: caller?.role };
+    const record = { event: "invocation", uid: user?.uid, connectionId, callerRole: caller?.role, installation };
     if (caller?.role !== "gateway") return deny("caller-not-entry-point", record);
     if (!user?.uid) return deny("no-user", record);
     if (!isId(connectionId) || !isTaskId(taskId) || typeof inputDigest !== "string" || !DIGEST_RE.test(inputDigest)) {
@@ -304,13 +356,13 @@ export const createPolicy = ({
     if (idempotencyKey !== null && !isId(idempotencyKey)) return deny("bad-request", record);
     if (typeof admission !== "boolean") return deny("bad-request", record);
     const connection = await connections.get(connectionId);
-    const access = await accessFor(connection, user.uid);
+    const access = await accessFor(connection, user.uid, { installation });
     if (access.refusal) return deny(access.refusal, { ...record, ownerUid: connection?.ownerUid });
     let allocated;
     try {
       // From the cutover every new invocation requires a plan to execute
       // source. Stored-artifact reads can only use view-safe functions.
-      allocated = await invocations.allocate({ uid: user.uid, connectionId, taskId, inputDigest, idempotencyKey, admission: admission || minContractVersion >= 2 });
+      allocated = await invocations.allocate({ uid: user.uid, connectionId, taskId, inputDigest, idempotencyKey, admission: admission || minContractVersion >= 2, installation });
     } catch (e) {
       if (e instanceof InvocationConflict) return deny("idempotency-key-reused", record);
       // D2a: a key a command holds is served from its command record, never
@@ -322,7 +374,7 @@ export const createPolicy = ({
     // The invocation's own marker (a retry can't change it): 2 means source
     // execution requires an admitted plan.
     const contract = allocated.contract ?? 1;
-    const invocationToken = await issueToken(signer, "invocation", { sub: user.uid, conn: connectionId, inv: invocationId, seq, cv: contract });
+    const invocationToken = await issueToken(signer, "invocation", { sub: user.uid, conn: connectionId, inv: invocationId, seq, cv: contract, ...installationClaim(installation) });
     await audit({ ...record, ownerUid: connection.ownerUid, invocationId, outcome: "allowed", reason: reused ? "reused" : "new" });
     // The owner and sequence go back to the gateway, which binds the private
     // result of this invocation to them.
@@ -343,9 +395,15 @@ export const createPolicy = ({
   // command is allocated only by a worker that runs v3 commands (`scopes: 1`).
   // An anonymous caller (`anonymous: true`, no user, the bridge only) is
   // the subject ANONYMOUS_SUBJECT and never names a connection.
-  const allocateCommand = async ({ caller, user, connectionId = null, taskId, inputDigest, idempotencyKey, lang, request, worker, create = true, anonymous = false, scopes = 0 }) => {
+  // I2.1: the command belongs to the attested installation. Another
+  // installation's needs a worker that knows installations
+  // (`installations: 1`) and is never anonymous (owner decision 1). Since
+  // Broker's I2b (its I-installations floor, which Policy requires), it may be
+  // item-scoped: its items go to its own item authority, capture records and
+  // thumbnails.
+  const allocateCommand = async ({ caller, user, connectionId = null, taskId, inputDigest, idempotencyKey, lang, request, worker, create = true, anonymous = false, scopes = 0, installation = GRAFFITICODE, installations = 0 }) => {
     const uid = anonymous === true ? ANONYMOUS_SUBJECT : user?.uid;
-    const record = { event: "command", uid, connectionId, callerRole: caller?.role };
+    const record = { event: "command", uid, connectionId, callerRole: caller?.role, installation };
     if (!commands) return deny("unavailable", record);
     if (caller?.role !== "gateway") return deny("caller-not-entry-point", record);
     if (typeof anonymous !== "boolean" || (anonymous && (user || connectionId !== null))) return deny("bad-request", record);
@@ -354,18 +412,26 @@ export const createPolicy = ({
       !isId(idempotencyKey) || !isLang(lang) || typeof worker !== "string" || !WORKER_RE.test(worker) || typeof create !== "boolean" || (scopes !== 0 && scopes !== 1)) {
       return deny("bad-request", record);
     }
+    if (installations !== 0 && installations !== 1) return deny("bad-request", record);
     if (connectionId === null && scopes !== 1) return deny("worker-unsupported", record);
+    if (installation !== GRAFFITICODE) {
+      if (anonymous) return deny("anonymous-not-allowed", record);
+      // The gateway's attestation is checked against the registry already;
+      // a connectionless command has no connection to check it again.
+      if (!installationsRegistry.registered(installation)) return deny("installation-unknown", record);
+      if (installations !== 1) return deny("worker-unsupported", record);
+    }
     const problem = requestProblem(request);
     if (problem) return deny(problem, record);
     let connection = null;
     if (connectionId !== null) {
       connection = await connections.get(connectionId);
-      const access = await accessFor(connection, uid);
+      const access = await accessFor(connection, uid, { installation });
       if (access.refusal) return deny(access.refusal, { ...record, ownerUid: connection?.ownerUid });
     }
     let allocated;
     try {
-      allocated = await commands.allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey, lang, request, worker, now: now(), create, scopes });
+      allocated = await commands.allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey, lang, request, worker, now: now(), create, scopes, installation });
     } catch (e) {
       if (e instanceof InvocationConflict) return deny("idempotency-key-reused", record);
       throw e;
@@ -391,8 +457,9 @@ export const createPolicy = ({
   const occurrencesProblem = list => !Array.isArray(list) || list.length === 0 || list.length > MAX_REPAIR_SELECTION ||
     list.some(o => !o || typeof o.stage !== "string" || !/^s\d{1,3}$/.test(o.stage) || typeof o.occurrenceId !== "string" || !/^[A-Za-z0-9_:.-]{1,200}$/.test(o.occurrenceId)) ||
     new Set(list.map(o => `${o.stage}:${o.occurrenceId}`)).size !== list.length;
-  const allocateRepair = async ({ caller, user, commandId, idempotencyKey, occurrences = null, worker }) => {
-    const record = { event: "command-repair", uid: user?.uid, callerRole: caller?.role, repairOf: commandId };
+  // I2.1: only within the original's installation, which the repair inherits.
+  const allocateRepair = async ({ caller, user, commandId, idempotencyKey, occurrences = null, worker, installation = GRAFFITICODE, installations = 0 }) => {
+    const record = { event: "command-repair", uid: user?.uid, callerRole: caller?.role, repairOf: commandId, installation };
     if (!commands || !commandRecords) return deny("unavailable", record);
     if (caller?.role !== "gateway") return deny("caller-not-entry-point", record);
     if (!user?.uid) return deny("no-user", record);
@@ -401,20 +468,22 @@ export const createPolicy = ({
       return deny("bad-request", record);
     }
     const { original, occurrences: states } = await commandRecords.repairState(commandId);
-    // Only the original's own user may repair it; anyone else is told nothing.
-    if (!original || original.uid !== user.uid) return deny("command-not-found", record);
+    // Only the original's own user may repair it, in its own installation;
+    // anyone else is told nothing.
+    if (!original || original.uid !== user.uid || !belongsTo(original, installation)) return deny("command-not-found", record);
+    if (installation !== GRAFFITICODE && installations !== 1) return deny("worker-unsupported", record);
     Object.assign(record, { connectionId: original.connectionId, invocationId: original.invocationId });
     // C5: repairs of v3 commands aren't part of C5a.
     if (original.scopes === 1) return deny("not-supported", record);
     const connection = await connections.get(original.connectionId);
-    const access = await accessFor(connection, user.uid);
+    const access = await accessFor(connection, user.uid, { installation });
     if (access.refusal) return deny(access.refusal, { ...record, ownerUid: connection?.ownerUid });
     // A key already used answers from its record, before anything that
     // changes as repairs run (eligibility, claims): the same repair of this
     // original, under the original's binding and, when the request names
     // occurrences, the same selection. Anything else holding the key is
     // refused.
-    const existing = await commands.get(commandIdFor(user.uid, idempotencyKey));
+    const existing = await commands.get(commandIdIn(installation, user.uid, idempotencyKey));
     if (existing) {
       const named = occurrences === null ? null : JSON.stringify(occurrences.map(({ stage, occurrenceId }) => ({ stage, occurrenceId })));
       const same = existing.kind === "repair" && existing.repairOf === commandId && existing.uid === user.uid &&
@@ -462,6 +531,7 @@ export const createPolicy = ({
         worker,
         now: now(),
         repair: { repairOf: commandId, selection },
+        installation,
       });
     } catch (e) {
       if (e instanceof InvocationConflict) return deny("idempotency-key-reused", record);
@@ -478,18 +548,22 @@ export const createPolicy = ({
 
   // The lease, renewed by its owner or taken over once expired. Service only:
   // no user token, so recovery never depends on one (decision 3).
-  const leaseCommand = async ({ caller, commandId, worker, generation, takeOver = false, recording = 0, repairs = 0, scopes = 0 }) => {
+  const leaseCommand = async ({ caller, commandId, worker, generation, takeOver = false, recording = 0, repairs = 0, scopes = 0, installations: workerInstallations = 0 }) => {
     const record = { event: "command-lease", callerRole: caller?.role };
     if (!commands) return deny("unavailable", record);
     if (caller?.role !== "gateway") return deny("caller-not-entry-point", record);
     if (typeof commandId !== "string" || !COMMAND_ID_RE.test(commandId) || typeof worker !== "string" || !WORKER_RE.test(worker) ||
-      !Number.isInteger(generation) || generation < 1 || typeof takeOver !== "boolean" || (scopes !== 0 && scopes !== 1)) {
+      !Number.isInteger(generation) || generation < 1 || typeof takeOver !== "boolean" || (scopes !== 0 && scopes !== 1) || (workerInstallations !== 0 && workerInstallations !== 1)) {
       return deny("bad-request", record);
     }
+    // A withdrawn installation's command waits, unchanged, until it is
+    // registered again (I2.1).
+    const current = await commands.get(commandId);
+    if (current && !installations.registered(installationOf(current))) return deny("installation-unknown", { ...record, commandId });
     try {
       const command = takeOver
-        ? await commands.takeOver({ commandId, worker, expectedGeneration: generation, now: now(), recording, repairs, scopes })
-        : await commands.renewLease({ commandId, worker, generation, now: now(), recording, repairs, scopes });
+        ? await commands.takeOver({ commandId, worker, expectedGeneration: generation, now: now(), recording, repairs, scopes, installations: workerInstallations })
+        : await commands.renewLease({ commandId, worker, generation, now: now(), recording, repairs, scopes, installations: workerInstallations });
       if (takeOver) await audit({ ...record, commandId, invocationId: command.invocationId, outcome: "allowed", reason: "takeover" });
       return commandSummary(command);
     } catch (e) {
@@ -555,13 +629,16 @@ export const createPolicy = ({
 
   // What recovery reads to continue a command (service only).
   const COMMAND_READS = { state: "state", request: "request", models: "models", input: "input", output: "output", result: "result", occurrences: "occurrences", outcomes: "outcomes", refusals: "refusals", ledger: "ledger" };
-  const commandRead = async ({ caller, commandId, what, stage = null }) => {
+  // I2.1: an attested read is scoped to its installation (another's command
+  // reads as not found); the API's own unattested reads act on the record's.
+  const commandRead = async ({ caller, commandId, what, stage = null, installation = GRAFFITICODE, attested = false }) => {
     const record = { event: "command-read", callerRole: caller?.role };
     if (!commands || !commandRecords) return deny("unavailable", record);
     if (caller?.role !== "gateway") return deny("caller-not-entry-point", record);
     if (typeof commandId !== "string" || !COMMAND_ID_RE.test(commandId) || !COMMAND_READS[what]) return deny("bad-request", record);
     const command = await commands.get(commandId);
     if (!command) return deny("command-not-found", record);
+    if (attested && !belongsTo(command, installation)) return deny("command-not-found", { ...record, installation });
     // What the worker continues from: the record's phase, admission, stages,
     // status, result and publication, and the connection's owner, whom the
     // artifact is bound to. Never the request or any payload.
@@ -664,8 +741,9 @@ export const createPolicy = ({
     const gate = repairGate(original, command.selection ?? []);
     if (gate) return deny(gate, record);
     await requireProtectedExecution(record, { uid: command.uid, connectionId: command.connectionId });
+    if (!belongsTo(original, installationOf(command))) return deny("command-not-found", record);
     const connection = await connections.get(command.connectionId);
-    const access = await accessFor(connection, command.uid);
+    const access = await accessFor(connection, command.uid, { installation: installationOf(command) });
     if (access.refusal) return deny(access.refusal, { ...record, ownerUid: connection?.ownerUid });
     const plan = await invocations.getPlan(original.admission.planDigest);
     if (!plan || plan.invocationId !== original.invocationId) return deny("plan-binding-mismatch", record);
@@ -762,7 +840,7 @@ export const createPolicy = ({
     // authorized per occurrence at mint.
     if (command.admission.contractVersion === CONTRACT_VERSION_SCOPED) return scopedSession({ record, command, commandId, generation, stage, plan, pinned });
     const connection = await connections.get(command.connectionId);
-    const access = await accessFor(connection, command.uid);
+    const access = await accessFor(connection, command.uid, { installation: installationOf(command) });
     if (access.refusal) return deny(access.refusal, { ...record, ownerUid: connection?.ownerUid });
     const registered = protectedFunctionsForLang(pinned.lang) || {};
     const allowed = pinned.requiredFunctions.filter(fn => registered[fn]?.backend === connection.backend && mayUse(access, pinned.lang, fn));
@@ -781,6 +859,7 @@ export const createPolicy = ({
       bind: stageBinding(pinned),
       cmd: commandId,
       fg: generation,
+      ...installationClaim(installationOf(command)),
     });
     await audit({ ...record, lang: pinned.lang, ownerUid: connection.ownerUid, planDigest: command.admission.planDigest, outcome: "allowed" });
     return { allowed, sessionToken, lang: pinned.lang, tagUrl: command.admission.stages[stage].tagUrl };
@@ -795,7 +874,7 @@ export const createPolicy = ({
     if (connectionFns.length) {
       if (!plan.connectionId || plan.connectionId !== command.connectionId) return deny("plan-binding-mismatch", record);
       const connection = await connections.get(command.connectionId);
-      const access = await accessFor(connection, command.uid);
+      const access = await accessFor(connection, command.uid, { installation: installationOf(command) });
       if (access.refusal) return deny(access.refusal, { ...record, ownerUid: connection?.ownerUid });
       allowed = [...connectionFns.filter(fn => registered[fn].backend === connection.backend && mayUse(access, pinned.lang, fn)), ...serviceFns];
       claims = { own: connection.ownerUid, conn: command.connectionId, backend: connection.backend };
@@ -814,6 +893,7 @@ export const createPolicy = ({
       bind: stageBinding(pinned),
       cmd: commandId,
       fg: generation,
+      ...installationClaim(installationOf(command)),
     });
     await audit({ ...record, lang: pinned.lang, ...(ownerUid ? { ownerUid } : {}), planDigest: command.admission.planDigest, outcome: "allowed" });
     return { allowed, sessionToken, lang: pinned.lang, tagUrl: command.admission.stages[stage].tagUrl };
@@ -910,6 +990,9 @@ export const createPolicy = ({
     if (caller?.role !== "compiler" || !caller.lang || caller.lang !== session.lang) return { refusal: await deny("caller-language-mismatch", record) };
     if (session.cmd === undefined || !Number.isInteger(session.fg)) return { refusal: await deny("command-claims-required", record) };
     if (!commands || !commandRecords) return { refusal: await deny("unavailable", record) };
+    // I2.2: the session's installation is its command's, registered now.
+    const tokenRefusal = installationRefusal(session, await tokenRecord(session));
+    if (tokenRefusal) return { refusal: await deny(tokenRefusal === "mismatch" ? "bad-session" : tokenRefusal, record) };
     return { session };
   };
   const commandBind = async ({ caller, sessionToken, occurrenceId, intentId, expansionKey = null, args, argd, observations = [] }) => {
@@ -975,7 +1058,7 @@ export const createPolicy = ({
         Object.assign(record, { itemId: existing.item });
         // A finished command renders nothing more.
         if (command.status !== "pending") return deny("command-finished", record);
-        const access = await itemAccess(itemAuthority, { itemId: existing.item, uid: command.uid, lang: session.lang, fn: intentFn(command, session.stg, intentId) });
+        const access = await itemAccess(itemAuthorityFor(installationOf(command)), { itemId: existing.item, uid: command.uid, lang: session.lang, fn: intentFn(command, session.stg, intentId) });
         if (access.refusal === "item-authority-unavailable") return unavailable(access.refusal, record);
         // Definite: the occurrence fails, as a refused bind does.
         const failOccurrence = reason => commandRecords.recordRefusal({ commandId: session.cmd, generation: session.fg, stage: session.stg, occurrenceId, reason }).catch(() => {});
@@ -1002,7 +1085,7 @@ export const createPolicy = ({
     const itemId = scope.id ?? item;
     if (typeof itemId !== "string" || !ITEM_ID_RE.test(itemId)) return deny("bad-request", record);
     Object.assign(record, { itemId });
-    const access = await itemAccess(itemAuthority, { itemId, uid: command.uid, lang: session.lang, fn: intent.fn });
+    const access = await itemAccess(itemAuthorityFor(installationOf(command)), { itemId, uid: command.uid, lang: session.lang, fn: intent.fn });
     if (access.refusal === "item-authority-unavailable") return unavailable(access.refusal, record);
     if (access.refusal) {
       // Definite: the occurrence fails, as a refused bind does.
@@ -1038,7 +1121,7 @@ export const createPolicy = ({
   // token is signed first, from the reservation's fixed fields, so its id can
   // be recorded; a refused or staged decision discards it.
   const grantIfCurrent = async ({ session, occurrenceId, pinned, record }) => {
-    const token = await issueToken(signer, "render", { sub: session.sub, itm: pinned.item, tsk: pinned.renderTask, cmd: session.cmd, fg: session.fg, stg: session.stg, occ: occurrenceId, cseq: pinned.captureSequence });
+    const token = await issueToken(signer, "render", { sub: session.sub, itm: pinned.item, tsk: pinned.renderTask, cmd: session.cmd, fg: session.fg, stg: session.stg, occ: occurrenceId, cseq: pinned.captureSequence, ...installationClaim(claimedInstallation(session)) });
     const { jti, exp } = decodeJwt(token);
     let decided;
     try {
@@ -1122,7 +1205,7 @@ export const createPolicy = ({
   // `recording` is the sweeping worker's capability (B6 slice 2): without it,
   // a command admitted as recording is neither listed nor counted toward the
   // limit, since its takeover would be refused.
-  const dueCommands = async ({ caller, limit = 20, recording = 0, repairs = 0, scopes = 0 }) => {
+  const dueCommands = async ({ caller, limit = 20, recording = 0, repairs = 0, scopes = 0, installations: workerInstallations = 0 }) => {
     const record = { event: "command-sweep", callerRole: caller?.role };
     if (!commands) return deny("unavailable", record);
     if (caller?.role !== "gateway") return deny("caller-not-entry-point", record);
@@ -1130,13 +1213,19 @@ export const createPolicy = ({
     if (recording !== 0 && recording !== 1) return deny("bad-request", record);
     if (repairs !== 0 && repairs !== 1) return deny("bad-request", record);
     if (scopes !== 0 && scopes !== 1) return deny("bad-request", record);
-    const due = await commands.listDue({ now: now(), limit, recording, repairs, scopes });
+    if (workerInstallations !== 0 && workerInstallations !== 1) return deny("bad-request", record);
+    // Not a withdrawn installation's: it waits, unchanged (I2.1). The store
+    // applies this before its limit, so withdrawn commands never crowd out
+    // registered ones.
+    const eligible = c => installations.registered(installationOf(c));
+    const due = await commands.listDue({ now: now(), limit, recording, repairs, scopes, installations: workerInstallations, eligible });
     return { commands: due.map(c => ({ commandId: c.commandId, generation: c.owner.generation, status: c.status, publication: c.publication?.state ?? "none" })) };
   };
 
   // A command's summary: for the gateway itself, or for the signed-in user
   // whose command it is.
-  const getCommand = async ({ caller, user = null, commandId }) => {
+  // I2.1: a user's read, or an attested one, only within its installation.
+  const getCommand = async ({ caller, user = null, commandId, installation = GRAFFITICODE, attested = false }) => {
     const record = { event: "command-read", uid: user?.uid, callerRole: caller?.role };
     if (!commands) return deny("unavailable", record);
     if (caller?.role !== "gateway") return deny("caller-not-entry-point", record);
@@ -1144,6 +1233,7 @@ export const createPolicy = ({
     const command = await commands.get(commandId);
     if (!command) return deny("command-not-found", record);
     if (user && user.uid !== command.uid) return deny("command-not-found", record);
+    if ((user || attested) && !belongsTo(command, installation)) return deny("command-not-found", { ...record, installation });
     return commandSummary(command);
   };
 
@@ -1161,16 +1251,20 @@ export const createPolicy = ({
   // Live state of a publication, checked at publishing, at every view and at
   // every mint. Owner-only: the publisher must own the connection, and it must
   // be active. Returns { refusal } or { publication, connection }.
-  const publicationState = async (publicationId, { publisherUid, connectionId, lang }: { publisherUid?: string, connectionId?: string, lang?: string } = {}) => {
+  // I2.2: `installation`, when given, is the installation asking: another
+  // installation's publication reads as not found (owner decision 2). The
+  // connection must be the publication's own installation's, and registered.
+  const publicationState = async (publicationId, { publisherUid, connectionId, lang, installation }: { publisherUid?: string, connectionId?: string, lang?: string, installation?: string } = {}) => {
     const publication = isId(publicationId) ? await publications.get(publicationId) : null;
     if (!publication) return { refusal: "publication-not-found" };
+    if (installation !== undefined && !belongsTo(publication, installation)) return { refusal: "publication-not-found" };
     if ((publisherUid !== undefined && publication.publisherUid !== publisherUid) ||
         (connectionId !== undefined && publication.connectionId !== connectionId) ||
         (lang !== undefined && publication.lang !== lang)) {
       return { refusal: "publication-mismatch" };
     }
     const connection = await connections.get(publication.connectionId);
-    const access = await accessFor(connection, publication.publisherUid, { ownerUid: publication.ownerUid });
+    const access = await accessFor(connection, publication.publisherUid, { ownerUid: publication.ownerUid, installation: installationOf(publication) });
     if (access.refusal) return { refusal: access.refusal };
     // Only the owner publishes; a grant never includes publishing.
     if (access.grant) return { refusal: "publish-not-granted" };
@@ -1179,7 +1273,10 @@ export const createPolicy = ({
 
   // Publishing: the gateway has checked that the artifact is this user's
   // current result for the task and connection; policy checks the authority.
-  const createPublication = async ({ caller, user, connectionId, taskId, lang, artifactInvocationId }) => {
+  // I2.2: a publication is its connection's installation's, which is the
+  // publishing installation's: it is tagged with it, and served only there
+  // (owner decision 2).
+  const createPublication = async ({ caller, user, connectionId, taskId, lang, artifactInvocationId, installation = GRAFFITICODE }) => {
     const record = { event: "publication-create", uid: user?.uid, connectionId, lang, callerRole: caller?.role };
     if (caller?.role !== "gateway") return deny("caller-not-entry-point", record);
     if (!user?.uid) return deny("no-user", record);
@@ -1187,7 +1284,7 @@ export const createPolicy = ({
       return deny("bad-request", record);
     }
     const connection = await connections.get(connectionId);
-    const access = await accessFor(connection, user.uid);
+    const access = await accessFor(connection, user.uid, { installation });
     if (access.refusal) return deny(access.refusal, { ...record, ownerUid: connection?.ownerUid });
     // Published views spend the owner's credential on viewers the owner never
     // named, so a recipient needs a grant that says so.
@@ -1201,17 +1298,19 @@ export const createPolicy = ({
       taskId,
       artifactInvocationId,
       createdAt: new Date().toISOString(),
+      ...installationTag(installation),
     });
     await audit({ ...record, ownerUid: connection.ownerUid, publicationId: publication.publicationId, outcome: "allowed" });
     return { publicationId: publication.publicationId };
   };
 
-  const deletePublication = async ({ caller, user, publicationId }) => {
+  const deletePublication = async ({ caller, user, publicationId, installation = GRAFFITICODE }) => {
     const record = { event: "publication-delete", uid: user?.uid, callerRole: caller?.role };
     if (caller?.role !== "gateway") return deny("caller-not-entry-point", record);
     if (!user?.uid) return deny("no-user", record);
     const publication = isId(publicationId) ? await publications.get(publicationId) : null;
-    if (!publication) return deny("publication-not-found", record);
+    // Another installation's reads as not found (I2.2).
+    if (!publication || !belongsTo(publication, installation)) return deny("publication-not-found", record);
     if (publication.publisherUid !== user.uid) return deny("not-publisher", record);
     await publications.delete(publicationId);
     await audit({ ...record, connectionId: publication.connectionId, publicationId: publication.publicationId, outcome: "allowed" });
@@ -1221,10 +1320,12 @@ export const createPolicy = ({
   // A view of a published item: no user. Policy re-checks the publication
   // live and issues an invocation token bound to the publisher and marked with
   // the publication, which confines its session to viewSafe functions.
-  const authorizeView = async ({ caller, publicationId }) => {
+  const authorizeView = async ({ caller, publicationId, installation = GRAFFITICODE }) => {
     const record = { event: "publication-view", callerRole: caller?.role };
     if (caller?.role !== "gateway") return deny("caller-not-entry-point", record);
-    const state = await publicationState(publicationId);
+    // Only through the publishing installation's frontend (owner decision
+    // 2): another installation's view reads as not found.
+    const state = await publicationState(publicationId, { installation });
     if (state.refusal) return deny(state.refusal, record);
     const { publication } = state;
     const { invocationId, seq } = await invocations.allocate({
@@ -1233,6 +1334,7 @@ export const createPolicy = ({
       taskId: publication.taskId,
       inputDigest: VIEW_INPUT,
       idempotencyKey: `view.${publication.publicationId}`,
+      installation: installationOf(publication),
     });
     const invocationToken = await issueToken(signer, "invocation", {
       sub: publication.publisherUid,
@@ -1240,6 +1342,7 @@ export const createPolicy = ({
       inv: invocationId,
       seq,
       pub: publication.publicationId,
+      ...installationClaim(installationOf(publication)),
     });
     await audit({ ...record, uid: publication.publisherUid, connectionId: publication.connectionId, publicationId: publication.publicationId, outcome: "allowed" });
     const { publisherUid, connectionId, lang, taskId, artifactInvocationId } = publication;
@@ -1249,7 +1352,7 @@ export const createPolicy = ({
   // A publication session: the publisher's authority, confined to viewSafe
   // functions.
   const publicationSnapshot = async ({ record, claims, lang, connectionId, fns, stage }) => {
-    const state = await publicationState(claims.pub, { publisherUid: claims.sub, connectionId, lang });
+    const state = await publicationState(claims.pub, { publisherUid: claims.sub, connectionId, lang, installation: claimedInstallation(claims) });
     if (state.refusal) return deny(state.refusal, record);
     const { connection, access } = state;
     const registered = protectedFunctionsForLang(lang) || {};
@@ -1269,6 +1372,7 @@ export const createPolicy = ({
       fns: allowed,
       // A publication's v2 binding is the publication itself (`pub`).
       cv: CONTRACT_VERSION,
+      ...installationClaim(claimedInstallation(claims)),
     });
     await audit({ ...record, uid: claims.sub, ownerUid: connection.ownerUid, outcome: "allowed", reason: "publication" });
     return { allowed, sessionToken };
@@ -1293,13 +1397,15 @@ export const createPolicy = ({
   // A user-provenance session's plan binding: the admission token, the plan
   // it names, and the stage this compiler is executing, which must match what
   // the compiler reports about itself. Returns { refusal } or { plan, stage }.
-  const planBinding = async ({ admissionToken, invocationId, uid, connectionId, lang, stage, manifest }) => {
+  const planBinding = async ({ admissionToken, invocationId, uid, connectionId, lang, stage, manifest, installation }) => {
     let claims;
     try {
       ({ claims } = await verifyToken(jwks, "admission", admissionToken));
     } catch {
       return { refusal: "bad-token" };
     }
+    // I2.2: issued for this invocation's installation.
+    if (claimedInstallation(claims) !== installation) return { refusal: "bad-token" };
     if (claims.cv !== CONTRACT_VERSION || claims.inv !== invocationId || claims.sub !== uid || claims.conn !== connectionId) {
       return { refusal: "plan-binding-mismatch" };
     }
@@ -1324,6 +1430,13 @@ export const createPolicy = ({
     if (!Array.isArray(fns) || !fns.every(f => typeof f === "string")) return deny("bad-request", record);
     const claims = await invocationClaims({ invocationToken, connectionId });
     if (!claims) return deny("bad-invocation", record);
+    // I2.2: the token's installation is its invocation's, registered now.
+    const invocation = isId(claims.inv) ? await invocations.get(claims.inv) : null;
+    const tokenRefusal = installationRefusal(claims, invocation);
+    if (tokenRefusal) return deny(tokenRefusal === "mismatch" ? "bad-invocation" : tokenRefusal, record);
+    // With no record (installationRefusal allows that only unclaimed), the
+    // claim's: Graffiticode.
+    const tokenInstallation = invocation ? installationOf(invocation) : claimedInstallation(claims);
     if (claims.pub) return publicationSnapshot({ record, claims, lang, connectionId, fns, stage });
     if (!user?.uid) return deny("no-user", record);
     if (claims.sub !== user.uid) return deny("bad-invocation", record);
@@ -1340,7 +1453,7 @@ export const createPolicy = ({
     let bound = null;
     if (admissionToken !== null) {
       if (typeof admissionToken !== "string") return deny("bad-request", record);
-      bound = await planBinding({ admissionToken, invocationId, uid: user.uid, connectionId, lang, stage, manifest });
+      bound = await planBinding({ admissionToken, invocationId, uid: user.uid, connectionId, lang, stage, manifest, installation: tokenInstallation });
       if (bound.refusal) return deny(bound.refusal, record);
       Object.assign(record, { planDigest: bound.planDigest });
     } else if (!reading) {
@@ -1348,8 +1461,11 @@ export const createPolicy = ({
       if (refusal) return deny(refusal, record);
     }
 
+    // The invocation token binds this connection, and its invocation was
+    // allocated only for the connection's own installation, which must
+    // still be registered (I2.1; accessFor).
     const connection = await connections.get(connectionId);
-    const access = await accessFor(connection, user.uid);
+    const access = await accessFor(connection, user.uid, { installation: null });
     if (access.refusal) return deny(access.refusal, { ...record, ownerUid: connection?.ownerUid });
 
     // The owner holds every registered function of this language that runs
@@ -1382,6 +1498,7 @@ export const createPolicy = ({
       fns: allowed,
       ...(bound ? { cv: CONTRACT_VERSION, pld: bound.planDigest, bind: stageBinding(bound.stage) } : { cv: reading ? CONTRACT_VERSION : 1 }),
       ...(replayOnly ? { rpl: true } : {}),
+      ...installationClaim(tokenInstallation),
     });
     await audit({ ...record, ownerUid: connection.ownerUid, outcome: "allowed", ...(replayOnly ? { reason: "replay-only" } : {}) });
     return { allowed, sessionToken };
@@ -1463,7 +1580,7 @@ export const createPolicy = ({
   const liveCheck = async (authority, fn, scope = null) => {
     if (scope?.kind === "item") {
       if (authority.provenance !== "user" && authority.provenance !== "anonymous") return { refusal: "bad-provenance" };
-      const access = await itemAccess(itemAuthority, { itemId: scope.id, uid: authority.sub, lang: authority.lang, fn });
+      const access = await itemAccess(itemAuthorityFor(claimedInstallation(authority)), { itemId: scope.id, uid: authority.sub, lang: authority.lang, fn });
       if (access.refusal) return { refusal: access.refusal };
       // A capture reserved as the owner's, now only possible under the
       // exception, was never counted by the rate limit: the authority it was
@@ -1490,14 +1607,16 @@ export const createPolicy = ({
     // its publisher as well.
     if (authority.provenance === "publication") {
       if (!viewSafeFunctionsForLang(authority.lang).includes(fn)) return "not-view-safe";
-      const state = await publicationState(authority.pub, { publisherUid: authority.sub, connectionId: authority.conn, lang: authority.lang });
+      const state = await publicationState(authority.pub, { publisherUid: authority.sub, connectionId: authority.conn, lang: authority.lang, installation: claimedInstallation(authority) });
       if (state.refusal) return state.refusal;
     }
 
     // A connection disabled, deleted or re-owned since the authority was
     // issued stops the next protected call.
+    // The session binds the connection; its installation must still be
+    // registered (I2.1; accessFor).
     const connection = await connections.get(authority.conn);
-    const access = await accessFor(connection, authority.sub, { ownerUid: authority.own });
+    const access = await accessFor(connection, authority.sub, { ownerUid: authority.own, installation: null });
     if (access.refusal) return access.refusal;
     if (connection.backend !== authority.backend) return "backend-changed";
     // A grant revoked or narrowed since the snapshot stops this call.
@@ -1530,6 +1649,9 @@ export const createPolicy = ({
       callerRole: caller?.role,
     };
     if (caller?.role !== "compiler" || !caller.lang || caller.lang !== session.lang) return deny("caller-language-mismatch", record);
+    // I2.2: the session's installation is its record's, registered now.
+    const tokenRefusal = installationRefusal(session, await tokenRecord(session));
+    if (tokenRefusal) return deny(tokenRefusal === "mismatch" ? "bad-session" : tokenRefusal, record);
     // A replay-only session (P1b) mints replay tokens for writes, whatever
     // its plan's version; anything else needs a version still accepted.
     const replayOnly = session.rpl === true;
@@ -1652,6 +1774,8 @@ export const createPolicy = ({
       cv: session.cv ?? 1,
       ...(session.pld ? { pld: session.pld, stg: session.stg } : {}),
       ...(session.cmd !== undefined ? { cmd: session.cmd, fg: session.fg } : {}),
+      // The session's installation, checked against its record at mint.
+      ...installationClaim(claimedInstallation(session)),
     });
     // A command's token leaves Policy only once its jti and expiry are
     // committed to the occurrence's issuance log, by the current owner
@@ -1714,6 +1838,9 @@ export const createPolicy = ({
     };
     // Paused: never authorize the next effect. A fresh read, never the cache.
     await requireProtectedExecution(record, { uid: claims.sub, connectionId: claims.conn }, { fresh: true });
+    // I2.2: the token's installation is its record's, registered now.
+    const tokenRefusal = installationRefusal(claims, await tokenRecord(claims));
+    if (tokenRefusal) return deny(tokenRefusal === "mismatch" ? "bad-token" : tokenRefusal, record);
     // The request is for the operation the token was minted for, with its
     // arguments, under this registry.
     if (claims.op !== op) return deny("operation-mismatch", record);
@@ -1763,7 +1890,7 @@ export const createPolicy = ({
   // Verifies an invocation token the gateway holds and the invocation behind
   // it, for this user: { refusal } or { claims, invocation }. A wrong owner, a
   // publication's token and an unknown invocation get the same refusal.
-  const gatewayInvocation = async ({ invocationToken, user }) => {
+  const gatewayInvocation = async ({ invocationToken, user, installation = GRAFFITICODE }) => {
     let claims;
     try {
       ({ claims } = await verifyToken(jwks, "invocation", invocationToken));
@@ -1772,19 +1899,22 @@ export const createPolicy = ({
     }
     if (claims.pub || claims.sub !== user.uid || !isId(claims.inv)) return { refusal: "bad-invocation" };
     const invocation = await invocations.get(claims.inv);
-    if (!invocation || invocation.uid !== user.uid || invocation.connectionId !== claims.conn) return { refusal: "bad-invocation" };
+    // I2.1: only within the invocation's own installation.
+    if (!invocation || invocation.uid !== user.uid || invocation.connectionId !== claims.conn || !belongsTo(invocation, installation)) return { refusal: "bad-invocation" };
+    // I2.2: and the token's own claim agrees with it.
+    if (claimedInstallation(claims) !== installationOf(invocation)) return { refusal: "bad-invocation" };
     return { claims, invocation };
   };
 
   // Before resolving any compiler URL, a retry asks for its invocation's plan
   // (W4 decision 3): with one, it preflights the pinned revisions; without,
   // the revisions serving now.
-  const planLookup = async ({ caller, user, invocationToken }) => {
+  const planLookup = async ({ caller, user, invocationToken, installation = GRAFFITICODE }) => {
     const record = { event: "plan-lookup", uid: user?.uid, callerRole: caller?.role };
     if (caller?.role !== "gateway") return deny("caller-not-entry-point", record);
     if (!user?.uid) return deny("no-user", record);
     if (typeof invocationToken !== "string") return deny("bad-request", record);
-    const found = await gatewayInvocation({ invocationToken, user });
+    const found = await gatewayInvocation({ invocationToken, user, installation });
     if (found.refusal) return deny(found.refusal, record);
     const { invocation } = found;
     Object.assign(record, { invocationId: invocation.invocationId, connectionId: invocation.connectionId });
@@ -1806,16 +1936,16 @@ export const createPolicy = ({
   // preflight manifest of task i, stage `s<i>`, from its compiler. Every stage
   // is pinned: its revision must be approved for its language at one
   // consistent read, together with the connection and grants.
-  const admit = async ({ caller, user, invocationToken, taskIds, stages }) => {
+  const admit = async ({ caller, user, invocationToken, taskIds, stages, installation = GRAFFITICODE }) => {
     const record = { event: "admission", uid: user?.uid, callerRole: caller?.role, registryVersion };
     if (caller?.role !== "gateway") return deny("caller-not-entry-point", record);
     if (!user?.uid) return deny("no-user", record);
     if (typeof invocationToken !== "string") return deny("bad-request", record);
-    const found = await gatewayInvocation({ invocationToken, user });
+    const found = await gatewayInvocation({ invocationToken, user, installation });
     if (found.refusal) return deny(found.refusal, record);
     const admitted = await admitChain({ record, uid: user.uid, invocation: found.invocation, taskIds, stages });
     const { invocationId, connectionId } = found.invocation;
-    const admissionToken = await issueToken(signer, "admission", { sub: user.uid, conn: connectionId, inv: invocationId, pld: admitted.planDigest, cv: CONTRACT_VERSION });
+    const admissionToken = await issueToken(signer, "admission", { sub: user.uid, conn: connectionId, inv: invocationId, pld: admitted.planDigest, cv: CONTRACT_VERSION, ...installationClaim(installationOf(found.invocation)) });
     await audit({ ...record, ownerUid: admitted.ownerUid, outcome: "allowed", reason: admitted.created ? "new" : "reused" });
     return { planDigest: admitted.planDigest, admissionToken, stages: admitted.stages };
   };
@@ -1897,7 +2027,7 @@ export const createPolicy = ({
     // earlier than it, then the plan write that consumes it.
     const { lease, approved } = await pinnedRevisions({ record, plan, retry, accepts: () => [CONTRACT_VERSION] });
     const connection = await connections.get(connectionId, { readTime: lease.readTime });
-    const access = await accessFor(connection, uid, { readTime: lease.readTime });
+    const access = await accessFor(connection, uid, { readTime: lease.readTime, installation: installationOf(invocation) });
     if (access.refusal) return deny(access.refusal, { ...record, ownerUid: connection?.ownerUid });
     for (const m of plan.stages) {
       const registered = protectedFunctionsForLang(m.lang) || {};
@@ -2016,7 +2146,7 @@ export const createPolicy = ({
     let connection = null;
     if (needsConnection) {
       connection = await connections.get(connectionId, { readTime: lease.readTime });
-      const access = await accessFor(connection, uid, { readTime: lease.readTime });
+      const access = await accessFor(connection, uid, { readTime: lease.readTime, installation: installationOf(invocation) });
       if (access.refusal) return deny(access.refusal, { ...record, ownerUid: connection?.ownerUid });
       for (const m of plan.stages) {
         for (const fn of m.requiredFunctions.filter(f => credentialFor(m.lang, f) === "connection")) {
@@ -2028,7 +2158,7 @@ export const createPolicy = ({
     }
     const items: Record<string, { publicCapture: boolean }> = {};
     for (const [itemId, use] of itemUses) {
-      const access = await itemAccess(itemAuthority, { itemId, uid, lang: use.lang, fn: use.fn });
+      const access = await itemAccess(itemAuthorityFor(installationOf(invocation)), { itemId, uid, lang: use.lang, fn: use.fn });
       // Unreachable item authority never allows, and never fails the command.
       if (access.refusal === "item-authority-unavailable") return unavailable(access.refusal, { ...record, itemId });
       if (access.refusal) return deny(access.refusal, { ...record, itemId });
@@ -2073,25 +2203,32 @@ export const createPolicy = ({
       }
     }
   };
-  const reconcile = async ({ caller, user, connectionId, itemId = null, idempotencyKey = null, invocationId = null }) => {
-    const record = { event: "reconcile-request", uid: user?.uid, connectionId, callerRole: caller?.role };
+  // I2.1: the console's installation, from its registry entry; the
+  // connection and the invocation must both be that installation's. Broker
+  // is told the installation (I2b), so it reconciles only that installation's
+  // receipts; Graffiticode's requests are sent as before, without one.
+  const reconcile = async ({ caller, user, connectionId, itemId = null, idempotencyKey = null, invocationId = null, installation = GRAFFITICODE }) => {
+    const record = { event: "reconcile-request", uid: user?.uid, connectionId, callerRole: caller?.role, installation };
     if (caller?.role !== "console") return deny("caller-not-entry-point", record);
     if (!user?.uid) return deny("no-user", record);
     if (!brokerReconcile) return deny("unavailable", record);
+    // A withdrawn installation reconciles nothing, by either scope (the
+    // connection's access check says so too).
+    if (!installations.registered(installation)) return deny("installation-unknown", record);
     if ((idempotencyKey === null) === (invocationId === null)) return deny("bad-request", record);
     if (idempotencyKey !== null && (typeof idempotencyKey !== "string" || idempotencyKey.length === 0 || idempotencyKey.length > 256)) return deny("bad-request", record);
-    if (itemId !== null) return reconcileItem({ record, user, itemId, connectionId, idempotencyKey, invocationId });
+    if (itemId !== null) return reconcileItem({ record, user, itemId, connectionId, idempotencyKey, invocationId, installation });
     const connection = typeof connectionId === "string" ? await connections.get(connectionId) : null;
-    const access = await accessFor(connection, user.uid);
+    const access = await accessFor(connection, user.uid, { installation });
     if (access.refusal) return deny(access.refusal, { ...record, ownerUid: connection?.ownerUid });
-    const invocation = idempotencyKey !== null ? await invocations.findByKey(user.uid, idempotencyKey) : await invocations.get(invocationId);
-    if (!invocation || invocation.connectionId !== connectionId) return deny("invocation-not-found", { ...record, ownerUid: connection.ownerUid });
+    const invocation = idempotencyKey !== null ? await invocations.findByKey(user.uid, idempotencyKey, installation) : await invocations.get(invocationId);
+    if (!invocation || invocation.connectionId !== connectionId || !belongsTo(invocation, installation)) return deny("invocation-not-found", { ...record, ownerUid: connection.ownerUid });
     if (!access.owner && !(invocation.uid === user.uid && mayWrite(access))) return deny("not-granted", { ...record, ownerUid: connection.ownerUid });
     const decisionId = randomUUID();
     const live = { ...record, ownerUid: connection.ownerUid, invocationId: invocation.invocationId, decisionId };
     let result;
     try {
-      result = await brokerReconcile({ connectionId, invocationId: invocation.invocationId, decisionId });
+      result = await brokerReconcile({ connectionId, ...brokerInstallation(installation), invocationId: invocation.invocationId, decisionId });
     } catch (e) {
       return deny(typeof e?.reason === "string" ? e.reason : "unavailable", live);
     }
@@ -2103,17 +2240,17 @@ export const createPolicy = ({
   // C5 (decision 5): one user's own captures of one item, reconciled by the
   // item scope. Only the user whose invocation it is may ask; Broker reads the
   // published object, and nothing is written or re-executed.
-  const reconcileItem = async ({ record, user, itemId, connectionId, idempotencyKey, invocationId }) => {
+  const reconcileItem = async ({ record, user, itemId, connectionId, idempotencyKey, invocationId, installation }) => {
     Object.assign(record, { itemId });
     if (connectionId !== undefined && connectionId !== null) return deny("bad-request", record);
     if (typeof itemId !== "string" || !ITEM_ID_RE.test(itemId)) return deny("bad-request", record);
-    const invocation = idempotencyKey !== null ? await invocations.findByKey(user.uid, idempotencyKey) : await invocations.get(invocationId);
-    if (!invocation || invocation.uid !== user.uid) return deny("invocation-not-found", record);
+    const invocation = idempotencyKey !== null ? await invocations.findByKey(user.uid, idempotencyKey, installation) : await invocations.get(invocationId);
+    if (!invocation || invocation.uid !== user.uid || !belongsTo(invocation, installation)) return deny("invocation-not-found", record);
     const decisionId = randomUUID();
     const live = { ...record, invocationId: invocation.invocationId, decisionId };
     let result;
     try {
-      result = await brokerReconcile({ scope: { kind: "item", id: itemId }, invocationId: invocation.invocationId, decisionId });
+      result = await brokerReconcile({ scope: { kind: "item", id: itemId }, ...brokerInstallation(installation), invocationId: invocation.invocationId, decisionId });
     } catch (e) {
       return deny(typeof e?.reason === "string" ? e.reason : "unavailable", live);
     }

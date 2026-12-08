@@ -53,7 +53,10 @@ const NOT_REFUSALS = new Set(["canary-during-maintenance", "system-preview", "pu
   // Commands (B5): a key the legacy path holds, and a lease taken over.
   "legacy-key", "takeover",
   // Repairs (B6): a repair admitted, and a verdict recorded in the ledger.
-  "repair", "reconciled"]);
+  "repair", "reconciled",
+  // GET /model (console plan B): a completed inspection that has no model to show, a 200 with
+  // available: false. Nothing was refused; a request that fails is an error envelope.
+  "model-inspection-unsupported"]);
 
 const functionBody = (text, name) => {
   const start = text.search(new RegExp(`const ${name} = `));
@@ -103,10 +106,25 @@ test("every category in the table is one of the five", () => {
 // to these). Each is still registered, categorized and fixture-tested here.
 const EMITTED_ELSEWHERE = new Set(["credentials-refused", "generation-failed", "compiler-output-invalid", "verification-failed", "out-of-scope"]);
 
+// Reasons this code no longer emits that a release it may still roll back to
+// does, so every consumer keeps classifying them. `item-scope-unavailable`:
+// Policy refused item work outside Graffiticode until Broker's I2b; a Policy
+// rolled back below the slice that lifted it (still above its
+// I-installations-2 floor) emits it again.
+const RETIRED_STILL_CLASSIFIED = new Set(["item-scope-unavailable"]);
+
+test("a retired reason is still registered and no longer emitted here", () => {
+  const found = emitted();
+  for (const reason of RETIRED_STILL_CLASSIFIED) {
+    assert.ok(REASON_CATEGORIES[reason], `${reason} is registered`);
+    assert.ok(!found.has(reason), `${reason} is emitted here again: remove it from RETIRED_STILL_CLASSIFIED`);
+  }
+});
+
 test("the table has no stale reasons the code no longer emits", () => {
   const found = emitted();
   // Reasons only reached through a wrapper or a constant the scan reads.
-  const stale = Object.keys(REASON_CATEGORIES).filter(r => !found.has(r) && !EMITTED_ELSEWHERE.has(r));
+  const stale = Object.keys(REASON_CATEGORIES).filter(r => !found.has(r) && !EMITTED_ELSEWHERE.has(r) && !RETIRED_STILL_CLASSIFIED.has(r));
   assert.deepEqual(stale, [], `reasons in the table that nothing emits: ${stale.join(", ")}`);
 });
 
