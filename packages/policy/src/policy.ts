@@ -279,6 +279,11 @@ export const createPolicy = ({
   // The item authority of an installation's items (I2.2): Graffiticode's is
   // today's; another's comes from its registry entry, and none means
   // item-authority-unavailable, which never allows.
+  // The registry, under a name allocateCommand's `installations` (the
+  // worker's capability) doesn't shadow.
+  const installationsRegistry = installations;
+  // What Broker's reconcile is told (I2b): nothing for Graffiticode.
+  const brokerInstallation = installation => (installation === GRAFFITICODE ? {} : { installation });
   const itemAuthorityFor = installation => (installation === GRAFFITICODE ? itemAuthority : (itemAuthorities ? itemAuthorities(installation) ?? null : null));
   // I2.2: a token's installation claim against the record it names, read
   // now. "mismatch" (the caller answers its profile's bad token), or
@@ -392,8 +397,10 @@ export const createPolicy = ({
   // the subject ANONYMOUS_SUBJECT and never names a connection.
   // I2.1: the command belongs to the attested installation. Another
   // installation's needs a worker that knows installations
-  // (`installations: 1`), is never anonymous (owner decision 1), and never
-  // item-scoped until Broker's I2b (`item-scope-unavailable`).
+  // (`installations: 1`) and is never anonymous (owner decision 1). Since
+  // Broker's I2b (its I-installations floor, which Policy requires), it may be
+  // item-scoped: its items go to its own item authority, capture records and
+  // thumbnails.
   const allocateCommand = async ({ caller, user, connectionId = null, taskId, inputDigest, idempotencyKey, lang, request, worker, create = true, anonymous = false, scopes = 0, installation = GRAFFITICODE, installations = 0 }) => {
     const uid = anonymous === true ? ANONYMOUS_SUBJECT : user?.uid;
     const record = { event: "command", uid, connectionId, callerRole: caller?.role, installation };
@@ -409,7 +416,9 @@ export const createPolicy = ({
     if (connectionId === null && scopes !== 1) return deny("worker-unsupported", record);
     if (installation !== GRAFFITICODE) {
       if (anonymous) return deny("anonymous-not-allowed", record);
-      if (connectionId === null) return deny("item-scope-unavailable", record);
+      // The gateway's attestation is checked against the registry already;
+      // a connectionless command has no connection to check it again.
+      if (!installationsRegistry.registered(installation)) return deny("installation-unknown", record);
       if (installations !== 1) return deny("worker-unsupported", record);
     }
     const problem = requestProblem(request);
@@ -1038,8 +1047,6 @@ export const createPolicy = ({
     const record = { event: "command-reserve", callerRole: caller?.role };
     const { session, command } = await reservationClaims({ caller, sessionToken, record });
     Object.assign(record, { commandId: session.cmd });
-    // I2.1: item resources aren't scoped by installation until I2b.
-    if (installationOf(command) !== GRAFFITICODE) return deny("item-scope-unavailable", record);
     if (typeof occurrenceId !== "string" || typeof intentId !== "string") return deny("bad-request", record);
     const existing = await commandRecords.getReservation(session.cmd, session.stg, occurrenceId);
     if (existing) {
@@ -2093,8 +2100,6 @@ export const createPolicy = ({
   const admitScopedChain = async ({ record, uid, invocation, taskIds, stages, models, scopes, planRegistry }) => {
     const { invocationId, connectionId } = invocation;
     if (!models) return deny("not-supported", record);
-    // I2.1: item resources aren't scoped by installation until I2b.
-    if (installationOf(invocation) !== GRAFFITICODE) return deny("item-scope-unavailable", record);
     // Another worker, one that runs v3 commands, can admit it.
     if (scopes !== 1) return unavailable("worker-unsupported", record);
     const pinned = stages.map(pinnedStage);
@@ -2199,18 +2204,20 @@ export const createPolicy = ({
     }
   };
   // I2.1: the console's installation, from its registry entry; the
-  // connection and the invocation must both be that installation's.
+  // connection and the invocation must both be that installation's. Broker
+  // is told the installation (I2b), so it reconciles only that installation's
+  // receipts; Graffiticode's requests are sent as before, without one.
   const reconcile = async ({ caller, user, connectionId, itemId = null, idempotencyKey = null, invocationId = null, installation = GRAFFITICODE }) => {
     const record = { event: "reconcile-request", uid: user?.uid, connectionId, callerRole: caller?.role, installation };
     if (caller?.role !== "console") return deny("caller-not-entry-point", record);
     if (!user?.uid) return deny("no-user", record);
     if (!brokerReconcile) return deny("unavailable", record);
+    // A withdrawn installation reconciles nothing, by either scope (the
+    // connection's access check says so too).
+    if (!installations.registered(installation)) return deny("installation-unknown", record);
     if ((idempotencyKey === null) === (invocationId === null)) return deny("bad-request", record);
     if (idempotencyKey !== null && (typeof idempotencyKey !== "string" || idempotencyKey.length === 0 || idempotencyKey.length > 256)) return deny("bad-request", record);
-    if (itemId !== null) {
-      if (installation !== GRAFFITICODE) return deny("item-scope-unavailable", record);
-      return reconcileItem({ record, user, itemId, connectionId, idempotencyKey, invocationId });
-    }
+    if (itemId !== null) return reconcileItem({ record, user, itemId, connectionId, idempotencyKey, invocationId, installation });
     const connection = typeof connectionId === "string" ? await connections.get(connectionId) : null;
     const access = await accessFor(connection, user.uid, { installation });
     if (access.refusal) return deny(access.refusal, { ...record, ownerUid: connection?.ownerUid });
@@ -2221,7 +2228,7 @@ export const createPolicy = ({
     const live = { ...record, ownerUid: connection.ownerUid, invocationId: invocation.invocationId, decisionId };
     let result;
     try {
-      result = await brokerReconcile({ connectionId, invocationId: invocation.invocationId, decisionId });
+      result = await brokerReconcile({ connectionId, ...brokerInstallation(installation), invocationId: invocation.invocationId, decisionId });
     } catch (e) {
       return deny(typeof e?.reason === "string" ? e.reason : "unavailable", live);
     }
@@ -2233,17 +2240,17 @@ export const createPolicy = ({
   // C5 (decision 5): one user's own captures of one item, reconciled by the
   // item scope. Only the user whose invocation it is may ask; Broker reads the
   // published object, and nothing is written or re-executed.
-  const reconcileItem = async ({ record, user, itemId, connectionId, idempotencyKey, invocationId }) => {
+  const reconcileItem = async ({ record, user, itemId, connectionId, idempotencyKey, invocationId, installation }) => {
     Object.assign(record, { itemId });
     if (connectionId !== undefined && connectionId !== null) return deny("bad-request", record);
     if (typeof itemId !== "string" || !ITEM_ID_RE.test(itemId)) return deny("bad-request", record);
-    const invocation = idempotencyKey !== null ? await invocations.findByKey(user.uid, idempotencyKey) : await invocations.get(invocationId);
-    if (!invocation || invocation.uid !== user.uid) return deny("invocation-not-found", record);
+    const invocation = idempotencyKey !== null ? await invocations.findByKey(user.uid, idempotencyKey, installation) : await invocations.get(invocationId);
+    if (!invocation || invocation.uid !== user.uid || !belongsTo(invocation, installation)) return deny("invocation-not-found", record);
     const decisionId = randomUUID();
     const live = { ...record, invocationId: invocation.invocationId, decisionId };
     let result;
     try {
-      result = await brokerReconcile({ scope: { kind: "item", id: itemId }, invocationId: invocation.invocationId, decisionId });
+      result = await brokerReconcile({ scope: { kind: "item", id: itemId }, ...brokerInstallation(installation), invocationId: invocation.invocationId, decisionId });
     } catch (e) {
       return deny(typeof e?.reason === "string" ? e.reason : "unavailable", live);
     }

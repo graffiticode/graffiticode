@@ -357,9 +357,13 @@ describe("capture records per installation (I-4)", () => {
     expect((await reserveIn(GRAFFITICODE, `${ALPHA}:${item}`)).captureSequence).toBe(1);
   });
 
-  it("still refuses another installation's item work at Policy, until I2b", async () => {
-    await denied(policy.allocateCommand({ caller: GATEWAY, user: { uid: USER }, connectionId: null, taskId: "task-1", inputDigest: hex("9"), idempotencyKey: "item-1", lang: "0013", request: "{}", worker: "api-1", scopes: 1, installation: ALPHA, installations: 1 }), "item-scope-unavailable");
-    await denied(policy.reconcile({ caller: { role: "console" }, user: { uid: USER }, itemId: "item1", idempotencyKey: "k", installation: ALPHA }), "item-scope-unavailable");
+  // Since I2b: another installation's item work goes to its own records and
+  // authority (end to end with Broker: broker/src/installations-policy.spec.ts).
+  it("allows another installation's item work, and refuses it once the installation is withdrawn", async () => {
+    const item = { caller: GATEWAY, user: { uid: USER }, connectionId: null, taskId: "task-1", inputDigest: hex("9"), idempotencyKey: "item-1", lang: "0013", request: "{}", worker: "api-1", scopes: 1, installation: ALPHA, installations: 1 };
+    expect(await policy.allocateCommand(item)).toMatchObject({ protocol: "command" });
+    await denied(under(WITHDRAWN).allocateCommand({ ...item, idempotencyKey: "item-2" }), "installation-unknown");
+    await denied(under(WITHDRAWN).reconcile({ caller: { role: "console" }, user: { uid: USER }, connectionId: null, itemId: "item1", idempotencyKey: "k", installation: ALPHA }), "installation-unknown");
   });
 });
 

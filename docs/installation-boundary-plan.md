@@ -123,6 +123,13 @@ The complete slice list after these two, with I3p, is in the Sequencing table.
 
 **I2b's floor (I-7).** Broker gets its `I-installations` floor at I2b's merge commit, so no Broker release or rollback can return to the narrower pattern and shared object names once Policy relies on them. Policy lifts its item-scope refusal for registered installations, and sends `installation` to reconciliation, only in a later Policy slice, after Broker's enforcing release and this floor are installed.
 
+**Policy after I2b, as built** (2026-12-08). Policy `requires` Broker's `I-installations`, so a Policy release isn't promoted, and `release-check policy` fails, while a reachable Broker is below it:
+- **Item work for registered installations.** Policy no longer refuses item-scoped commands, reservations, captures or admission for another installation. They go to that installation's item authority, capture records (`installation-item-captures/...`) and thumbnails (`{installation}/{item}.png`). Anonymous work outside Graffiticode stays refused (decision 1), and so does an older worker (`installations: 1`).
+- **Registration, again.** `allocateCommand` and `reconcile` refuse an installation that isn't registered (`installation-unknown`), even with no connection to check. The gateway's attestation and the console's registry entry already refuse one over HTTP.
+- **Reconciliation.** Policy names another installation to Broker for both connection and item reconciliation, and Graffiticode's requests are byte for byte as before. An item reconciliation's invocation must be the caller's installation's (`invocation-not-found`).
+- **No new floor.** A Policy rollback below this slice refuses item work outside Graffiticode again, which is the safe direction, and is still bounded by `I-installations-2`.
+- **New failure reasons:** none. `item-scope-unavailable` is no longer emitted, but stays registered (and in the kernel's table): a Policy rolled back below this slice emits it again.
+
 Neither slice changes anything for Graffiticode. Neither needs an API release: without attestation every gateway call is Graffiticode's, which is today's behavior. Preparing I2.1 can overlap C7 while the production registry lists only Graffiticode. Creating the registry secret is a separate approval, needed before I2.1's release.
 
 ### Decisions taken (owner, 2026-12-07)
