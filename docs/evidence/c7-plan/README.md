@@ -78,3 +78,14 @@ So 146 compile records contain an authored L0000 stage. Across them, authored st
   - Interpreted chains (for example an L0179 item over a data task) and connection chains aren't in that store, so they aren't counted.
   - So these counts understate how often data tasks run, and don't measure L0000 use in those chains.
 - **The six `use` tasks** describe L0000 only. They can't size the pre-existing schema-cache issue across the other kernel languages, which needs its own measurement.
+
+## The B drives (2026-12-07/08)
+
+`drives/`: each drive's report as the CLI wrote it. They hold counts, latencies, the failure and the budget used, and no ids, tokens or programs.
+- `drive-1-2026-12-07.json`: stopped at a `c7-off` cold expected-value check (the drive's L0002 fixture; #562).
+- `drive-2-2026-12-07.json`: gates failed on shape 3 (an interpreted L0000 stage cost the chain its whole-chain store; D1c, #564) and shape 4. Its report predates saved latency stats.
+- `drive-3-2026-12-08.json`: candidate `api-rmxdyvyl2-af9303`. Correctness, attribution and the non-exempt gates passed; the symmetric exempt gate failed with `c7-on` faster. **This result is kept as recorded.**
+- `drive-3-reevaluated.json`: the same report re-judged offline under the owner's amended, one-sided exempt rule (2026-12-08). It passes. This re-evaluation is not a new drive.
+
+Operator verification, not independent review.
+

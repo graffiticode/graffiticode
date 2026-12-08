@@ -32,6 +32,18 @@ export const BUDGET = Object.freeze({
   verificationDocs: 150,
   auth: 5,
 });
+// The isolation-only run (owner, 2026-12-08): 60 fresh chains (50 posted; the 10 view chains
+// are posted by their first POST /compile), 180 comparison requests.
+export const ISOLATION_BUDGET = Object.freeze({
+  "requests:off": 170,
+  "requests:on": 60,
+  apiTotal: 230,
+  posts: 50,
+  isolation: 180,
+  l0002: 60,
+  verificationDocs: 60,
+  auth: 1,
+});
 export const SAMPLES = Object.freeze({
   warmup: 300,
   warmupChainsPerShape: 5,
@@ -40,8 +52,8 @@ export const SAMPLES = Object.freeze({
   isolationPerShape: 10,
 });
 // The gates (§6): warm p95(on) <= 1.5 x p95(off) + 100 ms per shape (and per hit/miss class
-// when both tags have at least `minClassSamples`); exempt shapes within 10% and with the same
-// warm hit rate.
+// when both tags have at least `minClassSamples`). Exempt shapes: one-sided (owner,
+// 2026-12-08), failing only when p95(on) > 1.10 x p95(off), with the same warm hit rate.
 export const GATES = Object.freeze({ ratio: 1.5, slackMs: 100, exemptTolerance: 0.1, minClassSamples: 20 });
 export const LIMITS = Object.freeze({ concurrency: 16, minutes: 60, maxServerErrorRate: 0.01 });
 
@@ -126,6 +138,82 @@ export const runOf = (tag, chain, task) => {
 const canon = v => (Array.isArray(v) ? v.map(canon) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canon(v[k])])) : v);
 const sameValue = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
 
+// Usable evidence only: a p95 is a finite, nonnegative number of milliseconds; a hit count is
+// integers with 0 <= hit <= n and n > 0. Anything else fails, never passes by comparison.
+const usableMs = v => typeof v === "number" && Number.isFinite(v) && v >= 0;
+const usableHits = h => Boolean(h) && Number.isInteger(h.n) && h.n > 0 && Number.isInteger(h.hit) && h.hit >= 0 && h.hit <= h.n;
+
+// The gates, judged from accessors: p95(tag, shape, cls?) over warm samples (all classes
+// when cls is omitted), count(tag, shape, cls), and the warm hit counts. Returns the failures.
+export const evaluateGates = ({ p95, count, hitCounts, gates = GATES }) => {
+  const failures = [];
+  for (const shape of SHAPE_IDS) {
+    const on = p95("on", shape);
+    const off = p95("off", shape);
+    if (on === null || off === null || on === undefined || off === undefined) { failures.push(`shape ${shape}: no warm samples`); continue; }
+    if (!usableMs(on) || !usableMs(off)) { failures.push(`shape ${shape}: unusable p95 (${JSON.stringify(on)} on, ${JSON.stringify(off)} off)`); continue; }
+    const h = hitCounts?.[`on:${shape}`];
+    const g = hitCounts?.[`off:${shape}`];
+    if (!usableHits(h) || !usableHits(g)) { failures.push(`shape ${shape}: unusable warm hit counts`); continue; }
+    if (SHAPES[shape].exempt) {
+      if (on > (1 + gates.exemptTolerance) * off) failures.push(`shape ${shape} (exempt): p95 ${on} ms > ${1 + gates.exemptTolerance} x ${off} ms`);
+      if (h.hit / h.n !== g.hit / g.n) failures.push(`shape ${shape} (exempt): warm hit rate changed`);
+      continue;
+    }
+    if (on > gates.ratio * off + gates.slackMs) failures.push(`shape ${shape}: p95 ${on} ms > ${gates.ratio} x ${off} ms + ${gates.slackMs} ms`);
+    for (const cls of ["hit", "miss"]) {
+      if (count("on", shape, cls) >= gates.minClassSamples && count("off", shape, cls) >= gates.minClassSamples) {
+        const a = p95("on", shape, cls);
+        const z = p95("off", shape, cls);
+        if (!usableMs(a) || !usableMs(z)) { failures.push(`shape ${shape} ${cls}: unusable p95`); continue; }
+        if (a > gates.ratio * z + gates.slackMs) failures.push(`shape ${shape} ${cls}: p95 ${a} ms > ${gates.ratio} x ${z} ms + ${gates.slackMs} ms`);
+      }
+    }
+  }
+  return failures;
+};
+
+// The gates re-evaluated from a saved report's latency stats (`<tag>:<shape>:warm:<cls>` ->
+// { n, p50, p95 }) and warm hit counts. A shape's overall p95 is its `all` entry, or its one
+// class when only one was measured; with two classes and no `all`, it can't be judged.
+// The report must hold usable evidence: every warm entry a positive integer n and a finite,
+// nonnegative p95, and each shape's hit counts agreeing with its hit and miss sample counts.
+export const evaluateGatesFromReport = ({ latency, warmHitRates }, gates = GATES) => {
+  if (!latency || typeof latency !== "object" || !warmHitRates || typeof warmHitRates !== "object") return ["the report has no latency stats or warm hit counts"];
+  const problems = [];
+  const entry = (tag, shape, cls) => {
+    const e = latency[`${tag}:${shape}:warm:${cls}`];
+    if (e === undefined) return undefined;
+    if (!e || !Number.isInteger(e.n) || e.n <= 0 || !usableMs(e.p95)) {
+      problems.push(`${tag}:${shape}:warm:${cls}: unusable (n ${JSON.stringify(e?.n)}, p95 ${JSON.stringify(e?.p95)})`);
+      return null;
+    }
+    return e;
+  };
+  for (const tag of ["off", "on"]) {
+    for (const shape of SHAPE_IDS) {
+      const hit = entry(tag, shape, "hit");
+      const miss = entry(tag, shape, "miss");
+      const all = entry(tag, shape, "all");
+      const h = warmHitRates[`${tag}:${shape}`];
+      if (hit === null || miss === null || all === null) continue;
+      const n = (hit?.n ?? 0) + (miss?.n ?? 0);
+      if (!usableHits(h) || h.n !== n || h.hit !== (hit?.n ?? 0) || (all && all.n !== n)) {
+        problems.push(`${tag}:${shape}: warm hit counts don't agree with the samples`);
+      }
+    }
+  }
+  if (problems.length) return problems;
+  const p95 = (tag, shape, cls) => {
+    if (cls) return latency[`${tag}:${shape}:warm:${cls}`]?.p95 ?? null;
+    if (latency[`${tag}:${shape}:warm:all`]) return latency[`${tag}:${shape}:warm:all`].p95;
+    const present = ["hit", "miss"].filter(c => latency[`${tag}:${shape}:warm:${c}`]);
+    return present.length === 1 ? latency[`${tag}:${shape}:warm:${present[0]}`].p95 : null;
+  };
+  const count = (tag, shape, cls) => latency[`${tag}:${shape}:warm:${cls}`]?.n ?? 0;
+  return evaluateGates({ p95, count, hitCounts: warmHitRates, gates });
+};
+
 const percentile = (xs, p) => {
   if (!xs.length) return null;
   const s = [...xs].sort((a, b) => a - b);
@@ -137,7 +225,7 @@ const stats = xs => ({ n: xs.length, p50: percentile(xs, 50), p95: percentile(xs
 //   authenticate({ signal }) -> token
 //   http({ tag, method, path, body, token, signal }) -> { status, json, ms }
 //   isolationDocs(ids, { signal }) -> [{ rust1, interp1 }]   (two documents per id)
-export const runDrive = async ({ io, fixture, samples = SAMPLES, caps = BUDGET, gates = GATES, limits = LIMITS, now = Date.now, nonce = randomUUID, deadlineMs = limits.minutes * 60 * 1000 }) => {
+export const runDrive = async ({ io, fixture, mode = "drive", samples = SAMPLES, caps = mode === "isolation" ? ISOLATION_BUDGET : BUDGET, gates = GATES, limits = LIMITS, now = Date.now, nonce = randomUUID, deadlineMs = limits.minutes * 60 * 1000 }) => {
   if (!fixture) throw new DriveFailed("no L0179 fixture");
   const b = budget(caps);
   const started = now();
@@ -276,6 +364,58 @@ export const runDrive = async ({ io, fixture, samples = SAMPLES, caps = BUDGET, 
       if (failure) throw failure;
     };
 
+    // Cache isolation, off -> on -> off, on fresh chains: a cache and rollback-path check.
+    // Chains run concurrently (up to the concurrency limit); each chain's three reads in order.
+    async function isolationPhase() {
+      progress.phase = "isolation";
+      const iso = [];
+      for (const shape of SHAPE_IDS) for (let i = 0; i < samples.isolationPerShape; i++) iso.push(await make(shape, "i"));
+      const isolation = { chains: iso.length, onFirstMissed: 0, onFirstExpected: 0, offSecondHit: 0, offSecondExpected: 0 };
+      await pool(iso.map(c => async () => {
+        const lines = ["isolation", ...(SHAPES[c.shape].external ? ["l0002"] : [])];
+        const reads = [];
+        for (const tag of ["off", "on", "off"]) {
+          const r = await call(tag, request(c), lines);
+          const bad = validate(c, r);
+          if (bad) throw new DriveFailed(`isolation ${tag} shape ${c.shape}: ${bad}`);
+          const a = attribute(tag, c, r);
+          if (!a.ok) throw new DriveFailed(`isolation ${tag} shape ${c.shape}: unattributable (${a.why})`);
+          reads.push({ r, a });
+          progress.confirmed[tag] += 1;
+        }
+        const texts = reads.map(({ r }) => JSON.stringify(r.json?.data ?? null));
+        if (new Set(texts).size !== 1) throw new DriveFailed(`isolation shape ${c.shape}: the three reads differ`);
+        // Every chain with an L0000 stage: c7-on's first read can't be served from c7-off's
+        // caches (the whole-chain key has L0000's generation; L0000 runs interpreted only on
+        // c7-on). Shape 5 has no L0000 stage the caches separate.
+        if (c.tasks.some(t => t.lang === "0000") && !c.view) {
+          isolation.onFirstExpected += 1;
+          if (!reads[1].a.hit) isolation.onFirstMissed += 1;
+        }
+        // On c7-off an all-legacy chain's second read is its own store entry.
+        const allLegacyOff = c.tasks.every(t => t.lang !== "0179");
+        if (allLegacyOff) {
+          isolation.offSecondExpected += 1;
+          if (reads[2].a.hit) isolation.offSecondHit += 1;
+        }
+      }), limits.concurrency);
+      const exempt = iso.filter(c => SHAPES[c.shape].exempt);
+      b.spend(["verificationDocs"], 2 * exempt.length);
+      const docs = await bounded(signal => io.isolationDocs(exempt.map(c => c.id), { signal }));
+      isolation.docsChecked = docs.length;
+      isolation.docsSeparate = docs.filter(d => d.rust1 && d.interp1).length;
+      if (isolation.onFirstMissed !== isolation.onFirstExpected || isolation.offSecondHit !== isolation.offSecondExpected || isolation.docsSeparate !== exempt.length) {
+        throw new DriveFailed(`cache isolation not shown: ${JSON.stringify(isolation)}`);
+      }
+      return isolation;
+    }
+
+    // The isolation-only run (owner, 2026-12-08): just the isolation check, under its own budget.
+    if (mode === "isolation") {
+      const isolation = await isolationPhase();
+      return { mode, elapsedMs: now() - started, isolation, errors, progress: { ...progress, phase: "done" }, budget: { caps, used: { ...b.used } } };
+    }
+
     progress.phase = "posting chains";
     const chains = [];
     for (const shape of SHAPE_IDS) for (let i = 0; i < sizes(shape).cold; i++) chains.push(await make(shape, "c"));
@@ -316,78 +456,25 @@ export const runDrive = async ({ io, fixture, samples = SAMPLES, caps = BUDGET, 
 
     progress.phase = "gates";
     // The gates (§6), on warm latency.
-    const gateFailures = [];
     const p95 = (tag, shape, cls) => percentile(Object.entries(latency).filter(([k]) => k.startsWith(`${tag}:${shape}:warm:`) && (!cls || k.endsWith(`:${cls}`))).flatMap(([, xs]) => xs), 95);
     const count = (tag, shape, cls) => (latency[`${tag}:${shape}:warm:${cls}`] ?? []).length;
-    for (const shape of SHAPE_IDS) {
-      const on = p95("on", shape);
-      const off = p95("off", shape);
-      if (on === null || off === null) { gateFailures.push(`shape ${shape}: no warm samples`); continue; }
-      if (SHAPES[shape].exempt) {
-        if (Math.abs(on - off) > gates.exemptTolerance * off) gateFailures.push(`shape ${shape} (exempt): p95 ${on} ms vs ${off} ms, more than ${gates.exemptTolerance * 100}% apart`);
-        const h = hitCounts[`on:${shape}`];
-        const g = hitCounts[`off:${shape}`];
-        if (!h || !g || h.hit / h.n !== g.hit / g.n) gateFailures.push(`shape ${shape} (exempt): warm hit rate changed`);
-      } else if (on > gates.ratio * off + gates.slackMs) {
-        gateFailures.push(`shape ${shape}: p95 ${on} ms > ${gates.ratio} x ${off} ms + ${gates.slackMs} ms`);
-      }
-      for (const cls of ["hit", "miss"]) {
-        if (count("on", shape, cls) >= gates.minClassSamples && count("off", shape, cls) >= gates.minClassSamples && !SHAPES[shape].exempt) {
-          const a = p95("on", shape, cls);
-          const z = p95("off", shape, cls);
-          if (a > gates.ratio * z + gates.slackMs) gateFailures.push(`shape ${shape} ${cls}: p95 ${a} ms > ${gates.ratio} x ${z} ms + ${gates.slackMs} ms`);
-        }
-      }
-    }
+    const gateFailures = evaluateGates({ p95, count, hitCounts, gates });
     const latencyStats = {};
     for (const [key, xs] of Object.entries(latency)) latencyStats[key] = stats(xs);
+    // Each shape's warm samples over both classes, so a saved report can be re-judged.
+    for (const tag of ["off", "on"]) {
+      for (const shape of SHAPE_IDS) {
+        const all = Object.entries(latency).filter(([k]) => k.startsWith(`${tag}:${shape}:warm:`)).flatMap(([, xs]) => xs);
+        if (all.length) latencyStats[`${tag}:${shape}:warm:all`] = stats(all);
+      }
+    }
     // Kept on failure too: the percentiles and hit counts the gates were judged on.
     progress.latency = latencyStats;
     progress.warmHitRates = hitCounts;
     progress.warmPairs = { total: order.length, offFirst: order.filter(t => t === "off").length, onFirst: order.filter(t => t === "on").length };
     if (gateFailures.length) throw new DriveFailed(`latency gates failed: ${gateFailures.join("; ")}`);
 
-    progress.phase = "isolation";
-    // Cache isolation, off -> on -> off, on fresh chains: a cache and rollback-path check.
-    const iso = [];
-    for (const shape of SHAPE_IDS) for (let i = 0; i < samples.isolationPerShape; i++) iso.push(await make(shape, "i"));
-    const isolation = { chains: iso.length, onFirstMissed: 0, onFirstExpected: 0, offSecondHit: 0, offSecondExpected: 0 };
-    for (const c of iso) {
-      const lines = ["isolation", ...(SHAPES[c.shape].external ? ["l0002"] : [])];
-      const reads = [];
-      for (const tag of ["off", "on", "off"]) {
-        const r = await call(tag, request(c), lines);
-        const bad = validate(c, r);
-        if (bad) throw new DriveFailed(`isolation ${tag} shape ${c.shape}: ${bad}`);
-        const a = attribute(tag, c, r);
-        if (!a.ok) throw new DriveFailed(`isolation ${tag} shape ${c.shape}: unattributable (${a.why})`);
-        reads.push({ r, a });
-        progress.confirmed[tag] += 1;
-      }
-      const texts = reads.map(({ r }) => JSON.stringify(r.json?.data ?? null));
-      if (new Set(texts).size !== 1) throw new DriveFailed(`isolation shape ${c.shape}: the three reads differ`);
-      // Every chain with an L0000 stage: c7-on's first read can't be served from c7-off's
-      // caches (the whole-chain key has L0000's generation; L0000 runs interpreted only on
-      // c7-on). Shape 5 has no L0000 stage the caches separate.
-      if (c.tasks.some(t => t.lang === "0000") && !c.view) {
-        isolation.onFirstExpected += 1;
-        if (!reads[1].a.hit) isolation.onFirstMissed += 1;
-      }
-      // On c7-off an all-legacy chain's second read is its own store entry.
-      const allLegacyOff = c.tasks.every(t => t.lang !== "0179");
-      if (allLegacyOff) {
-        isolation.offSecondExpected += 1;
-        if (reads[2].a.hit) isolation.offSecondHit += 1;
-      }
-    }
-    const exempt = iso.filter(c => SHAPES[c.shape].exempt);
-    b.spend(["verificationDocs"], 2 * exempt.length);
-    const docs = await bounded(signal => io.isolationDocs(exempt.map(c => c.id), { signal }));
-    isolation.docsChecked = docs.length;
-    isolation.docsSeparate = docs.filter(d => d.rust1 && d.interp1).length;
-    if (isolation.onFirstMissed !== isolation.onFirstExpected || isolation.offSecondHit !== isolation.offSecondExpected || isolation.docsSeparate !== exempt.length) {
-      throw new DriveFailed(`cache isolation not shown: ${JSON.stringify(isolation)}`);
-    }
+    const isolation = await isolationPhase();
 
     return {
       elapsedMs: now() - started,
@@ -405,3 +492,8 @@ export const runDrive = async ({ io, fixture, samples = SAMPLES, caps = BUDGET, 
     };
   }
 };
+
+// The isolation-only run against an unchanged candidate: the drive's own isolation check
+// (fresh chains, off -> on -> off, the exempt chains' compile documents), within
+// ISOLATION_BUDGET.
+export const runIsolation = opts => runDrive({ ...opts, mode: "isolation" });

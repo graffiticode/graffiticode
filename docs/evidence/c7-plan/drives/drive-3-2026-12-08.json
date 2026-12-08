@@ -1,0 +1,207 @@
+{
+  "project": "graffiticode",
+  "startedAt": "2026-12-08T00:53:59.699Z",
+  "ok": false,
+  "failure": "Error: latency gates failed: shape 3 (exempt): p95 174 ms vs 315 ms, more than 10% apart; shape 4 (exempt): p95 174 ms vs 242 ms, more than 10% apart; shape 6 (exempt): p95 166 ms vs 191 ms, more than 10% apart",
+  "progress": {
+    "phase": "gates",
+    "attempted": {
+      "off": 2935,
+      "on": 2180
+    },
+    "answered": {
+      "off": 2935,
+      "on": 2180
+    },
+    "confirmed": {
+      "off": 2935,
+      "on": 2180
+    },
+    "coldAttributed": 1880,
+    "latency": {
+      "off:1:cold:miss": {
+        "n": 200,
+        "p50": 299,
+        "p95": 727
+      },
+      "off:2:cold:miss": {
+        "n": 200,
+        "p50": 276,
+        "p95": 2459
+      },
+      "off:3:cold:miss": {
+        "n": 70,
+        "p50": 598,
+        "p95": 14071
+      },
+      "off:4:cold:miss": {
+        "n": 70,
+        "p50": 504,
+        "p95": 803
+      },
+      "off:5:cold:miss": {
+        "n": 200,
+        "p50": 593,
+        "p95": 992
+      },
+      "off:6:cold:miss": {
+        "n": 200,
+        "p50": 200,
+        "p95": 355
+      },
+      "on:1:cold:miss": {
+        "n": 200,
+        "p50": 439,
+        "p95": 801
+      },
+      "on:2:cold:miss": {
+        "n": 200,
+        "p50": 394,
+        "p95": 569
+      },
+      "on:3:cold:miss": {
+        "n": 70,
+        "p50": 540,
+        "p95": 1417
+      },
+      "on:4:cold:miss": {
+        "n": 70,
+        "p50": 532,
+        "p95": 813
+      },
+      "on:5:cold:hit": {
+        "n": 200,
+        "p50": 386,
+        "p95": 523
+      },
+      "on:6:cold:miss": {
+        "n": 200,
+        "p50": 213,
+        "p95": 347
+      },
+      "on:1:warm:hit": {
+        "n": 200,
+        "p50": 103,
+        "p95": 170
+      },
+      "off:1:warm:hit": {
+        "n": 200,
+        "p50": 173,
+        "p95": 719
+      },
+      "off:2:warm:hit": {
+        "n": 200,
+        "p50": 136,
+        "p95": 553
+      },
+      "on:2:warm:hit": {
+        "n": 200,
+        "p50": 105,
+        "p95": 185
+      },
+      "off:3:warm:hit": {
+        "n": 70,
+        "p50": 122,
+        "p95": 315
+      },
+      "on:3:warm:hit": {
+        "n": 70,
+        "p50": 115,
+        "p95": 174
+      },
+      "off:4:warm:hit": {
+        "n": 70,
+        "p50": 121,
+        "p95": 242
+      },
+      "on:4:warm:hit": {
+        "n": 70,
+        "p50": 117,
+        "p95": 174
+      },
+      "off:5:warm:hit": {
+        "n": 200,
+        "p50": 252,
+        "p95": 379
+      },
+      "on:5:warm:hit": {
+        "n": 200,
+        "p50": 244,
+        "p95": 362
+      },
+      "off:6:warm:hit": {
+        "n": 200,
+        "p50": 117,
+        "p95": 191
+      },
+      "on:6:warm:hit": {
+        "n": 200,
+        "p50": 111,
+        "p95": 166
+      }
+    },
+    "warmHitRates": {
+      "on:1": {
+        "hit": 200,
+        "n": 200
+      },
+      "off:1": {
+        "hit": 200,
+        "n": 200
+      },
+      "off:2": {
+        "hit": 200,
+        "n": 200
+      },
+      "on:2": {
+        "hit": 200,
+        "n": 200
+      },
+      "off:3": {
+        "hit": 70,
+        "n": 70
+      },
+      "on:3": {
+        "hit": 70,
+        "n": 70
+      },
+      "off:4": {
+        "hit": 70,
+        "n": 70
+      },
+      "on:4": {
+        "hit": 70,
+        "n": 70
+      },
+      "off:5": {
+        "hit": 200,
+        "n": 200
+      },
+      "on:5": {
+        "hit": 200,
+        "n": 200
+      },
+      "off:6": {
+        "hit": 200,
+        "n": 200
+      },
+      "on:6": {
+        "hit": 200,
+        "n": 200
+      }
+    },
+    "warmPairs": {
+      "total": 940,
+      "offFirst": 470,
+      "onFirst": 470
+    },
+    "budgetUsed": {
+      "auth": 1,
+      "apiTotal": 5115,
+      "requests:off": 2935,
+      "posts": 755,
+      "requests:on": 2180,
+      "l0002": 560
+    }
+  }
+}

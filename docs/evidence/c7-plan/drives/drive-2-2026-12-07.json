@@ -1,0 +1,30 @@
+{
+  "project": "graffiticode",
+  "startedAt": "2026-12-07T23:24:01.576Z",
+  "ok": false,
+  "failure": "Error: latency gates failed: shape 3: p95 1676 ms > 1.5 x 309 ms + 100 ms; shape 3 hit: p95 1676 ms > 1.5 x 309 ms + 100 ms; shape 4 (exempt): p95 380 ms vs 305 ms, more than 10% apart",
+  "progress": {
+    "phase": "gates",
+    "attempted": {
+      "off": 2935,
+      "on": 2180
+    },
+    "answered": {
+      "off": 2935,
+      "on": 2180
+    },
+    "confirmed": {
+      "off": 2935,
+      "on": 2180
+    },
+    "coldAttributed": 1880,
+    "budgetUsed": {
+      "auth": 1,
+      "apiTotal": 5115,
+      "requests:off": 2935,
+      "posts": 755,
+      "l0002": 560,
+      "requests:on": 2180
+    }
+  }
+}

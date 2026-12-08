@@ -191,7 +191,7 @@ The B5 budget compares a request on the interpreted path with **the same request
 - **Warm:** repeats of the same chains, budgeted. Both revisions are warmed up first. Cold requests then keep their order, all of `c7-off` before all of `c7-on`, which L0179's shared stage cache makes part of the cold rule. Warm samples are then **paired and interleaved**: each pair asks both tags for the same chain, one after the other, alternating which tag goes first.
 - **Acceptance (warm), enforced. An unmet gate fails the drive:**
   - Per shape, hits and misses reported separately: p95(on) ≤ 1.5 × p95(off) + 100 ms. This is B5's rule with this baseline.
-  - Shapes 3, 4 and 6, and every chain whose L0000 stages are exempt or fall back: the on and off p95 within 10% of each other, and the whole-chain store's hit rate on repeats unchanged.
+  - Shapes 3, 4 and 6, and every chain whose L0000 stages are exempt or fall back: **one-sided** (owner, 2026-12-08). A shape fails only when p95(on) > 1.10 × p95(off), and the whole-chain store's hit rate on repeats must be unchanged. The first rule was symmetric ("within 10% of each other"); the third drive failed it with `c7-on` faster.
   - A failed gate still reports the percentiles, hit counts and pair counts it was judged on.
   - The direct `l0000r /compile` p95 and the `ms.{model,cache,interpret}` split are reported, not budgeted.
 - **Correctness, failing the drive.** Every reply, including warm-up, every warm repeat and all three isolation reads, must:
@@ -319,3 +319,28 @@ Two requests, each needing its own approval. Neither needs another inventory rea
 - **Preconditions:** the evidence change (api #558) has been released to production by its own approval, and `c7-on` is staged from a commit that includes it.
 - **Not requested:** promoting `c7-on`. That approval would come with the drive's evidence, and then the Cloudflare `/form` purge.
 - **The tag** stays until that decision. If B is abandoned, `retire-tags` removes it.
+
+### B, as run (2026-12-07/08)
+
+[Reports](evidence/c7-plan/drives/), counts and latencies only:
+- **Drive 1** (candidate `rmxduj1gf`) stopped at its first `c7-off` cold check. Shape 4's expected value assumed L0002 unwraps its envelope; fixed in #562.
+- **Drive 2** (same candidate) passed every correctness check and failed two gates: shape 3 at 1,676 ms against 309 ms (fixed by D1c, #564), and shape 4 more than 10% apart.
+- **Drive 3** (candidate `api-rmxdyvyl2-af9303`, from `631d898c`) passed every correctness check, every cold attribution and the non-exempt gates. It failed the symmetric exempt gate with `c7-on` faster (shape 3: 174 against 315 ms; 4: 174 against 242; 6: 166 against 191).
+  - **Re-evaluated offline** under the one-sided rule (`scripts/c7-gates.js`): it passes, with every warm sample a hit on both tags ([result](evidence/c7-plan/drives/drive-3-reevaluated.json)). The owner judged a fourth latency drive unnecessary.
+  - My suggested reason for `c7-off`'s wider tails, production traffic on its revision, is unverified.
+- **Outstanding:** cache isolation. It is run alone, against the unchanged candidate, by `scripts/c7-isolation.js` (`runIsolation`: the drive's own isolation checks), with these bounds:
+
+| Line | Use | Cap |
+|---|---|---|
+| Fresh chains | 60 | n/a |
+| Posts | 50 | 50 |
+| Comparison requests (off → on → off) | 180 | 180 |
+| api requests in all | 230 | 230 |
+| Requests to `c7-off` | 170 | 170 |
+| Requests to `c7-on` | 60 | 60 |
+| Requests involving L0002 | 60 | 60 |
+| Verification documents | 60 | 60 |
+| Key exchanges | 1 | 1 |
+
+Concurrency is at most 16 and the deadline 60 minutes. It runs once and stops on failure.
+
