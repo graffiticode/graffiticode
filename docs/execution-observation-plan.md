@@ -1,6 +1,6 @@
 # Unified plan: execution observation, durable runs and A2A service jobs
 
-**Status:** Plan, reviewed (2026-11-16). Implementation not started.  
+**Status:** Plan, reviewed (2026-11-16). Refreshed against main on 2026-12-08 (see "Status against main"). W1 starts after the installation boundary's I3, which merged on 2026-12-08. Parts of W6 and W7 shipped on the frontend in November.\
 **Spans:** `graffiticode` (backend) and `graffiticode-app` (frontend).
 
 ## Context
@@ -15,7 +15,79 @@ Each document is correct in its own scope. This plan sets the order of work, whi
 
 **This plan governs sequencing and cross-cutting decisions.** Where it adds a decision (D-1 to D-6), the source documents point here. Their contract text stays authoritative for everything else.
 
-## Baseline (from the code surveys)
+## Status against main (2026-12-08)
+
+This section surveys `graffiticode` at `18a1ec43` and `graffiticode-app` at `4459a46b`. The decisions (D-1 to D-6), the rules and the workstreams below still stand. Where this section disagrees with "Baseline", this section is the current one.
+
+### What changed underneath the plan
+
+- **The installation boundary's I1–I3 are on main** ([`installation-boundary-plan.md`](installation-boundary-plan.md), "Status against main"):
+  - I2.1 (#557), I2.2 (#563) and I2b (#566);
+  - I3 (#571): the API verifies its frontend's identity and attests the installation to Policy;
+  - I3p (#572): a system preview's installation reaches Policy through a Policy-minted preview-context token.
+
+  W1's "First" item is therefore done in code. It isn't released yet; see "Release gate".
+  - D-3's issuer is now concrete. It is the caller that I3 verifies, attested to Policy.
+  - The command record now carries its installation (`installationTag`, `commandIdIn` in `policy/src/commands.ts`). The admission binding that D-3 extends is still `{ connectionId, taskId, inputDigest }`, with the installation beside it.
+- **B6 has shipped.** Its activation was promoted in #395, and the repair ledger is in `policy/src/command-records.ts`. The headers of `b6-command-repair-plan.md` and interpreter plan Track B still say "draft". M1's dependency on B5 and B6 holds.
+- **FAIL-01 already carries typed details and recovery.** The error-handling work (gc#541, released 2026-12-04) added them to `packages/common/src/failures.ts`:
+  - `FailureSpec` with `details` (typed by `DETAIL_KINDS`) and `recovery`, through `SPEC_EXTRAS`;
+  - `RECORDED_STATE_RECOVERY` and `recoveryFor`, so a recorded outcome decides before a reason's default, as this plan requires;
+  - `routes/utils.js` already sends `reason` and `category`.
+
+  W1's error item shrinks. It registers the new reasons (`event-not-understood`, `event-not-applicable`, `cursor-expired`, stale interrupt revision) with their details and recovery, and checks that `HttpError` carries the details. It doesn't build the mechanism again.
+- **The interpreter manifest is at v13**, not v9. `InterpreterDeclaration` is still `{ interpreter, cacheCaps, interprets? }`, so `operations` and `dispatchEvents` are still to add.
+- **`runCommand` moved** to `packages/api/src/commands/bridge.js:120`. It is still synchronous for a command the request owns.
+
+### Names already taken
+
+Three W1 terms collide with things that now exist. Each W1 slice uses a distinct name and says which one it means.
+- **Scopes.** C5 added per-intent *authorization scopes* (`COMMAND_SCOPES`, `scopesEnabled`, the `scopes: 1` record marker, `policy/src/scopes.spec.ts`). W1's *service-scope claim* (D-3) is a different thing: it narrows what a service job may do. Name it `serviceScope` on the wire and in records, never `scope` or `scopes`.
+- **Contract version.** Policy already has contract versions for its tokens and admissions (`POLICY_CONTRACT_VERSIONS`, `minContractVersion`, the reason `contract-version-unsupported`). W1's header versions the `/command` HTTP contract for callers.
+  - It gets its own header and its own version sequence.
+  - The W1 slice decides whether a refused header reuses `contract-version-unsupported` or gets a reason of its own. It records why in `failures.ts`. Either way it is `malformed` to the caller, and is never downgraded.
+- **Deadline.** `packages/api/src/deadline.js` (error-handling PR 2e) is a per-request time budget for outbound calls. W1's deadline is a caller-supplied deadline that joins the admission binding (D-3). The two never share a field. The admission deadline never shortens a request's budget, and a request budget never settles a command (rule 1).
+
+### Frontend work that shipped
+
+The baseline below said service jobs, the service registry and the `job_*` tools weren't built. They were, write-free:
+- **M1a** (`c11f940`, 2026-11-16): `packages/core/src/service-jobs.ts` (store, per-job event sequence, persisted step keys) and `service-completion.ts` (validators).
+- **P4** (`8bb577d`, 2026-11-18): `service-catalog.ts` (pinned service definitions), `service-runner.ts` (generation steps) and `mcp-server/src/service-tools.ts` (one tool per exposed operation, plus `job_get` and `job_cancel`).
+
+  Every step is a generation, so every job's external outcome is `not_requested`.
+
+So W6 and W7-MCP aren't starting from nothing. What M1 still needs from them is the *write* half:
+- the Assessment Authoring save step on an L0176 immediate command;
+- the shared save head and adopt-or-submit (D-5);
+- the service-scope and deadline admission (D-3);
+- outcome aggregation from W1's per-operation evidence;
+- D-1's retention, checked against `service-jobs.ts` as built.
+
+The W6 slice confirms each of these against the code before building it.
+
+### W1 order
+
+Each W1 item is its own PR, in this order:
+1. **Capability declarations** with preflight (`event-not-understood`, decided before allocation).
+2. **The `/command` contract-version header.**
+3. **Per-operation evidence on `GET /command/:id`.** Today `answer()` in `routes/command.js` returns the outcome, result state, reason, failure and pending reason. The per-(stage, occurrence) outcomes, ledger and reconciliation evidence aren't on it.
+4. **The remaining FAIL-01 reasons.**
+5. **Service scope and deadline** (D-3), on I3's attestation.
+6. **Nonblocking submission** (D-4).
+
+Items 1–4 don't touch I3's code. Items 5 and 6 change Policy's admission and allocation.
+
+### Release gate
+
+W1 PRs merge on review, but none is released before the boundary's rollout is complete. That rollout runs Policy → l0176r → API, including the API's registry IAM prerequisite.
+- The boundary work is still preparing its rollback floors (#573, #574). W1 coordinates any `deploy.json` change with it.
+- W1's Policy changes (items 5 and 6) then release after the boundary's Policy release, with their own floor. A scoped record's rollback floor (D-3) is the same kind of floor as the installation floors.
+
+### M1 beyond W1
+
+W1 is M1's first part. M1 exits only with the W6 write half above and W7 MCP for authoring and `data_plan`, against the M1 exit evidence in "Milestones".
+
+## Baseline (from the code surveys, 2026-11-16)
 
 **Shipped in `graffiticode`:**
 - B1–B6.
@@ -191,7 +263,7 @@ These settle the gaps a review of this plan found. Each decision has a verificat
 ## Workstreams
 
 **W1. Backend contract foundation.** Needs no runs, so it can start now.
-- **First: the installation boundary's I1–I3** ([`installation-boundary-plan.md`](installation-boundary-plan.md)): the registry, installation context in Policy, and the API's attestation. D-3's issuer and binding build on them. Its Policy slices land after C5d's activation.
+- **First: the installation boundary's I1–I3** ([`installation-boundary-plan.md`](installation-boundary-plan.md)): the registry, installation context in Policy, and the API's attestation. D-3's issuer and binding build on them. *Done in code (2026-12-08); see "Status against main" for what remains, and for the release gate.*
 - **Errors (FAIL-01).**
   - Register the new reasons in `failures.ts`, keeping the five categories.
   - Add typed details and recovery guidance per reason. Guidance depends on context and never comes from the category alone.
