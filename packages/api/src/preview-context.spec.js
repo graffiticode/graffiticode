@@ -32,6 +32,13 @@ const within = (frontend, fn) => new Promise((resolve, reject) => {
   identity.middleware(req, {}, () => Promise.resolve().then(fn).then(resolve, reject)).catch(reject);
 });
 
+// The same, under a lenient api (Graffiticode alone), with no identity.
+const ONLY_GC = parseInstallationRegistry({ revision: 1, installations: [entry(GRAFFITICODE, 1)] });
+const lenientIdentity = buildInstallationIdentity({ registry: ONLY_GC, env: { INSTALLATION_IDENTITY_LENIENT: "1" }, verifyIdToken, log: silent });
+const withinLenient = fn => new Promise((resolve, reject) => {
+  lenientIdentity.middleware({ get: () => undefined }, {}, () => Promise.resolve().then(fn).then(resolve, reject)).catch(reject);
+});
+
 const jwt = exp => `h.${Buffer.from(JSON.stringify({ exp })).toString("base64url")}.s`;
 const fakePolicy = ({ fail = false } = {}) => {
   const seen = [];
@@ -73,6 +80,22 @@ describe("the api's preview contexts", () => {
     expect(policy.seen).toHaveLength(3);
   });
 
+  // Review of #572: the cache was read before identity was checked, so a
+  // strict request with no identity reused the context Graffiticode's
+  // authenticated request had primed, and was signed.
+  it("are never given to a strict request with no identity, even once another request primed one", async () => {
+    const policy = fakePolicy();
+    const contexts = buildPreviewContexts({ policyUrl: "https://policy.example", idToken: async () => "id", fetch: policy.doFetch, log: silent });
+    expect(await within("graffiticode-frontend", () => contexts("0176"))).toMatch(/^h\./);
+    expect(await within(null, () => contexts("0176"))).toBeNull();
+    expect(policy.seen).toHaveLength(1);
+    // Nor do its compile's headers go as the gateway.
+    const headers = await within(null, () => buildCallerIdentity({ idToken: async a => `id-for-${a}`, previewContext: contexts, log: silent })("0176"));
+    expect(headers).toBeNull();
+    // Lenient, no identity is Graffiticode's: it gets a context.
+    expect(await withinLenient(() => contexts("0176"))).toMatch(/^h\./);
+  });
+
   it("are none, not an error, when Policy doesn't answer", async () => {
     const contexts = buildPreviewContexts({ policyUrl: "https://policy.example", idToken: async () => "id", fetch: fakePolicy({ fail: true }).doFetch, log: silent });
     expect(await within("alpha-frontend", () => contexts("0176"))).toBeNull();
@@ -90,7 +113,10 @@ describe("an L0176 compile's headers", () => {
   it("go as the gateway without a context only for Graffiticode: another installation's goes as a direct caller", async () => {
     const none = buildCallerIdentity({ idToken, previewContext: async () => null, log: silent });
     expect(await within("graffiticode-frontend", () => none("0176"))).toEqual({ [CALLER_IDENTITY_HEADER]: "id-for-urn:graffiticode:0176" });
-    expect(await within(null, () => none("0176"))).toEqual({ [CALLER_IDENTITY_HEADER]: "id-for-urn:graffiticode:0176" });
+    // Strict (this registry lists three), no identity: not as the gateway either.
+    expect(await within(null, () => none("0176"))).toBeNull();
+    // Lenient, no identity is Graffiticode's, and goes as before.
+    expect(await withinLenient(() => none("0176"))).toEqual({ [CALLER_IDENTITY_HEADER]: "id-for-urn:graffiticode:0176" });
     expect(await within("alpha-frontend", () => none("0176"))).toBeNull();
     // Other languages, as before: nothing.
     expect(await within("alpha-frontend", () => none("0000"))).toBeNull();
@@ -149,5 +175,9 @@ describe("the contract, end to end against Policy", () => {
     expect((await l0176PreviewSession(gc)).data.allowed).toEqual(["init"]);
     // Strict (this registry lists three): no context is refused.
     expect((await l0176PreviewSession(null)).error).toMatchObject({ reason: "preview-context-missing" });
+    // A strict request with no identity, after Graffiticode's primed the
+    // cache: no context, and no gateway identity, so L0176 opens no session.
+    expect(await within(null, () => contexts("0176"))).toBeNull();
+    expect(await within(null, () => buildCallerIdentity({ idToken: async a => `id-for-${a}`, previewContext: contexts, log: silent })("0176"))).toBeNull();
   });
 });

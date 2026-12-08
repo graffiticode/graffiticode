@@ -13,7 +13,8 @@
 // I3p: beside it, the request's preview context (preview-context.js), which
 // L0176 forwards to Policy for a system preview. Without one, Graffiticode's
 // compile still goes as the gateway; another installation's goes without the
-// identity, so it is never signed on Graffiticode's system connection.
+// identity, so it is never signed on Graffiticode's system connection, and so
+// does a request strict identity refuses (no identity, not lenient).
 import { normalizeLang } from "./admission.js";
 import { withinBudget } from "./deadline.js";
 import { PREVIEW_CONTEXT_HEADER, mayGoWithoutContext } from "./preview-context.js";

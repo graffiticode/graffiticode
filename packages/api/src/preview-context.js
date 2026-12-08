@@ -27,7 +27,7 @@
 import { budgetedPolicyRequest } from "./deadline.js";
 import { buildPolicyRequest } from "@graffiticode/policy/client";
 import { GRAFFITICODE } from "@graffiticode/common/installations";
-import { currentInstallation } from "./installation.js";
+import { currentInstallation, identityRefused } from "./installation.js";
 import { normalizeLang } from "./admission.js";
 
 export const PREVIEW_CONTEXT_HEADER = "X-Graffiticode-Preview-Context";
@@ -60,7 +60,10 @@ export const buildPreviewContexts = ({ policyUrl, idToken = undefined, fetch: do
     const l = normalizeLang(lang);
     if (!langs.includes(l)) return null;
     const found = currentInstallation();
-    if (!found) return null;
+    // Identity first, before the cache: a strict request with no identity
+    // gets nothing, not even a context another request primed (review of
+    // #572).
+    if (!found || identityRefused(found)) return null;
     const key = `${found.installation}:${l}`;
     const held = cache.get(key);
     if (held && held.until > now()) return held.token;
@@ -83,4 +86,6 @@ export const buildPreviewContexts = ({ policyUrl, idToken = undefined, fetch: do
 // Graffiticode's while lenient and refuses after. Another installation's goes
 // without the gateway identity, so the language opens no system session for
 // it at all: it can never be signed as Graffiticode's.
-export const mayGoWithoutContext = () => (currentInstallation()?.installation ?? GRAFFITICODE) === GRAFFITICODE;
+// A strict request with no identity goes without it too: it may not act as
+// the gateway at all, so it is never signed on Graffiticode's connection.
+export const mayGoWithoutContext = () => !identityRefused() && (currentInstallation()?.installation ?? GRAFFITICODE) === GRAFFITICODE;

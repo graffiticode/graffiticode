@@ -66,6 +66,10 @@ export const loadApiRegistry = (env = process.env) => {
 const context = new AsyncLocalStorage();
 export const currentInstallation = () => context.getStore() ?? null;
 
+// A request strict identity refuses: no service identity, and not lenient.
+// Nothing made for it may reach Policy or act as the gateway.
+export const identityRefused = (found = currentInstallation()) => !!found && found.identity === "absent" && !found.lenient;
+
 // The installation a user token's `act` claim names: absent, Graffiticode's.
 const actInstallation = act => (act && typeof act === "object" && act.installation !== undefined ? act.installation : GRAFFITICODE);
 
@@ -127,7 +131,7 @@ export const buildInstallationIdentity = ({ registry, env = process.env, verifyI
 export const attestingFetch = (doFetch, { log = line => console.warn(line) } = {}) => async (url, init = {}) => {
   const found = currentInstallation();
   if (!found) return doFetch(url, init);
-  if (found.identity === "absent" && !found.lenient) {
+  if (identityRefused(found)) {
     log(JSON.stringify({ event: "installation-identity", outcome: "refused", why: "identity-missing" }));
     return new Response(JSON.stringify({ status: "error", error: { code: 403, reason: "caller-rejected", message: "a service identity is required" }, data: null }), { status: 403, headers: { "Content-Type": "application/json" } });
   }
