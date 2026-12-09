@@ -41,11 +41,17 @@ import { createCallerIdentity } from "@graffiticode/common/caller";
 import { UnavailableError as CommonUnavailableError } from "@graffiticode/common/errors";
 import { GRAFFITICODE, identityLeniency, parseInstallationRegistry, registryCallers } from "@graffiticode/common/installations";
 import { UnauthenticatedError, UnavailableError } from "./errors/http.js";
+import { currentRequestId } from "@graffiticode/common/request-context";
 
 export const API_AUDIENCE = "urn:graffiticode:api";
 export const CALLER_IDENTITY_HEADER = "X-Caller-Identity";
 export const INSTALLATION_HEADER = "X-Graffiticode-Installation";
 export const CALLER_HEADER = "X-Graffiticode-Caller";
+// D-3 activation evidence (docs/service-scope-activation.md): each call the
+// gateway makes to Policy within a request carries that request's id, which
+// Policy records (gateway request id) beside its own. Correlation only: no
+// part of authorization or command binding reads it.
+export const GATEWAY_REQUEST_ID_HEADER = "X-Graffiticode-Request-Id";
 export const INSTALLATION_REGISTRY_ENV = "INSTALLATION_REGISTRY";
 
 // What the api runs under without a registry: Graffiticode alone, with no
@@ -133,17 +139,30 @@ export const buildInstallationIdentity = ({ registry, env = process.env, verifyI
 // its caller), and, strict with no
 // identity, refuses before anything is sent, as Policy refuses an unknown
 // caller (PolicyRefused `caller-rejected`, category authentication). Outside
-// a request (the sweep, recovery) it changes nothing.
+// a request (the sweep, recovery) it attests nothing.
+//
+// Within a request, every call it sends carries that request's own id (the
+// X-Request-Id the API answers with, from currentRequestId(), never from an
+// incoming header) in X-Graffiticode-Request-Id: all of one request's calls
+// share it, and Policy records it beside its own per-call id. Any value
+// already in the headers, in any letter case, is replaced; outside a request
+// (no context) the header is omitted. Correlation only: nothing in
+// authorization or command binding reads it.
 export const attestingFetch = (doFetch, { log = line => console.warn(line) } = {}) => async (url, init = {}) => {
+  const send = (attested = {}) => {
+    const requestId = currentRequestId();
+    const headers = Object.fromEntries(Object.entries(init.headers ?? {}).filter(([name]) => name.toLowerCase() !== GATEWAY_REQUEST_ID_HEADER.toLowerCase()));
+    return doFetch(url, { ...init, headers: { ...headers, ...attested, ...(requestId ? { [GATEWAY_REQUEST_ID_HEADER]: requestId } : {}) } });
+  };
   const found = currentInstallation();
-  if (!found) return doFetch(url, init);
+  if (!found) return send();
   if (identityRefused(found)) {
     log(JSON.stringify({ event: "installation-identity", outcome: "refused", why: "identity-missing" }));
     return new Response(JSON.stringify({ status: "error", error: { code: 403, reason: "caller-rejected", message: "a service identity is required" }, data: null }), { status: 403, headers: { "Content-Type": "application/json" } });
   }
   if (found.identity === "verified" && typeof found.email === "string") {
-    return doFetch(url, { ...init, headers: { ...(init.headers ?? {}), [INSTALLATION_HEADER]: found.installation, [CALLER_HEADER]: found.email } });
+    return send({ [INSTALLATION_HEADER]: found.installation, [CALLER_HEADER]: found.email });
   }
-  if (found.installation === GRAFFITICODE) return doFetch(url, init);
-  return doFetch(url, { ...init, headers: { ...(init.headers ?? {}), [INSTALLATION_HEADER]: found.installation } });
+  if (found.installation === GRAFFITICODE) return send();
+  return send({ [INSTALLATION_HEADER]: found.installation });
 };
