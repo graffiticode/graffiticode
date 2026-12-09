@@ -17,7 +17,7 @@ import { buildCommandRouter } from "../routes/command.js";
 import { buildHttpHandler } from "../routes/utils.js";
 import { API_AUDIENCE, attestingFetch, buildInstallationIdentity } from "../installation.js";
 import { buildPolicyCommands, PolicyRefused } from "./policy-commands.js";
-import { parseServiceScopes, requestedScope, expectedEcho, checkEcho, ScopeEchoMismatch } from "./service-scope.js";
+import { parseServiceScopes, requestedScope, expectedEcho, checkEcho, ScopeEchoMismatch, storedScopeDigest } from "./service-scope.js";
 import { listenForTest } from "../testing/listen.js";
 
 const OWNER = "0xowner";
@@ -210,6 +210,33 @@ describe("POST /command/:id/repair with a scope", () => {
     expect(runs).toEqual([{ commandId: "c:r", generation: 1 }]);
   });
 
+  it("adds a scope to no repair: refused before allocation unless the original confirms a stored scope", async () => {
+    const app = apiApp({ policy, env: { SERVICE_SCOPES: "on" }, runs });
+    // An unscoped original (or an older Policy's read, which has no scope to
+    // confirm), and a read whose digest isn't one.
+    for (const original of [{}, { scopeDigest: null }, { scopeDigest: "abc" }, { scopeDigest: hex("A") }]) {
+      policy.get = async () => ({ commandId: "c:1", connectionId: "conn-1", status: "partial", ...original });
+      for (const body of [{ deadline: DEADLINE }, { serviceScope: SCOPE, deadline: DEADLINE }]) {
+        const res = await repair(app, body);
+        expect(reasonOf(res)).toEqual([400, "service-scope-invalid"]);
+        expect(res.body.error.detail).toEqual({ field: "service-scope" });
+      }
+    }
+    expect(repairs).toEqual([]);
+    expect(runs).toEqual([]);
+    // An unscoped repair of it is what it was.
+    expect((await repair(app, {})).status).toBe(200);
+    expect(repairs).toHaveLength(1);
+    expect(repairs[0].service).toBeUndefined();
+  });
+
+  it("reads only a well-formed stored digest", () => {
+    expect(storedScopeDigest({ scopeDigest: ECHO.scopeDigest })).toBe(ECHO.scopeDigest);
+    expect(storedScopeDigest({})).toBeNull();
+    expect(storedScopeDigest(null)).toBeNull();
+    expect(storedScopeDigest({ scopeDigest: 7 })).toBeNull();
+  });
+
   it("runs nothing when the echo differs", async () => {
     policy.allocateRepair = async () => ({ commandId: "c:r", generation: 1, owned: true, status: "pending", leaseExpiresAt: Date.now() + 60_000 });
     expect(reasonOf(await repair(apiApp({ policy, env: { SERVICE_SCOPES: "on" }, runs }), { deadline: DEADLINE }))).toEqual([503, "policy-unavailable"]);
@@ -286,6 +313,33 @@ describe("against Policy", () => {
     expect(reasonOf(await post(apiApp({ policy: client(url), env: { SERVICE_SCOPES: "on" }, runs }), SCOPED))).toEqual([403, "service-scopes-disabled"]);
     expect(commandStore.commands.size).toBe(0);
     expect(runs).toEqual([]);
+  });
+
+  it("asks an older Policy for no scoped repair: its repair route would ignore the scope", async () => {
+    const seen = [];
+    // An older Policy: its read of the original has no scope to confirm; its
+    // repair route would allocate, scope fields ignored.
+    const url = await listen((req, res) => {
+      seen.push(`${req.method} ${req.url}`);
+      const data = req.url.endsWith("/records/state")
+        ? { admission: { stages: { s1: { lang: "0176", intents: [{ id: "save" }] } } } }
+        : req.method === "GET"
+          ? { commandId: "c:1", connectionId: "conn-1", status: "partial" }
+          : { commandId: "c:r", generation: 1, owned: false, status: "completed", leaseExpiresAt: 0 };
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ status: "success", data, error: null }));
+    });
+    const runs = [];
+    const app = apiApp({ policy: client(url), env: { SERVICE_SCOPES: "on" }, runs });
+    for (const body of [{ deadline: DEADLINE }, { serviceScope: SCOPE, deadline: DEADLINE }]) {
+      const res = await post(app, { idempotencyKey: "repair-1", ...body }, RUNTIME, "/command/c%3A1/repair");
+      expect(reasonOf(res)).toEqual([400, "service-scope-invalid"]);
+    }
+    expect(seen.filter(line => line.startsWith("POST"))).toEqual([]);
+    expect(runs).toEqual([]);
+    // An unscoped repair still reaches its route.
+    expect((await post(app, { idempotencyKey: "repair-2" }, RUNTIME, "/command/c%3A1/repair")).status).toBe(200);
+    expect(seen.filter(line => line.startsWith("POST"))).toEqual(["POST /v1/commands/c%3A1/repairs"]);
   });
 
   it("allocates nothing on an older Policy, which has no scoped route", async () => {

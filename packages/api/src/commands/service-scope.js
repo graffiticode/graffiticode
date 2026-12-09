@@ -59,6 +59,17 @@ export const expectedEcho = ({ serviceScope, deadline }, inherited = null) => {
   return "field" in parsed ? null : { scopeDigest: parsed.scopeDigest, deadline: parsed.deadline };
 };
 
+// The scope digest an original's own read confirms it stores, or null. A
+// repair's scope is checked against it before Policy is asked: an older
+// Policy's repair route ignores the scope fields and would allocate an
+// unscoped repair, which the echo check stops running now but recovery could
+// run later. Only an original that confirms a stored scope (only a Policy
+// with the scoped route makes one) may have a scoped repair.
+export const storedScopeDigest = command => {
+  const digest = command?.scopeDigest;
+  return typeof digest === "string" && /^[0-9a-f]{64}$/.test(digest) ? digest : null;
+};
+
 // A scoped allocation Policy answered without the binding it was asked for:
 // nothing runs.
 export class ScopeEchoMismatch extends Error {

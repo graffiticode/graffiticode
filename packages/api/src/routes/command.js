@@ -53,7 +53,9 @@
 // `deadline`, on POST /command and on a repair (whose deadline is its own).
 // Refused `service-scopes-disabled` while off, and `service-scope-unverified`
 // without a verified service identity (leniency never stands in), before
-// anything is read or allocated. Policy decides the rest (the caller's
+// anything is read or allocated. A repair's is refused
+// `service-scope-invalid` before allocation unless its original's read
+// confirms a stored scope. Policy decides the rest (the caller's
 // `serviceRuntime` mark, the claim, the horizon) and echoes what it bound; a
 // missing or different echo runs nothing (503 `policy-unavailable`).
 //
@@ -76,7 +78,7 @@ import { normalizeLang, PreflightRefused, PreflightUnavailable } from "../admiss
 import { legacyOutcome } from "../commands/dispatch.js";
 import { commandsEnabled, completeStages, connectionRequired, eligibilityOf, runCommand, scopesEnabled, undeclaredStart, UNDECLARED_OPERATION_REASON } from "../commands/bridge.js";
 import { INTERPRETER_DECLARATIONS } from "@graffiticode/common/interpreter-manifest";
-import { checkEcho, expectedEcho, parseServiceScopes, requestedScope, scopeRefusal, ScopeEchoMismatch } from "../commands/service-scope.js";
+import { checkEcho, expectedEcho, parseServiceScopes, requestedScope, scopeRefusal, ScopeEchoMismatch, storedScopeDigest } from "../commands/service-scope.js";
 
 export { commandsEnabled };
 
@@ -391,13 +393,19 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
     }
     const found = await repairable(req, res);
     if (!found) return;
+    // A scope is added to no repair: before anything is allocated, the
+    // original must confirm a stored scope. Policy refuses one on an unscoped
+    // original the same way; an older Policy would ignore the fields and
+    // allocate an unscoped repair recovery could later run.
+    const inherited = service ? storedScopeDigest(found.command) : null;
+    if (service && !inherited) return refused(res, 400, "service-scope-invalid", { field: "service-scope" });
     const idempotencyKey = parseIdempotencyKey(req.get("Idempotency-Key") ?? body.idempotencyKey, { connectionId: found.command.connectionId });
     if (!idempotencyKey) throw new InvalidArgumentError("a repair needs an idempotency key");
     const occurrences = body.occurrences ?? null;
     let state;
     try {
       const allocated = await policy.allocateRepair({ authToken: found.authToken, commandId: req.params.id, idempotencyKey, occurrences, worker, ...(service ? { service } : {}) });
-      if (service) checkEcho(allocated, expectedEcho(service, found.command.scopeDigest ?? null));
+      if (service) checkEcho(allocated, expectedEcho(service, inherited));
       state = allocated;
       // As a command's request: run it now when this worker owns it, or take
       // over one whose worker stopped.
