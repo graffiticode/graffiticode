@@ -60,6 +60,52 @@ describe("supertest's test servers", () => {
       });
   });
 
+  // .expect(fn) is an assertion on the response, not a completion callback:
+  // it runs, its failure fails the request, and the server is still closed.
+  describe(".expect(fn), an assertion", () => {
+    const answering = (seen: { server?: http.Server }) => ((req, res) => { seen.server = serverOf(req); res.statusCode = 418; res.end("teapot"); }) as Handler;
+
+    it("runs against the response, and a passing one lets the request resolve", async () => {
+      const seen: { server?: http.Server } = {};
+      const checked: number[] = [];
+      const res = await request(answering(seen)).get("/").expect((r: { status: number }) => { checked.push(r.status); });
+      expect(checked).toEqual([418]);
+      expect(res.text).toBe("teapot");
+      expect(seen.server?.listening).toBe(false);
+    });
+
+    it("fails an awaited request when it throws, and closes the server", async () => {
+      const seen: { server?: http.Server } = {};
+      await expect(request(answering(seen)).get("/").expect(() => { throw new Error("assertion failed on purpose"); }))
+        .rejects.toThrow("assertion failed on purpose");
+      expect(seen.server?.listening).toBe(false);
+    });
+
+    it("hands its failure to a later .end(callback), and closes the server first", done => {
+      const seen: { server?: http.Server } = {};
+      request(answering(seen))
+        .get("/")
+        .expect(() => { throw new Error("assertion failed on purpose"); })
+        .end((err: Error | null) => {
+          expect(err?.message).toBe("assertion failed on purpose");
+          expect(seen.server?.listening).toBe(false);
+          done();
+        });
+    });
+
+    it("is checked in order with status assertions before a completing callback", done => {
+      const seen: { server?: http.Server } = {};
+      request(answering(seen))
+        .get("/")
+        .expect((r: { text: string }) => { if (r.text !== "coffee") throw new Error(`body was ${r.text}`); })
+        .expect(418, (err: Error | null) => {
+          expect(err?.message).toBe("body was teapot");
+          expect(seen.server?.listening).toBe(false);
+          done();
+        });
+    });
+  });
+
   it("are never given a port a 127.0.0.1 listener holds", async () => {
     // Hold 127.0.0.1 ports the way an unrelated local service does.
     const foreign = await Promise.all(Array.from({ length: 20 }, async () => {

@@ -18,10 +18,10 @@
 // Binding a host is asynchronous, and supertest reads the port synchronously
 // after listen(0). So a request here is lazy: its chained calls (.set, .send,
 // .query, .expect, ...) are recorded. When it is awaited, or completed with a
-// callback (.end(cb), or .expect(..., cb) as the last call, as supertest
-// allows), the app is started on 127.0.0.1, the calls are replayed through
-// supertest against that listening server, and the server is closed once the
-// response is in. A URL string or an already-listening server is passed to
+// callback (.end(cb), or .expect(status|body|header, ..., cb), as supertest
+// allows; .expect(fn) is an assertion, see `completes`), the app is started
+// on 127.0.0.1, the calls are replayed through supertest against that
+// listening server, and the server is closed once the response is in. A URL string or an already-listening server is passed to
 // supertest unchanged.
 //
 // This file imports the real supertest by its file path, which the
@@ -43,6 +43,16 @@ export const listening = async app => {
 };
 
 const close = server => new Promise(resolve => server.close(() => resolve()));
+
+// Whether a chained call completes the request with a callback, exactly as
+// supertest decides: .end(cb), or .expect(a, b[, c]) with a callback after a
+// status, body or header argument. A function as .expect's first argument is
+// an assertion on the response (.expect(res => ...)), never a callback.
+const completes = (name, [a, b, c]) => {
+  if (name === "end") return typeof a === "function";
+  if (name !== "expect" || typeof a === "function") return false;
+  return typeof b === "function" || typeof c === "function";
+};
 
 const lazy = (app, options, method, path) => {
   const calls = [];
@@ -81,7 +91,7 @@ const lazy = (app, options, method, path) => {
       if (name === "finally") return onDone => awaited().finally(onDone);
       if (typeof name === "symbol") return undefined;
       return (...args) => {
-        if ((name === "end" || name === "expect") && typeof args[args.length - 1] === "function") {
+        if (completes(name, args)) {
           completed(name, args);
         } else {
           calls.push([name, args]);
