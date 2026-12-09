@@ -48,6 +48,15 @@
 // answer `repair-unavailable`):
 //   POST /command/:id/repair { idempotencyKey, occurrences? }
 //     -> { commandId, outcome, result, statusUrl, repairOf }   a repair, run now
+// D-3 (docs/service-scope-contract.md; inert until SERVICE_SCOPES=on here
+// and on Policy): a service job's request may carry `serviceScope` and
+// `deadline`, on POST /command and on a repair (whose deadline is its own).
+// Refused `service-scopes-disabled` while off, and `service-scope-unverified`
+// without a verified service identity (leniency never stands in), before
+// anything is read or allocated. Policy decides the rest (the caller's
+// `serviceRuntime` mark, the claim, the horizon) and echoes what it bound; a
+// missing or different echo runs nothing (503 `policy-unavailable`).
+//
 //   POST /command/:id/materialize
 //     -> { commandId, outcome, result: "available", published, statusUrl }
 //     the command rebuilt from its records and stored as its artifact
@@ -67,6 +76,7 @@ import { normalizeLang, PreflightRefused, PreflightUnavailable } from "../admiss
 import { legacyOutcome } from "../commands/dispatch.js";
 import { commandsEnabled, completeStages, connectionRequired, eligibilityOf, runCommand, scopesEnabled, undeclaredStart, UNDECLARED_OPERATION_REASON } from "../commands/bridge.js";
 import { INTERPRETER_DECLARATIONS } from "@graffiticode/common/interpreter-manifest";
+import { checkEcho, expectedEcho, parseServiceScopes, requestedScope, scopeRefusal, ScopeEchoMismatch } from "../commands/service-scope.js";
 
 export { commandsEnabled };
 
@@ -164,6 +174,8 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
   const postTasks = buildPostTasks({ taskStorer });
   const withData = buildChainWithData({ postTasks });
   const isEligible = eligible ?? (async tasks => tasks.some(t => commandsEnabled(t.lang, env)));
+  // D-3: read once, so a bad value stops startup.
+  const serviceScopes = parseServiceScopes(env);
   // Its category (spec FAIL-01): one decided where the refusal was read (a
   // preflight's), else its reason's, else its status's. The public fields are
   // added beside the existing ones (common/public-error, PR 2b).
@@ -195,6 +207,9 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
     if (!auth?.uid) return refused(res, 401, "no-user");
     const authToken = parseAuthTokenFromRequest(req);
     const body = req.body ?? {};
+    const service = requestedScope(body);
+    const scopeRefused = service ? scopeRefusal({ enabled: serviceScopes }) : null;
+    if (scopeRefused) return refused(res, 403, scopeRefused);
     const connectionId = parseConnectionId(body.connectionId, { auth });
     // C5: only an api that runs v3 commands takes one with no connection.
     const scopes = scopesEnabled(env);
@@ -221,8 +236,16 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
       lang,
       request: JSON.stringify({ id, connectionId, options: body.options ?? {} }),
       create,
+      service,
     });
-    const policyRefusal = e => (e instanceof PolicyRefused ? refused(res, e.reason === "idempotency-key-reused" ? 409 : 403, e.reason) : null);
+    // Policy's refusal, at its status (403 unless it says otherwise); and a
+    // scoped allocation Policy didn't confirm runs nothing (D-3).
+    const policyRefusal = e => {
+      if (e instanceof ScopeEchoMismatch) return refused(res, 503, "policy-unavailable");
+      if (!(e instanceof PolicyRefused)) return null;
+      const status = e.reason === "idempotency-key-reused" ? 409 : service ? statusFor(e.reason) : 403;
+      return refused(res, status, e.reason, service ? e.detail ?? null : null);
+    };
     let outcome = null;
     // C5 (COMMAND_SCOPES): the key is looked up first, before any preflight,
     // so the retry of a command it holds is served from its record whatever
@@ -356,15 +379,25 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
   };
 
   router.post("/:id/repair", buildHttpHandler(async (req, res) => {
+    const body = req.body ?? {};
+    // D-3: a repair of a scoped command binds its own deadline, and may
+    // narrow the scope (the original's when it names none). Refused here
+    // before anything is read.
+    const service = requestedScope(body);
+    const scopeRefused = service && req.auth?.context?.uid ? scopeRefusal({ enabled: serviceScopes }) : null;
+    if (scopeRefused) {
+      setNoStoreCacheHeaders(res);
+      return refused(res, 403, scopeRefused);
+    }
     const found = await repairable(req, res);
     if (!found) return;
-    const body = req.body ?? {};
     const idempotencyKey = parseIdempotencyKey(req.get("Idempotency-Key") ?? body.idempotencyKey, { connectionId: found.command.connectionId });
     if (!idempotencyKey) throw new InvalidArgumentError("a repair needs an idempotency key");
     const occurrences = body.occurrences ?? null;
     let state;
     try {
-      const allocated = await policy.allocateRepair({ authToken: found.authToken, commandId: req.params.id, idempotencyKey, occurrences, worker });
+      const allocated = await policy.allocateRepair({ authToken: found.authToken, commandId: req.params.id, idempotencyKey, occurrences, worker, ...(service ? { service } : {}) });
+      if (service) checkEcho(allocated, expectedEcho(service, found.command.scopeDigest ?? null));
       state = allocated;
       // As a command's request: run it now when this worker owns it, or take
       // over one whose worker stopped.
@@ -380,6 +413,7 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
       }
       state = { ...state, commandId: allocated.commandId };
     } catch (e) {
+      if (e instanceof ScopeEchoMismatch) return refused(res, 503, "policy-unavailable");
       if (e instanceof PolicyRefused) return refused(res, statusFor(e.reason), e.reason, e.detail ?? null);
       throw e;
     }

@@ -5,7 +5,7 @@ import express from "express";
 import request from "supertest";
 import { GRAFFITICODE, parseInstallationRegistry } from "@graffiticode/common/installations";
 import { buildPolicyRequest, PolicyRefused } from "@graffiticode/policy/client";
-import { API_AUDIENCE, INSTALLATION_HEADER, attestingFetch, buildInstallationIdentity, currentInstallation, loadApiRegistry } from "./installation.js";
+import { API_AUDIENCE, CALLER_HEADER, INSTALLATION_HEADER, attestingFetch, buildInstallationIdentity, currentInstallation, loadApiRegistry } from "./installation.js";
 import { buildHttpHandler } from "./routes/utils.js";
 import { buildPolicyCommands } from "./commands/policy-commands.js";
 import { buildAllocateInvocation } from "./invocations.js";
@@ -120,15 +120,20 @@ describe("the inbound service identity", () => {
 });
 
 describe("attestation to Policy", () => {
-  it("names another installation on the gateway's Policy calls, and nothing for Graffiticode", async () => {
+  it("names the installation and the verified caller on the gateway's Policy calls (D-3: Graffiticode's too)", async () => {
     const { app, policy } = appWith();
     await request(app).post("/compile").set("X-Caller-Identity", identity(SA("alpha-frontend"))).expect(200);
     await request(app).post("/compile").set("X-Caller-Identity", identity(SA("graffiticode-frontend"))).expect(200);
     // Beside another installation there is no leniency: no identity is refused.
     expect((await request(app).post("/compile")).body).toEqual({ reason: "caller-rejected" });
-    expect(policy.seen.map(r => r.headers[INSTALLATION_HEADER])).toEqual(["alpha", undefined]);
+    expect(policy.seen.map(r => [r.headers[INSTALLATION_HEADER], r.headers[CALLER_HEADER]])).toEqual([["alpha", SA("alpha-frontend")], [GRAFFITICODE, SA("graffiticode-frontend")]]);
+  });
+
+  it("names no caller, and nothing for Graffiticode, without a verified identity (leniency)", async () => {
+    const { app, policy } = appWith({ registry: ONLY_GC, env: { INSTALLATION_IDENTITY_LENIENT: "1" } });
+    await request(app).post("/compile").expect(200);
     // Graffiticode's calls carry exactly the headers they did.
-    expect(Object.keys(policy.seen[1].headers).sort()).toEqual(["Authorization", "Content-Type", "X-Caller-Identity", "X-Serverless-Authorization"]);
+    expect(Object.keys(policy.seen[0].headers).sort()).toEqual(["Authorization", "Content-Type", "X-Caller-Identity", "X-Serverless-Authorization"]);
   });
 
   it("attests nothing outside a request: the sweep and recovery act on each record", async () => {
@@ -148,10 +153,11 @@ describe("attestation to Policy", () => {
       await commands.allocateRepair({ authToken: "u", commandId: "c:1", idempotencyKey: "k", worker: "w" });
       await commands.due();
     }
-    const bodies = policy.seen.filter(r => r.body).map(r => r.body.installations);
-    // allocate, lease and repair: admission reads only scopes.
-    expect(bodies).toEqual([1, 1, undefined, 1, 1, 1, undefined, 1]);
-    expect(policy.seen.filter(r => r.url.includes("commands-due")).every(r => r.url.endsWith("&installations=1"))).toBe(true);
+    const bodies = policy.seen.filter(r => r.body).map(r => [r.body.installations, r.body.serviceScopes]);
+    // allocate, lease and repair: admission reads only scopes. D-3's
+    // `serviceScopes` beside it, on the same calls.
+    expect(bodies).toEqual([[1, 1], [1, 1], [undefined, undefined], [1, 1], [1, 1], [1, 1], [undefined, undefined], [1, 1]]);
+    expect(policy.seen.filter(r => r.url.includes("commands-due")).every(r => r.url.endsWith("&installations=1&serviceScopes=1"))).toBe(true);
   });
 });
 

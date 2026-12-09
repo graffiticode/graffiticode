@@ -228,8 +228,9 @@ describe("COMMAND_SCOPES=on: the real client declares scopes on every ownership 
 });
 
 describe("COMMAND_SCOPES off: every request is what it was before C5", () => {
-  // Unchanged but for I3's `installations: 1`, which this api always
-  // declares (installation.js), scoped or not.
+  // Unchanged but for I3's `installations: 1` and D-3's `serviceScopes: 1`,
+  // which this api always declares (installation.js, policy-commands.js),
+  // scoped or not.
   it("sends allocation, lease, admission and the due query unchanged", async () => {
     const unscoped = client({ scopes: false });
     const cmd = await unscoped.allocate({ authToken: `user:${OWNER}`, connectionId: "conn-1", taskId: encodeChainId(["t0"]), inputDigest: hex("9"), idempotencyKey: "save:1", lang: "0176", request: "{\"id\":\"x\"}", worker: "api-1" });
@@ -237,10 +238,10 @@ describe("COMMAND_SCOPES off: every request is what it was before C5", () => {
     await unscoped.admit({ commandId: cmd.commandId, generation: 1, taskIds: [], stages: [], recording: 1 }).catch(() => null);
     await unscoped.due();
     expect(sent.map(([method, path, body, user]) => [method, path.replace(cmd.commandId, "{id}").replace(encodeURIComponent(cmd.commandId), "{id}"), body, user])).toEqual([
-      ["POST", "/v1/commands", { connectionId: "conn-1", taskId: encodeChainId(["t0"]), inputDigest: hex("9"), idempotencyKey: "save:1", lang: "0176", request: "{\"id\":\"x\"}", worker: "api-1", create: true, installations: 1 }, true],
-      ["POST", "/v1/commands/{id}/lease", { worker: "api-1", generation: 1, takeOver: false, recording: 1, repairs: 1, installations: 1 }, false],
+      ["POST", "/v1/commands", { connectionId: "conn-1", taskId: encodeChainId(["t0"]), inputDigest: hex("9"), idempotencyKey: "save:1", lang: "0176", request: "{\"id\":\"x\"}", worker: "api-1", create: true, installations: 1, serviceScopes: 1 }, true],
+      ["POST", "/v1/commands/{id}/lease", { worker: "api-1", generation: 1, takeOver: false, recording: 1, repairs: 1, installations: 1, serviceScopes: 1 }, false],
       ["POST", "/v1/commands/{id}/admit", { generation: 1, taskIds: [], stages: [], recording: 1 }, false],
-      ["GET", "/v1/commands-due?limit=20&recording=1&repairs=1&installations=1", null, false],
+      ["GET", "/v1/commands-due?limit=20&recording=1&repairs=1&installations=1&serviceScopes=1", null, false],
     ]);
   });
 });

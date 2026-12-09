@@ -13,6 +13,13 @@
 // takeover) and the due query. Policy hands a v3 command only to a worker
 // that declares it. Off, no request carries it, so each is exactly what it
 // was before C5.
+//
+// `serviceScopes: 1` (D-3, docs/service-scope-contract.md): this api runs
+// scoped commands. Policy enforces the scope at every effect; the worker
+// runs one as any other, so it declares it on every ownership call,
+// whatever SERVICE_SCOPES says: off, no scoped record exists. A scoped
+// allocation has its own route (an older Policy answers it 404, allocating
+// nothing: refused `service-scopes-disabled`).
 
 import { buildPolicyRequest, PolicyRefused } from "@graffiticode/policy/client";
 import { budgetedPolicyRequest } from "../deadline.js";
@@ -32,8 +39,9 @@ export const buildPolicyCommands = ({ policyUrl, idToken, fetch: doFetch = fetch
   // call deadline and the request's budget (deadline.js, PR 2e); one the
   // deadline ends throws as an unreachable Policy does.
   const request = budgetedPolicyRequest(buildPolicyRequest, { policyUrl, idToken, fetch: doFetch });
-  const call = async (method, path, { body = undefined, authToken = null } = {}) => {
+  const call = async (method, path, { body = undefined, authToken = null, missingRoute = null } = {}) => {
     const { ok, status, body: json } = await request(method, path, { body, authToken });
+    if (status === 404 && missingRoute && typeof json?.error?.reason !== "string") throw new PolicyRefused(missingRoute, null);
     if (!ok && json?.error?.retryable === true && typeof json.error.reason === "string") throw new PolicyUnavailable(json.error.reason);
     if (!ok && typeof json?.error?.reason === "string") throw new PolicyRefused(json.error.reason, json.error.detail ?? null);
     if (!ok || json?.status !== "success") throw new Error(`policy ${method} ${path} failed (${status})`);
@@ -43,7 +51,7 @@ export const buildPolicyCommands = ({ policyUrl, idToken, fetch: doFetch = fetch
   // The one capability statement, on every call that decides ownership. I3:
   // this api knows installations (`installations: 1`): it attests each
   // request's, and Policy may hand it another installation's command.
-  const declared = scopes ? { scopes: 1, installations: 1 } : { installations: 1 };
+  const declared = scopes ? { scopes: 1, installations: 1, serviceScopes: 1 } : { installations: 1, serviceScopes: 1 };
   // Admission reads only scopes: it acts on a command already allocated.
   const admitted = scopes ? { scopes: 1 } : {};
   return {
@@ -52,17 +60,24 @@ export const buildPolicyCommands = ({ policyUrl, idToken, fetch: doFetch = fetch
     scopes: scopes === true,
     // `anonymous` (C5 decision 4, the bridge only): no user token and no
     // connection; Policy's subject is then `anonymous`.
-    allocate: ({ authToken, connectionId, taskId, inputDigest, idempotencyKey, lang, request: text, worker, create = true, anonymous = false }) =>
-      call("POST", "/v1/commands", { authToken: anonymous ? null : authToken, body: { connectionId, taskId, inputDigest, idempotencyKey, lang, request: text, worker, create, ...(anonymous ? { anonymous: true } : {}), ...declared } }),
+    // `service` (D-3): { serviceScope, deadline }, sent only to the scoped route.
+    allocate: ({ authToken, connectionId, taskId, inputDigest, idempotencyKey, lang, request: text, worker, create = true, anonymous = false, service = null }) =>
+      call("POST", service ? "/v1/commands/scoped" : "/v1/commands", {
+        authToken: anonymous ? null : authToken,
+        body: { connectionId, taskId, inputDigest, idempotencyKey, lang, request: text, worker, create, ...(anonymous ? { anonymous: true } : {}), ...declared, ...(service ? { serviceScope: service.serviceScope, deadline: service.deadline } : {}) },
+        missingRoute: service ? "service-scopes-disabled" : null,
+      }),
     get: ({ commandId, authToken = null }) => call("GET", at(commandId), { authToken }),
     // A repair of a command (B6 slice 4), with the user's token, as allocation.
-    allocateRepair: ({ authToken, commandId, idempotencyKey, occurrences = null, worker }) =>
-      call("POST", `${at(commandId)}/repairs`, { authToken, body: { idempotencyKey, occurrences, worker, installations: 1 } }),
+    // D-3: `service` names a scoped repair's own deadline, and the narrower
+    // scope it may name (the original's when it names none).
+    allocateRepair: ({ authToken, commandId, idempotencyKey, occurrences = null, worker, service = null }) =>
+      call("POST", `${at(commandId)}/repairs`, { authToken, body: { idempotencyKey, occurrences, worker, installations: 1, serviceScopes: 1, ...(service ? { serviceScope: service.serviceScope, deadline: service.deadline } : {}) } }),
     // This worker records stage outputs (B6, decision 5) and runs repairs
     // (slice 4), and says so on every lease and sweep: Policy gives a
     // recording command, or a repair, only to a worker that does, and lists it
     // as due only to one.
-    due: ({ limit = 20 } = {}) => call("GET", `/v1/commands-due?limit=${limit}&recording=1&repairs=1${scopes ? "&scopes=1" : ""}&installations=1`),
+    due: ({ limit = 20 } = {}) => call("GET", `/v1/commands-due?limit=${limit}&recording=1&repairs=1${scopes ? "&scopes=1" : ""}&installations=1&serviceScopes=1`),
     lease: ({ commandId, worker, generation, takeOver = false }) => call("POST", `${at(commandId)}/lease`, { body: { worker, generation, takeOver, recording: 1, repairs: 1, ...declared } }),
     read: ({ commandId, what, stage = null }) => call("GET", `${at(commandId)}/records/${what}${stage ? `?stage=${encodeURIComponent(stage)}` : ""}`),
     installModel: ({ commandId, generation, stage, text, revision = null, tagUrl = null }) =>

@@ -25,7 +25,11 @@
 //
 // Policy is told the installation by `X-Graffiticode-Installation` on the
 // gateway's calls made for the request; Graffiticode's calls carry no header,
-// exactly as before (absent means Graffiticode, I-3). The api's own internal
+// exactly as before (absent means Graffiticode, I-3), unless the request's
+// identity verified. D-3 (docs/service-scope-contract.md): a verified
+// request's calls also name the caller, `X-Graffiticode-Caller` (its service
+// account), with the installation, Graffiticode's too, so Policy can look
+// the caller up in its own registry before it accepts a service scope. The api's own internal
 // work outside a request (sweep, recovery) attests nothing, and Policy acts on
 // each record's installation.
 //
@@ -41,6 +45,7 @@ import { UnauthenticatedError, UnavailableError } from "./errors/http.js";
 export const API_AUDIENCE = "urn:graffiticode:api";
 export const CALLER_IDENTITY_HEADER = "X-Caller-Identity";
 export const INSTALLATION_HEADER = "X-Graffiticode-Installation";
+export const CALLER_HEADER = "X-Graffiticode-Caller";
 export const INSTALLATION_REGISTRY_ENV = "INSTALLATION_REGISTRY";
 
 // What the api runs under without a registry: Graffiticode alone, with no
@@ -124,7 +129,8 @@ export const buildInstallationIdentity = ({ registry, env = process.env, verifyI
 };
 
 // A fetch for the gateway's Policy client: within a request, it attests the
-// request's installation (another installation's only), and, strict with no
+// request's installation (another installation's, or any verified one, with
+// its caller), and, strict with no
 // identity, refuses before anything is sent, as Policy refuses an unknown
 // caller (PolicyRefused `caller-rejected`, category authentication). Outside
 // a request (the sweep, recovery) it changes nothing.
@@ -134,6 +140,9 @@ export const attestingFetch = (doFetch, { log = line => console.warn(line) } = {
   if (identityRefused(found)) {
     log(JSON.stringify({ event: "installation-identity", outcome: "refused", why: "identity-missing" }));
     return new Response(JSON.stringify({ status: "error", error: { code: 403, reason: "caller-rejected", message: "a service identity is required" }, data: null }), { status: 403, headers: { "Content-Type": "application/json" } });
+  }
+  if (found.identity === "verified" && typeof found.email === "string") {
+    return doFetch(url, { ...init, headers: { ...(init.headers ?? {}), [INSTALLATION_HEADER]: found.installation, [CALLER_HEADER]: found.email } });
   }
   if (found.installation === GRAFFITICODE) return doFetch(url, init);
   return doFetch(url, { ...init, headers: { ...(init.headers ?? {}), [INSTALLATION_HEADER]: found.installation } });
