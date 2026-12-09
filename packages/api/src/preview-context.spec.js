@@ -11,6 +11,8 @@ import {
 import { API_AUDIENCE, INSTALLATION_HEADER, buildInstallationIdentity } from "./installation.js";
 import { PREVIEW_CONTEXT_HEADER, buildPreviewContexts } from "./preview-context.js";
 import { buildCallerIdentity, CALLER_IDENTITY_HEADER } from "./caller-identity.js";
+import http from "node:http";
+import { listenForTest } from "./testing/listen.js";
 
 const SA = name => `${name}@example.iam.gserviceaccount.com`;
 const entry = (id, n) => ({
@@ -155,8 +157,8 @@ describe("the contract, end to end against Policy", () => {
       audit: async () => {},
       installations,
     });
-    server = app.listen(0);
-    base = `http://127.0.0.1:${/** @type {import("node:net").AddressInfo} */ (server.address()).port}`;
+    server = http.createServer(app);
+    base = await listenForTest(server);
   });
   afterAll(() => server.close());
 

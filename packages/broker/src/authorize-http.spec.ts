@@ -107,9 +107,9 @@ it("authorizes a put-thumbnail retry after a 412 over Policy's HTTP route, keepi
     if (req.url === "/v1/authorize-execution") routed.push(req.method);
     app(req, res);
   });
-  // Every interface, as supertest listens: a 127.0.0.1-only server can share its
-  // port with a later wildcard listener on macOS (graffiticode#503).
-  await new Promise<void>(resolve => server.listen(0, () => resolve()));
+  // On 127.0.0.1, as every test server listens (scripts/jest-supertest-loopback.mjs):
+  // no other listener can be handed its port.
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", () => resolve()));
   const policyUrl = `http://127.0.0.1:${server.address().port}`;
 
   // An admitted capture, its occurrence reserved, staged and bound.

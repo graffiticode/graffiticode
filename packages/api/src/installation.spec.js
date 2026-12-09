@@ -23,6 +23,8 @@ import {
   createMemoryPublicationStore, createProtectedSwitch, createInstallations,
 } from "@graffiticode/policy";
 import { REGISTRY_VERSION } from "@graffiticode/common/protected-registry";
+import http from "node:http";
+import { listenForTest } from "./testing/listen.js";
 
 const SA = name => `${name}@example.iam.gserviceaccount.com`;
 const entry = (id, frontend = SA(`${id}-frontend`)) => ({
@@ -362,8 +364,8 @@ describe("connection artifact reads, against Policy", () => {
       audit: async () => {},
       installations,
     });
-    server = app.listen(0);
-    policyUrl = `http://127.0.0.1:${/** @type {import("node:net").AddressInfo} */ (server.address()).port}`;
+    server = http.createServer(app);
+    policyUrl = await listenForTest(server);
     const artifactStorer = {
       getCurrent: async ({ uid, connectionId }) => (uid === "u" && connectionId === "conn-g"
         ? { status: "ok", artifact: { invocationId: "inv-g", content: STORED, registryVersion: REGISTRY_VERSION } }
@@ -432,8 +434,8 @@ describe("publishing, against Policy", () => {
       audit: async () => {},
       installations,
     });
-    server = app.listen(0);
-    policyUrl = `http://127.0.0.1:${/** @type {import("node:net").AddressInfo} */ (server.address()).port}`;
+    server = http.createServer(app);
+    policyUrl = await listenForTest(server);
   });
   afterAll(() => server.close());
 
