@@ -110,7 +110,7 @@ The worker acts for the job's principal through grants that auth issues from the
   - The MCP server presents the caller's own verified credential (its API key, resolved to its token) to a new auth route, `POST /internal/service-job-grants`.
   - Auth signs both grants for the uid that credential proves, never one the relay names, and audits the issuance.
   - **An auth-only signing key and a distinct grant format.** The grants are signed with a key only auth holds (`SERVICE_JOB_GRANT_KEY`, never mounted on an app service), in their own format (`svc-grant.v1`), with their own verifier. A shared-key grant under a new version number is not enough, and the `service-job` purposes are refused in any other format.
-  - The relays keep no way to mint them. Taking `ACT_AS_GRANT_SECRET` off `mcp` and `openapi` is tracked as its own cleanup.
+  - The relays keep no way to mint them. Taking `ACT_AS_GRANT_SECRET` off `mcp` and `openapi` is its own cleanup, and it must be verified before `:4` (§8, step 5).
 - **What a grant binds:**
   - the **principal**: installation and uid;
   - the **job and step**: `${jobId}:${stepId}`;
@@ -128,7 +128,7 @@ The worker acts for the job's principal through grants that auth issues from the
 - **The exchange.**
   - `jobs-run@` becomes an `actAs` caller for Graffiticode with a new role, `service-job`, allowed only the two `service-job` purposes.
   - **Parser first.** Today's parser refuses that role and any key but `role` (`packages/common/src/installations.ts:158`). With I-1 agreement, every reader (Policy, auth, the API) refuses a registry it can't parse. So the common parser change ships first, and Policy, auth and the API are each released with it before any of them pins a registry that uses it. That's the same sequence as `serviceRuntime` (`4be1e8e1`).
-  - **Registry `:4`.** `:3` stays exactly as [`service-scope-activation.md`](service-scope-activation.md) (#589) fixes it: `:2` plus `jobs-run@`'s `callers.api` entry. The `actAs` entry goes into `:4`, after every reader has the parser (owner decision 7).
+  - **Registry `:4`.** `:3` stays exactly as [`service-scope-activation.md`](service-scope-activation.md) (#589) fixes it: `:2` plus `jobs-run@`'s `callers.api` entry. The `actAs` entry goes into `:4` (owner decision 7), after every reader has the parser and after the verified act-as secret cleanup (§8, step 5).
   - `mcp-run@` and `openapi-run@` never exchange, as today.
 - **What a service-job token may do, on every path.** These restrictions follow the token, not the request's shape: a token that omits scope fields gains nothing. The API's identity middleware enforces them, and Policy refuses the same cases from the `act` claim it receives, as a second check.
   - **For every service-job token:** `act.sub` must be the verified `X-Caller-Identity` caller, and `act.installation` the request's own.
@@ -264,7 +264,9 @@ D-4's wake hint is delivered as an authenticated request through Cloud Tasks, no
 5. **IAM and identity:**
    - `jobs-run@`, `jobs-invoker@`, the deny policy and the IAM gate (activation §1);
    - registry `:3` exactly as #589 fixes it;
-   - then `:4`, adding `jobs-run@` as a `service-job` `actAs` caller, only after step 3's releases.
+   - then `:4`, adding `jobs-run@` as a `service-job` `actAs` caller, only after both:
+     - step 3's releases;
+     - the **verified act-as secret cleanup**, which the boundary owner requires before any new act-as caller. In that cleanup, the console signs `generation` and `effect` grants for the MCP and OpenAPI services through an internal endpoint, which refuses `service-job`, and `ACT_AS_GRANT_SECRET` is removed from `mcp` and `openapi`. It counts as verified only when no serving or still-reachable revision of those services mounts the secret. It's a separate graffiticode-app change, independent of this design's auth-only grants.
 6. **D-3 activation**, activation steps 0–3, including the paired probes, which use this worker.
 7. **D-4 activation:** the Cloud Tasks wake (§7), then `NONBLOCKING_COMMANDS`, verified.
 8. **The first M1 write:** `SERVICE_WRITES_L0176` on for a canary installation or a named test account first, with the M1 exit evidence:
