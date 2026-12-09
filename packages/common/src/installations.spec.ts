@@ -216,6 +216,21 @@ describe("the registry (I-1)", () => {
     expect(() => parseInstallationRegistry(doc)).not.toThrow();
   });
 
+  // D-3: an API caller may be marked `serviceRuntime: true`, the identity a
+  // service scope may come from. Missing means false; only API callers carry it.
+  it("reads serviceRuntime on API callers only, as a boolean, missing meaning false", () => {
+    const runtime = SA("jobs");
+    const doc = registry(entry("graffiticode", 1, { callers: { api: { [runtime]: { role: "frontend", serviceRuntime: true }, [SA("rest")]: { role: "frontend" }, [SA("off")]: { role: "frontend", serviceRuntime: false } } } }));
+    const callers = registryCallers(parseInstallationRegistry(doc), "api");
+    expect(callers[runtime]).toEqual({ role: "frontend", serviceRuntime: true, installation: "graffiticode" });
+    expect(callers[SA("rest")]).toEqual({ role: "frontend", installation: "graffiticode" });
+    expect(callers[SA("off")]).toEqual({ role: "frontend", installation: "graffiticode" });
+    const bad = registry(entry("graffiticode", 1, { callers: { api: { [runtime]: { role: "frontend", serviceRuntime: "yes" } } } }));
+    expect(refused(() => parseInstallationRegistry(bad))).toMatch(/serviceRuntime must be a boolean/);
+    const policyCaller = registry(entry("graffiticode", 1, { callers: { policy: { [SA("c")]: { role: "console", serviceRuntime: true } } } }));
+    expect(refused(() => parseInstallationRegistry(policyCaller))).toMatch(/unknown field serviceRuntime/);
+  });
+
   it("refuses a role an installation may not hold", () => {
     for (const [service, role] of [
       ["policy", "gateway"], ["policy", "compiler"], ["policy", "broker"], ["policy", "policy"],

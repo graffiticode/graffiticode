@@ -142,3 +142,12 @@ export const parseMinContractVersion = (value?: string, name = "POLICY_MIN_CONTR
   if (value === "1" || value === "2") return Number(value);
   throw new Error(`${name} must be 1 or 2, not ${value}`);
 };
+
+// D-3 (docs/service-scope-contract.md): whether Policy accepts service
+// scopes. Absent or "off": every scope is refused. Only the activation
+// release sets "on", after the D-3-scopes floors are installed.
+export const parseServiceScopes = (value: string | undefined): boolean => {
+  if (value === undefined || value === "" || value === "off") return false;
+  if (value === "on") return true;
+  throw new Error(`SERVICE_SCOPES must be "on" or "off", not ${JSON.stringify(value)}`);
+};

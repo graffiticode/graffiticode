@@ -233,6 +233,13 @@ export const REASON_CATEGORIES: Readonly<Record<string, FailureCategory>> = Obje
   // ...and, when Policy's own reason for refusing a command's admission or a
   // stage's session isn't registered, the refusal itself.
   ...cat("permission", ["admission-refused", "session-refused"]),
+  // D-3 (docs/service-scope-contract.md): a service scope and its admission
+  // deadline. Malformed, from no `serviceRuntime` caller, wider than the scope
+  // it narrows or than the operation allows, refused while Policy's
+  // SERVICE_SCOPES is off, and a deadline past.
+  ...cat("malformed", ["service-scope-invalid"]),
+  ...cat("permission", ["service-scope-unverified", "service-scope-exceeded", "service-scopes-disabled"]),
+  ...cat("conflict", ["admission-deadline-passed"]),
 ]));
 
 // What a caller may safely do next (error handling proposal, step 2). An
@@ -262,6 +269,9 @@ export const DETAIL_KINDS = Object.freeze({
   seconds: (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 7 * 24 * 3600,
   // A registered-style token: lowercase words joined by hyphens.
   token: (v: unknown): v is string => typeof v === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(v) && v.length <= 64,
+  // A Broker operation name (learnosity.write-items): lowercase words joined
+  // by hyphens or dots.
+  operation: (v: unknown): v is string => typeof v === "string" && /^[a-z0-9]+(?:[-.][a-z0-9]+)*$/.test(v) && v.length <= 128,
   flag: (v: unknown): v is boolean => typeof v === "boolean",
 });
 export type DetailKind = keyof typeof DETAIL_KINDS;
@@ -323,6 +333,14 @@ const SPEC_EXTRAS: Readonly<Record<string, Omit<Partial<FailureSpec>, "category"
   // The version asked for, when it is a plain number. Nothing was done; the
   // request is refused again until it names a supported version.
   "command-version-unsupported": { details: { version: "token" }, recovery: "none" },
+  // D-3: none of these is helped by sending the same request again, and none
+  // advises a new one. Which field of the claim is wrong; which operation the
+  // scope doesn't allow.
+  "service-scope-invalid": { details: { field: "token" }, recovery: "none" },
+  "service-scope-unverified": { recovery: "none" },
+  "service-scope-exceeded": { details: { operation: "operation" }, recovery: "none" },
+  "service-scopes-disabled": { recovery: "none" },
+  "admission-deadline-passed": { recovery: "none" },
 });
 
 // Legacy spellings of a reason, resolved before lookup. None are known yet;

@@ -20,7 +20,7 @@ export { createFirestoreApprovals, createFirestoreLeaseFence } from "./revisions
 export { createConnectionManager } from "./manage.js";
 export { createBrokerAdminClient, BrokerConflict } from "./broker-admin.js";
 export { buildPolicyRequest, PolicyRefused } from "./client.js";
-export { requireEnv, parseCallers, parseSystemConnections, refuseRemovedSettings, REMOVED_SETTINGS, parseMinContractVersion, parsePositiveInt, parseSystemSigningLimits, auditSink, createIdTokenSource } from "./config.js";
+export { requireEnv, parseCallers, parseSystemConnections, refuseRemovedSettings, REMOVED_SETTINGS, parseMinContractVersion, parsePositiveInt, parseServiceScopes, parseSystemSigningLimits, auditSink, createIdTokenSource } from "./config.js";
 export { createTokenBucket, DEFAULT_SYSTEM_SIGNING } from "./rate-limit.js";
 export { createFirestoreHolds, createMemoryHolds, decideAct, actProblem, HOLD_MARGIN_MS, HOLD_REASON_RE, HOLD_NOTE_MAX, ACT_ID_RE } from "./holds.js";
-export { INSTALLATION_HEADER, PREVIEW_CONTEXT_HEADER, INSTALLATION_REGISTRY_ENV, createInstallations, checkGraffiticodeItemAuthority, itemAuthoritiesFrom, loadInstallationRegistry, checkRegistryCallers } from "./installations.js";
+export { CALLER_HEADER, INSTALLATION_HEADER, PREVIEW_CONTEXT_HEADER, INSTALLATION_REGISTRY_ENV, createInstallations, checkGraffiticodeItemAuthority, itemAuthoritiesFrom, loadInstallationRegistry, checkRegistryCallers } from "./installations.js";

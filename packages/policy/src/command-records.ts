@@ -204,6 +204,33 @@ const sameCaptureArgs = (text, reservation) => {
 // The render grants kept on a reservation (C5): the most recent issuances.
 const MAX_RECORDED_GRANTS = 10;
 
+// D-3: the service scope's operation budget, `maxOperations` logical
+// occurrences, each counted once, when it is first bound: an original's bound
+// occurrences, and those its repairs bound new to their stage
+// (`repairCounts`). A rebind, a mint, a per-effect check and a token retry
+// count nothing; a repair never resets it. A repair's own narrower budget
+// applies to the same total.
+const budgetLimit = (original, repair) => {
+  const limits = [original?.serviceScope?.limits?.maxOperations, repair?.serviceScope?.limits?.maxOperations].filter(n => Number.isInteger(n));
+  return limits.length === 0 ? null : Math.min(...limits);
+};
+// The lineage's consumed total: the original's bound occurrences and those
+// its repairs counted.
+export const budgetUsed = original =>
+  (original?.counts?.bound ?? 0) + Object.values(original?.repairCounts?.byIntent ?? {}).reduce((sum: number, n) => sum + (Number(n) || 0), 0);
+// Whether one more would exceed it:
+export const overBudget = (original, repair) => {
+  const limit = budgetLimit(original, repair);
+  return limit !== null && budgetUsed(original) >= limit;
+};
+// Whether the total already exceeds it: a repair whose narrower budget is
+// below what the lineage consumed may not proceed, even with occurrences
+// counted already. Never true without a narrower repair budget.
+export const budgetExceeded = (original, repair) => {
+  const limit = budgetLimit(original, repair);
+  return limit !== null && budgetUsed(original) > limit;
+};
+
 export const createCommandRecords = ({ backend, now = () => Date.now() }) => {
   const cmdPath = id => ["commands", id];
   const sub = (id, collection, docId) => ["commands", id, collection, docId];
@@ -481,9 +508,16 @@ export const createCommandRecords = ({ backend, now = () => Date.now() }) => {
         // Bounds across the original and every repair: an occurrence the
         // original bound is counted already, and one new to the stage once.
         const counted = Boolean(originalBound) || entry?.counted === true;
+        // D-3: checked in this transaction too, so a total another repair
+        // raised past this repair's narrower budget since its allocation
+        // stops it. A rebind of what it bound returned above.
+        if (counted && budgetExceeded(original, command)) return refuse("service-scope-exceeded");
         if (!counted) {
           const total = (original.counts?.byIntent?.[countKey] ?? 0) + (original.repairCounts?.byIntent?.[countKey] ?? 0);
           if (total >= max) return refuse("bounds-exceeded");
+          // D-3: one resumed new to its stage counts against the original's
+          // scope budget too, never reset by a repair.
+          if (overBudget(original, command)) return refuse("service-scope-exceeded");
           const repairCounts = { byIntent: { ...(original.repairCounts?.byIntent ?? {}), [countKey]: (original.repairCounts?.byIntent?.[countKey] ?? 0) + 1 } };
           tx.set(cmdPath(original.commandId), { ...original, repairCounts, updatedAt: at() });
         }
@@ -503,6 +537,7 @@ export const createCommandRecords = ({ backend, now = () => Date.now() }) => {
         return { stage, occurrenceId, argsDigest, bound: true };
       }
       if ((byIntent[countKey] ?? 0) >= max) return refuse("bounds-exceeded");
+      if (overBudget(command, null)) return refuse("service-scope-exceeded");
       byIntent[countKey] = (byIntent[countKey] ?? 0) + 1;
       tx.set(path, { stage, occurrenceId, intentId, expansionKey, args, argsDigest, argd, observations, minted: [], boundAt: new Date(now()).toISOString(), generation, ...(captured ?? {}) });
       touch(tx, command, { counts: { ...counts, byIntent, bound: (counts.bound ?? 0) + 1 } });

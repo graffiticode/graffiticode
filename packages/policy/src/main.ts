@@ -58,7 +58,7 @@ import {
   createFirestoreFlagReader,
   parseHardDisable
 } from "./index.js";
-import { requireEnv, parseCallers, parseSystemConnections, refuseRemovedSettings, parseMinContractVersion, parseSystemSigningLimits, auditSink, createIdTokenSource } from "./config.js";
+import { requireEnv, parseCallers, parseSystemConnections, refuseRemovedSettings, parseMinContractVersion, parseServiceScopes, parseSystemSigningLimits, auditSink, createIdTokenSource } from "./config.js";
 import { createFirestoreApprovals, createFirestoreLeaseFence } from "./revisions.js";
 import { checkGraffiticodeItemAuthority, checkRegistryCallers, createInstallations, itemAuthoritiesFrom, loadInstallationRegistry } from "./installations.js";
 import { identityLeniency } from "@graffiticode/common/installations";
@@ -130,6 +130,8 @@ const policy = createPolicy({
   itemAuthority,
   itemAuthorities,
   staging,
+  // D-3: off unless SERVICE_SCOPES=on; any other value stops startup.
+  serviceScopes: parseServiceScopes(env.SERVICE_SCOPES),
   brokerReconcile: brokerAdmin.reconcile,
   signer,
   jwks: publicJwks,
