@@ -94,7 +94,7 @@ Today, service-job steps run inside the MCP server (`graffiticode-app` `packages
 - **In production: no evidence yet.**
   - No frontend attests: `GC_API_ATTESTATION` is unset on every `graffiticode-app` service.
   - The API logs refusals but not verified arrivals.
-  - The I4 gate (boundary session): publish l0000-view 0.6.2 and l0176-view 0.1.1/0.1.2 and rebuild the languages; release the frontends with attestation off (app#191 makes the relays inert while it's off); then turn attestation on per frontend, each approved separately.
+  - The I4 gate (boundary session): publish l0000-view 0.6.2 and l0176-view 0.1.1/0.1.2 and rebuild the languages; release the frontends with attestation off (draft app#191, not yet approved, would make the relays inert while it's off); then turn attestation on per frontend, each approved separately.
 - **Proposed production evidence:** the flag stages below are built to produce it.
   - **Stage 4a**, with the API on and Policy off: `jobs-run@` reaches Policy and gets `service-scopes-disabled` there, which proves the API verified it. An unverified request gets `service-scope-unverified` at the API.
   - **Stage 4b**, with Policy on: `jobs-run@`'s scope is bound and recorded with `issuer: jobs-run@…`, while `mcp-run@`'s scope is refused `service-scope-unverified` by Policy.
