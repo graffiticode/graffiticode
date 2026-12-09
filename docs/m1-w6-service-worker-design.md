@@ -266,7 +266,10 @@ D-4's wake hint is delivered as an authenticated request through Cloud Tasks, no
    - registry `:3` exactly as #589 fixes it;
    - then `:4`, adding `jobs-run@` as a `service-job` `actAs` caller, only after both:
      - step 3's releases;
-     - the **verified act-as secret cleanup**, which the boundary owner requires before any new act-as caller. In that cleanup, the console signs `generation` and `effect` grants for the MCP and OpenAPI services through an internal endpoint, which refuses `service-job`, and `ACT_AS_GRANT_SECRET` is removed from `mcp` and `openapi`. It counts as verified only when no serving or still-reachable revision of those services mounts the secret. It's a separate graffiticode-app change, independent of this design's auth-only grants.
+     - the **verified act-as secret cleanup**, which the boundary owner requires before any new act-as caller. In that cleanup, the console signs `generation` and `effect` grants for the MCP and OpenAPI services through an internal endpoint, which refuses `service-job`, and `ACT_AS_GRANT_SECRET` is removed from `mcp` and `openapi`. It counts as verified only when no serving or still-reachable revision of those services mounts the secret. It's a separate change, [graffiticode-app#192](https://github.com/graffiticode/graffiticode-app/pull/192), independent of this design's auth-only grants.
+       - The secret is in `mcp`'s and `openapi`'s `forbiddenEnv` as well as `removeSecrets`, so promotion, release-check and rollback all refuse a revision that still mounts it.
+       - The order is console, then `mcp`, then `openapi`. While `mcp` and `openapi` run with `ACT_AS_GRANT_SIGNER=console`, the console can't be rolled back below #192.
+       - Whether to also remove `mcp-run@`'s and `openapi-run@`'s IAM access to the secret is an open owner decision, and would be a separate IAM change.
 6. **D-3 activation**, activation steps 0–3, including the paired probes, which use this worker.
 7. **D-4 activation:** the Cloud Tasks wake (§7), then `NONBLOCKING_COMMANDS`, verified.
 8. **The first M1 write:** `SERVICE_WRITES_L0176` on for a canary installation or a named test account first, with the M1 exit evidence:
