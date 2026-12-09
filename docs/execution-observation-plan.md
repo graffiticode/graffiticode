@@ -109,7 +109,7 @@ W1 PRs merge on review, but none is released before the boundary's rollout is co
 
 ### M1 beyond W1
 
-W1 is M1's first part. M1 exits only with the W6 write half above and W7 MCP for authoring and `data_plan`, against the M1 exit evidence in "Milestones".
+W1 is M1's first part. M1 exits only with the W6 write half above and W7 MCP for authoring and `data_plan`, against the M1 exit evidence in "Milestones". The W6 write half's design (the `jobs-run@` worker, delegated authority, the L0176 save and the save head) is in [`m1-w6-service-worker-design.md`](m1-w6-service-worker-design.md).
 
 ## Baseline (from the code surveys, 2026-11-16)
 
