@@ -628,10 +628,11 @@ describe("the audit of a scoped request", () => {
 
   it("never records a raw request id that isn't one the gateway mints", async () => {
     build({ serviceScopes: false });
-    for (const id of ["short", "has spaces in it", "x".repeat(65), "evil\nline-break-0000"]) {
+    for (const id of ["short", "has spaces in it", "x".repeat(65), "evil\nline-break-0000", "abcdefgh", "a".repeat(36), "0123456789abcdef".repeat(4), "5f0c2b1e8a4d4c559a7e1d2c3b4a5f60"]) {
       expect((await outcome({ gatewayRequestId: id })).record.gatewayRequestId).toBe("invalid");
     }
-    expect(JSON.stringify(audits)).not.toMatch(/has spaces|line-break|xxxxxxxxxxxxxxxx/);
+    expect(JSON.stringify(audits)).not.toMatch(/has spaces|line-break|xxxxxxxxxxxxxxxx|abcdefgh|aaaaaaaaaaaaaaaa|0123456789abcdef|5f0c2b1e8a4d4c55/);
+    expect((await outcome({ gatewayRequestId: GATEWAY_REQUEST })).record.gatewayRequestId).toBe(GATEWAY_REQUEST);
   });
 
   it("records nothing attested for a caller outside the gateway role, refused first as before", async () => {

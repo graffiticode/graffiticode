@@ -42,6 +42,9 @@ const match = re => v => (typeof v === "string" && re.test(v) ? v : INVALID);
 const oneOf = values => v => (values.includes(v) ? v : INVALID);
 const SLUG = /^[a-z][a-z0-9-]{0,47}$/;
 const UUIDISH = /^[A-Za-z0-9-]{8,64}$/;
+// The gateway's request id (X-Graffiticode-Request-Id): exactly a UUID, as the
+// API mints them (randomUUID), and nothing else of an otherwise accepted length.
+export const GATEWAY_REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Ids as servers mint them: never an address, an email or free text.
 const ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 const notAnAddress = v => (typeof v === "string" && /^0x[0-9a-fA-F]{6,}/.test(v) ? INVALID : v);
@@ -102,7 +105,7 @@ const VALIDATORS = {
   // authenticated gateway attested (labelled as such: Policy saw the header,
   // it didn't verify the caller itself), and the gateway's own request id.
   gatewayAttestedCaller: attestedCaller,
-  gatewayRequestId: match(UUIDISH),
+  gatewayRequestId: match(GATEWAY_REQUEST_ID),
   // Contract v2 (W4): the admitted plan, by its digest.
   planDigest: match(/^[a-f0-9]{64}$/),
   // Commands (B5): `c:` and a key digest, never the key itself.

@@ -55,6 +55,7 @@ import {
   credentialOf
 } from "@graffiticode/common/protected-registry";
 import { CONTRACT_VERSION_SCOPED, canonicalScopes, scopeProblems, CONTRACT_VERSION, SUPPORTED_CONTRACT_VERSIONS, manifestProblems, pinnedStage, planDigest as digestOf, stageBinding, sameStage } from "@graffiticode/common/contract";
+import { GATEWAY_REQUEST_ID } from "./audit.js";
 import { itemAccess } from "./item-authority.js";
 import { GRAFFITICODE, ITEM_ID_RE, belongsTo, installationOf, installationTag } from "@graffiticode/common/installations";
 import { MAX_STAGED_BYTES, isPng, sha256Hex, stagedName } from "./staging.js";
@@ -430,14 +431,13 @@ export const createPolicy = ({
   // shows which caller the gateway attested and which of its requests this
   // was, whatever is then decided (SERVICE_SCOPES off included). Decides
   // nothing, and is read before any check, so no check moves.
-  const GATEWAY_REQUEST_ID_RE = /^[A-Za-z0-9-]{8,64}$/;
   const gatewayAttested = ({ caller, callerHeader, installation, gatewayRequestId }) => {
     const attested = installationsRegistry.attestedCaller(caller, callerHeader, installation);
     // The gateway's id as it mints them (common request-context, a UUID);
     // anything else is recorded as "invalid", never its value.
     const requestId = caller?.role !== "gateway" || gatewayRequestId === undefined
       ? undefined
-      : typeof gatewayRequestId === "string" && GATEWAY_REQUEST_ID_RE.test(gatewayRequestId) ? gatewayRequestId : "invalid";
+      : typeof gatewayRequestId === "string" && GATEWAY_REQUEST_ID.test(gatewayRequestId) ? gatewayRequestId : "invalid";
     return { ...(attested !== undefined ? { gatewayAttestedCaller: attested } : {}), ...(requestId !== undefined ? { gatewayRequestId: requestId } : {}) };
   };
   const allocateCommand = async ({

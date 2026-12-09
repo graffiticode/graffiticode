@@ -112,11 +112,21 @@ describe("the D-3 audit fields", () => {
     ["a line break", { gatewayAttestedCaller: `${SA}\nforged: 1` }],
     ["a non-string", { gatewayAttestedCaller: { email: SA } }],
     ["a request id with spaces", { gatewayRequestId: "not a request id" }],
+    ["an 8-letter request id", { gatewayRequestId: "abcdefgh" }],
+    ["a 36-letter request id", { gatewayRequestId: "a".repeat(36) }],
+    ["a 64-hex request id", { gatewayRequestId: "0123456789abcdef".repeat(4) }],
+    ["a UUID without hyphens", { gatewayRequestId: "5f0c2b1e8a4d4c559a7e1d2c3b4a5f60" }],
     ["an installation with capitals", { installation: "Graffiticode" }],
   ])("records %s as \"invalid\", never as given", (_name, record) => {
     const out = validateAuditRecord(record);
     expect(Object.values(out)).toEqual(["invalid"]);
     expect(JSON.stringify(out)).not.toMatch(/alice|compute|forged|not a request|Graffiticode/);
+  });
+
+  it("keeps a UUID gateway request id as given", () => {
+    for (const id of [ID, ID.toUpperCase(), "00000000-0000-4000-8000-000000000000"]) {
+      expect(validateAuditRecord({ gatewayRequestId: id })).toEqual({ gatewayRequestId: id });
+    }
   });
 
   it("writes the fields through the audit, beside Policy's own request id", async () => {
