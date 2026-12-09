@@ -278,6 +278,10 @@
         {
           "service": "policy",
           "milestone": "D-3-code"
+        },
+        {
+          "service": "policy",
+          "milestone": "D-4-code"
         }
       ]
     },
@@ -682,6 +686,10 @@
         {
           "milestone": "D-3-code",
           "commit": "4be1e8e10ce5e4a47c02d26276505485194bec32"
+        },
+        {
+          "milestone": "D-4-code",
+          "commit": "b4bb7b086ef548d90c454ee72912d9c412167277"
         }
       ],
       "requires": [
