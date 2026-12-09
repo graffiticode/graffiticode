@@ -99,27 +99,45 @@ The API accepts whoever presents a Google ID token for `jobs-run@` with audience
 
 **The design:**
 1. **Created with no roles and no keys.** Key creation is refused for it: an org or project policy (`iam.disableServiceAccountKeyCreation`), or failing that a deny policy on `iam.serviceAccountKeys.create`. A key list that is always empty is checked before and after each step.
-2. **An IAM deny policy covering `jobs-run@`.** It denies `iam.serviceAccounts.getOpenIdToken`, `getAccessToken`, `signJwt`, `signBlob`, `implicitDelegation` and `actAs` to every principal except:
-   - `jobs-run@` itself (its own metadata-server tokens);
-   - the reviewed deploy identity, for `actAs` only.
-   
-   A deny policy overrides the project-level grants above without changing them, so the `firebase-adminsdk` and legacy Cloud Build grants can't reach `jobs-run@` even before they're cleaned up.
-   - **To confirm in the design review:** deny policies attach to the project, folder or organization, not to the service account. Whether one can target `jobs-run@` alone (by a resource tag condition, or as a dedicated project's policy) and cover each of these permissions hasn't been verified.
-   - **If it can't,** the cleanup in item 5 becomes a prerequisite for step 0 instead of a recommendation.
-3. **Only the reviewed release pipeline may deploy as `jobs-run@`.** `deploy-build@` (gc-deploy's build identity) gets `roles/iam.serviceAccountUser` on `jobs-run@` alone, not at project level, and it's the only principal excepted from the `actAs` denial. No runtime account (`console-run@`, `mcp-run@`, `app-run@`, `openapi-run@`, `static-run@`) is granted anything on it.
-4. **The worker isn't a relay.**
+2. **The deploying principal, named.** In `graffiticode-app`, `deploy-build@` only builds images. The bootstrap runbook gives it no `run.*` role and no `actAs` on runtime accounts, and that stays unchanged. The principal that deploys is the operator running gc-deploy from a reviewed checkout, under the operator's own gcloud credentials: today, the project's owner user accounts.
+   - **The exemption:** those named operator user accounts, listed individually. A Google group isn't used, because whoever can change its membership could join it.
+   - **Impersonation of the exempt principal:** a user account can't be impersonated through the IAM Credentials API. Its gate is account security, which the design review confirms is in place: two-factor sign-in, and no stored gcloud credentials on shared machines. A dedicated deployer service account would itself need the same anti-impersonation design, so it isn't proposed.
+3. **A conditional IAM deny policy covering `jobs-run@`.**
+   - **What it denies:** `iam.serviceAccounts.getOpenIdToken`, `getAccessToken`, `signJwt`, `signBlob`, `implicitDelegation` and `actAs` on `jobs-run@`.
+   - **Exempted principals:**
+     - `jobs-run@` itself, for its own tokens;
+     - the Cloud Run service agent for `graffiticode-app` (`service-<project number>@serverless-robot-prod.iam.gserviceaccount.com`), which needs `jobs-run@`'s tokens to run the worker as it. It acts only for a service someone with `actAs` deployed;
+     - the named operator accounts (item 2), for `actAs` only.
+   - **Why a deny policy:** it overrides the project-level grants above without changing them.
+   - **Feasibility (documented, not yet validated):**
+     - deny policies attach to the project, folder or organization, but a deny rule can be conditioned on a tag bound to the service account: [service-account tags](https://docs.cloud.google.com/iam/docs/service-accounts-tags), currently in Preview;
+     - the permissions above are listed as deny-supported: [supported permissions](https://docs.cloud.google.com/iam/docs/deny-permissions-support);
+     - the concrete policy still has to be validated: its tag binding, the exemptions (including the service agent) and its effect, by the negative checks in item 7.
+4. **No other grant on `jobs-run@`.**
+   - No runtime account (`console-run@`, `mcp-run@`, `app-run@`, `openapi-run@`, `static-run@`) and no build account is granted anything on it.
+   - `deploy-build@` keeps exactly its current roles.
+5. **The worker isn't a relay.**
    - It's its own Cloud Run service with ingress `internal`.
    - Only the queue's and scheduler's invoker identity may invoke it, and that's a separate account, never `jobs-run@`. Cloud Tasks' OIDC token for a target needs `actAs` on its identity, so the enqueuers (`mcp-run@`, `openapi-run@`) never enqueue *as* `jobs-run@`.
    - It serves no user-facing route, and it reads job state from Firestore rather than taking a request body as instructions.
-5. **Recommended cleanup, separately approved.** These aren't D-3 prerequisites once item 2 is in place:
-   - remove the project-level `serviceAccountTokenCreator` from `firebase-adminsdk-5zize@`, or narrow it to the accounts it needs;
+6. **The broad grants: cleanup is required unless the deny policy is proven to block them.** Two paths reach `jobs-run@` through project-level grants:
+   - `firebase-adminsdk-5zize@`'s `serviceAccountTokenCreator` and its user-managed key;
+   - the legacy Cloud Build account's `serviceAccountUser` and `run.admin`.
+
+   The cleanup is optional only if item 7's negative checks show the validated deny policy refuses both paths. The cleanup, separately approved, is:
+   - remove or narrow `firebase-adminsdk-5zize@`'s project-level `serviceAccountTokenCreator`;
    - retire its user-managed key;
    - remove the legacy Cloud Build account's project-level `serviceAccountUser` and `run.admin`.
-6. **Verified before stage 3a, and recorded:**
-   - `get-iam-policy` on `jobs-run@` and the project;
-   - the deny policy's text;
-   - an empty user-managed key list;
-   - a negative check: `generateIdToken` for `jobs-run@`, attempted as `mcp-run@` and with the `firebase-adminsdk` key, is refused `PERMISSION_DENIED`.
+7. **The IAM gate, verified and recorded before step 0 completes and again before stage 3a:**
+   - `get-iam-policy` on `jobs-run@` and on the project;
+   - the deny policy's text and the tag binding on `jobs-run@`;
+   - an empty user-managed key list for `jobs-run@`;
+   - **negative checks, each refused `PERMISSION_DENIED`:**
+     - `generateIdToken` for `jobs-run@` as `mcp-run@`;
+     - `generateIdToken` with the `firebase-adminsdk` key, unless that key is retired;
+     - a deploy as `jobs-run@` through the legacy Cloud Build account, unless its grants are removed;
+     - `actAs` on `jobs-run@` as `deploy-build@`;
+   - **a positive check:** the worker, deployed by a named operator, obtains its own token through the service agent and is verified by the API.
 
 ## 2. Evidence for the two preconditions
 
@@ -165,7 +183,7 @@ Each step is a separate approval, coordinated with the boundary session. Every r
 
 ### Step 0: the runtime account (operator, `graffiticode-app`)
 
-- Create `jobs-run@graffiticode-app.iam.gserviceaccount.com` with no roles and no keys, and apply the IAM design above: the deny policy, and `actAs` granted on the account to `deploy-build@` only.
+- Create `jobs-run@graffiticode-app.iam.gserviceaccount.com` with no roles and no keys, and apply the IAM design above: the tag, the conditional deny policy with its named exemptions, and item 7's gate. `deploy-build@` is unchanged.
 - Its Cloud Run, Firestore and queue-invoker grants come with the W6 worker.
 - This step changes nothing in the backend.
 
@@ -210,7 +228,7 @@ Turning the API on first lets stage 3a prove I4's verification before any scoped
 
 | Stage | Change | Gate before it | Checks after |
 |---|---|---|---|
-| 3a | API `env.SERVICE_SCOPES=on`; configuration release of the API | The I4 gate above, released and verified, including the `jobs-run@` worker; the IAM design verified; the audit change (below) released on Policy | The paired 3a probes below; unscoped commands unchanged |
+| 3a | API `env.SERVICE_SCOPES=on`; configuration release of the API | The I4 gate above, released and verified, including the `jobs-run@` worker; the IAM gate (§1 item 7) verified; #590 released on Policy and the API's request-id forwarding released (§4) | The paired 3a probes below; unscoped commands unchanged |
 | 3b | Policy `env.SERVICE_SCOPES=on`; configuration release of Policy | 3a's evidence; M1's scoped steps ready to send | `jobs-run@` scoped command bound, echoed, record `serviceScopes: 1`, `issuer: jobs-run@…`; `mcp-run@` scope → 403 `service-scope-unverified`; deadline past 24 h → 400 `service-scope-invalid`; unscoped commands, repairs and previews unchanged |
 
 **The paired 3a probes.** All three run within a recorded time window. Each sends a scoped `POST /command` with its own fresh idempotency key and a deadline within the hour:
@@ -226,14 +244,14 @@ A 403 status alone isn't evidence. Each claim has its own proof:
 | Claim | What proves it |
 |---|---|
 | The API verified each identity | The API passed the request on rather than refusing it `service-scope-unverified`. Policy's record (next row) names the caller the API attested |
-| Policy received each verified request and refused it | Policy's audit record of the refusal: `event: "command"`, `outcome: "denied"`, `reason: "service-scopes-disabled"`, at the probe's time, naming the attested caller (`jobs-run@…`, `mcp-run@…`) and the installation; plus Policy's request log of `POST /v1/commands/scoped` → 403 in the window. For the no-identity probe, there's no Policy request |
-| Nothing was allocated | No command record, invocation, receipt or lease for any probe's idempotency key, in Policy's command store (read-only query by the key's binding) or in the due list, before and after the window |
-| No provider write | No `mint` or `authorize-execution` in Policy's audit, and no Broker request, in the window |
+| Policy received each verified request and refused it | For each verified probe: Policy's audit record of its refusal, matched by the gateway request id (the API forwards it as `X-Graffiticode-Request-Id`; Policy records it after #590), not by timing. It shows `event: "command"`, `outcome: "denied"`, `reason: "service-scopes-disabled"`, the gateway-attested caller (`jobs-run@…` or `mcp-run@…`) and the installation. For the no-identity probe: no Policy record for its request id |
+| Nothing was allocated | For each probe, a read-only lookup in Policy's command store under that probe's own binding (installation, principal and idempotency key), before and after: no command record, invocation, receipt or lease. The due list isn't evidence, because an allocated command need not be due |
+| No provider write | For each probe, Policy's and Broker's records correlated to that probe: the gateway request id (forwarded by the API, recorded by Policy after #590), and the probe's key and binding. Nothing beyond the one denied record, so no `mint`, `authorize-execution` or Broker request follows from it. Unrelated production activity in the same window neither proves nor fails a probe's result |
 
-**A gap the probe needs closed first.** Today, Policy's audit record for a scoped-route refusal carries `callerRole` (`gateway`), the installation and the reason, but not the caller the API attested (`policy.ts` `allocateCommand`, `record`). The scope check happens after that record is built, and with the flag off nothing records the caller. So Policy's own log can't yet show which caller it saw.
-- **Proposed fix (a code PR, inert, separately approved, and still to be decided):** Policy adds the attested caller (`X-Graffiticode-Caller`, a service-account email and no user data) to the audit record of every refusal on the scoped route and on scoped repairs.
-- It's released before stage 3a.
-- Without it, the only way to tie the refusal to the request would be timing in two logs, which this proposal doesn't accept as evidence.
+**Gaps the probes need closed first.** Today, Policy's audit record for a scoped-route refusal names neither the caller the API attested nor the installation. It carries only `callerRole` (`gateway`) and the reason: the scope check happens after the record is built, and Policy's audit validator drops `installation`. Nothing yet ties a Policy record to the API request that caused it.
+- **Policy:** draft graffiticode#590 adds the attested caller, the installation and a gateway request id (§4, item 1).
+- **The API:** it must forward that request id (§4, item 2).
+- Both are released before stage 3a. Without them, the only way to tie a refusal to a probe would be timing in two logs, which isn't accepted as evidence.
 
 **Recovery from a flag stage:** a forward configuration release with `SERVICE_SCOPES` unset.
 - With Policy's flag off, a new scope or deadline is refused, and repairs of a scoped original are refused too.
@@ -243,6 +261,17 @@ A 403 status alone isn't evidence. Each claim has its own proof:
 
 ## 4. Still open
 
-1. **Policy's audit of the attested caller:** the inert code change the 3a probes need, so that Policy's own record shows which verified caller it received. It's released before 3a.
-2. **The W6 worker's design**, in `graffiticode-app`, with the IAM above. It's prepared now and reviewed with M1.
-3. **The `graffiticode-app` IAM cleanup** in §1 item 5. Separately approved. It becomes a D-3 prerequisite if the deny policy can't target `jobs-run@` alone.
+1. **Policy's audit of the attested caller and the gateway request id:** draft graffiticode#590 (`73161ba5`), unmerged and unreleased. The boundary session (graffiticode-f8) owns it, and preparing it is approved. On scoped allocation and repair refusals, including with `SERVICE_SCOPES` off, it records:
+   - the registry-recognized service account, labelled gateway-attested;
+   - the installation, which Policy's audit validator drops today;
+   - a gateway request id.
+
+   It never logs raw unknown header values, and it leaves authorization order, reasons and allocation unchanged. It must be released before stage 3a.
+2. **The API forwarding a request id:** the API must send `X-Graffiticode-Request-Id` to Policy, so that each probe's Policy record can be matched to the probe without timing. Today Policy returns its own request id to the API, but the API doesn't pass one on. This change isn't drafted or approved, and it must be released before stage 3a.
+3. **The W6 worker's design**, in `graffiticode-app`, with the IAM above. It's prepared now and reviewed with M1.
+4. **The IAM gate** (§1 items 2–7), as explicit activation gates:
+   - validating the conditional deny policy;
+   - confirming the operators' account security;
+   - the broad-grant cleanup, required unless the validated deny policy refuses both paths.
+
+   None of these is needed to merge this closeout. D-4 proceeds independently, with scopes off.
