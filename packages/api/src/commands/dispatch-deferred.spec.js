@@ -16,14 +16,13 @@ import {
 } from "@graffiticode/policy";
 import { buildCommandRouter, COMMAND_VERSION_HEADER } from "../routes/command.js";
 import { buildHttpHandler } from "../routes/utils.js";
-import { attestingFetch, buildInstallationIdentity } from "../installation.js";
+import { GATEWAY_REQUEST_ID_HEADER, attestingFetch, buildInstallationIdentity } from "../installation.js";
 import { requestContextMiddleware } from "@graffiticode/common/request-context";
 import { buildPolicyCommands } from "./policy-commands.js";
 import { buildSweep } from "./sweep.js";
 import { NONBLOCKING_VERSION, buildWake, parseNonblocking, wakeTarget } from "./dispatch-deferred.js";
 import { listenForTest } from "../testing/listen.js";
 import { deadlineMiddleware, remainingMs } from "../deadline.js";
-import { GATEWAY_REQUEST_ID_HEADER } from "../installation.js";
 
 const OWNER = "0xowner";
 const SA = name => `${name}@example.iam.gserviceaccount.com`;
