@@ -5,7 +5,8 @@ import express from "express";
 import request from "supertest";
 import { GRAFFITICODE, parseInstallationRegistry } from "@graffiticode/common/installations";
 import { buildPolicyRequest, PolicyRefused } from "@graffiticode/policy/client";
-import { API_AUDIENCE, CALLER_HEADER, INSTALLATION_HEADER, attestingFetch, buildInstallationIdentity, currentInstallation, loadApiRegistry } from "./installation.js";
+import { API_AUDIENCE, CALLER_HEADER, GATEWAY_REQUEST_ID_HEADER, INSTALLATION_HEADER, attestingFetch, buildInstallationIdentity, currentInstallation, loadApiRegistry, safeRoute } from "./installation.js";
+import { currentRequestId, runInRequestContext } from "@graffiticode/common/request-context";
 import { buildHttpHandler } from "./routes/utils.js";
 import { buildPolicyCommands } from "./commands/policy-commands.js";
 import { buildAllocateInvocation } from "./invocations.js";
@@ -132,8 +133,9 @@ describe("attestation to Policy", () => {
   it("names no caller, and nothing for Graffiticode, without a verified identity (leniency)", async () => {
     const { app, policy } = appWith({ registry: ONLY_GC, env: { INSTALLATION_IDENTITY_LENIENT: "1" } });
     await request(app).post("/compile").expect(200);
-    // Graffiticode's calls carry exactly the headers they did.
-    expect(Object.keys(policy.seen[0].headers).sort()).toEqual(["Authorization", "Content-Type", "X-Caller-Identity", "X-Serverless-Authorization"]);
+    // Graffiticode's calls carry exactly the headers they did, and the call's
+    // own id.
+    expect(Object.keys(policy.seen[0].headers).sort()).toEqual(["Authorization", "Content-Type", "X-Caller-Identity", GATEWAY_REQUEST_ID_HEADER, "X-Serverless-Authorization"]);
   });
 
   it("attests nothing outside a request: the sweep and recovery act on each record", async () => {
@@ -158,6 +160,64 @@ describe("attestation to Policy", () => {
     // `serviceScopes` beside it, on the same calls.
     expect(bodies).toEqual([[1, 1], [1, 1], [undefined, undefined], [1, 1], [1, 1], [1, 1], [undefined, undefined], [1, 1]]);
     expect(policy.seen.filter(r => r.url.includes("commands-due")).every(r => r.url.endsWith("&installations=1&serviceScopes=1"))).toBe(true);
+  });
+});
+
+// D-3 activation evidence: each gateway call to Policy carries its own id.
+describe("the gateway request id", () => {
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const traced = () => {
+    const lines = [];
+    return { lines, trace: line => lines.push(JSON.parse(line)) };
+  };
+
+  it("names every call with a fresh server-generated UUID, inside a request or not", async () => {
+    const policy = fakePolicy();
+    const { lines, trace } = traced();
+    const commands = buildPolicyCommands({ policyUrl: "https://policy.example", idToken: async () => "id", fetch: attestingFetch(policy.doFetch, { trace }) });
+    await commands.due();
+    await commands.due();
+    await commands.lease({ commandId: "c:1", worker: "w", generation: 1 });
+    const ids = policy.seen.map(r => r.headers[GATEWAY_REQUEST_ID_HEADER]);
+    expect(ids.every(id => UUID_RE.test(id))).toBe(true);
+    expect(new Set(ids).size).toBe(3);
+    // Outside a request there's no API request id to link it to.
+    expect(lines.map(l => [l.policyRequestId, l.requestId])).toEqual(ids.map(id => [id, null]));
+  });
+
+  it("never forwards a value a caller supplied, in any letter case", async () => {
+    const policy = fakePolicy();
+    const send = attestingFetch(policy.doFetch, { trace: () => {} });
+    await send("https://policy.example/v1/commands", { method: "POST", headers: { "x-graffiticode-request-id": "caller", [GATEWAY_REQUEST_ID_HEADER]: "caller-2" } });
+    const names = Object.keys(policy.seen[0].headers).filter(n => n.toLowerCase() === GATEWAY_REQUEST_ID_HEADER.toLowerCase());
+    expect(names).toEqual([GATEWAY_REQUEST_ID_HEADER]);
+    expect(policy.seen[0].headers[GATEWAY_REQUEST_ID_HEADER]).toMatch(UUID_RE);
+  });
+
+  it("logs one line per call linking it to the API request, with only ids, the method and a masked route", async () => {
+    const policy = fakePolicy();
+    const { lines, trace } = traced();
+    const send = attestingFetch(policy.doFetch, { trace });
+    const req = {};
+    await runInRequestContext(req, () => send("https://policy.example/v1/commands/c%3Aabc/repairs?x=secret", { method: "post", headers: { Authorization: "Bearer user-token" } }));
+    // The same request object keeps its id: the API request's X-Request-Id.
+    const requestId = runInRequestContext(req, () => currentRequestId());
+    expect(lines).toEqual([{ event: "policy-call", policyRequestId: policy.seen[0].headers[GATEWAY_REQUEST_ID_HEADER], requestId, method: "POST", route: "/v1/commands/:id/repairs" }]);
+    expect(requestId).toMatch(UUID_RE);
+    // No token, query or identifier reaches the line.
+    expect(JSON.stringify(lines)).not.toMatch(/user-token|secret|abc/);
+    expect(safeRoute("https://policy.example/v1/commands-due?limit=20")).toBe("/v1/commands-due");
+    expect(safeRoute("not a url")).toBeNull();
+  });
+
+  it("sends nothing, and logs no call, when strict identity refuses the request", async () => {
+    const policy = fakePolicy();
+    const { lines, trace } = traced();
+    const req = buildPolicyRequest({ policyUrl: "https://policy.example", idToken: async () => "id", fetch: attestingFetch(policy.doFetch, { log: silent, trace }) });
+    const { id } = appWith({ registry: ONLY_GC, env: {} });
+    await new Promise(resolve => id.middleware({ get: () => undefined }, {}, () => req("POST", "/v1/invocations", { body: {} }).then(resolve, resolve)));
+    expect(policy.seen).toEqual([]);
+    expect(lines).toEqual([]);
   });
 });
 
