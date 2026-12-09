@@ -16,6 +16,7 @@
 // owner wins, and the others are refused and skip it.
 
 import { PolicyRefused } from "./policy-commands.js";
+import { runWithoutDeadline } from "../deadline.js";
 
 export const NONBLOCKING_COMMANDS_ENV = "NONBLOCKING_COMMANDS";
 export const NONBLOCKING_VERSION = 2;
@@ -47,12 +48,17 @@ export const wakeTarget = (allocated, now = Date.now()) => {
 
 // The wake hint: `wake(target)` schedules one attempt after the current turn
 // (so after the answer is sent) and resolves to "ran", "skipped" (another
-// owner won) or "failed" (left for the sweeper). It never throws. Its Policy
-// calls run in the request's context, so they carry its attestation and
-// request id.
+// owner won) or "failed" (left for the sweeper). It never throws.
+// The whole turn, takeover included, runs outside the submitting request's
+// budget (deadline.js runWithoutDeadline): that request has been answered,
+// and its deadline must not stop the work it handed off. Each outbound call
+// keeps its own limit (POLICY_CALL_DEADLINE_MS), and the command keeps the
+// admission deadline Policy stored for it. The installation and request-id
+// contexts are kept, so its Policy calls carry the request's attestation and
+// id.
 /** @param {{ policy: any, run: (args: { commandId: string, generation: number }) => Promise<unknown>, worker: string, log?: (line: string) => void, defer?: (fn: () => void) => unknown }} deps */
 export const buildWake = ({ policy, run, worker, log = line => console.log(line), defer = fn => setImmediate(fn) }) => target => new Promise(resolve => {
-  defer(async () => {
+  defer(() => runWithoutDeadline(async () => {
     const { commandId } = target;
     let outcome;
     let reason = null;
@@ -69,5 +75,5 @@ export const buildWake = ({ policy, run, worker, log = line => console.log(line)
     }
     log(JSON.stringify({ event: "command-wake", commandId, generation, outcome, ...(reason ? { reason } : {}) }));
     resolve(outcome);
-  });
+  }));
 });

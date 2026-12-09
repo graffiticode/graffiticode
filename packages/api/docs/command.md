@@ -40,7 +40,7 @@ A refused allocation writes none of them.
 - Every refusal, a legacy key's answer and a `none` answer are as in version 1.
 
 **Execution, after the answer.**
-- **Wake hint:** the API that answered takes the command over at generation 2 and runs it. A retry of the key whose command is pending with an expired lease gets a hint too, as version 1 would take it over. A command pending under a live owner gets none.
+- **Wake hint:** the API that answered takes the command over at generation 2 and runs it. Its whole turn, takeover included, runs outside the submitting request's deadline, which ended with the answer: each Policy and compiler call keeps its own limit, and the command keeps the admission deadline Policy stored. It keeps the request's installation attestation and request id. A retry of the key whose command is pending with an expired lease gets a hint too, as version 1 would take it over. A command pending under a live owner gets none.
 - **Sweeper:** `POST /internal/commands/sweep`, every minute, takes over any due command, so a command whose hint never ran (a crash between allocation and dispatch) or stopped is recovered.
 - **One owner:** every takeover names the generation it saw, and Policy grants it only to the first. Duplicate wake hints and a racing sweep produce one owner; the rest are refused and skip.
 - The first takeover marks the intent `claimed` (`dispatch: { state: "claimed", at, claimedAt }`). Policy's summary of a deferred command carries `dispatch: "intended" | "claimed"`; an inline command's carries none.

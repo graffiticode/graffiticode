@@ -4,6 +4,7 @@
 // sweeper runs it; Policy's lease fencing gives it one owner; version 1 is
 // unchanged.
 import http from "node:http";
+import { AsyncResource } from "node:async_hooks";
 import express from "express";
 import request from "supertest";
 import { generateKeyPair, exportJWK } from "jose";
@@ -21,6 +22,8 @@ import { buildPolicyCommands } from "./policy-commands.js";
 import { buildSweep } from "./sweep.js";
 import { NONBLOCKING_VERSION, buildWake, parseNonblocking, wakeTarget } from "./dispatch-deferred.js";
 import { listenForTest } from "../testing/listen.js";
+import { deadlineMiddleware, remainingMs } from "../deadline.js";
+import { GATEWAY_REQUEST_ID_HEADER } from "../installation.js";
 
 const OWNER = "0xowner";
 const SA = name => `${name}@example.iam.gserviceaccount.com`;
@@ -77,7 +80,7 @@ const policyServer = async () => {
     log: () => {},
   });
   const url = await listen((req, res) => {
-    received.push({ method: req.method, url: req.url, body: null });
+    received.push({ method: req.method, url: req.url, gatewayRequestId: req.headers[GATEWAY_REQUEST_ID_HEADER.toLowerCase()] ?? null });
     policyApp(req, res);
   });
   return { url, commandStore, received };
@@ -89,11 +92,13 @@ const client = url => buildPolicyCommands({ policyUrl: url, idToken, fetch: atte
 
 // The api's command route, with a stand-in run that records each call (and
 // may be held), and a wake hint whose turns the test releases.
-const apiApp = ({ policy, env = {}, runs, wake = null }) => {
+const apiApp = ({ policy, env = {}, runs, wake = null, deadline = null }) => {
   const id = buildInstallationIdentity({ registry: REGISTRY, env: { INSTALLATION_IDENTITY_LENIENT: "1" }, verifyIdToken, log: () => {} });
   const app = express();
   app.use(requestContextMiddleware);
   app.use(express.json());
+  // The request's own budget (app.js mounts it first), when a test sets one.
+  if (deadline) app.use(deadlineMiddleware(deadline));
   app.use(buildHttpHandler(id.middleware));
   app.use((/** @type {any} */ req, _res, next) => {
     const token = req.get("authorization")?.replace(/^Bearer /, "");
@@ -110,14 +115,17 @@ const post = (app, version, body = BODY) => {
   return (version ? req.set(COMMAND_VERSION_HEADER, String(version)) : req).send(body);
 };
 // A wake hint that waits for the test: `release()` runs every queued turn,
-// all at once.
+// all at once. Each turn keeps the async context it was scheduled in, as
+// setImmediate does; `inherited()` reads what budget that context has left.
 const heldWake = ({ policy, run, worker = "api-1", log = () => {} }) => {
   const queued = [];
+  const budgets = [];
   const outcomes = [];
-  const wake = buildWake({ policy, run, worker, log, defer: fn => queued.push(fn) });
+  const wake = buildWake({ policy, run, worker, log, defer: fn => { queued.push(AsyncResource.bind(fn)); budgets.push(AsyncResource.bind(() => remainingMs())); } });
   return {
     wake: target => { const p = wake(target); outcomes.push(p); return p; },
     targets: queued,
+    inherited: () => budgets.map(left => left()),
     release: async () => { await Promise.all(queued.splice(0).map(fn => fn())); return Promise.all(outcomes.splice(0)); },
   };
 };
@@ -252,6 +260,32 @@ describe("POST /command, version 2", () => {
     expect([done.status, done.body.data.outcome]).toEqual([200, "completed"]);
     expect(held.targets).toEqual([]);
     expect(runs).toHaveLength(1);
+  });
+
+  // The submitting request's budget never reaches the work it handed off:
+  // the hint's whole turn, takeover included, runs without it, keeping the
+  // request's id (and attestation) and each call's own limit.
+  it("takes over and runs the command after the submitting request's budget has expired, with its request id", async () => {
+    const { url, commandStore, received } = await policyServer();
+    const runs = [];
+    const policy = client(url);
+    const held = heldWake({ policy, run: async args => { runs.push(args); return {}; } });
+    let clock = Date.now();
+    const { app } = apiApp({ policy, env: { NONBLOCKING_COMMANDS: "on" }, runs, wake: held.wake, deadline: { ms: 10_000, now: () => clock } });
+    const res = await post(app, NONBLOCKING_VERSION);
+    expect(res.status).toBe(202);
+    const { commandId } = res.body.data;
+    await tick();
+    // The request's budget is spent before the hint runs.
+    clock += 60_000;
+    expect(held.inherited()).toEqual([0]);
+    const before = received.length;
+    expect(await held.release()).toEqual(["ran"]);
+    expect(runs).toEqual([{ commandId, generation: 2 }]);
+    expect(commandStore.commands.get(commandId)).toMatchObject({ owner: { generation: 2 }, dispatch: { state: "claimed" } });
+    // The takeover reached Policy carrying the submitting request's id.
+    const takeover = received.slice(before).find(r => r.method === "POST" && r.url.endsWith("/lease"));
+    expect(takeover.gatewayRequestId).toBe(res.headers["x-request-id"]);
   });
 
   it("runs, through the wake hint, a command an older Policy allocated inline and owned", async () => {
