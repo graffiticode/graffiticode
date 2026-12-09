@@ -558,6 +558,104 @@ describe("View", () => {
     }
   });
 
+  // Installation boundary I4: a host (the console) opens a view through a connection
+  // through its own attesting relay, because a strict api refuses that read from a
+  // browser. A fake world: the strict api refuses a connection read without a
+  // frontend identity (caller-rejected, as packages/api/src/installation.js does), and
+  // the host's relay (graffiticode-app core lib/attested-view.ts) forwards what the
+  // View sends, adding its identity.
+  describe("a view through a connection, opened through the host's attesting relay (I4)", () => {
+    const CONSOLE = "https://console.example.test";
+    const relayUrl = (q: Record<string, string>) => `${CONSOLE}/api/view/data?${new URLSearchParams(q)}`;
+    function strictWorld() {
+      const api: { url: URL; authorization?: string; identity?: string }[] = [];
+      const strictApi = async (url: URL, headers: Record<string, string>) => {
+        api.push({ url, authorization: headers.Authorization, identity: headers["X-Caller-Identity"] });
+        if (url.searchParams.get("connection") && !headers["X-Caller-Identity"]) {
+          return { json: async () => ({ status: "error", error: { code: 403, reason: "caller-rejected", message: "a service identity is required" }, data: null }) };
+        }
+        return { json: async () => ({ status: "success", data: { cells: { A1: `${url.searchParams.get("generations") ?? "none"}` } } }) };
+      };
+      const fetchSpy = vi.fn(async (input: string, init?: any) => {
+        const url = new URL(String(input));
+        const headers = { ...(init?.headers ?? {}) };
+        delete headers["X-Caller-Identity"]; // a browser has no service identity
+        if (url.origin === CONSOLE && url.pathname === "/api/view/data") {
+          const forwarded = new URL("https://api.graffiticode.org/data");
+          for (const k of ["id", "connection", "generation", "generations"]) {
+            const v = url.searchParams.get(k);
+            if (v) forwarded.searchParams.set(k, v);
+          }
+          return strictApi(forwarded, { Authorization: headers.Authorization, "X-Caller-Identity": "console-id-token" });
+        }
+        return strictApi(url, headers);
+      });
+      vi.stubGlobal("fetch", fetchSpy as any);
+      return { fetchSpy, api };
+    }
+
+    test("strict: the same view read from the api directly is refused", async () => {
+      setSearch("?id=item6&connection=conn-1&access_token=user-token");
+      const { api } = strictWorld();
+      const View = await loadView();
+      render(<Wrapper><View Form={CountingForm} /></Wrapper>);
+      await waitFor(() => expect(api.length).toBeGreaterThan(0));
+      await tick(20);
+      expect(api[0].identity).toBeUndefined();
+      expect(lastData?.cells).toBeUndefined();
+    });
+
+    test("strict: through the relay it renders, with the user's token and the item's generations", async () => {
+      const url = relayUrl({ id: "item6", connection: "conn-1", generation: "g158", generations: "@L0184=rust-1" });
+      setSearch(`?id=item6&connection=conn-1&access_token=user-token&origin=${encodeURIComponent(CONSOLE)}&url=${encodeURIComponent(url)}`);
+      const { fetchSpy, api } = strictWorld();
+      const View = await loadView();
+      render(<Wrapper><View Form={CountingForm} /></Wrapper>);
+      await waitFor(() => expect(lastData?.cells).toEqual({ A1: "@L0184=rust-1" }));
+      const [browser] = fetchSpy.mock.calls.map(([u, init]) => ({ url: new URL(String(u)), init }));
+      expect(`${browser.url.origin}${browser.url.pathname}`).toBe(`${CONSOLE}/api/view/data`);
+      expect(Object.fromEntries(browser.url.searchParams)).toEqual({ id: "item6", connection: "conn-1", generation: "g158", generations: "@L0184=rust-1" });
+      expect(browser.init.headers.Authorization).toBe("user-token");
+      expect(api).toHaveLength(1);
+      expect(api[0]).toMatchObject({ authorization: "user-token", identity: "console-id-token" });
+      expect(api[0].url.searchParams.get("generations")).toBe("@L0184=rust-1");
+      // The token is never put in the relay's URL.
+      expect(browser.url.searchParams.has("access_token")).toBe(false);
+    });
+
+    test("a relay url is fetched only on the trusted origin, for this id and connection, over https", async () => {
+      const cases: [string, string][] = [
+        ["another origin", `?id=item7&connection=conn-1&origin=${encodeURIComponent(CONSOLE)}&url=${encodeURIComponent("https://evil.example/api/view/data?id=item7&connection=conn-1")}`],
+        ["no origin", `?id=item7&connection=conn-1&url=${encodeURIComponent(relayUrl({ id: "item7", connection: "conn-1" }))}`],
+        ["no connection", `?id=item7&origin=${encodeURIComponent(CONSOLE)}&url=${encodeURIComponent(relayUrl({ id: "item7", connection: "conn-1" }))}`],
+        ["another connection", `?id=item7&connection=conn-2&origin=${encodeURIComponent(CONSOLE)}&url=${encodeURIComponent(relayUrl({ id: "item7", connection: "conn-1" }))}`],
+        ["another id", `?id=item7&connection=conn-1&origin=${encodeURIComponent(CONSOLE)}&url=${encodeURIComponent(relayUrl({ id: "else", connection: "conn-1" }))}`],
+        ["plain http", `?id=item7&connection=conn-1&origin=${encodeURIComponent("http://console.example.test")}&url=${encodeURIComponent("http://console.example.test/api/view/data?id=item7&connection=conn-1")}`],
+        ["another path", `?id=item7&connection=conn-1&origin=${encodeURIComponent(CONSOLE)}&url=${encodeURIComponent(`${CONSOLE}/api/other?id=item7&connection=conn-1`)}`],
+      ];
+      for (const [label, search] of cases) {
+        cleanup();
+        setSearch(search);
+        const { fetchSpy } = stubApi({ stored: { cells: { A1: "9" } } });
+        const View = await loadView();
+        render(<Wrapper><View Form={CountingForm} /></Wrapper>);
+        await waitFor(() => expect(lastData?.cells).toEqual({ A1: "9" }));
+        const urls = fetchSpy.mock.calls.map(([u]) => String(u));
+        expect(urls.every((u) => u.startsWith("http://localhost:3100/") || u.startsWith("https://api.graffiticode.org/")), label).toBe(true);
+      }
+    });
+
+    test("a local console's relay over http on localhost is fetched", async () => {
+      const origin = "http://localhost:3000";
+      setSearch(`?id=item8&connection=conn-1&origin=${encodeURIComponent(origin)}&url=${encodeURIComponent(`${origin}/api/view/data?id=item8&connection=conn-1`)}`);
+      const { fetchSpy } = stubApi({ stored: { cells: { A1: "2" } } });
+      const View = await loadView();
+      render(<Wrapper><View Form={CountingForm} /></Wrapper>);
+      await waitFor(() => expect(lastData?.cells).toEqual({ A1: "2" }));
+      expect(String(fetchSpy.mock.calls[0][0])).toBe(`${origin}/api/view/data?id=item8&connection=conn-1`);
+    });
+  });
+
   test("recompiles carry L0158's requested generation from the data url", async () => {
     const dataUrl = "https://api.graffiticode.org/data?id=item5&generation=g158";
     setSearch(`?id=item5&url=${encodeURIComponent(dataUrl)}`);
