@@ -2,7 +2,7 @@ import { Router } from "express";
 import { InvalidArgumentError, UnauthenticatedError, UnauthorizedError } from "@graffiticode/common/errors";
 import { isNonEmptyString } from "@graffiticode/common/utils";
 import { buildHttpHandler, sendSuccessResponse } from "@graffiticode/common/http";
-import { requireCleanupAuth } from "../../middleware/internal-auth.js";
+import { defaultInternalAuth } from "../../middleware/internal-auth.js";
 
 const buildExchange = ({ authService }) => buildHttpHandler(async (req, res) => {
   const { refreshToken } = req.body;
@@ -75,7 +75,7 @@ export const buildRefreshTokensRouter = (deps) => {
 
   router.post("/exchange", buildExchange(deps));
   router.post("/revoke", buildRevoke(deps));
-  router.post("/clean-expired", requireCleanupAuth, buildCleanExpired(deps));
+  router.post("/clean-expired", (deps.internalAuth ?? defaultInternalAuth).requireCleanupAuth, buildCleanExpired(deps));
   router.get("/sessions", buildListSessions(deps));
   router.delete("/sessions/:id", buildDeleteSession(deps));
   router.delete("/sessions", buildDeleteAllSessions(deps));

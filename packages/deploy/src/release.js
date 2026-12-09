@@ -47,6 +47,19 @@ export function buildConfig(config, image) {
 // The registry tag that keeps a revision's image from the cleanup policy.
 export const servingTag = (config, revision) => `${config.image}:serving-${revision}`;
 
+// PINNED_SECRETS (installation boundary, decision A): a non-secret JSON map
+// from each secret-mounted variable in deploy.json's `secrets` to the
+// reference it pins, keys sorted. The CLI alone writes it, on every release of
+// every service, overwriting any value already there: `{}` for a service with
+// no secrets, so a map an earlier release wrote never outlives the secrets it
+// named (a mount kept on the template stays unpinned). A service reads
+// it to know which reference each variable holds (common's
+// pinnedSecretResolver). candidateChecks verifies it against the candidate's
+// actual mounts before any traffic.
+export const PINNED_SECRETS = "PINNED_SECRETS";
+export const pinnedSecretsValue = config =>
+  JSON.stringify(Object.fromEntries(Object.entries(config.secrets || {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))));
+
 export function deployArgs(config, receipt) {
   const args = ["run", "deploy", config.service, `--image=${receipt.image}`, `--port=${config.port}`,
     `--service-account=${config.runtimeServiceAccount}`, "--no-traffic", `--tag=${receipt.id}`,
@@ -60,7 +73,14 @@ export function deployArgs(config, receipt) {
   const aware = profileAware(config);
   const binding = aware ? receipt.profile ?? null : null;
   if (binding) args[args.findIndex(a => a.startsWith("--labels="))] += `,${PROFILE_LABEL}=${bindingLabel(binding)}`;
-  const env = { ...(config.env || {}), GC_RELEASE: receipt.id, ...(imageDigest ? { GC_IMAGE_DIGEST: imageDigest } : {}), ...networkEnv(config.network), ...(binding ? bindingEnv(binding) : {}) };
+  const env = {
+    ...(config.env || {}),
+    GC_RELEASE: receipt.id,
+    ...(imageDigest ? { GC_IMAGE_DIGEST: imageDigest } : {}),
+    ...networkEnv(config.network),
+    ...(binding ? bindingEnv(binding) : {}),
+    [PINNED_SECRETS]: pinnedSecretsValue(config)
+  };
   args.push(`--update-env-vars=${envFlag(env)}`);
   const secrets = { ...(config.secrets || {}), ...(config.network ? { [config.network.ca.path]: config.network.ca.secret } : {}) };
   if (Object.keys(secrets).length) args.push(`--update-secrets=${pairs(secrets)}`);
@@ -417,6 +437,11 @@ async function candidateChecks(context, revision, deps, receipt) {
   // ISOLATE-01: the candidate itself runs with the network's controls.
   const uncontrolled = await networkProblems(context, [revision], { cloud });
   requireValue(uncontrolled.length === 0, `Candidate ${describeNetwork(uncontrolled)} doesn't run with the network controls. Not promoted.`);
+  // PINNED_SECRETS is the one this release wrote, and each variable it names
+  // is mounted from exactly the reference it pins: a user-set, stale or
+  // inherited map never establishes a binding (decision A).
+  const pinned = await pinnedSecretsProblems(context, revision, { cloud });
+  requireValue(pinned.length === 0, `Candidate ${revision} ${pinned.join("; ")}. Not promoted.`);
   // A candidate that inherited a forbidden variable from the service's
   // template (one not listed in removeEnv) is never promoted.
   const forbidden = await forbiddenEnvProblems(context, [revision], { cloud });
@@ -695,6 +720,44 @@ export async function networkProblems(context, names, { cloud }) {
   return problems;
 }
 const describeNetwork = problems => problems.map(p => `${p.revision} (${p.problems.join(", ")})`).join(", ");
+
+// What's wrong with a revision's PINNED_SECRETS: it must be a plain value
+// equal to deploy.json's map (`{}` for a service without secrets, so a map
+// left by an earlier release is refused), and each variable it names must be
+// mounted from the very reference it pins (Cloud Run's
+// valueFrom.secretKeyRef { name, key }). Returns problem strings; empty when
+// it holds.
+export async function pinnedSecretsProblems(context, name, { cloud }) {
+  const config = context.config;
+  const revision = await cloud(["run", "revisions", "describe", name]);
+  const containers = revision.spec?.containers;
+  if (!Array.isArray(containers) || containers.length === 0) return ["has no readable environment"];
+  const problems = [];
+  const expected = pinnedSecretsValue(config);
+  for (const [index, container] of containers.entries()) {
+    const env = container.env ?? [];
+    const entry = env.find(e => e?.name === PINNED_SECRETS);
+    const where = containers.length > 1 ? ` (container ${index})` : "";
+    if (!entry || typeof entry.value !== "string") {
+      problems.push(`has no ${PINNED_SECRETS} value${where}`);
+      continue;
+    }
+    if (entry.value !== expected) problems.push(`has a ${PINNED_SECRETS} that isn't deploy.json's${where}`);
+    let map;
+    try {
+      map = JSON.parse(entry.value);
+    } catch {
+      problems.push(`has an unreadable ${PINNED_SECRETS}${where}`);
+      continue;
+    }
+    for (const [variable, ref] of Object.entries(map ?? {})) {
+      const mount = env.find(e => e?.name === variable)?.valueFrom?.secretKeyRef;
+      const actual = mount ? `${mount.name}:${mount.key}` : null;
+      if (actual !== ref) problems.push(`mounts ${variable} from ${actual ?? "no secret"}, not the pinned ${ref}${where}`);
+    }
+  }
+  return problems;
+}
 
 // The revisions among `names` that carry a variable in `forbiddenEnv`, set
 // to anything (a value or a secret reference) in any container, or whose

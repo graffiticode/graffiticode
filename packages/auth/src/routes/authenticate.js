@@ -4,7 +4,7 @@ import { buildHttpHandler, sendSuccessResponse } from "@graffiticode/common/http
 import { isNonEmptyString } from "@graffiticode/common/utils";
 import { Router } from "express";
 
-import { requireInternalAuth } from "../middleware/internal-auth.js";
+import { defaultInternalAuth } from "../middleware/internal-auth.js";
 
 const buildApiKeyAuthenticate = ({ apiKeyService, authService }) => buildHttpHandler(async (req, res) => {
   const { token } = req.body;
@@ -87,7 +87,7 @@ const buildEthereumRouter = (deps) => {
   // @ts-expect-error TS-MIGRATE: express Router is callable; its types reject `new`
   const router = new Router();
   // More-specific internal route must precede the catch-all "/:address".
-  router.get("/internal/exists/:address", requireInternalAuth, buildEthereumExistsInternal(deps));
+  router.get("/internal/exists/:address", (deps.internalAuth ?? defaultInternalAuth).requireInternalRoute("authenticate-exists"), buildEthereumExistsInternal(deps));
   router.get("/:address", buildEthereumGetNonce(deps));
   router.post("/:address", buildEthereumAuthenticate(deps));
   return router;

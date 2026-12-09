@@ -95,7 +95,7 @@ describe("a write the fence refuses", () => {
   const fenced = async () => { throw new MigrationFencedError(); };
 
   it("answers 409 migration_fenced on the flow routes", async () => {
-    const app = createHttpApp(a => a.use("/oauth-codes", buildOAuthFlowRouter({ put: fenced, patch: fenced, remove: fenced, get: async () => ({ code: "c" }) })));
+    const app = createHttpApp(a => a.use("/oauth-codes", buildOAuthFlowRouter({ put: fenced, patch: fenced, remove: fenced, get: async () => ({ code: "c" }) }, { route: "oauth-codes" })));
     for (const req of [request(app).put("/oauth-codes/c"), request(app).patch("/oauth-codes/c"), request(app).delete("/oauth-codes/c")]) {
       const res = await req.set("X-Internal-API-Key", KEY).send({});
       expect(res.status).toBe(409);
