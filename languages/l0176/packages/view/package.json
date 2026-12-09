@@ -3,7 +3,7 @@
     "access": "public"
   },
   "name": "@graffiticode/l0176-view",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "L0176 view — the language-specific Form (hello/image/theme), rendered through the shared View inherited from @graffiticode/l0000-view",
   "type": "module",
   "main": "./dist/index.js",
