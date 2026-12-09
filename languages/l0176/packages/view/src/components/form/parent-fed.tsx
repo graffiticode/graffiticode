@@ -15,7 +15,15 @@
 // the `origin` this page was given. Nothing is fetched, read by id or stored.
 // The Form then signs again only what it always would (an unsigned or
 // substituted questions activity, or a stale one; Form.tsx), and reports
-// preview-ready / preview-error as usual (preview-status.ts).
+// preview-ready / preview-error as usual (preview-status.ts). It signs through
+// this same parent, which holds the server's attestation (I6; sign.ts
+// `parentSignerFor`):
+//
+//   frame  ── { type: "preview-sign", nonce, activity }   ──▶ parent  (origin param only)
+//   parent ── { type: "preview-signed", nonce, result }   ──▶ frame
+//
+// A parent that never answers (an older widget) leaves it signing at the api,
+// as before.
 import { useEffect, useReducer, useState } from "react";
 import type { ReactElement } from "react";
 import type { CompileError, FormProps } from "@graffiticode/l0000-view";

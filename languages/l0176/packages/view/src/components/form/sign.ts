@@ -21,7 +21,18 @@
 // <host>/api/view/sign, the same body, with the user's token as
 // Authorization (the api never forwards it to L0176; its per-client signing
 // limit keys the user on it rather than the host's address). The host adds
-// its identity and forwards it to /preview/sign. Otherwise, as before.
+// its identity and forwards it to /preview/sign.
+//
+// A page handed its item by the embedding page (`/form?source=parent`, the MCP
+// widget's frame, parent-fed.tsx) holds no credential and has no relay URL, so
+// it signs through its parent instead (`parentSignerFor`): `preview-sign {
+// nonce, activity }` to window.parent at exactly the page's `?origin=`, and
+// only the matching `preview-signed { nonce, result: { status, body } }` from
+// that window and origin counts. The widget calls its server's app-only
+// `sign_preview` tool, which signs it as the hosts' relays do, statelessly,
+// with the server's identity. With no usable answer (an older widget, no tool
+// bridge, a timeout), the Form signs at the api as before: a strict api then
+// answers unsigned, so the fallback grants nothing. Otherwise, as before.
 //
 // The api answers `{ request }` (the signed request, which has no `type`; the
 // Form renders `{ type: activity.type, request }`), `{ signing: { unsigned,
@@ -29,6 +40,7 @@
 // limit is reached).
 import type { CompileError } from "@graffiticode/l0000-view";
 import { getApiUrl } from "../../api-url";
+import { previewTargetOrigin } from "./preview-status";
 
 export const UNSIGNED_MESSAGE = "This preview couldn't be signed.";
 
@@ -81,6 +93,55 @@ export function signRelayFor(search: string): SignRelay | null {
 
 const pageSearch = (): string => (typeof window !== "undefined" ? window.location.search : "");
 
+/** Where the Form signs when the embedding page handed it the item: that page, by postMessage. */
+export interface ParentSigner {
+  origin: string;
+  target: { postMessage: (message: unknown, targetOrigin: string) => void };
+  timeoutMs?: number;
+}
+
+/** How long the embedding page gets to answer a signing request before the Form signs at the api. */
+export const PARENT_SIGN_TIMEOUT_MS = 15_000;
+
+/**
+ * The embedding page, when this page was handed its item (`?source=parent`) by a parent
+ * window at a well-formed `?origin=` (the origin it already reports to; preview-status.ts).
+ * Anything else: null.
+ */
+export function parentSignerFor(search: string, win: Window | undefined = typeof window !== "undefined" ? window : undefined): ParentSigner | null {
+  if (!win || new URLSearchParams(search).get("source") !== "parent") return null;
+  const origin = previewTargetOrigin(search);
+  if (!origin || win.parent === win) return null;
+  return { origin, target: win.parent };
+}
+
+const newNonce = (): string =>
+  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+
+/** The embedding page's answer `{ status, body }`, or null when it gave none usable. */
+function signThroughParent(signer: ParentSigner, activity: { type: string; data: any }): Promise<{ status: number; body: any } | null> {
+  return new Promise((resolve) => {
+    const nonce = newNonce();
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== (signer.target as unknown) || event.origin !== signer.origin) return;
+      const msg = event.data;
+      if (!msg || typeof msg !== "object" || msg.type !== "preview-signed" || msg.nonce !== nonce) return;
+      const status = typeof msg.result?.status === "number" ? msg.result.status : 0;
+      finish(status > 0 ? { status, body: msg.result?.body ?? null } : null);
+    };
+    const timer = setTimeout(() => finish(null), signer.timeoutMs ?? PARENT_SIGN_TIMEOUT_MS);
+    function finish(answer: { status: number; body: any } | null) {
+      clearTimeout(timer);
+      window.removeEventListener("message", onMessage);
+      resolve(answer);
+    }
+    window.addEventListener("message", onMessage);
+    signer.target.postMessage({ type: "preview-sign", nonce, activity: { type: activity.type, data: activity.data } }, signer.origin);
+  });
+}
+
 export interface SignResult {
   request?: any;
   message?: string;
@@ -95,9 +156,16 @@ export async function signActivity(
   activity: { type: string; data: any },
   apiUrl: string = getApiUrl(),
   relay: SignRelay | null = signRelayFor(pageSearch()),
+  parent: ParentSigner | null = relay ? null : parentSignerFor(pageSearch()),
 ): Promise<SignResult> {
   let resp: any;
   let out: any = null;
+  if (!relay && parent) {
+    const answer = await signThroughParent(parent, activity);
+    if (answer) {
+      return interpretSignAnswer({ status: answer.status, ok: answer.status >= 200 && answer.status < 300 }, answer.body);
+    }
+  }
   try {
     resp = await fetch(relay ? relay.url : getSignUrl(apiUrl), {
       method: "POST",
@@ -117,6 +185,14 @@ export async function signActivity(
     out = await resp.json();
   } catch {
     // An unreadable body is handled below as "couldn't be signed".
+  }
+  return interpretSignAnswer(resp, out);
+}
+
+/** The api's answer (`resp`'s status, its JSON body `out`), as the Form renders it. */
+function interpretSignAnswer(resp: { status?: number; ok?: boolean } | undefined, out: any): SignResult {
+  if (resp?.status === 429) {
+    return { message: BUSY_MESSAGE };
   }
   // The platform's `{ status: "success", data }` envelope, if the api uses it.
   if (out?.status === "success" && isPlainObject(out.data)) {
