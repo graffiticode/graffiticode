@@ -102,15 +102,22 @@ beforeEach(async () => {
   receipts = [];
   reconciled = () => [];
   audits = [];
-  build = ({ serviceScopes = true, registry = REGISTRY } = {}) => {
-    const leases = new Map();
-    const invocationStore = createMemoryInvocationStore({ leases });
-    commandStore = createMemoryCommandStore({ invocationStore });
-    records = createCommandRecords({ backend: createMemoryCommandBackend({ commandStore }), now: () => clock });
+  let stores = null;
+  // `keep`: the same stores under a Policy built again (another flag), as a
+  // release changes Policy's configuration and not its data.
+  build = ({ serviceScopes = true, registry = REGISTRY, keep = false } = {}) => {
+    if (!keep || !stores) {
+      const leases = new Map();
+      const invocationStore = createMemoryInvocationStore({ leases });
+      stores = { leases, invocationStore, connections: createMemoryConnectionStore([{ connectionId: "conn-1", ownerUid: OWNER, backend: "learnosity", status: "active" }]), publications: createMemoryPublicationStore() };
+      commandStore = createMemoryCommandStore({ invocationStore });
+      records = createCommandRecords({ backend: createMemoryCommandBackend({ commandStore }), now: () => clock });
+    }
+    const { leases, invocationStore } = stores;
     policy = createPolicy({
       signer,
       jwks,
-      connections: createMemoryConnectionStore([{ connectionId: "conn-1", ownerUid: OWNER, backend: "learnosity", status: "active" }]),
+      connections: stores.connections,
       invocations: invocationStore,
       commands: commandStore,
       commandRecords: records,
@@ -119,7 +126,7 @@ beforeEach(async () => {
         operations: receipts.filter(r => r.operationId.startsWith(`${inv}/`) && (!operationIds || operationIds.includes(r.operationId))),
       }),
       brokerReconcile: async ({ invocationId: inv }) => ({ invocationId: inv, operations: reconciled(inv) }),
-      publications: createMemoryPublicationStore(),
+      publications: stores.publications,
       audit: async r => { audits.push(r); },
       protectedSwitch: createProtectedSwitch({ readFlag: async () => ({ enabled: true }) }),
       approvals: createMemoryApprovals(new Map([approved("0000", "l0000-r1", IMAGE_000), approved("0176", "l0176-r1", IMAGE_176)])),
@@ -560,5 +567,166 @@ describe("reconciliation", () => {
     }
     expect(await read(out.commandId, "ledger")).toEqual([]);
     expect(audits.some(a => a.event === "command-ledger")).toBe(false);
+  });
+});
+
+// D-3 audit: Policy's records of a scoped request name the caller the
+// authenticated gateway attested (a service account the registry lists for
+// the installation, or a fixed marker) and the gateway's own request id,
+// whatever is decided, the flag off included. Nothing else changes: the same
+// checks in the same order, the same reasons, and nothing allocated on a
+// refusal.
+describe("the audit of a scoped request", () => {
+  const GATEWAY_REQUEST = "5f0c2b1e-8a4d-4c55-9a7e-1d2c3b4a5f60";
+  const scopedAudits = () => audits.filter(r => r.event === "command" || r.event === "command-repair");
+  const last = () => scopedAudits().at(-1);
+  // Every outcome of one request, with and without the gateway's request id:
+  // the id is recorded and changes nothing else.
+  const outcome = async over => {
+    const before = commandStore.commands.size;
+    const result = await allocate(over).then(v => ({ allowed: v.commandId }), e => ({ reason: e.reason, detail: e.detail }));
+    return { result, allocated: commandStore.commands.size - before, record: last() };
+  };
+
+  it("records the attested caller and the gateway's request id on a refusal while the flag is off, allocating nothing", async () => {
+    build({ serviceScopes: false });
+    const { result, allocated, record } = await outcome({ gatewayRequestId: GATEWAY_REQUEST });
+    expect(result).toEqual({ reason: "service-scopes-disabled", detail: undefined });
+    expect(allocated).toBe(0);
+    expect(record).toMatchObject({
+      event: "command",
+      outcome: "denied",
+      reason: "service-scopes-disabled",
+      callerRole: "gateway",
+      installation: GRAFFITICODE,
+      gatewayAttestedCaller: RUNTIME,
+      gatewayRequestId: GATEWAY_REQUEST,
+    });
+    expect(commandStore.commands.size).toBe(0);
+  });
+
+  it("names a caller the registry lists for the installation, whatever its mark, and a marker for anything else", async () => {
+    build({ serviceScopes: false });
+    const cases: [string | undefined, string | undefined][] = [
+      [RUNTIME, RUNTIME],
+      [PROXY, PROXY], // listed, not a service runtime: still the caller Policy saw
+      [OTHER_RUNTIME, "unrecognized"], // another installation's caller
+      [SA("unknown"), "unrecognized"],
+      ["alice@example.com", "unrecognized"],
+      ["not an address\nwith a newline", "unrecognized"],
+      [undefined, undefined], // no header: nothing attested
+    ];
+    for (const [header, recorded] of cases) {
+      const { result, record } = await outcome({ callerHeader: header, gatewayRequestId: GATEWAY_REQUEST });
+      expect(result.reason).toBe("service-scopes-disabled");
+      expect(record.gatewayAttestedCaller).toBe(recorded);
+      expect(record.gatewayRequestId).toBe(GATEWAY_REQUEST);
+    }
+    expect(JSON.stringify(audits)).not.toMatch(/alice@example\.com|with a newline|unknown@/);
+    expect(commandStore.commands.size).toBe(0);
+  });
+
+  it("never records a raw request id that isn't one the gateway mints", async () => {
+    build({ serviceScopes: false });
+    for (const id of ["short", "has spaces in it", "x".repeat(65), "evil\nline-break-0000"]) {
+      expect((await outcome({ gatewayRequestId: id })).record.gatewayRequestId).toBe("invalid");
+    }
+    expect(JSON.stringify(audits)).not.toMatch(/has spaces|line-break|xxxxxxxxxxxxxxxx/);
+  });
+
+  it("records nothing attested for a caller outside the gateway role, refused first as before", async () => {
+    build({ serviceScopes: false });
+    const { result, record } = await outcome({ caller: CONSOLE, gatewayRequestId: GATEWAY_REQUEST });
+    expect(result.reason).toBe("caller-not-entry-point");
+    expect(record).not.toHaveProperty("gatewayAttestedCaller");
+    expect(record).not.toHaveProperty("gatewayRequestId");
+  });
+
+  it("keeps the order of the checks and every reason, with the flag off and on", async () => {
+    // Off: the entry point first, then the flag before the claim and the issuer.
+    build({ serviceScopes: false });
+    expect((await outcome({ caller: CONSOLE, serviceScope: { ...SCOPE, extra: 1 } })).result.reason).toBe("caller-not-entry-point");
+    expect((await outcome({ serviceScope: { ...SCOPE, extra: 1 }, callerHeader: SA("unknown") })).result.reason).toBe("service-scopes-disabled");
+    expect((await outcome({ scoped: false })).result).toEqual({ reason: "service-scope-invalid", detail: { field: "service-scope" } });
+    expect(commandStore.commands.size).toBe(0);
+    // On: the claim before the issuer, the issuer before the worker.
+    build({ serviceScopes: true });
+    const on: [Record<string, unknown>, string][] = [
+      [{ serviceScope: { ...SCOPE, extra: 1 }, callerHeader: SA("unknown") }, "service-scope-invalid"],
+      [{ callerHeader: PROXY, serviceScopes: 0 }, "service-scope-unverified"],
+      [{ callerHeader: OTHER_RUNTIME }, "service-scope-unverified"],
+      [{ serviceScopes: 0 }, "worker-unsupported"],
+      [{ preview: true }, "service-scope-invalid"],
+      [{ user: null }, "no-user"],
+    ];
+    for (const [over, reason] of on) {
+      const plain = await outcome(over);
+      const withId = await outcome({ ...over, gatewayRequestId: GATEWAY_REQUEST });
+      expect(plain.result.reason).toBe(reason);
+      expect(withId.result).toEqual(plain.result);
+      expect(plain.allocated + withId.allocated).toBe(0);
+      expect(withId.record).toMatchObject({ outcome: "denied", reason, gatewayRequestId: GATEWAY_REQUEST });
+    }
+    expect(commandStore.commands.size).toBe(0);
+  });
+
+  it("allocates as before, recording the caller on the allowed record, and adds nothing to an unscoped one", async () => {
+    const { result, allocated, record } = await outcome({ gatewayRequestId: GATEWAY_REQUEST });
+    expect(allocated).toBe(1);
+    expect(commandStore.commands.get(result.allowed)).toMatchObject({ issuer: RUNTIME, serviceScopes: 1 });
+    expect(record).toMatchObject({ outcome: "allowed", reason: "new", gatewayAttestedCaller: RUNTIME, gatewayRequestId: GATEWAY_REQUEST });
+    const plain = await outcome({ idempotencyKey: "plain", scoped: false, serviceScope: undefined, deadline: undefined, gatewayRequestId: GATEWAY_REQUEST });
+    expect(plain.allocated).toBe(1);
+    expect(plain.record).toMatchObject({ outcome: "allowed", reason: "new" });
+    expect(plain.record).not.toHaveProperty("gatewayAttestedCaller");
+    expect(plain.record).not.toHaveProperty("gatewayRequestId");
+  });
+
+  describe("of a repair", () => {
+    const repair = (original, over: Record<string, unknown> = {}) => policy.allocateRepair({
+      caller: GATEWAY,
+      user: { uid: OWNER },
+      commandId: original.commandId,
+      idempotencyKey: "repair-1",
+      worker: "api-r",
+      deadline: new Date(clock + HOUR).toISOString(),
+      callerHeader: RUNTIME,
+      serviceScopes: 1,
+      gatewayRequestId: GATEWAY_REQUEST,
+      ...over,
+    });
+    const refused = async (promise, reason) => {
+      const before = commandStore.commands.size;
+      await denied(promise, reason);
+      expect(commandStore.commands.size).toBe(before);
+      return last();
+    };
+
+    it("records the attested caller on a scoped original's repair refused while the flag is off, allocating nothing", async () => {
+      const original = await allocate();
+      build({ serviceScopes: false, keep: true });
+      const record = await refused(repair(original), "service-scopes-disabled");
+      expect(record).toMatchObject({ event: "command-repair", outcome: "denied", installation: GRAFFITICODE, gatewayAttestedCaller: RUNTIME, gatewayRequestId: GATEWAY_REQUEST });
+      // A scoped original's repair is scoped even when it names no scope or deadline.
+      expect(await refused(repair(original, { deadline: undefined, callerHeader: "alice@example.com" }), "service-scopes-disabled"))
+        .toMatchObject({ gatewayAttestedCaller: "unrecognized" });
+      expect(JSON.stringify(audits)).not.toMatch(/alice@example\.com/);
+    });
+
+    it("keeps the repair's reasons and order with the flag on", async () => {
+      const original = await allocate();
+      expect(await refused(repair(original, { callerHeader: PROXY }), "service-scope-unverified")).toMatchObject({ gatewayAttestedCaller: PROXY });
+      expect(await refused(repair(original, { deadline: undefined }), "service-scope-invalid")).toMatchObject({ gatewayAttestedCaller: RUNTIME });
+      // The original's own user first: anyone else is told nothing, as before.
+      expect(await refused(repair(original, { user: { uid: "0xother" } }), "command-not-found")).toMatchObject({ gatewayAttestedCaller: RUNTIME });
+    });
+
+    it("records the caller when a scope is sent for an unscoped original, and nothing on an unscoped repair", async () => {
+      const plain = await allocate({ idempotencyKey: "plain", scoped: false, serviceScope: undefined, deadline: undefined });
+      expect(await refused(repair(plain), "service-scope-invalid")).toMatchObject({ gatewayAttestedCaller: RUNTIME, gatewayRequestId: GATEWAY_REQUEST });
+      const unscoped = await refused(repair(plain, { deadline: undefined, idempotencyKey: "r2", user: { uid: "0xother" } }), "command-not-found");
+      expect(unscoped).not.toHaveProperty("gatewayAttestedCaller");
+      expect(unscoped).not.toHaveProperty("gatewayRequestId");
+    });
   });
 });

@@ -92,6 +92,47 @@ describe("audit values (spec AUDIT-01)", () => {
   });
 });
 
+// D-3 audit: a scoped request's record names the installation, the caller the
+// gateway attested and the gateway's request id. Only a service account's
+// address, the fixed marker, an installation id and a request id are ever
+// written: any other value is "invalid".
+describe("the D-3 audit fields", () => {
+  const SA = "jobs-run@graffiticode-app.iam.gserviceaccount.com";
+  const ID = "5f0c2b1e-8a4d-4c55-9a7e-1d2c3b4a5f60";
+
+  it("keeps a service account, the marker, an installation and a request id", () => {
+    const record = { event: "command", outcome: "denied", reason: "service-scopes-disabled", callerRole: "gateway", installation: "graffiticode", gatewayAttestedCaller: SA, gatewayRequestId: ID };
+    expect(validateAuditRecord(record)).toEqual(record);
+    expect(validateAuditRecord({ gatewayAttestedCaller: "unrecognized" })).toEqual({ gatewayAttestedCaller: "unrecognized" });
+  });
+
+  it.each([
+    ["a person's address", { gatewayAttestedCaller: "alice@example.com" }],
+    ["a default compute account", { gatewayAttestedCaller: "123456789-compute@developer.gserviceaccount.com" }],
+    ["a line break", { gatewayAttestedCaller: `${SA}\nforged: 1` }],
+    ["a non-string", { gatewayAttestedCaller: { email: SA } }],
+    ["a request id with spaces", { gatewayRequestId: "not a request id" }],
+    ["an installation with capitals", { installation: "Graffiticode" }],
+  ])("records %s as \"invalid\", never as given", (_name, record) => {
+    const out = validateAuditRecord(record);
+    expect(Object.values(out)).toEqual(["invalid"]);
+    expect(JSON.stringify(out)).not.toMatch(/alice|compute|forged|not a request|Graffiticode/);
+  });
+
+  it("writes the fields through the audit, beside Policy's own request id", async () => {
+    const { records, audit } = capture();
+    await new Promise<void>(resolve => requestContextMiddleware({}, {}, () => {
+      audit({ event: "command", outcome: "denied", reason: "service-scopes-disabled", callerRole: "gateway", installation: "graffiticode", gatewayAttestedCaller: SA, gatewayRequestId: ID, uid: UID });
+      resolve();
+    }));
+    expect(records[0]).toMatchObject({ gatewayAttestedCaller: SA, gatewayRequestId: ID, installation: "graffiticode", category: expect.any(String) });
+    // Policy's id is its own; the gateway's is recorded beside it, never as it.
+    expect(records[0].requestId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(records[0].requestId).not.toBe(ID);
+    expect(JSON.stringify(records)).not.toContain(UID);
+  });
+});
+
 // Every failure record carries its category (spec AUDIT-01), the same one its
 // response reports (FAIL-01), whichever service wrote it.
 describe("audit categories (spec AUDIT-01)", () => {

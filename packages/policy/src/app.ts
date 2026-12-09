@@ -87,7 +87,7 @@ import { UnauthenticatedError, UnauthorizedError, UnavailableError } from "@graf
 import { classify } from "@graffiticode/common/failures";
 import { PolicyDenied, PolicyMaintenance, PolicyUnavailable } from "./policy.js";
 import { withPublicFields } from "@graffiticode/common/public-error";
-import { CALLER_HEADER, INSTALLATION_HEADER, PREVIEW_CONTEXT_HEADER, createInstallations } from "./installations.js";
+import { CALLER_HEADER, GATEWAY_REQUEST_HEADER, INSTALLATION_HEADER, PREVIEW_CONTEXT_HEADER, createInstallations } from "./installations.js";
 
 const ROUTE_ROLES = Object.freeze({
   invocations: ["gateway"],
@@ -289,6 +289,7 @@ export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, p
         deadline,
         serviceScopes,
         callerHeader: req.get(CALLER_HEADER) ?? undefined,
+        gatewayRequestId: req.get(GATEWAY_REQUEST_HEADER) ?? undefined,
         preview: req.get(PREVIEW_CONTEXT_HEADER) !== undefined,
       });
     });
@@ -317,6 +318,7 @@ export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, p
         deadline,
         serviceScopes,
         callerHeader: req.get(CALLER_HEADER) ?? undefined,
+        gatewayRequestId: req.get(GATEWAY_REQUEST_HEADER) ?? undefined,
         preview: req.get(PREVIEW_CONTEXT_HEADER) !== undefined,
       });
     });

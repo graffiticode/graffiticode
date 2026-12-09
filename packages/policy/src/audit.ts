@@ -13,6 +13,7 @@ import { createHmac } from "node:crypto";
 import { OPERATIONS, operationSteps, protectedFunctionsForLang, MAX_CONDITIONAL_ATTEMPTS } from "@graffiticode/common/protected-registry";
 import { REASON_CATEGORIES, FAILURE_CATEGORIES, underlyingReason, classify } from "@graffiticode/common/failures";
 import { currentRequestId, requestContextMiddleware } from "@graffiticode/common/request-context";
+import { isInstallationId } from "@graffiticode/common/installations";
 
 // One JSON line on stdout per record. On Cloud Run that is the
 // run.googleapis.com/stdout log, with `jsonPayload.logName="security_audit"`.
@@ -45,6 +46,12 @@ const UUIDISH = /^[A-Za-z0-9-]{8,64}$/;
 const ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 const notAnAddress = v => (typeof v === "string" && /^0x[0-9a-fA-F]{6,}/.test(v) ? INVALID : v);
 const id = v => notAnAddress(match(ID)(v));
+// D-3: a service account the gateway attested, as the registry lists it, or
+// the fixed marker for one it doesn't (installations.ts attestedCaller).
+// Only a service account's address is ever recorded: anything else is
+// "invalid", never its value.
+const SERVICE_ACCOUNT = /^[a-z][a-z0-9-]{4,62}@[a-z][a-z0-9-]{4,62}\.iam\.gserviceaccount\.com$/;
+const attestedCaller = v => (v === "unrecognized" || (typeof v === "string" && SERVICE_ACCOUNT.test(v)) ? v : INVALID);
 
 // Reasons a record may carry: every classified refusal (possibly wrapped by
 // Broker), and the annotations of allowed or recorded outcomes.
@@ -88,6 +95,14 @@ const VALIDATORS = {
   attemptId: match(UUIDISH),
   provenance: oneOf(["user", "publication", "system", "anonymous"]),
   callerRole: oneOf(["broker", "compiler", "console", "gateway", "policy"]),
+  // The installation a record acts in (I2.1), recorded since the D-3 audit
+  // change; before it, records named only the caller's role.
+  installation: v => (isInstallationId(v) ? v : INVALID),
+  // D-3: on a scoped allocation's or repair's records, the API caller the
+  // authenticated gateway attested (labelled as such: Policy saw the header,
+  // it didn't verify the caller itself), and the gateway's own request id.
+  gatewayAttestedCaller: attestedCaller,
+  gatewayRequestId: match(UUIDISH),
   // Contract v2 (W4): the admitted plan, by its digest.
   planDigest: match(/^[a-f0-9]{64}$/),
   // Commands (B5): `c:` and a key digest, never the key itself.

@@ -614,6 +614,18 @@ describe("service-scope routes over http", () => {
     expect(calls[3]).toEqual(["repair", expect.objectContaining({ preview: true })]);
     expect(calls[0][1]).toMatchObject({ preview: false });
   });
+
+  // D-3 audit: the gateway's request id reaches allocation and repair as
+  // given; Policy decides what of it to record (policy.ts gatewayAttested).
+  it("passes the gateway's request id to allocation and repair, and nothing when it's absent", async () => {
+    const id = "5f0c2b1e-8a4d-4c55-9a7e-1d2c3b4a5f60";
+    await as(request(stubbed).post("/v1/commands/scoped"), SA.gateway).set("X-Graffiticode-Caller", runtime).set("X-Graffiticode-Request-Id", id)
+      .send({ ...command, serviceScope: scope, deadline: "2026-12-08T13:00:00Z", serviceScopes: 1 });
+    await as(request(stubbed).post("/v1/commands/c:x/repairs"), SA.gateway).set("X-Graffiticode-Caller", runtime).set("X-Graffiticode-Request-Id", id)
+      .send({ idempotencyKey: "r", worker: "w", deadline: "2026-12-08T13:00:00Z", serviceScopes: 1 });
+    await as(request(stubbed).post("/v1/commands/scoped"), SA.gateway).send({ ...command, serviceScope: scope });
+    expect(calls.map(([, args]) => args.gatewayRequestId)).toEqual([id, id, undefined]);
+  });
 });
 
 // C5 (§3, decision 4): the command routes carry the worker's `scopes`, and an
