@@ -89,7 +89,7 @@ const client = url => buildPolicyCommands({ policyUrl: url, idToken, fetch: atte
 
 // The api's command route, with a stand-in run that records each call (and
 // may be held), and a wake hint whose turns the test releases.
-const apiApp = ({ policy, env = {}, runs, wake }) => {
+const apiApp = ({ policy, env = {}, runs, wake = null }) => {
   const id = buildInstallationIdentity({ registry: REGISTRY, env: { INSTALLATION_IDENTITY_LENIENT: "1" }, verifyIdToken, log: () => {} });
   const app = express();
   app.use(requestContextMiddleware);
@@ -146,7 +146,7 @@ describe("the flag and the version", () => {
     const runs = [];
     const held = heldWake({ policy: client(url), run: async () => ({}) });
     const { app } = apiApp({ policy: client(url), env: { NONBLOCKING_COMMANDS: "on" }, runs, wake: held.wake });
-    for (const [version, key] of [[1, "v1-explicit"], [null, "v1-default"]]) {
+    for (const [version, key] of /** @type {Array<[number | null, string]>} */ ([[1, "v1-explicit"], [null, "v1-default"]])) {
       const res = await post(app, version, { ...BODY, idempotencyKey: key });
       expect(res.status).toBe(200);
       expect(res.headers[COMMAND_VERSION_HEADER.toLowerCase()]).toBe("1");

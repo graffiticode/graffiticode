@@ -50,6 +50,7 @@ export const wakeTarget = (allocated, now = Date.now()) => {
 // owner won) or "failed" (left for the sweeper). It never throws. Its Policy
 // calls run in the request's context, so they carry its attestation and
 // request id.
+/** @param {{ policy: any, run: (args: { commandId: string, generation: number }) => Promise<unknown>, worker: string, log?: (line: string) => void, defer?: (fn: () => void) => unknown }} deps */
 export const buildWake = ({ policy, run, worker, log = line => console.log(line), defer = fn => setImmediate(fn) }) => target => new Promise(resolve => {
   defer(async () => {
     const { commandId } = target;
