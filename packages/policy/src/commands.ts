@@ -126,7 +126,14 @@ const ownerOf = ({ worker, generation, leaseExpiresAt, scopes = 0 }) => ({ worke
 // is refused. Such a record carries `serviceScopes: 1`; an unscoped record is
 // unchanged.
 export const serviceBinding = service => (service ? { scopeDigest: service.scopeDigest, deadline: service.deadline } : {});
-export const newCommandRecord = ({ commandId, uid, idempotencyKey, invocationId, seq, lang, connectionId, taskId, inputDigest, worker, now, leaseMs, repair = null, scopes = 0, installation = GRAFFITICODE, service = null }) => ({
+// D-4 (docs/execution-observation-plan.md): a deferred allocation (`deferred`)
+// commits its dispatch intent in the command's own record, so the two are
+// never apart: `dispatch: { state: "intended", at }`, with a lease already
+// expired, so the command is due at once. Nobody owns it until a wake hint or
+// the sweeper takes it over (takenOverLease), which marks the intent
+// `claimed`. An inline allocation's record carries no `dispatch`.
+export const DISPATCH_MODES = Object.freeze(["inline", "deferred"]);
+export const newCommandRecord = ({ commandId, uid, idempotencyKey, invocationId, seq, lang, connectionId, taskId, inputDigest, worker, now, leaseMs, repair = null, scopes = 0, installation = GRAFFITICODE, service = null, deferred = false }) => ({
   schema: COMMAND_SCHEMA,
   commandId,
   // I2.1: the installation it belongs to, Graffiticode's included (I-6's
@@ -153,7 +160,8 @@ export const newCommandRecord = ({ commandId, uid, idempotencyKey, invocationId,
   ...(connectionId === null ? { scopes: 1 } : {}),
   phase: "allocated",
   admission: null,
-  owner: ownerOf({ worker, generation: 1, leaseExpiresAt: now + leaseMs, scopes }),
+  ...(deferred ? { dispatch: { state: "intended", at: new Date(now).toISOString() } } : {}),
+  owner: ownerOf({ worker, generation: 1, leaseExpiresAt: deferred ? now : now + leaseMs, scopes }),
   status: "pending",
   result: { state: "none", digest: null },
   publication: { state: "none", resultDigest: null },
@@ -209,7 +217,9 @@ export const takenOverLease = (command, { worker, expectedGeneration, now, lease
   if (command.status !== "pending" && command.publication?.state !== "due") throw new CommandRefused("command-finished");
   requireNotHeld(command);
   requireCapableWorker(command, { recording, repairs, scopes, installations, serviceScopes });
-  return { ...command, owner: ownerOf({ worker, generation: expectedGeneration + 1, leaseExpiresAt: now + leaseMs, scopes }), updatedAt: new Date(now).toISOString() };
+  // D-4: the first owner of a deferred command claims its dispatch intent.
+  const dispatch = command.dispatch?.state === "intended" ? { dispatch: { ...command.dispatch, state: "claimed", claimedAt: new Date(now).toISOString() } } : {};
+  return { ...command, ...dispatch, owner: ownerOf({ worker, generation: expectedGeneration + 1, leaseExpiresAt: now + leaseMs, scopes }), updatedAt: new Date(now).toISOString() };
 };
 
 // What a caller sees: never the request payload.
@@ -244,6 +254,8 @@ export const commandSummary = command => command && ({
   taskId: command.taskId,
   connectionId: command.connectionId,
   phase: command.phase,
+  // D-4: a deferred command's dispatch intent, intended or claimed.
+  ...(command.dispatch ? { dispatch: command.dispatch.state } : {}),
   status: command.status,
   result: command.result,
   publication: command.publication,
@@ -272,7 +284,7 @@ export const createMemoryCommandStore = ({ invocationStore }) => {
   };
   return {
     commands,
-    async allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey, lang, request, worker, now, leaseMs = COMMAND_LEASE_MS, create = true, repair = null, scopes = 0, installation = GRAFFITICODE, service = null, refuseNew = null }) {
+    async allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey, lang, request, worker, now, leaseMs = COMMAND_LEASE_MS, create = true, repair = null, scopes = 0, installation = GRAFFITICODE, service = null, refuseNew = null, deferred = false }) {
       const binding = { connectionId, taskId, inputDigest, ...serviceBinding(service) };
       const hit = invocationStore.keyRecord(uid, idempotencyKey, installation);
       if (!hit && !create) return { protocol: "none" };
@@ -286,7 +298,7 @@ export const createMemoryCommandStore = ({ invocationStore }) => {
       if (refuseNew) throw new CommandRefused(refuseNew.reason, refuseNew.detail ?? null);
       const commandId = commandIdIn(installation, uid, idempotencyKey);
       const { invocationId, seq } = invocationStore.createInvocation({ uid, binding, protocol: "command", commandId, idempotencyKey, installation });
-      const command = newCommandRecord({ commandId, uid, idempotencyKey, invocationId, seq, lang, connectionId, taskId, inputDigest, worker, now, leaseMs, repair, scopes, installation, service });
+      const command = newCommandRecord({ commandId, uid, idempotencyKey, invocationId, seq, lang, connectionId, taskId, inputDigest, worker, now, leaseMs, repair, scopes, installation, service, deferred });
       commands.set(commandId, command);
       requests.set(commandId, request);
       return { protocol: "command", reused: false, command: structuredClone(command) };

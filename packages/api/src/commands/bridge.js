@@ -55,6 +55,7 @@ import { inputDigest } from "../invocations.js";
 import { PolicyRefused } from "./policy-commands.js";
 import { statusUrlFor } from "./dispatch.js";
 import { checkEcho, expectedEcho } from "./service-scope.js";
+import { wakeTarget } from "./dispatch-deferred.js";
 
 // Whether new commands may be allocated for a language: COMMANDS_LNNNN=on,
 // read per request.
@@ -176,11 +177,15 @@ export const connectionRequired = verdict => (verdict?.writes ?? []).some(w => w
 // route, and nothing runs until Policy's answer echoes the binding asked for
 // (service-scope.js checkEcho, ScopeEchoMismatch). A key a legacy compile
 // holds is never served to a scoped request: that work has no scope.
-export const runCommand = async ({ policy, run, worker, authToken, connectionId, taskId, inputDigest, idempotencyKey, lang, request, create, anonymous = false, service = null, now = Date.now }) => {
-  const allocated = await policy.allocate({ authToken, connectionId, taskId, inputDigest, idempotencyKey, lang: normalizeLang(lang), request, worker, create, ...(anonymous ? { anonymous: true } : {}), ...(service ? { service } : {}) });
+// `deferred` (D-4, contract version 2): allocate with a dispatch intent and
+// run nothing here. The answer carries `wake`, what the caller's wake hint
+// takes over once it has answered (dispatch-deferred.js wakeTarget).
+export const runCommand = async ({ policy, run, worker, authToken, connectionId, taskId, inputDigest, idempotencyKey, lang, request, create, anonymous = false, service = null, deferred = false, now = Date.now }) => {
+  const allocated = await policy.allocate({ authToken, connectionId, taskId, inputDigest, idempotencyKey, lang: normalizeLang(lang), request, worker, create, ...(anonymous ? { anonymous: true } : {}), ...(service ? { service } : {}), ...(deferred ? { dispatch: "deferred" } : {}) });
   if (service && allocated.protocol === "legacy") throw new PolicyRefused("idempotency-key-reused", null);
   if (allocated.protocol !== "command") return allocated;
   if (service) checkEcho(allocated, expectedEcho(service));
+  if (deferred) return { protocol: "command", state: allocated, reused: Boolean(allocated.reused), wake: wakeTarget(allocated, now()) };
   let state = allocated;
   if (allocated.owned) {
     state = await run({ commandId: allocated.commandId, generation: allocated.generation });

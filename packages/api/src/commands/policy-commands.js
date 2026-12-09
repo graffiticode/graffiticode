@@ -61,10 +61,11 @@ export const buildPolicyCommands = ({ policyUrl, idToken, fetch: doFetch = fetch
     // `anonymous` (C5 decision 4, the bridge only): no user token and no
     // connection; Policy's subject is then `anonymous`.
     // `service` (D-3): { serviceScope, deadline }, sent only to the scoped route.
-    allocate: ({ authToken, connectionId, taskId, inputDigest, idempotencyKey, lang, request: text, worker, create = true, anonymous = false, service = null }) =>
+    // `dispatch` (D-4): "deferred" for a nonblocking submission; absent, inline.
+    allocate: ({ authToken, connectionId, taskId, inputDigest, idempotencyKey, lang, request: text, worker, create = true, anonymous = false, service = null, dispatch = null }) =>
       call("POST", service ? "/v1/commands/scoped" : "/v1/commands", {
         authToken: anonymous ? null : authToken,
-        body: { connectionId, taskId, inputDigest, idempotencyKey, lang, request: text, worker, create, ...(anonymous ? { anonymous: true } : {}), ...declared, ...(service ? { serviceScope: service.serviceScope, deadline: service.deadline } : {}) },
+        body: { connectionId, taskId, inputDigest, idempotencyKey, lang, request: text, worker, create, ...(anonymous ? { anonymous: true } : {}), ...declared, ...(service ? { serviceScope: service.serviceScope, deadline: service.deadline } : {}), ...(dispatch ? { dispatch } : {}) },
         missingRoute: service ? "service-scopes-disabled" : null,
       }),
     get: ({ commandId, authToken = null }) => call("GET", at(commandId), { authToken }),

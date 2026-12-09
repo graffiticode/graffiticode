@@ -731,3 +731,32 @@ describe("the audit of a scoped request", () => {
     });
   });
 });
+
+// D-4 with the D-3 audit: a deferred dispatch is decided after the scoped
+// request's audit record is built, so its records carry the gateway's fields
+// whether it is allowed or refused, and the scope's refusals keep their place
+// ahead of it.
+describe("a scoped deferred allocation's audit", () => {
+  const GATEWAY_REQUEST = "5f0c2b1e-8a4d-4c55-9a7e-1d2c3b4a5f60";
+  const last = () => audits.filter(r => r.event === "command").at(-1);
+
+  it("records the attested caller and the gateway's request id, allowed or refused, and allocates nothing on a refusal", async () => {
+    build({ serviceScopes: true });
+    const out = await allocate({ gatewayRequestId: GATEWAY_REQUEST, dispatch: "deferred" });
+    expect(out).toMatchObject({ owned: false, dispatch: "intended" });
+    expect(last()).toMatchObject({ outcome: "allowed", gatewayRequestId: GATEWAY_REQUEST });
+    expect(last().gatewayAttestedCaller).toBeDefined();
+    const before = commandStore.commands.size;
+    await expect(allocate({ idempotencyKey: "other-key", gatewayRequestId: GATEWAY_REQUEST, dispatch: "bogus" })).rejects.toMatchObject({ reason: "bad-request" });
+    expect(commandStore.commands.size).toBe(before);
+    expect(last()).toMatchObject({ outcome: "denied", reason: "bad-request", gatewayRequestId: GATEWAY_REQUEST });
+    expect(last().gatewayAttestedCaller).toBeDefined();
+  });
+
+  it("refuses a scope before it reads the dispatch", async () => {
+    build({ serviceScopes: false });
+    await expect(allocate({ gatewayRequestId: GATEWAY_REQUEST, dispatch: "bogus" })).rejects.toMatchObject({ reason: "service-scopes-disabled" });
+    expect(last()).toMatchObject({ outcome: "denied", reason: "service-scopes-disabled", gatewayRequestId: GATEWAY_REQUEST });
+    expect(commandStore.commands.size).toBe(0);
+  });
+});

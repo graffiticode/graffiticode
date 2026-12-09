@@ -261,7 +261,7 @@ export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, p
     const caller = await authorize("commands")(req);
     const {
       connectionId = null, taskId, inputDigest, idempotencyKey, lang, request, worker, create = true, anonymous = false, scopes = 0, installations: knows = 0,
-      serviceScope = undefined, deadline = undefined, serviceScopes = 0
+      serviceScope = undefined, deadline = undefined, serviceScopes = 0, dispatch = undefined
     } = req.body ?? {};
     // C5 (decision 4): an anonymous capture, from the bridge, carries no user
     // token; any token that is present must still verify.
@@ -288,6 +288,7 @@ export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, p
         serviceScope,
         deadline,
         serviceScopes,
+        dispatch,
         callerHeader: req.get(CALLER_HEADER) ?? undefined,
         gatewayRequestId: req.get(GATEWAY_REQUEST_HEADER) ?? undefined,
         preview: req.get(PREVIEW_CONTEXT_HEADER) !== undefined,

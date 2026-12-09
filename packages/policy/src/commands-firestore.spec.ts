@@ -112,6 +112,35 @@ run("command records in Firestore", () => {
     await expect(commands.renewLease({ commandId: id, worker: "api-1", generation: 1, now: later })).rejects.toBeInstanceOf(CommandRefused);
   }, 30_000);
 
+  // D-4: the dispatch intent is part of the command's own document, written
+  // in the allocation's transaction with the key and the invocation: all
+  // present, or (a refused allocation) none.
+  it("commits a deferred command, its intent, key and invocation together, due at once, and one takeover wins", async () => {
+    const results = await Promise.all(Array.from({ length: 8 }, (_, i) => allocate({ worker: `api-${i}`, idempotencyKey: "key-d", deferred: true })));
+    expect(results.filter(r => !r.reused)).toHaveLength(1);
+    const id = commandIdFor(uid, "key-d");
+    const record = await commands.get(id);
+    expect(record.dispatch).toEqual({ state: "intended", at: new Date(T0).toISOString() });
+    expect(record.owner).toMatchObject({ generation: 1, leaseExpiresAt: T0 });
+    const key = (await db.collection("idempotency-keys").where("commandId", "==", id).get()).docs.map(d => d.data());
+    expect(key).toHaveLength(1);
+    expect((await db.collection("invocations").doc(key[0].invocationId).get()).exists).toBe(true);
+    expect((await commands.listDue({ now: T0 + 1, limit: 500 })).map(c => c.commandId)).toContain(id);
+    const takeovers = await Promise.allSettled(["api-a", "api-b", "api-c"].map(worker => commands.takeOver({ commandId: id, worker, expectedGeneration: 1, now: T0 + 1 })));
+    expect(takeovers.filter(t => t.status === "fulfilled")).toHaveLength(1);
+    expect(takeovers.filter(t => t.status === "rejected").map(t => (t as PromiseRejectedResult).reason.reason)).toEqual(["stale-generation", "stale-generation"]);
+    const taken = await commands.get(id);
+    expect(taken.owner.generation).toBe(2);
+    expect(taken.dispatch).toMatchObject({ state: "claimed", claimedAt: new Date(T0 + 1).toISOString() });
+  }, 30_000);
+
+  it("writes nothing for a refused deferred allocation", async () => {
+    await expect(allocate({ idempotencyKey: "key-r", deferred: true, refuseNew: { reason: "service-scope-expired" } })).rejects.toMatchObject({ reason: "service-scope-expired" });
+    const id = commandIdFor(uid, "key-r");
+    expect(await commands.get(id)).toBeNull();
+    expect((await db.collection("idempotency-keys").where("commandId", "==", id).get()).empty).toBe(true);
+  });
+
   it("refuses an unknown command", async () => {
     await expect(commands.renewLease({ commandId: commandIdFor(uid, "none"), worker: "api-1", generation: 1, now: T0 })).rejects.toMatchObject({ reason: "command-not-found" });
   });

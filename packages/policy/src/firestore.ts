@@ -131,7 +131,7 @@ export const createFirestoreCommandStore = (db, { duePage = DUE_PAGE } = {}) => 
     return next;
   });
   return {
-    async allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey, lang, request, worker, now, leaseMs = COMMAND_LEASE_MS, create = true, repair = null, scopes = 0, installation = GRAFFITICODE, service = null, refuseNew = null }) {
+    async allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey, lang, request, worker, now, leaseMs = COMMAND_LEASE_MS, create = true, repair = null, scopes = 0, installation = GRAFFITICODE, service = null, refuseNew = null, deferred = false }) {
       const binding = { connectionId, taskId, inputDigest, ...serviceBinding(service) };
       const tag = installationTag(installation);
       const keyRef = db.collection("idempotency-keys").doc(keyId(installation, [uid, idempotencyKey]));
@@ -153,7 +153,8 @@ export const createFirestoreCommandStore = (db, { duePage = DUE_PAGE } = {}) => 
         const invocationId = newInvocationId();
         const commandId = commandIdIn(installation, uid, idempotencyKey);
         const at = new Date(now).toISOString();
-        const command = newCommandRecord({ commandId, uid, idempotencyKey, invocationId, seq, lang, connectionId, taskId, inputDigest, worker, now, leaseMs, repair, scopes, installation, service });
+        // D-4: a deferred command's dispatch intent is in this same document.
+        const command = newCommandRecord({ commandId, uid, idempotencyKey, invocationId, seq, lang, connectionId, taskId, inputDigest, worker, now, leaseMs, repair, scopes, installation, service, deferred });
         tx.set(seqRef, { seq, ...tag, updatedAt: at });
         tx.set(db.collection("invocations").doc(invocationId), { uid, ...binding, seq, contract: 2, protocol: "command", commandId, ...tag, createdAt: at });
         tx.set(keyRef, { binding, invocationId, seq, protocol: "command", commandId, ...tag, createdAt: at });

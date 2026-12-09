@@ -257,6 +257,61 @@ describe("commands due for recovery", () => {
   });
 });
 
+// D-4 (docs/execution-observation-plan.md): a deferred allocation commits the
+// command and its dispatch intent together, owned by nobody and due at once.
+describe("deferred dispatch", () => {
+  it("allocates the command with its dispatch intent in one record, unowned and due at once", async () => {
+    const out = await allocate({ dispatch: "deferred" });
+    expect(out).toMatchObject({ protocol: "command", status: "pending", generation: 1, leaseExpiresAt: T0, reused: false, owned: false, dispatch: "intended" });
+    const record = commandStore.commands.get(out.commandId);
+    expect(record.dispatch).toEqual({ state: "intended", at: new Date(T0).toISOString() });
+    // The key, the invocation and the command (with its intent) all exist.
+    expect(invocationStore.keyRecord(OWNER, "key-1")).toMatchObject({ protocol: "command", commandId: out.commandId });
+    // Due to the sweeper from the next instant.
+    clock += 1;
+    expect((await policy.dueCommands({ caller: GATEWAY })).commands.map(d => d.commandId)).toEqual([out.commandId]);
+  });
+
+  it("leaves an inline allocation as it was: owned, leased, with no intent", async () => {
+    const out = await allocate({ dispatch: "inline" });
+    expect(out).toMatchObject({ owned: true, leaseExpiresAt: T0 + COMMAND_LEASE_MS });
+    expect(out.dispatch).toBeUndefined();
+    expect(commandStore.commands.get(out.commandId).dispatch).toBeUndefined();
+    const plain = await allocate({ idempotencyKey: "key-2" });
+    expect(plain.owned).toBe(true);
+    expect(plain.dispatch).toBeUndefined();
+  });
+
+  it("refuses any other dispatch, allocating nothing", async () => {
+    for (const dispatch of ["", "Deferred", "async", 1, true, null, {}]) await denied(allocate({ dispatch }), "bad-request");
+    expect(commandStore.commands.size).toBe(0);
+  });
+
+  it("lets exactly one owner take it over, at generation 2, and marks the intent claimed", async () => {
+    const { commandId } = await allocate({ dispatch: "deferred" });
+    clock += 1;
+    const takes = await Promise.allSettled(["api-2", "api-3", "api-4"].map(worker => lease({ commandId, worker, takeOver: true })));
+    expect(takes.filter(t => t.status === "fulfilled")).toHaveLength(1);
+    expect(takes.filter(t => t.status === "rejected").map(t => (t as PromiseRejectedResult).reason.reason)).toEqual(["stale-generation", "stale-generation"]);
+    const record = commandStore.commands.get(commandId);
+    expect(record.owner.generation).toBe(2);
+    expect(record.dispatch).toEqual({ state: "claimed", at: new Date(T0).toISOString(), claimedAt: new Date(clock).toISOString() });
+    // The allocating worker never owned it: generation 1 is fenced out.
+    await denied(lease({ commandId }), "stale-generation");
+    // Under a live owner it is no longer due.
+    expect((await policy.dueCommands({ caller: GATEWAY })).commands).toEqual([]);
+  });
+
+  it("answers a deferred retry of the key from the record, changing nothing", async () => {
+    const first = await allocate({ dispatch: "deferred" });
+    const before = JSON.stringify(commandStore.commands.get(first.commandId));
+    clock += 5000;
+    const again = await allocate({ dispatch: "deferred" });
+    expect(again).toMatchObject({ commandId: first.commandId, reused: true, owned: false, dispatch: "intended" });
+    expect(JSON.stringify(commandStore.commands.get(first.commandId))).toBe(before);
+  });
+});
+
 describe("allocation without creating", () => {
   it("answers none for a key nothing holds, and the protocol of one that is held, creating nothing", async () => {
     expect(await allocate({ idempotencyKey: "fresh", create: false })).toEqual({ protocol: "none" });
