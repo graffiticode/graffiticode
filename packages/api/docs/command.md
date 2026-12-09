@@ -45,6 +45,8 @@ A refused allocation writes none of them.
 - **One owner:** every takeover names the generation it saw, and Policy grants it only to the first. Duplicate wake hints and a racing sweep produce one owner; the rest are refused and skip.
 - The first takeover marks the intent `claimed` (`dispatch: { state: "claimed", at, claimedAt }`). Policy's summary of a deferred command carries `dispatch: "intended" | "claimed"`; an inline command's carries none.
 
+**Before turning it on.** The API service runs with Cloud Run's default CPU allocation, CPU only while a request is being processed, so a wake hint that runs after its answer may be starved, and the sweeper (up to a minute, then the run) becomes the usual dispatch. Turning `NONBLOCKING_COMMANDS` on needs one of these decided first: always-allocated CPU for the API, or a wake hint delivered as its own request (for example a task queue). Until then, version 2 is correct but slow to start.
+
 **Older Policy.** A Policy without D-4 ignores `dispatch` and allocates as for version 1: the requesting worker owns the command with a live lease, and no intent is echoed. The answer is still `202`; the wake hint then runs it at generation 1 without a takeover. Version 2 should be turned on only once Policy carries D-4, so that a crash before the hint runs is recovered as soon as the command is due.
 
 **Service scopes.** A scoped request under version 2 is checked and bound exactly as under version 1 (D-3), before anything is answered.
