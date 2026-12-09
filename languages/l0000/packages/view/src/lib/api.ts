@@ -25,26 +25,31 @@ export function dataGenerationsFor(search: string, id: string): DataGenerations 
   return { ...(generation ? { generation } : {}), ...(generations ? { generations } : {}) };
 }
 
-// Where a view through a connection loads its data when its host opened it
-// through the host's own attesting relay (installation boundary I4). A view
-// through a connection reads the user's stored result through Policy, which a
-// strict api grants only to a request carrying a frontend server's identity;
-// a browser has none. The host (the console) then opens the view through
+// Where a view loads its data and sends its recompiles when its host opened it
+// through the host's own attesting relay (installation boundary I4). A browser
+// has no service identity, and a strict api (I6) grants nothing Policy decides
+// to a request without one: no read through a connection, and no system
+// signature for an L0176 preview, on its first load or on any recompile after
+// an edit. The host (the console, the app) then opens the view through
 // itself, and the api's /form names the host's relay as `?url=`:
-// `<host>/api/view/data?id=…&connection=…`. The relay reads the api's /data
-// with the host's identity; this page sends it what it sends the api, the
-// user's token as Authorization included, and no service token ever reaches
-// the browser.
+// `<host>/api/view/data?id=…[&connection=…]`. The View loads its data there,
+// and posts each recompile to `<host>/api/view/compile`; the host forwards
+// both to the api with its own identity. The View sends the relay what it
+// sends the api, the user's token as Authorization included, so the user's
+// authorization is unchanged and no service token ever reaches the browser.
 //
-// Fetched only when it is exactly that: the relay path, on the `?origin=` host
+// Trusted only when it is exactly that: the relay path, on the `?origin=` host
 // the View already trusts with its form state (postMessage), for this id and
-// this connection, over https (http only on localhost). Anything else is the
-// api's /data, as before.
+// this view's connection (or none, for a view without one), over https (http
+// only on localhost). Anything else is the api, as before.
 export const ATTESTED_RELAY_PATH = "/api/view/data";
+export const ATTESTED_COMPILE_PATH = "/api/view/compile";
 
 export interface DataLoadSource extends DataGenerations {
   /** The relay's data endpoint, when the view is loaded through one; otherwise the api's /data. */
   endpoint?: string;
+  /** The relay's compile endpoint, beside it: recompiles go there too. */
+  compileEndpoint?: string;
 }
 
 const localHost = (hostname: string) => hostname === "localhost" || hostname === "127.0.0.1";
@@ -65,7 +70,8 @@ export function dataSourceFor(
   if (url.searchParams.get("id") !== id) return {};
   const out: DataLoadSource = {};
   if (url.pathname === ATTESTED_RELAY_PATH) {
-    if (!connection || url.searchParams.get("connection") !== connection || !origin) return {};
+    // This view's connection, or none for a view without one.
+    if ((url.searchParams.get("connection") ?? undefined) !== (connection || undefined) || !origin) return {};
     let host: URL;
     try {
       host = new URL(origin);
@@ -75,6 +81,7 @@ export function dataSourceFor(
     if (url.origin !== host.origin) return {};
     if (url.protocol !== "https:" && !(url.protocol === "http:" && localHost(url.hostname))) return {};
     out.endpoint = `${url.origin}${ATTESTED_RELAY_PATH}`;
+    out.compileEndpoint = `${url.origin}${ATTESTED_COMPILE_PATH}`;
   } else if (url.pathname !== "/data") {
     return {};
   }
@@ -124,8 +131,8 @@ export const getApiDataLoad = async ({
   if (publication) query.set("publication", publication);
   if (generation) query.set("generation", generation);
   if (generations) query.set("generations", generations);
-  // A relay serves only views through a connection (dataSourceFor).
-  const base = endpoint && connection ? endpoint : `${getApiUrl()}/data`;
+  // The host's relay when the view was opened through one (dataSourceFor).
+  const base = endpoint ?? `${getApiUrl()}/data`;
   const resp = await fetch(`${base}?${query}`, {
     headers: { Authorization: accessToken || "" },
   });
@@ -139,18 +146,23 @@ export const getApiDataLoad = async ({
 
 // `generation` is L0158's requested generation from the data URL: recompiles
 // stay in the namespace the initial load read (B4).
+// `compileEndpoint` is the host's attesting relay, when the view was opened
+// through one (dataSourceFor): same body, same headers, the user's token
+// included.
 export const postApiCompile = async ({
   accessToken,
   id,
   data,
   generation,
+  compileEndpoint,
 }: {
   accessToken?: string;
   id: string;
   data: any;
   generation?: string;
+  compileEndpoint?: string;
 }) => {
-  const resp = await fetch(`${getApiUrl()}/compile`, {
+  const resp = await fetch(compileEndpoint ?? `${getApiUrl()}/compile`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

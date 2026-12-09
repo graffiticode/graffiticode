@@ -6,16 +6,18 @@ export const compile = async ({
   id,
   data,
   generation,
+  compileEndpoint,
 }: {
   accessToken?: string;
   id: string;
   data: any;
   generation?: string;
+  compileEndpoint?: string;
 }) => {
   // Empty data → recompile the full id; otherwise recompile with the code id only.
   const index = Object.keys(data).length > 0 ? 1 : 2;
   id = id.split("+").slice(0, index).join("+");
-  return await postApiCompile({ accessToken, id, data, generation });
+  return await postApiCompile({ accessToken, id, data, generation, compileEndpoint });
 };
 
 export const getData = async ({

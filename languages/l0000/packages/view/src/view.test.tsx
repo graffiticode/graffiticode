@@ -629,6 +629,7 @@ describe("View", () => {
         ["no origin", `?id=item7&connection=conn-1&url=${encodeURIComponent(relayUrl({ id: "item7", connection: "conn-1" }))}`],
         ["no connection", `?id=item7&origin=${encodeURIComponent(CONSOLE)}&url=${encodeURIComponent(relayUrl({ id: "item7", connection: "conn-1" }))}`],
         ["another connection", `?id=item7&connection=conn-2&origin=${encodeURIComponent(CONSOLE)}&url=${encodeURIComponent(relayUrl({ id: "item7", connection: "conn-1" }))}`],
+        ["a relay url without the view's connection", `?id=item7&connection=conn-1&origin=${encodeURIComponent(CONSOLE)}&url=${encodeURIComponent(relayUrl({ id: "item7" }))}`],
         ["another id", `?id=item7&connection=conn-1&origin=${encodeURIComponent(CONSOLE)}&url=${encodeURIComponent(relayUrl({ id: "else", connection: "conn-1" }))}`],
         ["plain http", `?id=item7&connection=conn-1&origin=${encodeURIComponent("http://console.example.test")}&url=${encodeURIComponent("http://console.example.test/api/view/data?id=item7&connection=conn-1")}`],
         ["another path", `?id=item7&connection=conn-1&origin=${encodeURIComponent(CONSOLE)}&url=${encodeURIComponent(`${CONSOLE}/api/other?id=item7&connection=conn-1`)}`],
@@ -653,6 +654,114 @@ describe("View", () => {
       render(<Wrapper><View Form={CountingForm} /></Wrapper>);
       await waitFor(() => expect(lastData?.cells).toEqual({ A1: "2" }));
       expect(String(fetchSpy.mock.calls[0][0])).toBe(`${origin}/api/view/data?id=item8&connection=conn-1`);
+    });
+  });
+
+  // Installation boundary I4/I6: every recompile after an edit goes through the host's
+  // attesting relay when the view was opened through one. Under a strict api, a
+  // recompile from the browser has no frontend identity, so the api sends L0176 no
+  // gateway identity and no I3p preview context and the result is never
+  // system-signed; through the relay it carries the host's identity and is.
+  describe("recompiles through the host's attesting relay (I4)", () => {
+    const HOST = "https://console.example.test";
+    const relay = (q: Record<string, string>) => `${HOST}/api/view/data?${new URLSearchParams(q)}`;
+    function strictCompileWorld() {
+      const api: { path: string; body?: any; authorization?: string; storageType?: string; identity?: string }[] = [];
+      const strictApi = async (url: URL, init: any, identity?: string) => {
+        const headers = init?.headers ?? {};
+        const body = init?.body ? JSON.parse(init.body) : undefined;
+        api.push({ path: url.pathname, body, authorization: headers.authorization ?? headers.Authorization, storageType: headers["x-graffiticode-storage-type"], identity });
+        if (url.pathname === "/compile") {
+          // System-signed only with a verified frontend's identity.
+          return { json: async () => ({ status: "success", data: { ...(body?.data ?? {}), signed: identity === "host-id-token" } }) };
+        }
+        return { json: async () => ({ status: "success", data: { cells: { A1: "0" }, signed: identity === "host-id-token" } }) };
+      };
+      const fetchSpy = vi.fn(async (input: string, init?: any) => {
+        const url = new URL(String(input));
+        if (init?.headers) delete init.headers["X-Caller-Identity"]; // a browser has no service identity
+        if (url.origin === HOST && url.pathname === "/api/view/compile") {
+          return strictApi(new URL("https://api.graffiticode.org/compile"), init, "host-id-token");
+        }
+        if (url.origin === HOST && url.pathname === "/api/view/data") {
+          return strictApi(new URL(`https://api.graffiticode.org/data${url.search}`), init, "host-id-token");
+        }
+        return strictApi(url, init);
+      });
+      vi.stubGlobal("fetch", fetchSpy as any);
+      return { fetchSpy, api };
+    }
+    const edit = async () => {
+      act(() => apply({ type: "update", args: { cells: { A1: "1" } } }));
+      await tick(30);
+    };
+
+    test("strict: a recompile from the browser to the api goes without identity and isn't system-signed", async () => {
+      setSearch("?id=item9&access_token=user-token");
+      const { api } = strictCompileWorld();
+      const View = await loadView();
+      render(<Wrapper><View Form={CountingForm} /></Wrapper>);
+      await waitFor(() => expect(lastData?.cells).toEqual({ A1: "0" }));
+      await edit();
+      const compiles = api.filter((c) => c.path === "/compile");
+      expect(compiles.length).toBeGreaterThan(0);
+      expect(compiles.every((c) => c.identity === undefined)).toBe(true);
+      await waitFor(() => expect(lastData?.signed).toBe(false));
+    });
+
+    test("strict: through the relay, a preview without a connection loads and recompiles signed, with the user's token", async () => {
+      const url = relay({ id: "item9", generation: "g158" });
+      setSearch(`?id=item9&access_token=user-token&origin=${encodeURIComponent(HOST)}&url=${encodeURIComponent(url)}`);
+      const { fetchSpy, api } = strictCompileWorld();
+      const View = await loadView();
+      render(<Wrapper><View Form={CountingForm} /></Wrapper>);
+      await waitFor(() => expect(lastData?.signed).toBe(true));
+      await edit();
+      await waitFor(() => expect(lastData?.cells).toEqual({ A1: "1" }));
+      expect(lastData?.signed).toBe(true);
+      const browser = fetchSpy.mock.calls.map(([u, init]) => ({ url: new URL(String(u)), init }));
+      const posts = browser.filter((c) => c.init?.method === "POST");
+      expect(posts.length).toBeGreaterThan(0);
+      expect(posts.every((c) => `${c.url.origin}${c.url.pathname}` === `${HOST}/api/view/compile`)).toBe(true);
+      // Nothing went to the api from the browser.
+      expect(browser.every((c) => c.url.origin === HOST)).toBe(true);
+      const compiles = api.filter((c) => c.path === "/compile");
+      expect(compiles.every((c) => c.identity === "host-id-token" && c.authorization === "user-token" && c.storageType === "persistent")).toBe(true);
+      expect(compiles.every((c) => c.body.generation === "g158" && c.body.id === "item9")).toBe(true);
+    });
+
+    test("through a connection's relay, recompiles go through it too, and never name the connection", async () => {
+      const url = relay({ id: "item10", connection: "conn-1" });
+      setSearch(`?id=item10&connection=conn-1&access_token=user-token&origin=${encodeURIComponent(HOST)}&url=${encodeURIComponent(url)}`);
+      const { fetchSpy, api } = strictCompileWorld();
+      const View = await loadView();
+      render(<Wrapper><View Form={CountingForm} /></Wrapper>);
+      await waitFor(() => expect(lastData?.cells).toEqual({ A1: "0" }));
+      await edit();
+      const posts = fetchSpy.mock.calls.filter(([, init]) => init?.method === "POST").map(([u, init]) => ({ url: String(u), body: JSON.parse(init.body) }));
+      expect(posts.length).toBeGreaterThan(0);
+      expect(posts.every((p) => p.url === `${HOST}/api/view/compile` && !("connectionId" in p.body) && !p.url.includes("connection"))).toBe(true);
+      expect(api.filter((c) => c.path === "/compile").every((c) => c.identity === "host-id-token")).toBe(true);
+    });
+
+    test("an untrusted relay url sends recompiles to the api, as before", async () => {
+      for (const [label, origin, url] of [
+        ["another origin", HOST, "https://evil.example/api/view/data?id=item11"],
+        ["no origin", "", relay({ id: "item11" })],
+        ["plain http", "http://console.example.test", "http://console.example.test/api/view/data?id=item11"],
+      ] as const) {
+        cleanup();
+        setSearch(`?id=item11${origin ? `&origin=${encodeURIComponent(origin)}` : ""}&url=${encodeURIComponent(url)}`);
+        const { fetchSpy } = stubApi({ stored: { cells: { A1: "3" } } });
+        const View = await loadView();
+        render(<Wrapper><View Form={CountingForm} /></Wrapper>);
+        await waitFor(() => expect(lastData?.cells).toEqual({ A1: "3" }));
+        act(() => apply({ type: "update", args: { cells: { A1: "4" } } }));
+        await tick(20);
+        const posts = fetchSpy.mock.calls.filter(([u]) => String(u).includes("/compile")).map(([u]) => String(u));
+        expect(posts.length, label).toBeGreaterThan(0);
+        expect(posts.every((u) => u === "http://localhost:3100/compile" || u === "https://api.graffiticode.org/compile"), label).toBe(true);
+      }
     });
   });
 
