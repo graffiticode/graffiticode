@@ -1114,18 +1114,20 @@ test("the api requires Policy's I-preview-context, and isn't promoted while a re
 });
 
 // D-3 (docs/service-scope-contract.md): Policy's D-3-code milestone is #582's
-// merge, the inert scoped route. It is no floor: rolling Policy back below it
-// is a reviewed --below-baseline rollback, not refused, since nothing scoped
-// exists while SERVICE_SCOPES is off. The api, which sends scoped requests to
-// that route, requires it. Activation's D-3-scopes floors and SERVICE_SCOPES
-// come later, with their own approval.
+// merge, the inert scoped route. It is no floor, but the api requires it
+// (#585 sends scoped requests there), and that requirement holds Policy at it
+// from the moment deploy.json carries it, before any new api is released: a
+// Policy candidate below it isn't promoted, and no rollback below it is made,
+// --below-baseline or not. Recovery is forward, at or above D-3-code.
+// Activation's D-3-scopes floors and SERVICE_SCOPES come later, with their
+// own approval.
 const D3_CODE = "4be1e8e10ce5e4a47c02d26276505485194bec32";
 const d3History = {
   git: {
     isAncestor: async (base, commit) => commit === base || (commit === D3_CODE && await i3pHistory.git.isAncestor(base, I_PREVIEW_CONTEXT)) || (commit !== D3_CODE && await i3pHistory.git.isAncestor(base, commit)),
   },
 };
-test("Policy's D-3-code milestone is #582's merge, no floor; the api requires it; SERVICE_SCOPES and D-3-scopes wait for activation", async t => {
+test("Policy's D-3-code milestone is #582's merge, no floor; the api requires it; SERVICE_SCOPES and D-3-scopes wait for activation", async () => {
   const raw = JSON.parse(await readFile(new URL("../../../deploy.json", import.meta.url), "utf8"));
   assert.deepEqual(raw.services.policy.baselines.filter(b => b.milestone === "D-3-code"), [{ milestone: "D-3-code", commit: D3_CODE }]);
   for (const [name, service] of Object.entries(raw.services)) {
@@ -1134,25 +1136,51 @@ test("Policy's D-3-code milestone is #582's merge, no floor; the api requires it
   }
   const root = new URL("../../../", import.meta.url).pathname;
   const policy = await loadConfig({ ...parseArgs(["--plan"]), service: "policy" }, root, {});
-  assert.deepEqual(policy.requiredBy.filter(r => r.milestone === "D-3-code").map(r => r.service), ["api"]);
-  // Not a floor: Policy below it is still released, and rolled back to only
-  // with --below-baseline and a verified-off switch.
-  const guarded = withBaselines([{ milestone: "D-3-code", commit: D3_CODE }]);
-  const fresh = await harness(t);
-  assert.equal((await release(guarded, { ...source, commit: I_PREVIEW_CONTEXT }, { ...fresh.deps, ...d3History })).status, "released");
+  assert.deepEqual(policy.requiredBy.filter(r => r.milestone === "D-3-code"), [{ service: "api", milestone: "D-3-code", commit: D3_CODE }]);
+  assert.ok(!policy.config.baselines.some(b => b.milestone === "D-3-code" && b.floor === true));
+});
+
+// Policy as the repository's deploy.json loads it: its D-3-code baseline and
+// the api's requirement of it, with the fixture's service and the histories.
+const d3Policy = async () => {
+  const root = new URL("../../../", import.meta.url).pathname;
+  const loaded = await loadConfig({ ...parseArgs(["--plan"]), service: "policy" }, root, {});
+  return { ...withBaselines(loaded.config.baselines.filter(b => b.milestone === "D-3-code")), requiredBy: loaded.requiredBy.filter(r => r.milestone === "D-3-code") };
+};
+test("the api's D-3-code requirement holds Policy at it: no promotion below, no rollback below, --below-baseline or not", async t => {
+  const required = await d3Policy();
+  // A rollback target below D-3-code (Policy's live revision before it).
   const h = await harness(t);
-  await release(context, { ...source, commit: I_PREVIEW_CONTEXT }, h.deps);
-  const latest = await release(context, { ...source, commit: D3_CODE }, h.deps);
-  await assert.rejects(rollback(guarded, latest, { ...h.deps, ...d3History, switchState: switchOff }), /below the D-3-code milestone/);
-  assert.equal((await rollback(guarded, latest, { ...h.deps, ...d3History, allowBelowBaseline: true, switchState: switchOff })).status, "rolled-back");
-  // The api isn't promoted while a reachable Policy is below it.
+  const first = await release(context, { ...source, commit: I_PREVIEW_CONTEXT }, h.deps);
+  const latest = await release(required, { ...source, commit: D3_CODE }, { ...h.deps, ...d3History });
+  assert.equal(latest.previousTraffic[first.revision], 100);
+  const before = h.calls.length;
+  for (const allowBelowBaseline of [false, true]) {
+    await assert.rejects(rollback(required, latest, { ...h.deps, ...d3History, allowBelowBaseline, switchState: switchOff }),
+      new RegExp(`${first.revision} is below the D-3-code milestone, which api requires; refusing, with no override\\. Roll forward`));
+  }
+  assert.ok(!h.calls.slice(before).some(c => c.includes("update-traffic")));
+  // A fresh Policy below it is built but never promoted.
+  const fresh = await harness(t);
+  await assert.rejects(release(required, { ...source, commit: I_PREVIEW_CONTEXT }, { ...fresh.deps, ...d3History }), /is below the D-3-code milestone, which api requires\. Not promoted/);
+  assert.equal(promotions(fresh).length, 0);
+  assert.equal(fresh.getReceipt().failedAt, "candidate");
+  // Forward recovery: a release at or above D-3-code is promoted, and a
+  // rollback to a revision at it goes ahead.
+  const again = await release(required, { ...source, commit: D3_CODE }, { ...h.deps, ...d3History });
+  assert.equal(again.status, "released");
+  assert.equal((await rollback(required, again, { ...h.deps, ...d3History })).status, "rolled-back");
+});
+
+// The api isn't promoted while a reachable Policy is below D-3-code.
+test("the api isn't promoted while a reachable Policy is below D-3-code", async t => {
   const requiring = { ...context, requires: [{ service: "policy", cloudService: "policy", project: "graffiticode", region: "us-central1", milestone: "D-3-code", commit: D3_CODE }] };
-  const a = await harness(t);
+  const h = await harness(t);
   const services = { policy: { "policy-d3": { commit: D3_CODE, percent: 100 }, "policy-old": { commit: I_PREVIEW_CONTEXT, tag: "old" } } };
-  const cloud = withServices(a, services);
-  await assert.rejects(release(requiring, source, { ...a.deps, cloud, ...d3History }), /Requires policy at its D-3-code milestone, but policy-old is reachable below it\. Not promoted/);
+  const cloud = withServices(h, services);
+  await assert.rejects(release(requiring, source, { ...h.deps, cloud, ...d3History }), /Requires policy at its D-3-code milestone, but policy-old is reachable below it\. Not promoted/);
   delete services.policy["policy-old"];
-  assert.equal((await release(requiring, source, { ...a.deps, cloud, ...d3History })).status, "released");
+  assert.equal((await release(requiring, source, { ...h.deps, cloud, ...d3History })).status, "released");
 });
 
 test("Policy requires Broker's C5d-refusal and I-installations, resolved both ways from the repository's deploy.json", async () => {
