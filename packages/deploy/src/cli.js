@@ -126,6 +126,7 @@ Requires Node 22+, git, tar, gcloud, and an existing provisioned Cloud Run servi
         console.log(`  reachable with ${config.contractMinimum.env} ${p.problem === "missing" ? "unset" : p.problem === "unreadable" ? "unreadable" : `=${p.value}`} (${p.problem}): ${p.revision}`);
       }
       for (const p of result.requires ?? []) console.log(`  requires ${p.service} at ${p.milestone}, but reachable below it: ${p.below.join(", ")}`);
+      for (const p of result.agreements ?? []) console.log(`  ${p.service} reachable with ${p.variable} from ${p.runs}, not the agreed ${p.expected} (I-1): ${p.revision}`);
       for (const p of result.network ?? []) console.log(`  reachable without the network controls (${p.problems.join(", ")}): ${p.revision}`);
       for (const p of result.profiles ?? []) {
         if (p.state !== "bound" && p.state !== "none") console.log(`  reachable with a${p.state === "partial" ? " partial profile binding" : "n unreadable environment"}: ${p.revision}`);

@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs, loadConfig, SETTINGS } from "../src/config.js";
 import { included, snapshot } from "../src/snapshot.js";
 import { run, streamOutput } from "../src/process.js";
-import { release, rollback, flagGenerationProblems, unmanagedFlagProblems, traffic, buildConfig, deployArgs, smokeCheck, verifyCandidate, waitForBuild, staleTags, retireTags, meetsMilestone, belowBaseline, releaseCheck, approveReleased, networkProblems, networkEnv, METADATA_ONLY, NETWORK_ENV, forbiddenEnvProblems, promote, networkHash, pinnedSecretsValue, pinnedSecretsProblems } from "../src/release.js";
+import { release, rollback, flagGenerationProblems, unmanagedFlagProblems, traffic, buildConfig, deployArgs, smokeCheck, verifyCandidate, waitForBuild, staleTags, retireTags, meetsMilestone, belowBaseline, releaseCheck, approveReleased, networkProblems, networkEnv, METADATA_ONLY, NETWORK_ENV, forbiddenEnvProblems, promote, networkHash, pinnedSecretsValue, pinnedSecretsProblems, agreementProblems, mountedReference } from "../src/release.js";
 import { createRevisionClient, decodeFields, encodeFields, reachableProblems, retainedTags } from "../src/revisions.js";
 import { bindingEnv, bindingLabel, revisionBinding } from "../src/profile.js";
 
@@ -1235,7 +1235,7 @@ test("the api requires Policy's I-installations-2, resolved both ways from the r
   assert.deepEqual(policy.requiredBy.filter(r => r.milestone === "I-installations-2").map(r => r.service), ["api"]);
   // The registry is pinned and lenient identity is on, for I3–I6 only.
   const raw = JSON.parse(await readFile(new URL("../../../deploy.json", import.meta.url), "utf8"));
-  assert.equal(raw.services.api.secrets.INSTALLATION_REGISTRY, "installation-registry:1");
+  assert.equal(raw.services.api.secrets.INSTALLATION_REGISTRY, "installation-registry:2");
   assert.equal(raw.services.api.env.INSTALLATION_IDENTITY_LENIENT, "1");
   // I3p: Policy reads a system preview with no preview context as
   // Graffiticode's only while lenient; every pinned L0176 sends none.
@@ -2686,4 +2686,191 @@ test("legacy unreadable metadata keeps working when no profile evidence exists",
   const rolled = await rollback(context, r, h.deps);
   assert.equal(rolled.status, "rolled-back");
   assert.equal(rolled.rolledBackToProfiles, undefined);
+});
+
+// I-1 (docs/installation-boundary-plan.md): api, policy and auth pin one
+// version of the installation registry. deploy.json's `agreements` names
+// them; loadConfig refuses deploy.json that disagrees, each release refuses a
+// candidate that doesn't mount the agreed version, and release-check fails
+// while any reachable revision of any of them runs another.
+const REGISTRY = { variable: "INSTALLATION_REGISTRY", secret: "installation-registry" };
+const I_AUTH_INSTALLATIONS = "7047dd1012cce39b8678b478382a154c3bacbdb3";
+
+test("the repository's api, policy and auth agree on installation-registry:2, and auth's floor is I5's merge", async () => {
+  const root = new URL("../../../", import.meta.url).pathname;
+  for (const service of ["api", "policy", "auth"]) {
+    const loaded = await loadConfig({ ...parseArgs(["--plan"]), service }, root, {});
+    assert.equal(loaded.config.secrets.INSTALLATION_REGISTRY, "installation-registry:2", service);
+    assert.deepEqual(loaded.agreements.map(a => [a.variable, a.secret, a.version, a.members.map(m => m.service)]),
+      [["INSTALLATION_REGISTRY", "installation-registry", "2", ["policy", "auth", "api"]]], service);
+  }
+  const auth = await loadConfig({ ...parseArgs(["--plan"]), service: "auth" }, root, {});
+  assert.deepEqual(auth.config.baselines.at(-1), { milestone: "I-auth-installations", commit: I_AUTH_INSTALLATIONS, floor: true });
+  // The registry's references are auth's own mounts (the act-as secret and
+  // internal key auth already reads), so PINNED_SECRETS resolves them.
+  assert.equal(auth.config.secrets.ACT_AS_GRANT_SECRET, "act-as-grant-secret:1");
+  assert.equal(auth.config.secrets.INTERNAL_API_KEY, "auth-internal-api-key:2");
+  const broker = await loadConfig({ ...parseArgs(["--plan"]), service: "broker" }, root, {});
+  assert.deepEqual(broker.agreements, []);
+});
+
+const agreementConfig = async (t, services, agreements = [{ ...REGISTRY, services: Object.keys(services) }]) => {
+  const root = await mkdtemp(path.join(tmpdir(), "deploy-agreement-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const raw = {
+    version: 1,
+    environments: { production: { project: "graffiticode", region: "us-central1" } },
+    agreements,
+    services: Object.fromEntries(Object.entries(services).map(([name, secrets]) => [name, { ...config, service: name, secrets: { KEY: "key:3", ...secrets } }])),
+  };
+  await writeFile(path.join(root, "deploy.json"), JSON.stringify(raw));
+  return service => loadConfig({ ...parseArgs(["--plan"]), service }, root, {});
+};
+
+test("deploy.json whose members pin different registry versions is refused for every member, naming each pin", async t => {
+  const load = await agreementConfig(t, {
+    policy: { INSTALLATION_REGISTRY: "installation-registry:2" },
+    auth: { INSTALLATION_REGISTRY: "installation-registry:2" },
+    api: { INSTALLATION_REGISTRY: "installation-registry:1" },
+  });
+  for (const service of ["policy", "auth", "api"]) {
+    await assert.rejects(load(service), /policy, auth, api must pin the same version of installation-registry \(I-1\): policy pins installation-registry:2, auth pins installation-registry:2, api pins installation-registry:1/, service);
+  }
+});
+
+test("an agreement's member must mount the variable from a numbered version of its secret; other services are unaffected", async t => {
+  const missing = await agreementConfig(t, { policy: { INSTALLATION_REGISTRY: "installation-registry:2" }, auth: {}, api: { INSTALLATION_REGISTRY: "installation-registry:2" } });
+  await assert.rejects(missing("api"), /auth must mount INSTALLATION_REGISTRY from a numbered version of installation-registry \(agreement, I-1\), not nothing/);
+  const other = await agreementConfig(t, { policy: { INSTALLATION_REGISTRY: "other-registry:2" }, api: { INSTALLATION_REGISTRY: "installation-registry:2" } });
+  await assert.rejects(other("api"), /policy must mount INSTALLATION_REGISTRY from a numbered version of installation-registry \(agreement, I-1\), not other-registry:2/);
+  const outside = await agreementConfig(t, { policy: { INSTALLATION_REGISTRY: "installation-registry:2" }, api: { INSTALLATION_REGISTRY: "installation-registry:2" }, broker: {} },
+    [{ ...REGISTRY, services: ["policy", "api"] }]);
+  assert.deepEqual((await outside("broker")).agreements, []);
+  assert.deepEqual((await outside("api")).agreements[0].version, "2");
+  for (const agreements of [[], [{ ...REGISTRY, services: ["api"] }], [{ ...REGISTRY, services: ["api", "api"] }], [{ ...REGISTRY, services: ["api", "nobody"] }], [{ ...REGISTRY, services: ["api", "policy"], extra: 1 }]]) {
+    const bad = await agreementConfig(t, { policy: { INSTALLATION_REGISTRY: "installation-registry:2" }, api: { INSTALLATION_REGISTRY: "installation-registry:2" } }, agreements);
+    await assert.rejects(bad("api"), /agreement/, JSON.stringify(agreements));
+  }
+});
+
+// Cloud Run as seen by release-check for the agreement's members: each
+// revision mounts the registry at `ref` (or nothing), with PINNED_SECRETS
+// only when `pinned` (revisions released before decision A carry none).
+const registryRevision = ({ ref, pinned = true, containers = 1 }) => {
+  /** @type {any[]} */
+  const env = ref ? [{ name: "INSTALLATION_REGISTRY", valueFrom: { secretKeyRef: { name: ref.split(":")[0], key: ref.split(":")[1] } } }] : [];
+  if (pinned && ref) env.push({ name: "PINNED_SECRETS", value: JSON.stringify({ INSTALLATION_REGISTRY: ref }) });
+  return { metadata: { labels: {} }, spec: { containers: Array.from({ length: containers }, () => ({ env })) } };
+};
+const withRegistry = (base, services) => async (args, ...rest) => {
+  if (args[1] === "services" && args[2] === "describe" && services[args[3]]) {
+    return { status: { traffic: Object.entries(services[args[3]]).map(([revisionName, r]) => ({ revisionName, ...(r.percent ? { percent: r.percent } : {}), ...(r.tag ? { tag: r.tag } : {}) })) } };
+  }
+  if (args[1] === "revisions" && args[2] === "describe") {
+    for (const revs of Object.values(services)) {
+      if (revs[args[3]]) return revs[args[3]].revision ?? registryRevision(revs[args[3]]);
+    }
+  }
+  return base(args, ...rest);
+};
+const agreed = (version = "2") => ({
+  ...context,
+  config: { ...config, secrets: { ...config.secrets, INSTALLATION_REGISTRY: `installation-registry:${version}` } },
+  agreements: [{ ...REGISTRY, version, members: ["policy", "auth", "api"].map(service => ({ service, cloudService: service, version })) }],
+});
+const unreachable = async () => { throw new Error("no other cloud call expected"); };
+
+test("release-check: every member's reachable revisions on the agreed version pass; a revision from before PINNED_SECRETS is read by its mount", async () => {
+  const services = {
+    policy: { "policy-2": { ref: "installation-registry:2", percent: 100 } },
+    auth: { "auth-2": { ref: "installation-registry:2", percent: 100 } },
+    api: { "api-2": { ref: "installation-registry:2", percent: 100 }, "api-2-early": { ref: "installation-registry:2", pinned: false, tag: "early" } },
+  };
+  assert.deepEqual(await agreementProblems(agreed(), { cloud: withRegistry(unreachable, services) }), []);
+  assert.equal(mountedReference(registryRevision({ ref: "installation-registry:2", pinned: false }), REGISTRY), "installation-registry:2");
+});
+
+test("release-check, mixed rollout: Policy on :2 while the api still serves :1 and auth mounts no registry fails, naming each revision", async () => {
+  const services = {
+    policy: { "policy-2": { ref: "installation-registry:2", percent: 100 } },
+    auth: { "auth-old": { percent: 100 } },
+    api: { "api-1": { ref: "installation-registry:1", percent: 100 } },
+  };
+  const problems = await agreementProblems(agreed(), { cloud: withRegistry(unreachable, services) });
+  assert.deepEqual(problems.map(p => [p.service, p.revision, p.runs]), [["auth", "auth-old", "no mount"], ["api", "api-1", "installation-registry:1"]]);
+  assert.ok(problems.every(p => p.expected === "installation-registry:2" && p.variable === "INSTALLATION_REGISTRY"));
+});
+
+test("release-check: a tagged older revision on :1 fails while it stays reachable, and passes once its tag is retired", async () => {
+  const services = {
+    policy: { "policy-2": { ref: "installation-registry:2", percent: 100 }, "policy-1": { ref: "installation-registry:1", tag: "old" } },
+    auth: { "auth-2": { ref: "installation-registry:2", percent: 100 } },
+    api: { "api-2": { ref: "installation-registry:2", percent: 100 } },
+  };
+  const cloud = withRegistry(unreachable, services);
+  assert.deepEqual((await agreementProblems(agreed(), { cloud })).map(p => [p.service, p.revision, p.runs]), [["policy", "policy-1", "installation-registry:1"]]);
+  delete services.policy["policy-1"];
+  assert.deepEqual(await agreementProblems(agreed(), { cloud }), []);
+});
+
+test("release-check: an unreadable revision, or containers mounting different versions, fails", async () => {
+  const split = registryRevision({ ref: "installation-registry:2" });
+  split.spec.containers.push({ env: [{ name: "INSTALLATION_REGISTRY", valueFrom: { secretKeyRef: { name: "installation-registry", key: "1" } } }] });
+  const services = {
+    policy: { "policy-split": { revision: split, percent: 100 } },
+    auth: { "auth-blank": { revision: { metadata: {} }, percent: 100 } },
+    api: { "api-2": { ref: "installation-registry:2", percent: 100 } },
+  };
+  const problems = await agreementProblems(agreed(), { cloud: withRegistry(unreachable, services) });
+  assert.deepEqual(problems.map(p => [p.revision, p.runs]), [["policy-split", "containers disagree"], ["auth-blank", "unreadable"]]);
+});
+
+test("releaseCheck reports agreement problems and isn't ok until every member agrees", async t => {
+  const h = await harness(t);
+  /** @type {any} */
+  const services = {
+    policy: { "policy-2": { ref: "installation-registry:2", percent: 100 } },
+    auth: { "auth-1": { ref: "installation-registry:1", percent: 100 } },
+  };
+  const ctx = { ...agreed(), agreements: [{ ...REGISTRY, version: "2", members: ["policy", "auth"].map(service => ({ service, cloudService: service, version: "2" })) }] };
+  const check = await releaseCheck(ctx, { ...h.deps, git: undefined, cloud: withRegistry(h.deps.cloud, services) });
+  assert.equal(check.ok, false);
+  assert.deepEqual(check.agreements.map(p => [p.service, p.revision, p.runs]), [["auth", "auth-1", "installation-registry:1"]]);
+  services.auth = { "auth-2": { ref: "installation-registry:2", percent: 100 } };
+  const after = await releaseCheck(ctx, { ...h.deps, git: undefined, cloud: withRegistry(h.deps.cloud, services) });
+  assert.deepEqual(after.agreements, []);
+  assert.equal(after.ok, true);
+});
+
+test("a release is promoted in the mixed window: only the candidate must mount the agreed version", async t => {
+  const h = await harness(t);
+  // Policy and auth still run :1; this release moves the api to :2.
+  const services = { policy: { "policy-1": { ref: "installation-registry:1", percent: 100 } }, auth: { "auth-1": { ref: "installation-registry:1", percent: 100 } } };
+  const receipt = await release(agreed(), source, { ...h.deps, cloud: withRegistry(h.deps.cloud, services) });
+  assert.equal(receipt.status, "released");
+  assert.equal(mountedReference(await h.deps.cloud(["run", "revisions", "describe", receipt.revision]), REGISTRY), "installation-registry:2");
+});
+
+test("a candidate that doesn't mount the agreed version is never promoted, whatever its PINNED_SECRETS says", async t => {
+  const h = await harness(t);
+  // deploy.json mounts :2, but the agreement says :3 (as if the members had
+  // moved on): the candidate is refused by the agreement itself.
+  const ctx = { ...agreed("2"), agreements: [{ ...REGISTRY, version: "3", members: ["policy", "auth", "api"].map(service => ({ service, cloudService: service, version: "3" })) }] };
+  await assert.rejects(release(ctx, source, h.deps), /mounts INSTALLATION_REGISTRY from installation-registry:2, not installation-registry:3, the version policy, auth, api agree on \(I-1\)\. Not promoted/);
+  assert.equal(h.getReceipt().failedAt, "candidate");
+});
+
+test("a rollback to a revision on the previous registry version isn't refused (it stays strict), but release-check reports it", async t => {
+  const h = await harness(t);
+  const ctx = agreed();
+  const services = { policy: { "policy-2": { ref: "installation-registry:2", percent: 100 } }, auth: { "auth-2": { ref: "installation-registry:2", percent: 100 } } };
+  const cloud = withRegistry(h.deps.cloud, services);
+  const receipt = await release(ctx, source, { ...h.deps, cloud });
+  assert.equal(receipt.status, "released");
+  // api-old, the rollback target, mounted :1.
+  h.revisions.set("api-old", registryRevision({ ref: "installation-registry:1" }));
+  assert.equal((await rollback(ctx, receipt, { ...h.deps, cloud })).status, "rolled-back");
+  const check = await releaseCheck(ctx, { ...h.deps, git: undefined, cloud });
+  assert.equal(check.ok, false);
+  assert.ok(check.agreements.some(p => p.service === "api" && p.revision === "api-old" && p.runs === "installation-registry:1"), JSON.stringify(check.agreements));
 });
