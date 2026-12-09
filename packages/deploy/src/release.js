@@ -442,6 +442,17 @@ async function candidateChecks(context, revision, deps, receipt) {
   // inherited map never establishes a binding (decision A).
   const pinned = await pinnedSecretsProblems(context, revision, { cloud });
   requireValue(pinned.length === 0, `Candidate ${revision} ${pinned.join("; ")}. Not promoted.`);
+  // I-1: the candidate mounts each agreement's agreed version. Only the
+  // candidate: the other members are released one at a time, so they may
+  // still run the previous version (release-check reports that).
+  if (context.agreements?.length) {
+    const described = await cloud(["run", "revisions", "describe", revision]);
+    const unagreed = context.agreements
+      .map(a => ({ a, runs: mountedReference(described, a) }))
+      .filter(({ a, runs }) => runs !== `${a.secret}:${a.version}`);
+    requireValue(unagreed.length === 0, `Candidate ${revision} ${unagreed.map(({ a, runs }) =>
+      `mounts ${a.variable} from ${runs}, not ${a.secret}:${a.version}, the version ${a.members.map(m => m.service).join(", ")} agree on (I-1)`).join("; ")}. Not promoted.`);
+  }
   // A candidate that inherited a forbidden variable from the service's
   // template (one not listed in removeEnv) is never promoted.
   const forbidden = await forbiddenEnvProblems(context, [revision], { cloud });
@@ -783,6 +794,44 @@ export async function forbiddenEnvProblems(context, names, { cloud }) {
 const describeForbidden = problems => problems.map(p =>
   `${p.revision} ${p.problem === "unreadable" ? "has no readable environment" : `carries forbidden ${p.env.join(", ")}`}`).join("; ");
 
+// The version of an agreement's secret a revision mounts as its variable
+// (installation boundary, I-1), read from the mount itself
+// (valueFrom.secretKeyRef), which is what the service reads: a revision made
+// before PINNED_SECRETS (decision A) is read the same way. "<secret>:<key>",
+// or why there is none: "no mount", "unreadable", or "containers disagree".
+export function mountedReference(revision, { variable }) {
+  const containers = revision?.spec?.containers;
+  if (!Array.isArray(containers) || containers.length === 0) return "unreadable";
+  const found = new Set(containers.map(c => {
+    const ref = (c.env ?? []).find(e => e?.name === variable)?.valueFrom?.secretKeyRef;
+    return ref ? `${ref.name}:${ref.key}` : "no mount";
+  }));
+  return found.size === 1 ? [...found][0] : "containers disagree";
+}
+
+// Every reachable revision, serving or tagged, of every member of each of this
+// service's agreements, that doesn't mount the agreed version: the services
+// pinned in deploy.json (which loadConfig holds to one version) and the
+// versions their reachable revisions run must not differ (I-1). During a
+// coordinated rollout this is expected, and reported, until the last member
+// is released and older tags retired.
+export async function agreementProblems(context, { cloud }) {
+  const problems = [];
+  for (const agreement of context.agreements ?? []) {
+    const expected = `${agreement.secret}:${agreement.version}`;
+    for (const member of agreement.members) {
+      const service = await cloud(["run", "services", "describe", member.cloudService]);
+      for (const name of reachableRevisions(service)) {
+        const runs = mountedReference(await cloud(["run", "revisions", "describe", name]), agreement);
+        if (runs !== expected) problems.push({ service: member.service, revision: name, variable: agreement.variable, expected, runs });
+      }
+    }
+  }
+  return problems;
+}
+export const describeAgreements = problems => problems.map(p =>
+  `${p.service} ${p.revision} runs ${p.variable} from ${p.runs}, not the agreed ${p.expected}`).join("; ");
+
 // Every revision a service's traffic can reach: serving, or kept by a tag.
 export const reachableRevisions = service => [...new Set((service.status?.traffic || []).map(t => t.revisionName).filter(Boolean))];
 
@@ -891,6 +940,8 @@ export async function releaseCheck(context, { cloud, git, revisions = undefined 
     ...(config.forbiddenEnv ? { forbiddenEnv: await forbiddenEnvProblems(context, reachableRevisions(service), { cloud }) } : {}),
     // Each required service's reachable revisions meet the milestone this one needs.
     ...(context.requires?.length ? { requires: await requirementProblems(context, { cloud, git }) } : {}),
+    // I-1: every member's reachable revisions mount the agreed version.
+    ...(context.agreements?.length ? { agreements: await agreementProblems(context, { cloud }) } : {}),
     // Each reachable revision's own profile binding, read from Cloud Run.
     // Read for every service: a binding stays enforced if profileHealth is removed.
     profiles: await profileBindings(reachableRevisions(service), { cloud }),
@@ -904,8 +955,9 @@ export async function releaseCheck(context, { cloud, git, revisions = undefined 
   const networkOk = (result.network ?? []).length === 0;
   const forbiddenOk = (result.forbiddenEnv ?? []).length === 0;
   const requiresOk = (result.requires ?? []).length === 0;
+  const agreementsOk = (result.agreements ?? []).length === 0;
   const profilesOk = (result.profiles ?? []).every(p => p.state === "bound" || p.state === "none" || (p.state === "unreadable" && !profiled));
-  return { ...result, ok: result.staleTags.length === 0 && result.belowBaseline.length === 0 && pinnedOk && minimumOk && networkOk && forbiddenOk && requiresOk && profilesOk };
+  return { ...result, ok: result.staleTags.length === 0 && result.belowBaseline.length === 0 && pinnedOk && minimumOk && networkOk && forbiddenOk && requiresOk && agreementsOk && profilesOk };
 }
 
 // Approves an already-released revision of a pinnable service from its

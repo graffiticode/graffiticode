@@ -255,5 +255,40 @@ export async function loadConfig(options, cwd = process.cwd(), env = process.env
       if (r.service === service) requiredBy.push({ service: other, milestone: r.milestone, commit: r.commit });
     }
   }
-  return { root: path.dirname(filename), config, service, environment: options.env, unresolved: [...new Set(unresolved)], configHash: hash(JSON.stringify(config)), requires, requiredBy };
+  // Version agreements (installation boundary, I-1): deploy.json's top-level
+  // `agreements` names services that must pin the same version of a secret
+  // for a variable ({ variable, secret, services }). For each agreement this
+  // service is in, every member must mount the variable from a numbered
+  // version of that secret, all the same: deploy.json that disagrees is
+  // refused here, before anything is built or checked. Releases and
+  // release-check then compare what revisions actually mount with it.
+  const agreements = [];
+  if (raw.agreements !== undefined) {
+    requireValue(Array.isArray(raw.agreements) && raw.agreements.length > 0, "agreements must be a non-empty list of { variable, secret, services }");
+    for (const entry of raw.agreements) {
+      requireValue(object(entry) && Object.keys(entry).every(k => ["variable", "secret", "services"].includes(k)) &&
+        typeof entry.variable === "string" && ENV_NAME.test(entry.variable) &&
+        typeof entry.secret === "string" && /^[A-Za-z0-9_-]+$/.test(entry.secret) &&
+        Array.isArray(entry.services) && entry.services.length >= 2 && entry.services.every(n => typeof n === "string") &&
+        new Set(entry.services).size === entry.services.length,
+      "agreements must be a non-empty list of { variable, secret, services: [two or more distinct services] }");
+      for (const name of entry.services) requireValue(object(raw.services[name]), `The agreement on ${entry.variable} names ${name}, which is not a service in deploy.json`);
+      if (!entry.services.includes(service)) continue;
+      const members = entry.services.map(name => {
+        const settings = name === service ? config : resolve(name);
+        const reference = settings.secrets?.[entry.variable];
+        const match = typeof reference === "string" ? reference.match(/^([A-Za-z0-9_-]+):([1-9][0-9]*)$/) : null;
+        requireValue(match && match[1] === entry.secret,
+          `${name} must mount ${entry.variable} from a numbered version of ${entry.secret} (agreement, I-1), not ${reference ?? "nothing"}`);
+        requireValue(settings.project === config.project && settings.region === config.region,
+          `${service} agrees with ${name} on ${entry.secret}, which is in another project or region`);
+        return { service: name, cloudService: settings.service || name, version: match[2] };
+      });
+      const versions = [...new Set(members.map(m => m.version))];
+      requireValue(versions.length === 1,
+        `${entry.services.join(", ")} must pin the same version of ${entry.secret} (I-1): ${members.map(m => `${m.service} pins ${entry.secret}:${m.version}`).join(", ")}`);
+      agreements.push({ variable: entry.variable, secret: entry.secret, version: versions[0], members });
+    }
+  }
+  return { root: path.dirname(filename), config, service, environment: options.env, unresolved: [...new Set(unresolved)], configHash: hash(JSON.stringify(config)), requires, requiredBy, agreements };
 }
