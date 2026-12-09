@@ -1,6 +1,6 @@
 # Unified plan: execution observation, durable runs and A2A service jobs
 
-**Status:** Plan, reviewed (2026-11-16). Refreshed against main on 2026-12-08 (see "Status against main"). W1 starts after the installation boundary's I3, which merged on 2026-12-08. Parts of W6 and W7 shipped on the frontend in November.\
+**Status:** Plan, reviewed (2026-11-16). Refreshed against main on 2026-12-08 (see "Status against main"), with W1's progress to 2026-12-09. W1 started after the installation boundary's I3, which merged on 2026-12-08. Parts of W6 and W7 shipped on the frontend in November.\
 **Spans:** `graffiticode` (backend) and `graffiticode-app` (frontend).
 
 ## Context
@@ -84,11 +84,21 @@ Each W1 item is its own PR, in this order:
 
 Items 1–3 don't touch I3's code. Items 4 and 5 change Policy's admission and allocation.
 
+**Progress (2026-12-09).** None of it is released.
+- Items 1 and 2 are merged (#577, #578).
+- Item 3 is in review (#579).
+- Item 4, D-3, is pinned down in [`service-scope-contract.md`](service-scope-contract.md) (#580). It ships in four steps, each separately approved:
+  - the inert Policy half is merged (#582);
+  - the inert API half is #585;
+  - the registry revision marking service runtimes;
+  - activation.
+- Item 5 (D-4) follows D-3.
+
 ### Release gate
 
 W1 PRs merge on review, but none is released before the boundary's rollout is complete. That rollout runs Policy → l0176r → API, including the API's registry IAM prerequisite.
-- The boundary's rollback floors have merged (#573, #574). The rest of its rollout hasn't finished, and it is the gate. W1 coordinates any `deploy.json` change with the boundary work.
-- W1's Policy changes (items 4 and 5) then release after the boundary's Policy release, with their own floor. A scoped record's rollback floor (D-3) is the same kind of floor as the installation floors.
+- The boundary's rollback floors have merged (#573, #574), and its rollout finished on 2026-12-08, so the gate is cleared. Each W1 release still needs its own approval, and W1 coordinates any `deploy.json` change with the boundary work.
+- D-3 releases in the contract's order. First Policy, with the non-floor `D-3-code` milestone. Then the inert API, which `requires` that milestone. Activation comes later: after I4 makes a verified service runtime possible, and after every registry reader parses `serviceRuntime`. It runs approved runtime identities, then the `D-3-scopes` rollback floors, then `SERVICE_SCOPES=on`. A scoped record's rollback floor is the same kind of floor as the installation floors.
 
 ### M1 beyond W1
 
