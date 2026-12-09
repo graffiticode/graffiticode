@@ -41,7 +41,6 @@ import { createCallerIdentity } from "@graffiticode/common/caller";
 import { UnavailableError as CommonUnavailableError } from "@graffiticode/common/errors";
 import { GRAFFITICODE, identityLeniency, parseInstallationRegistry, registryCallers } from "@graffiticode/common/installations";
 import { UnauthenticatedError, UnavailableError } from "./errors/http.js";
-import { randomUUID } from "node:crypto";
 import { currentRequestId } from "@graffiticode/common/request-context";
 
 export const API_AUDIENCE = "urn:graffiticode:api";
@@ -49,9 +48,9 @@ export const CALLER_IDENTITY_HEADER = "X-Caller-Identity";
 export const INSTALLATION_HEADER = "X-Graffiticode-Installation";
 export const CALLER_HEADER = "X-Graffiticode-Caller";
 // D-3 activation evidence (docs/service-scope-activation.md): each call the
-// gateway makes to Policy carries its own fresh id, which Policy records
-// (gateway request id) beside its own. Correlation only: no part of
-// authorization or command binding reads it.
+// gateway makes to Policy within a request carries that request's id, which
+// Policy records (gateway request id) beside its own. Correlation only: no
+// part of authorization or command binding reads it.
 export const GATEWAY_REQUEST_ID_HEADER = "X-Graffiticode-Request-Id";
 export const INSTALLATION_REGISTRY_ENV = "INSTALLATION_REGISTRY";
 
@@ -142,18 +141,18 @@ export const buildInstallationIdentity = ({ registry, env = process.env, verifyI
 // caller (PolicyRefused `caller-rejected`, category authentication). Outside
 // a request (the sweep, recovery) it attests nothing.
 //
-// Every call it sends, inside a request or not, carries a fresh
-// server-generated id in X-Graffiticode-Request-Id: never one a caller sent
-// (any value already in the headers, in any letter case, is replaced). One
-// line, `trace`, links it to the API request that made the call (its
-// X-Request-Id, null outside a request), with the method and the route,
-// identifiers masked: correlation ids and safe metadata, nothing else.
-export const attestingFetch = (doFetch, { log = line => console.warn(line), trace = line => console.log(line), newId = randomUUID } = {}) => async (url, init = {}) => {
+// Within a request, every call it sends carries that request's own id (the
+// X-Request-Id the API answers with, from currentRequestId(), never from an
+// incoming header) in X-Graffiticode-Request-Id: all of one request's calls
+// share it, and Policy records it beside its own per-call id. Any value
+// already in the headers, in any letter case, is replaced; outside a request
+// (no context) the header is omitted. Correlation only: nothing in
+// authorization or command binding reads it.
+export const attestingFetch = (doFetch, { log = line => console.warn(line) } = {}) => async (url, init = {}) => {
   const send = (attested = {}) => {
-    const policyRequestId = newId();
+    const requestId = currentRequestId();
     const headers = Object.fromEntries(Object.entries(init.headers ?? {}).filter(([name]) => name.toLowerCase() !== GATEWAY_REQUEST_ID_HEADER.toLowerCase()));
-    trace(JSON.stringify({ event: "policy-call", policyRequestId, requestId: currentRequestId() ?? null, method: String(init.method ?? "GET").toUpperCase(), route: safeRoute(url) }));
-    return doFetch(url, { ...init, headers: { ...headers, ...attested, [GATEWAY_REQUEST_ID_HEADER]: policyRequestId } });
+    return doFetch(url, { ...init, headers: { ...headers, ...attested, ...(requestId ? { [GATEWAY_REQUEST_ID_HEADER]: requestId } : {}) } });
   };
   const found = currentInstallation();
   if (!found) return send();
@@ -166,16 +165,4 @@ export const attestingFetch = (doFetch, { log = line => console.warn(line), trac
   }
   if (found.installation === GRAFFITICODE) return send();
   return send({ [INSTALLATION_HEADER]: found.installation });
-};
-
-// A Policy URL's path for a log line: no query, and every segment that isn't
-// a plain lowercase word (a command id, an encoded key, a stage) masked.
-export const safeRoute = url => {
-  let path;
-  try {
-    path = new URL(String(url)).pathname;
-  } catch {
-    return null;
-  }
-  return path.split("/").map(seg => (seg === "" || /^[a-z][a-z-]*$/.test(seg) || /^v[0-9]+$/.test(seg) ? seg : ":id")).join("/");
 };

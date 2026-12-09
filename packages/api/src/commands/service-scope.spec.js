@@ -259,7 +259,7 @@ describe("against Policy", () => {
   });
   const b64 = v => Buffer.from(typeof v === "string" ? v : JSON.stringify(v)).toString("base64url");
   const idToken = async audience => (audience.startsWith("urn:") ? `${GATEWAY}|${audience}` : `${b64("{}")}.${b64({ email: GATEWAY })}.`);
-  const client = (url, trace = () => {}) => buildPolicyCommands({ policyUrl: url, idToken, fetch: attestingFetch((u, init) => fetch(u, init), { trace }) });
+  const client = url => buildPolicyCommands({ policyUrl: url, idToken, fetch: attestingFetch((u, init) => fetch(u, init)) });
 
   const policyServer = async ({ serviceScopes }) => {
     const pair = await generateKeyPair("ES256", { extractable: true });
@@ -317,28 +317,17 @@ describe("against Policy", () => {
     expect(reasonOf(await post(app, { ...SCOPED, idempotencyKey: "job-2" }, PROXY))).toEqual([403, "service-scope-unverified"]);
   });
 
-  // D-3 activation evidence: each Policy call an API request makes carries
-  // its own fresh id, which the API's log links to the API request's id.
-  // Policy keeps its own request id, and nothing else changes.
+  // D-3 activation evidence: every Policy call an API request makes carries
+  // that request's own id, the X-Request-Id it answers with. Policy keeps its
+  // own id for each call, and nothing else changes.
   describe("the gateway request id, end to end", () => {
-    const traced = () => {
-      const lines = [];
-      return { lines, trace: line => lines.push(JSON.parse(line)) };
-    };
-    // The Policy requests one API request made, with the API's log lines.
-    const correlate = (res, lines, received) => {
-      const apiRequestId = res.headers["x-request-id"];
-      const mine = lines.filter(l => l.requestId === apiRequestId);
-      return { apiRequestId, mine, calls: mine.map(l => received.find(r => r.gatewayRequestId === l.policyRequestId)) };
-    };
     const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-    it("links a scoped allocation, bound or refused, to its Policy call, ignoring a caller's value", async () => {
+    it("forwards a scoped allocation's response id to Policy, bound or refused, never a caller's value", async () => {
       for (const serviceScopes of [true, false]) {
         const { url, commandStore, received } = await policyServer({ serviceScopes });
-        const { lines, trace } = traced();
         const runs = [];
-        const app = apiApp({ policy: client(url, trace), env: { SERVICE_SCOPES: "on" }, runs });
+        const app = apiApp({ policy: client(url), env: { SERVICE_SCOPES: "on" }, runs });
         const res = await post(app, SCOPED).set(GATEWAY_REQUEST_ID_HEADER, "from-the-caller");
         // Behavior unchanged: bound and run with Policy on; refused, nothing allocated, with it off.
         if (serviceScopes) {
@@ -348,26 +337,21 @@ describe("against Policy", () => {
           expect(reasonOf(res)).toEqual([403, "service-scopes-disabled"]);
           expect(commandStore.commands.size).toBe(0);
         }
-        const { apiRequestId, mine, calls } = correlate(res, lines, received);
+        const apiRequestId = res.headers["x-request-id"];
         expect(apiRequestId).toMatch(UUID_RE);
-        expect(mine.map(l => [l.method, l.route])).toEqual([["POST", "/v1/commands/scoped"]]);
-        expect(calls).toHaveLength(1);
-        expect(calls[0]).toMatchObject({ method: "POST", url: "/v1/commands/scoped" });
-        expect(calls[0].gatewayRequestId).toMatch(UUID_RE);
-        expect(calls[0].gatewayRequestId).not.toBe("from-the-caller");
+        expect(received.map(r => [r.method, r.url, r.gatewayRequestId])).toEqual([["POST", "/v1/commands/scoped", apiRequestId]]);
         // Policy's own request id is its own.
-        expect(calls[0].policyRequestId).toMatch(UUID_RE);
-        expect(new Set([apiRequestId, calls[0].gatewayRequestId, calls[0].policyRequestId]).size).toBe(3);
+        expect(received[0].policyRequestId).toMatch(UUID_RE);
+        expect(received[0].policyRequestId).not.toBe(apiRequestId);
       }
     });
 
-    it("links each of a repair's Policy calls, its allocation included, to the repair request, each with its own id", async () => {
+    it("gives every Policy call of a repair, its allocation included, the repair's response id, each with its own Policy id", async () => {
       const { url, received } = await policyServer({ serviceScopes: true });
-      const { lines, trace } = traced();
       const runs = [];
       // The real client throughout, except the admission read: the stand-in
       // run admits nothing, and the route repairs only an admitted language.
-      const real = client(url, trace);
+      const real = client(url);
       const policy = { ...real, read: async args => (args.what === "state" ? { admission: { stages: { s1: { lang: "0176", intents: [{ id: "save" }] } } } } : real.read(args)) };
       const app = apiApp({ policy, env: { SERVICE_SCOPES: "on" }, runs });
       const allocated = await post(app, SCOPED);
@@ -378,17 +362,20 @@ describe("against Policy", () => {
         .set(GATEWAY_REQUEST_ID_HEADER, "from-the-caller");
       // Policy's own answer, unchanged: the original is still pending.
       expect(reasonOf(res)).toEqual([409, "command-pending"]);
-      const { mine, calls } = correlate(res, lines, received);
-      // Every Policy request this repair made, and only those, is linked to
-      // it: the original's read and the repair's allocation at Policy.
-      expect(calls.map(c => c.method + " " + c.url.replace(encodeURIComponent(commandId), ":id"))).toEqual(["GET /v1/commands/:id", "POST /v1/commands/:id/repairs"]);
-      expect(mine.map(l => l.route)).toEqual(["/v1/commands/:id", "/v1/commands/:id/repairs"]);
-      expect(calls).toEqual(received.slice(before));
-      expect(mine.every(l => l.method && l.route && !l.route.includes(commandId) && !l.route.includes(encodeURIComponent(commandId)))).toBe(true);
-      const ids = calls.map(c => c.gatewayRequestId);
-      expect(ids.every(id => UUID_RE.test(id) && id !== "from-the-caller")).toBe(true);
-      expect(new Set(ids).size).toBe(ids.length);
-      expect(calls.every(c => c.policyRequestId && c.policyRequestId !== c.gatewayRequestId)).toBe(true);
+      const calls = received.slice(before);
+      // The original's read and the repair's allocation at Policy, both
+      // carrying the repair's response id, never the caller's value.
+      expect(calls.map(c => [c.method, c.url.replace(encodeURIComponent(commandId), ":id"), c.gatewayRequestId])).toEqual([
+        ["GET", "/v1/commands/:id", res.headers["x-request-id"]],
+        ["POST", "/v1/commands/:id/repairs", res.headers["x-request-id"]],
+      ]);
+      // The allocation's request had its own id.
+      expect(received[before - 1].gatewayRequestId).toBe(allocated.headers["x-request-id"]);
+      expect(allocated.headers["x-request-id"]).not.toBe(res.headers["x-request-id"]);
+      // Policy tells the calls apart by its own per-call ids.
+      const policyIds = calls.map(c => c.policyRequestId);
+      expect(policyIds.every(id => UUID_RE.test(id) && id !== res.headers["x-request-id"])).toBe(true);
+      expect(new Set(policyIds).size).toBe(policyIds.length);
     });
   });
 
