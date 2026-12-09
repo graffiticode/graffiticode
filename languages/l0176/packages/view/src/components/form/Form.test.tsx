@@ -9,7 +9,7 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import { render, screen, waitFor, act, cleanup } from "@testing-library/react";
 import { Form, EXPIRED_MESSAGE, SAVED_MESSAGE } from "./Form";
-import { BUSY_MESSAGE, getSignUrl } from "./sign";
+import { BUSY_MESSAGE, UNSIGNED_MESSAGE, getSignUrl, signRelayFor } from "./sign";
 
 let init: ReturnType<typeof vi.fn>;
 let compiles: { url: string; method: string; headers: Record<string, string>; body: any }[];
@@ -439,5 +439,112 @@ describe("the saved marker", () => {
   test("an items activity shows it too", async () => {
     mount({ type: "items", data: { items: ["gc-item-1"], itemBank: itemSave }, request: { security: {}, request: {} } });
     expect(screen.getByText(SAVED_MESSAGE)).toBeTruthy();
+  });
+});
+
+// Installation boundary I4/I6: the real Form's signing, under a strict api. A browser has no
+// frontend identity, so /preview/sign called directly comes back unsigned; the host's attesting
+// relay (graffiticode-app core lib/attested-view.ts attestedSign) adds its identity and forwards
+// the activity, and the system session signs it. A fake world: the strict api, and the relay.
+describe("signing through the host's attesting relay (I4)", () => {
+  const HOST = "https://console.example.test";
+  const mcq = { response_id: "artcompiler-mcq-r-0", type: "mcq", stimulus: "{{var:A1}}?" };
+  let api: { identity?: string; authorization?: string; body: any }[];
+  let browser: { url: string; headers: Record<string, string>; body: any }[];
+
+  beforeEach(() => {
+    api = [];
+    browser = [];
+    const strictSign = (body: any, identity?: string, authorization?: string) => {
+      api.push({ identity, authorization, body });
+      return identity === "host-id-token"
+        ? { request: { signature: "$02$relayed", questions: body.activity.data.questions } }
+        : { signing: { unsigned: "no-gateway-identity", message: UNSIGNED_MESSAGE } };
+    };
+    vi.stubGlobal("fetch", vi.fn(async (input: string, opts: any) => {
+      const url = new URL(String(input));
+      const headers = { ...(opts.headers ?? {}) };
+      const body = JSON.parse(opts.body);
+      browser.push({ url: String(input), headers, body });
+      delete headers["X-Caller-Identity"]; // a browser has no service identity
+      if (url.origin === HOST && url.pathname === "/api/view/sign") {
+        // The relay: only the activity, the user's token, and its own identity.
+        const out = strictSign({ activity: { type: body.activity.type, data: body.activity.data } }, "host-id-token", headers.Authorization);
+        return { status: 200, ok: true, json: async () => out };
+      }
+      if (url.pathname === "/preview/sign") {
+        const out = strictSign(body, undefined, headers.Authorization);
+        return { status: 200, ok: true, json: async () => out };
+      }
+      return { status: 404, ok: false, json: async () => ({}) };
+    }));
+  });
+  afterEach(() => window.history.replaceState({}, "", "/"));
+
+  const relayPage = (over: Record<string, string> = {}) => {
+    const q = { id: "item-1", access_token: "user-token", origin: HOST, url: `${HOST}/api/view/data?id=item-1`, ...over };
+    window.history.replaceState({}, "", `/form?${new URLSearchParams(q)}`);
+  };
+  // Learnosity's script is loaded only for a signed request.
+  const signedMount = async ({ signs = true } = {}) => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    mount(l0158([mcq], { dynamic_content_data: DCD }));
+    if (signs) await loadLearnosity();
+    await settle();
+  };
+
+  test("strict: signed directly at the api, the preview stays unsigned", async () => {
+    window.history.replaceState({}, "", "/form?id=item-1&access_token=user-token");
+    await signedMount({ signs: false });
+    await waitFor(() => expect(browser).toHaveLength(1));
+    expect(browser[0].url).toBe("http://localhost:3100/preview/sign");
+    // As before: no credential to the api.
+    expect(Object.keys(browser[0].headers)).toEqual(["Content-Type"]);
+    expect(api[0].identity).toBeUndefined();
+    expect(init).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain(UNSIGNED_MESSAGE);
+  });
+
+  test("strict: through the relay, it is signed, attested, with the user's token, and Learnosity gets it", async () => {
+    relayPage();
+    await signedMount();
+    await waitFor(() => expect(init).toHaveBeenCalledTimes(1));
+    expect(browser).toHaveLength(1);
+    expect(browser[0].url).toBe(`${HOST}/api/view/sign`);
+    expect(browser[0].headers.Authorization).toBe("user-token");
+    expect(Object.keys(browser[0].body)).toEqual(["activity"]);
+    expect(api).toEqual([expect.objectContaining({ identity: "host-id-token", authorization: "user-token" })]);
+    expect(init.mock.calls[0][0].signature).toBe("$02$relayed");
+    expect(init.mock.calls[0][0].questions[0].stimulus).toBe("7?");
+  });
+
+  test("a view through a connection signs through the relay too", async () => {
+    relayPage({ connection: "conn-1", url: `${HOST}/api/view/data?id=item-1&connection=conn-1` });
+    await signedMount();
+    await waitFor(() => expect(init).toHaveBeenCalledTimes(1));
+    expect(browser[0].url).toBe(`${HOST}/api/view/sign`);
+    expect(JSON.stringify(browser[0].body)).not.toMatch(/connection/);
+  });
+
+  test.each([
+    ["another origin", { url: "https://evil.example/api/view/data?id=item-1" }],
+    ["no origin", { origin: "" }],
+    ["another id", { url: `${HOST}/api/view/data?id=item-2` }],
+    ["another connection", { connection: "conn-2", url: `${HOST}/api/view/data?id=item-1&connection=conn-1` }],
+    ["a relay without the view's connection", { connection: "conn-1" }],
+    ["plain http", { origin: "http://console.example.test", url: "http://console.example.test/api/view/data?id=item-1" }],
+    ["another path", { url: `${HOST}/api/other?id=item-1` }],
+  ])("an untrusted relay (%s) falls back to the api, with no credential", async (_label, over) => {
+    relayPage(over as Record<string, string>);
+    await signedMount({ signs: false });
+    await waitFor(() => expect(browser).toHaveLength(1));
+    expect(browser[0].url).toBe("http://localhost:3100/preview/sign");
+    expect(browser[0].headers.Authorization).toBeUndefined();
+  });
+
+  test("a local console's relay over http on localhost is used", () => {
+    const origin = "http://localhost:3000";
+    const search = `?${new URLSearchParams({ id: "i", origin, url: `${origin}/api/view/data?id=i`, access_token: "t" })}`;
+    expect(signRelayFor(search)).toEqual({ url: `${origin}/api/view/sign`, accessToken: "t" });
   });
 });

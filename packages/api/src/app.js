@@ -55,8 +55,9 @@ const env = process.env.NODE_ENV || "development";
 
 // @ts-expect-error TS-MIGRATE: checkJs infers a destructured parameter's type from its default; optional fields read as missing
 // Tests may supply `validateToken`, `callerIdToken` (the api's ID-token
-// minter for compiles, caller-identity.js), `audit` and `signingLimiter`.
-export const createApp = ({ authUrl, validateToken: givenValidateToken, callerIdToken, audit: givenAudit, signingLimiter: givenLimiter, renderGrantVerifier: givenRenderGrantVerifier, installationRegistry, verifyIdToken: givenVerifyIdToken } = {}) => {
+// minter for compiles, caller-identity.js), `policyIdToken` (its ID-token
+// minter for Policy, with POLICY_URL), `audit` and `signingLimiter`.
+export const createApp = ({ authUrl, validateToken: givenValidateToken, callerIdToken, policyIdToken, audit: givenAudit, signingLimiter: givenLimiter, renderGrantVerifier: givenRenderGrantVerifier, installationRegistry, verifyIdToken: givenVerifyIdToken } = {}) => {
   // I3: the registry and the inbound service-identity verifier, first: an
   // invalid registry, or leniency beside a second installation, refuses to
   // start (installation.js).
@@ -69,7 +70,7 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
   // POLICY_URL (the policy service's run.app URL) enables compiles through a
   // selected connection; without it they are refused, never run unguarded.
   const policyUrl = process.env.POLICY_URL;
-  const idToken = policyUrl ? buildMetadataIdToken() : null;
+  const idToken = policyUrl ? (policyIdToken ?? buildMetadataIdToken()) : null;
   // Every compile to L0176 carries the api's identity (caller-identity.js),
   // minted like preflight's. On Cloud Run (K_SERVICE) the metadata server
   // mints it even without POLICY_URL; locally there is none, and compiles go
