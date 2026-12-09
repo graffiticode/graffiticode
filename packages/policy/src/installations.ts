@@ -40,6 +40,15 @@ export const CALLER_HEADER = "X-Graffiticode-Caller";
 // language server forwards it to /v1/preview-session.
 export const PREVIEW_CONTEXT_HEADER = "X-Graffiticode-Preview-Context";
 export const INSTALLATION_REGISTRY_ENV = "INSTALLATION_REGISTRY";
+// D-3 audit: the gateway's own id for the request it is serving (the API's
+// X-Request-Id), so Policy's record of a scoped request can be found from the
+// API's response without matching times. Read only from a caller in the
+// `gateway` role, and recorded only in its own field: Policy's `requestId`
+// stays its own.
+export const GATEWAY_REQUEST_HEADER = "X-Graffiticode-Request-Id";
+// What the audit records for an attested caller the registry doesn't list
+// among the installation's API callers: never the header's value.
+export const UNRECOGNIZED_CALLER = "unrecognized";
 
 export type InstallationContext = { installation: string, attested: boolean };
 
@@ -112,6 +121,18 @@ export const createInstallations = (registry: InstallationRegistry | null = null
       const entry = Object.prototype.hasOwnProperty.call(apiCallers, header) ? apiCallers[header] : null;
       if (!entry || entry.installation !== installation || entry.serviceRuntime !== true) return { refusal: "service-scope-unverified" };
       return { issuer: header };
+    },
+    // D-3 audit: the API caller the gateway attests (X-Graffiticode-Caller),
+    // as the audit records it. The header's value when the registry lists it
+    // among `installation`'s API callers (a service account, whatever its
+    // role or mark); UNRECOGNIZED_CALLER for any other value, which is never
+    // recorded itself; nothing when there is no header, or the caller isn't
+    // in the `gateway` role. It decides nothing.
+    attestedCaller(caller: { role?: string } | null, header: string | undefined, installation: string): string | undefined {
+      if (caller?.role !== "gateway" || header === undefined) return undefined;
+      if (!registry || typeof header !== "string") return UNRECOGNIZED_CALLER;
+      const entry = Object.prototype.hasOwnProperty.call(apiCallers, header) ? apiCallers[header] : null;
+      return entry && entry.installation === installation ? header : UNRECOGNIZED_CALLER;
     },
     console(caller: { email?: string, role?: string } | null): { installation?: string, refusal?: string } {
       const email = caller?.email;

@@ -55,6 +55,7 @@ import {
   credentialOf
 } from "@graffiticode/common/protected-registry";
 import { CONTRACT_VERSION_SCOPED, canonicalScopes, scopeProblems, CONTRACT_VERSION, SUPPORTED_CONTRACT_VERSIONS, manifestProblems, pinnedStage, planDigest as digestOf, stageBinding, sameStage } from "@graffiticode/common/contract";
+import { GATEWAY_REQUEST_ID } from "./audit.js";
 import { itemAccess } from "./item-authority.js";
 import { GRAFFITICODE, ITEM_ID_RE, belongsTo, installationOf, installationTag } from "@graffiticode/common/installations";
 import { MAX_STAGED_BYTES, isPng, sha256Hex, stagedName } from "./staging.js";
@@ -426,12 +427,34 @@ export const createPolicy = ({
     const refuseNew = late === "passed" ? { reason: "admission-deadline-passed" } : late === "horizon" ? { reason: "service-scope-invalid", detail: { field: "deadline" } } : null;
     return { service: { scope: parsed.scope, scopeDigest: parsed.scopeDigest, deadline: parsed.deadline, issuer }, refuseNew };
   };
+  // D-3 audit: what a scoped request's records add, so Policy's own record
+  // shows which caller the gateway attested and which of its requests this
+  // was, whatever is then decided (SERVICE_SCOPES off included). Decides
+  // nothing, and is read before any check, so no check moves.
+  const gatewayAttested = ({ caller, callerHeader, installation, gatewayRequestId }) => {
+    const attested = installationsRegistry.attestedCaller(caller, callerHeader, installation);
+    // The gateway's id as it mints them (common request-context, a UUID);
+    // anything else is recorded as "invalid", never its value.
+    const requestId = caller?.role !== "gateway" || gatewayRequestId === undefined
+      ? undefined
+      : typeof gatewayRequestId === "string" && GATEWAY_REQUEST_ID.test(gatewayRequestId) ? gatewayRequestId : "invalid";
+    return { ...(attested !== undefined ? { gatewayAttestedCaller: attested } : {}), ...(requestId !== undefined ? { gatewayRequestId: requestId } : {}) };
+  };
   const allocateCommand = async ({
     caller, user, connectionId = null, taskId, inputDigest, idempotencyKey, lang, request, worker, create = true, anonymous = false, scopes = 0, installation = GRAFFITICODE, installations = 0,
-    scoped = false, serviceScope = undefined, deadline = undefined, callerHeader = undefined, serviceScopes = 0, preview = false
+    scoped = false, serviceScope = undefined, deadline = undefined, callerHeader = undefined, serviceScopes = 0, preview = false, gatewayRequestId = undefined
   }) => {
     const uid = anonymous === true ? ANONYMOUS_SUBJECT : user?.uid;
-    const record = { event: "command", uid, connectionId, callerRole: caller?.role, installation };
+    // A scoped request: by its route, or by a scope sent on the unscoped one.
+    const scopedRequest = scoped || serviceScope !== undefined || deadline !== undefined;
+    const record = {
+      event: "command",
+      uid,
+      connectionId,
+      callerRole: caller?.role,
+      installation,
+      ...(scopedRequest ? gatewayAttested({ caller, callerHeader, installation, gatewayRequestId }) : {}),
+    };
     if (!commands) return deny("unavailable", record);
     if (caller?.role !== "gateway") return deny("caller-not-entry-point", record);
     // A scope never rides the unscoped route, where it would be dropped, nor
@@ -506,9 +529,19 @@ export const createPolicy = ({
   // exclusions and claims apply as to any repair.
   const allocateRepair = async ({
     caller, user, commandId, idempotencyKey, occurrences = null, worker, installation = GRAFFITICODE, installations = 0,
-    serviceScope = undefined, deadline = undefined, callerHeader = undefined, serviceScopes = 0, preview = false
+    serviceScope = undefined, deadline = undefined, callerHeader = undefined, serviceScopes = 0, preview = false, gatewayRequestId = undefined
   }) => {
-    const record = { event: "command-repair", uid: user?.uid, callerRole: caller?.role, repairOf: commandId, installation };
+    // A scoped repair: one that names a scope or deadline, or (once the
+    // original is read) of a scoped original.
+    const attested = gatewayAttested({ caller, callerHeader, installation, gatewayRequestId });
+    const record = {
+      event: "command-repair",
+      uid: user?.uid,
+      callerRole: caller?.role,
+      repairOf: commandId,
+      installation,
+      ...(serviceScope !== undefined || deadline !== undefined ? attested : {}),
+    };
     if (!commands || !commandRecords) return deny("unavailable", record);
     if (caller?.role !== "gateway") return deny("caller-not-entry-point", record);
     if (!user?.uid) return deny("no-user", record);
@@ -527,6 +560,7 @@ export const createPolicy = ({
     let service = null;
     let refuseNew = null;
     if (original.serviceScope) {
+      Object.assign(record, attested);
       // A submission's guard: a scoped admission never comes with a preview.
       if (preview) return deny("service-scope-invalid", record, { detail: { field: "service-scope" } });
       const { digest: _digest, ...originalScope } = original.serviceScope;
