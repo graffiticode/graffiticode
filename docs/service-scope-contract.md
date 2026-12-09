@@ -1,13 +1,13 @@
 # D-3: the service-scope claim and admission deadline
 
-**Status:** contract, revised after the owner's decisions and corrections (2026-12-08) and the review of the inert slices (2026-12-09). The inert Policy slice is merged (#582, `4be1e8e1`); the inert API slice is #585. Activation, registry changes and releases are separately approved. It refines [D-3 of the execution observation plan](execution-observation-plan.md) against main at `29392005`. The boundary rollout (Policy → l0176r → API) has finished; D-3 still has its own rollout safeguards, below.
+**Status:** contract, revised after the owner's decisions and corrections (2026-12-08) and the review of the inert slices (2026-12-09). Both inert slices are merged and released (2026-12-09): Policy (#582, `4be1e8e1`) and the API (#585, `b783c32a`), with `SERVICE_SCOPES` unset. Activation and registry changes are separately approved; [`service-scope-activation.md`](service-scope-activation.md) proposes them. It refines [D-3 of the execution observation plan](execution-observation-plan.md) against main at `29392005`. The boundary rollout (Policy → l0176r → API) has finished; D-3 still has its own rollout safeguards, below.
 
 ## What main gives D-3 today
 
 These facts, from a survey of main, constrain the contract:
 
 - **Policy can't tell a verified caller from leniency's default.** The API verifies `X-Caller-Identity` against the registry and knows whether the caller is `verified` or `absent` (`api/src/installation.js:96,107`). It forwards only the installation, and only for an installation other than Graffiticode (`attestingFetch`, 138–139). Under `INSTALLATION_IDENTITY_LENIENT=1`, a verified Graffiticode caller and a request with no identity both reach Policy as `{installation: graffiticode, attested: false}` (`policy/src/installations.ts:85-89`).
-- **No service runtime sends `X-Caller-Identity` to the API yet.** I4 has started with the console's attesting relay (graffiticode-app#186, l0000-view 0.6.1 in #584), but the console is not a service runtime, and no registry entry is marked `serviceRuntime`. Until one is, no request can carry a scope.
+- **No service runtime sends `X-Caller-Identity` to the API yet.** I4 has started with the console's attesting relay (graffiticode-app#186, l0000-view 0.6.1 in #584), but the console is not a service runtime, and no registry entry is marked `serviceRuntime`. Until one is, no request can carry a scope. (2026-12-09: no frontend attests in production yet; registry `:2` lists `app-run@`, `console-run@` and `mcp-run@` as API callers, none marked. The activation proposal names the runtime.)
 - **The admission binding is `{connectionId, taskId, inputDigest}`** (`commands.ts:142`), compared by `sameInvocationBinding` (`invocations.ts:67`). A difference is `idempotency-key-reused`.
 - **Effect authorization runs through `commandOperation`** (`policy.ts:912-952`), which both `mint` and `authorizeExecution` call before every effect.
 - **`scopes: 1` is already taken** by C5's v3 marker, and `ownableBy` (`commands.ts:168`) is how markers fail closed for older workers. An older Policy ignores unknown body fields, so a marker alone doesn't stop an older Policy.
@@ -128,9 +128,9 @@ Each is registered in the PR that emits it, in FAIL-01's vocabulary, with detail
 
 ## PR order
 
-1. **Policy (inert, `SERVICE_SCOPES` off; merged, #582):** common's registry parser (`serviceRuntime`), the `operation` detail kind and the reasons; the claim, digest and normalization; the scoped route, binding and echo; checks at allocation, admission, bind and `commandOperation`; repair and reconciliation inheritance; the marker and `ownableBy`. Released with the `D-3-code` milestone.
-2. **API (inert, `SERVICE_SCOPES` off; #585):** `X-Graffiticode-Caller`, the request fields, the scoped route, the echo check, the worker's declaration, `requires: D-3-code`.
-3. **Registry (owner-approved):** a revision marking the service runtimes' identities, once every reader parses it.
+1. **Policy (inert, `SERVICE_SCOPES` off; merged, #582; released 2026-12-09):** common's registry parser (`serviceRuntime`), the `operation` detail kind and the reasons; the claim, digest and normalization; the scoped route, binding and echo; checks at allocation, admission, bind and `commandOperation`; repair and reconciliation inheritance; the marker and `ownableBy`. Released with the `D-3-code` milestone.
+2. **API (inert, `SERVICE_SCOPES` off; merged, #585; released 2026-12-09; `requires` added in #587):** `X-Graffiticode-Caller`, the request fields, the scoped route, the echo check, the worker's declaration, `requires: D-3-code`.
+3. **Registry (owner-approved):** a revision marking the service runtimes' identities, once every reader parses it. Proposed: `:3`, in [`service-scope-activation.md`](service-scope-activation.md).
 4. **Activation (owner-approved):** the `D-3-scopes` floors released first, then `SERVICE_SCOPES` on, after I4 makes a verified caller possible, coordinated with the boundary session.
 
 The frontend's half (W6 service jobs sending a scope and deadline from a `serviceRuntime` identity) is in graffiticode-app and needs I4.

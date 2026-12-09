@@ -20,7 +20,7 @@ X-Graffiticode-Command-Version: 1
   - no command is allocated;
   - nothing runs.
 
-  The request is never served as another version. When the value is a plain number, the refusal's `details.version` names it.
+  The request is never served as another version. When the value is a plain number, the refusal's `detail.version` names it, as a string (`"2"`). A refusal of an unsupported version carries no `X-Graffiticode-Command-Version` header.
 
 ## Not Policy's contract version
 
