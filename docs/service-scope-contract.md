@@ -1,13 +1,13 @@
 # D-3: the service-scope claim and admission deadline
 
-**Status:** draft contract, revised after the owner's decisions and corrections (2026-12-08). The inert Policy slice follows it; activation, registry changes and releases are separately approved. It refines [D-3 of the execution observation plan](execution-observation-plan.md) against main at `29392005`. The boundary rollout (Policy → l0176r → API) has finished; D-3 still has its own rollout safeguards, below.
+**Status:** contract, revised after the owner's decisions and corrections (2026-12-08) and the review of the inert slices (2026-12-09). The inert Policy slice is merged (#582, `4be1e8e1`); the inert API slice is #585. Activation, registry changes and releases are separately approved. It refines [D-3 of the execution observation plan](execution-observation-plan.md) against main at `29392005`. The boundary rollout (Policy → l0176r → API) has finished; D-3 still has its own rollout safeguards, below.
 
 ## What main gives D-3 today
 
 These facts, from a survey of main, constrain the contract:
 
 - **Policy can't tell a verified caller from leniency's default.** The API verifies `X-Caller-Identity` against the registry and knows whether the caller is `verified` or `absent` (`api/src/installation.js:96,107`). It forwards only the installation, and only for an installation other than Graffiticode (`attestingFetch`, 138–139). Under `INSTALLATION_IDENTITY_LENIENT=1`, a verified Graffiticode caller and a request with no identity both reach Policy as `{installation: graffiticode, attested: false}` (`policy/src/installations.ts:85-89`).
-- **No frontend sends `X-Caller-Identity` to the API yet** (I4 hasn't started). Until it does, no request can carry a scope.
+- **No service runtime sends `X-Caller-Identity` to the API yet.** I4 has started with the console's attesting relay (graffiticode-app#186, l0000-view 0.6.1 in #584), but the console is not a service runtime, and no registry entry is marked `serviceRuntime`. Until one is, no request can carry a scope.
 - **The admission binding is `{connectionId, taskId, inputDigest}`** (`commands.ts:142`), compared by `sameInvocationBinding` (`invocations.ts:67`). A difference is `idempotency-key-reused`.
 - **Effect authorization runs through `commandOperation`** (`policy.ts:912-952`), which both `mint` and `authorizeExecution` call before every effect.
 - **`scopes: 1` is already taken** by C5's v3 marker, and `ownableBy` (`commands.ts:168`) is how markers fail closed for older workers. An older Policy ignores unknown body fields, so a marker alone doesn't stop an older Policy.
@@ -71,17 +71,22 @@ deadline: ISO-8601 instant   the admission deadline
 
 - **A repair is an explicitly authorized new admission.** Its issuer is verified as a submission's is (a `serviceRuntime` caller). It binds its own normalized deadline, within 24 hours of Policy's clock at its admission, immutably.
 - **Its scope can only narrow.** `allocateRepair` takes the original's `serviceScope` when the repair names none. A named one must keep `serviceId` and `definitionVersion`, with `actions` a subset and `maxOperations` no larger; anything wider is `service-scope-exceeded`. Effects of the repair are checked against the repair's scope.
+- **The budget stays cumulative under a narrower limit.** A new repair whose `maxOperations` is below what the original and its repairs have already consumed is refused `service-scope-exceeded`; a limit equal to it is allowed. Bind checks the same in its transaction, so a total another repair raised past this repair's limit after its allocation stops it, even for an occurrence counted already. An existing-key replay and a rebind of what the repair already bound still answer.
+- **It never comes with a preview,** as a scoped submission never does (`service-scope-invalid`).
 - **It preserves the original's ledger exclusions and budget.** Selection and claims work as today: occurrences settled or held by another repair are excluded, and resumed occurrences count against the original's budget (above).
 - **A repair of an unscoped original stays unscoped.** A scope can't be added by repair.
 - **v3 originals still can't be repaired** (`not-supported`). Lifting that is not D-3.
 - **Reconciliation preserves restrictions.** Reconciling an occurrence of a scoped command checks that its operation is in the scope it ran under (the original's, or its repair's). One outside is refused `service-scope-exceeded` rather than recorded. Reconciliation never changes a binding.
+- **Reconciliation fails closed.** When the command or the occurrence can't be read, its scope can't be checked, so nothing is recorded for it; reconciling again records it then. A failed read is not reported as out of scope.
 
 ## Rollout safeguards
 
 - **A required-capability marker.** Every record carrying a scope (and therefore a deadline) carries `serviceScopes: 1`. `ownableBy` refuses it to a worker that doesn't declare `serviceScopes: 1`, so an older worker can't lease, take over or list it as due (`worker-unsupported`). Workers declare it only once they enforce it.
 - **Policy enforces inertness itself.** The absence of callers is no guard. Policy refuses every scope and deadline with `service-scopes-disabled` (permission, recovery none) unless its own `SERVICE_SCOPES=on` is set, so no scoped record can exist before activation, whatever a caller sends.
 - **An older Policy can't receive a scope.** It would ignore an unknown body field. So a scoped allocation goes to its own route, `POST /v1/commands/scoped`; an older Policy answers 404 and allocates nothing. Unscoped allocation keeps its route unchanged.
-- **The digest echo is an additional check.** Policy returns `scopeDigest` and `deadline` with a scoped allocation; the API compares them. A Policy that reaches this route but answers without them is defective: the API doesn't dispatch, and the record it allocated is already marked, so no older worker can run it, and every effect is checked against the stored scope, never against nothing.
+- **The digest echo is an additional check.** Policy returns `scopeDigest` and `deadline` with a scoped allocation; the API compares them with the digest and normalized deadline it computes from the claim (common's `parseServiceScope`; for a repair naming no scope, the original's digest). A Policy that reaches this route but answers without them, or with others, is defective: the API doesn't dispatch, and answers `policy-unavailable` (503). The record it allocated is already marked, so no older worker can run it, and every effect is checked against the stored scope, never against nothing.
+- **The API's half is inert too.** Its own `SERVICE_SCOPES` (on, or off/unset; anything else stops startup) refuses a request carrying either field with `service-scopes-disabled` before anything is read or allocated, and a request without a verified identity with `service-scope-unverified`. An older Policy's 404 on the scoped route is answered `service-scopes-disabled`. A key a legacy compile holds is never served to a scoped request (`idempotency-key-reused`). The API's workers declare `serviceScopes: 1` on allocation, lease, repair and the due query whatever the flag says: Policy enforces the scope, and they run a scoped command as any other.
+- **Attestation of verified callers.** Every Policy call made for a verified request names its installation, Graffiticode's included, and its caller. A verified Graffiticode request's reads are then attested to Graffiticode; records with no installation field are Graffiticode's, so they read as before. Requests without an identity are attested exactly as before.
 - **Code milestone and activation floor are separate.**
   - **`D-3-code`**: a non-floor milestone on the Policy release that carries the inert code. The inert API's `requires` names it, so it exists before that API is released.
   - **`D-3-scopes`**: the activation floor, `floor: true`, on Policy and the API (and Broker, if it gains a check). gc-deploy's floors are static, so the release that adds them goes out *before* `SERVICE_SCOPES` is set on Policy. Scoped records are accepted only once no rollback below the floor is possible.
@@ -109,13 +114,13 @@ Each is registered in the PR that emits it, in FAIL-01's vocabulary, with detail
 
 ## Tests
 
-- **Escalation:** an admitted intent whose operation isn't in `actions`; an operation outside `actions` at mint and at `authorizeExecution`; the budget exceeded at bind, including two binds racing for the last slot; a repair claiming a wider scope; a reconciliation outside scope.
+- **Escalation:** an admitted intent whose operation isn't in `actions`; an operation outside `actions` at mint and at `authorizeExecution`; the budget exceeded at bind, including two binds racing for the last slot; a repair claiming a wider scope, or a budget narrower than what was consumed; a reconciliation outside scope, or whose command or occurrence can't be read.
 - **Budget counted once:** a rebind, repeated mints, per-effect checks and token retries of one occurrence consume one slot; a repair doesn't reset it; an occurrence a repair resumes new to its stage consumes one.
 - **Issuer:** no identity with leniency on; an identity that fails verification; a verified caller without `serviceRuntime`; a caller of another installation; a scope with no `X-Graffiticode-Caller` reaching Policy directly.
 - **Binding:** key reuse with a different scope, a different deadline, or scoped after unscoped; two spellings of one deadline bind identically; a replay after expiry resolves the record and authorizes nothing new.
 - **Deadline:** beyond 24 hours, or already past, at allocation; an admission after it; a mint after it goes through `settleRefusal` (a receipt decides; usable tokens record nothing); an occurrence authorized before it settles completed, failed or uncertain after it, unchanged; a pending command stays pending past it.
 - **Inertness:** with `SERVICE_SCOPES` off, every scope and deadline is refused and nothing is allocated.
-- **Preview writes:** a preview-context request carrying a scope; a preview session minting a write while a scoped command exists for the same user.
+- **Preview writes:** a preview-context request carrying a scope, for a submission or a repair; a preview session minting a write while a scoped command exists for the same user.
 - **Older workers:** a worker without `serviceScopes` can't lease, take over, or see a scoped record as due; an unscoped record is unaffected.
 - **Older Policy:** the API's scoped allocation gets 404 and dispatches nothing; a missing or different echo stops dispatch.
 - **Rollback floor:** gc-deploy refuses rollback of Policy or the API below `D-3-scopes`.
@@ -123,8 +128,8 @@ Each is registered in the PR that emits it, in FAIL-01's vocabulary, with detail
 
 ## PR order
 
-1. **Policy (inert, `SERVICE_SCOPES` off):** common's registry parser (`serviceRuntime`), the `operation` detail kind and the reasons; the claim, digest and normalization; the scoped route, binding and echo; checks at allocation, admission, bind and `commandOperation`; repair and reconciliation inheritance; the marker and `ownableBy`. Released with the `D-3-code` milestone.
-2. **API (inert, `SERVICE_SCOPES` off):** `X-Graffiticode-Caller`, the request fields, the scoped route, the echo check, the worker's declaration, `requires: D-3-code`.
+1. **Policy (inert, `SERVICE_SCOPES` off; merged, #582):** common's registry parser (`serviceRuntime`), the `operation` detail kind and the reasons; the claim, digest and normalization; the scoped route, binding and echo; checks at allocation, admission, bind and `commandOperation`; repair and reconciliation inheritance; the marker and `ownableBy`. Released with the `D-3-code` milestone.
+2. **API (inert, `SERVICE_SCOPES` off; #585):** `X-Graffiticode-Caller`, the request fields, the scoped route, the echo check, the worker's declaration, `requires: D-3-code`.
 3. **Registry (owner-approved):** a revision marking the service runtimes' identities, once every reader parses it.
 4. **Activation (owner-approved):** the `D-3-scopes` floors released first, then `SERVICE_SCOPES` on, after I4 makes a verified caller possible, coordinated with the boundary session.
 
