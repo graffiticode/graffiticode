@@ -94,10 +94,13 @@ Today, service-job steps run inside the MCP server (`graffiticode-app` `packages
 - **In production: no evidence yet.**
   - No frontend attests: `GC_API_ATTESTATION` is unset on every `graffiticode-app` service.
   - The API logs refusals but not verified arrivals.
-  - The I4 gate (boundary session): publish l0000-view 0.6.2 and l0176-view 0.1.1/0.1.2 and rebuild the languages; release the frontends with attestation off (draft app#191, not yet approved, would make the relays inert while it's off); then turn attestation on per frontend, each approved separately.
-- **Proposed production evidence:** the flag stages below are built to produce it.
-  - **Stage 4a**, with the API on and Policy off: `jobs-run@` reaches Policy and gets `service-scopes-disabled` there, which proves the API verified it. An unverified request gets `service-scope-unverified` at the API.
-  - **Stage 4b**, with Policy on: `jobs-run@`'s scope is bound and recorded with `issuer: jobs-run@…`, while `mcp-run@`'s scope is refused `service-scope-unverified` by Policy.
+- **The I4 gate is released and verified attestation, nothing less.** Merged code doesn't meet it, and draft app#191 (not approved) doesn't either. It's met only when all of these have happened, each separately approved and checked in production:
+  1. l0000-view 0.6.2 and l0176-view 0.1.1/0.1.2 are published;
+  2. the languages are rebuilt on them and released;
+  3. the frontends are released;
+  4. attestation is turned on per frontend;
+  5. for D-3 specifically, the `jobs-run@` worker is released with attestation on, and its requests are verified by the API.
+- **Proposed production evidence:** the flag stages in step 3 are built to produce it. Stage 3a is the probe that proves verification, defined there; stage 3b proves binding.
 
 ## 3. The sequence
 
@@ -146,12 +149,26 @@ The order inverts the contract's Policy-first wording, for evidence. Either orde
 - with the API on and Policy off, Policy refuses every scope (`service-scopes-disabled`) and allocates nothing;
 - with Policy on and the API off, the API refuses before anything is read.
 
-Turning the API on first lets stage 4a prove I4's verification before any scoped record can exist.
+Turning the API on first lets stage 3a prove I4's verification before any scoped record can exist. Every 3a check is fail-closed: Policy's flag is still off.
 
 | Stage | Change | Gate before it | Checks after |
 |---|---|---|---|
-| 3a | API `env.SERVICE_SCOPES=on`; configuration release of the API | `jobs-run@` attests from a deployed worker (I4 for that worker) | `jobs-run@` scoped request → 403 `service-scopes-disabled` from Policy (proves verification); no identity → 403 `service-scope-unverified`; unscoped commands unchanged; no scoped record exists |
+| 3a | API `env.SERVICE_SCOPES=on`; configuration release of the API | The I4 gate above, released and verified, including the `jobs-run@` worker; the stage 3a evidence change (below) released on Policy | The 3a probe below; no identity → 403 `service-scope-unverified` from the API; unscoped commands unchanged |
 | 3b | Policy `env.SERVICE_SCOPES=on`; configuration release of Policy | 3a's evidence; M1's scoped steps ready to send | `jobs-run@` scoped command bound, echoed, record `serviceScopes: 1`, `issuer: jobs-run@…`; `mcp-run@` scope → 403 `service-scope-unverified`; deadline past 24 h → 400 `service-scope-invalid`; unscoped commands, repairs and previews unchanged |
+
+**The stage 3a probe.** One scoped `POST /command` from the deployed `jobs-run@` worker, with a fresh idempotency key and a deadline within the hour, within a recorded time window. A 403 status alone isn't evidence. Each part has its own proof:
+
+| Claim | What proves it |
+|---|---|
+| The API verified `jobs-run@` | The API passed the request on rather than refusing it `service-scope-unverified`. Policy's record (next row) names `jobs-run@` as the caller the API attested |
+| It reached Policy, and Policy refused it | Policy's audit record of the refusal: `event: "command"`, `outcome: "denied"`, `reason: "service-scopes-disabled"`, at the probe's time, naming the attested caller (`jobs-run@…`) and the installation; plus Policy's request log of `POST /v1/commands/scoped` → 403 in the window |
+| Nothing was allocated | No command record, invocation, receipt or lease for the probe's idempotency key, in Policy's command store (read-only query by the key's binding) or in the due list, before and after the window |
+| No provider write | No `mint` or `authorize-execution` in Policy's audit, and no Broker request, in the window |
+
+**A gap the probe needs closed first.** Today, Policy's audit record for a scoped-route refusal carries `callerRole` (`gateway`), the installation and the reason, but not the caller the API attested (`policy.ts` `allocateCommand`, `record`). The scope check happens after that record is built, and with the flag off nothing records the caller. So Policy's own log can't yet show which caller it saw.
+- **Proposed fix (a code PR, inert, separately approved):** Policy adds the attested caller (`X-Graffiticode-Caller`, a service-account email and no user data) to the audit record of every refusal on the scoped route and on scoped repairs.
+- It's released before stage 3a.
+- Without it, the only way to tie the refusal to the request would be timing in two logs, which this proposal doesn't accept as evidence.
 
 **Recovery from a flag stage:** a forward configuration release with `SERVICE_SCOPES` unset.
 - With Policy's flag off, a new scope or deadline is refused, and repairs of a scoped original are refused too.
@@ -165,4 +182,5 @@ Turning the API on first lets stage 4a prove I4's verification before any scoped
 2. **Timing:** steps 0–2 now and the flag with M1's worker (proposed), or the whole sequence with M1.
 3. **Floors:** a merged `deploy.json` plus a passing release-check (proposed), or separate configuration releases.
 4. **Flag order:** API first for the verification evidence (proposed), or Policy first as the contract's earlier wording had it.
-5. **The verified-arrival log:** whether the API should log verified arrivals (account and route, no token) for I4's evidence generally. Not needed for D-3, since the stage 3a probe gives the proof.
+5. **The verified-arrival log:** whether the API should log verified arrivals (account and route, no token) for I4's evidence generally. D-3 relies on Policy's audit record instead.
+6. **Policy's audit of the attested caller:** the inert code change the stage 3a probe needs, released before 3a.
