@@ -89,7 +89,7 @@ deadline: ISO-8601 instant   the admission deadline
 - **Attestation of verified callers.** Every Policy call made for a verified request names its installation, Graffiticode's included, and its caller. A verified Graffiticode request's reads are then attested to Graffiticode; records with no installation field are Graffiticode's, so they read as before. Requests without an identity are attested exactly as before.
 - **Code milestone and activation floor are separate.**
   - **`D-3-code`**: a non-floor milestone on the Policy release that carries the inert code. The inert API's `requires` names it, so it exists before that API is released.
-  - **`D-3-scopes`**: the activation floor, `floor: true`, on Policy and the API (and Broker, if it gains a check). gc-deploy's floors are static, so the release that adds them goes out *before* `SERVICE_SCOPES` is set on Policy. Scoped records are accepted only once no rollback below the floor is possible.
+  - **`D-3-scopes`**: the activation floor, `floor: true`, on Policy and the API (and Broker, if it gains a check). The floors are in place before `SERVICE_SCOPES` is set anywhere: their configuration is merged and adopted by every release operator, and Policy's and the API's release-checks pass. No release of identical code is needed (owner decision, 2026-12-09); every later release and rollback runs with that configuration. Scoped records are accepted only once no rollback below the floor is possible.
 - **Coordinate `deploy.json` changes with the boundary session.**
 
 ## Previews
@@ -131,6 +131,6 @@ Each is registered in the PR that emits it, in FAIL-01's vocabulary, with detail
 1. **Policy (inert, `SERVICE_SCOPES` off; merged, #582; released 2026-12-09):** common's registry parser (`serviceRuntime`), the `operation` detail kind and the reasons; the claim, digest and normalization; the scoped route, binding and echo; checks at allocation, admission, bind and `commandOperation`; repair and reconciliation inheritance; the marker and `ownableBy`. Released with the `D-3-code` milestone.
 2. **API (inert, `SERVICE_SCOPES` off; merged, #585; released 2026-12-09; `requires` added in #587):** `X-Graffiticode-Caller`, the request fields, the scoped route, the echo check, the worker's declaration, `requires: D-3-code`.
 3. **Registry (owner-approved):** a revision marking the service runtimes' identities, once every reader parses it. Proposed: `:3`, in [`service-scope-activation.md`](service-scope-activation.md).
-4. **Activation (owner-approved):** the `D-3-scopes` floors released first, then `SERVICE_SCOPES` on, after I4 makes a verified caller possible, coordinated with the boundary session.
+4. **Activation (owner-approved):** the `D-3-scopes` floors in place first (merged, adopted, release-checks passing), then `SERVICE_SCOPES` on, the API before Policy, as separate releases. It follows I4's released and verified attestation, coordinated with the boundary session. Activation precedes the first M1 write; D-4 proceeds with D-3 inert. See [`service-scope-activation.md`](service-scope-activation.md).
 
 The frontend's half (W6 service jobs sending a scope and deadline from a `serviceRuntime` identity) is in graffiticode-app and needs I4.
