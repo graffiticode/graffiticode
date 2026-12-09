@@ -75,3 +75,15 @@ Each row has this shape:
 - The records are read separately, so a read can straddle a settlement.
 - Whether a retry or a repair is allowed is still Policy's transactional decision, made when one is requested.
 - If any evidence read fails, the request fails with `503 policy-unavailable` (recovery: read again). It never answers with empty evidence.
+
+## Service scopes (D-3, inert)
+
+A service job's request may carry `serviceScope` and `deadline`, on `POST /command` and on `POST /command/:id/repair` (where the deadline is the repair's own). The contract is [docs/service-scope-contract.md](../../../docs/service-scope-contract.md). They are optional fields of version `1`; a request without them is unchanged.
+
+- **Off until activation.** While this api's `SERVICE_SCOPES` is off (the default; any value but `on`, `off` or unset stops startup), a request carrying either is refused `service-scopes-disabled` (403) before anything is read or allocated. Policy refuses them too while its own flag is off.
+- **A verified caller only.** Without a verified `X-Caller-Identity`, a request carrying either is refused `service-scope-unverified` (403). Leniency never stands in. A verified request's Policy calls name the installation and the caller (`X-Graffiticode-Caller`); Policy decides whether that caller is a `serviceRuntime`.
+- **Policy's own route.** A scoped allocation goes to `POST /v1/commands/scoped`. An older Policy answers 404, allocates nothing, and the request is refused `service-scopes-disabled`.
+- **No scope added to a repair.** Policy's repair route is shared, and an older Policy would ignore the scope fields and allocate an unscoped repair. So a repair carrying either field is refused `service-scope-invalid` (400, field `service-scope`) before anything is allocated, unless the original's read confirms a stored scope digest. That is also how Policy refuses a scope on an unscoped original.
+- **The echo.** Nothing runs until Policy's answer echoes the scope digest and normalized deadline asked for (for a repair naming no scope, the original's digest). A missing or different echo is refused `policy-unavailable` (503).
+- **Policy's refusals** of a scoped request keep their own status and detail: `service-scope-invalid` 400, `service-scope-unverified` and `service-scope-exceeded` 403, `admission-deadline-passed` 409.
+- **The worker declares `serviceScopes: 1`** on allocation, lease, repair and the due query, whatever the flag says. Policy checks every effect of a scoped command against its stored scope; the worker runs it as any other.

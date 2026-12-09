@@ -61,7 +61,8 @@ describe("the api's preview contexts", () => {
     expect(await within("alpha-frontend", () => contexts("0000"))).toBeNull();
     expect(policy.seen.map(r => [new URL(r.url).pathname, r.body, r.headers[INSTALLATION_HEADER]])).toEqual([
       ["/v1/preview-contexts", { lang: "0176" }, "alpha"],
-      ["/v1/preview-contexts", { lang: "0176" }, undefined],
+      // D-3: a verified request names its installation, Graffiticode's too.
+      ["/v1/preview-contexts", { lang: "0176" }, GRAFFITICODE],
     ]);
   });
 

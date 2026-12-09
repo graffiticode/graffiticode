@@ -54,6 +54,7 @@ import { normalizeLang, PreflightRefused, PreflightUnavailable } from "../admiss
 import { inputDigest } from "../invocations.js";
 import { PolicyRefused } from "./policy-commands.js";
 import { statusUrlFor } from "./dispatch.js";
+import { checkEcho, expectedEcho } from "./service-scope.js";
 
 // Whether new commands may be allocated for a language: COMMANDS_LNNNN=on,
 // read per request.
@@ -171,9 +172,15 @@ export const connectionRequired = verdict => (verdict?.writes ?? []).some(w => w
 // Allocate, or find, the key's command, and run it if this request owns it or
 // its owner stopped. `create: false` (the chain isn't eligible now) only finds
 // what a key already holds. Throws PolicyRefused for a refused allocation.
-export const runCommand = async ({ policy, run, worker, authToken, connectionId, taskId, inputDigest, idempotencyKey, lang, request, create, anonymous = false, now = Date.now }) => {
-  const allocated = await policy.allocate({ authToken, connectionId, taskId, inputDigest, idempotencyKey, lang: normalizeLang(lang), request, worker, create, ...(anonymous ? { anonymous: true } : {}) });
+// D-3: `service` ({ serviceScope, deadline }) allocates on Policy's scoped
+// route, and nothing runs until Policy's answer echoes the binding asked for
+// (service-scope.js checkEcho, ScopeEchoMismatch). A key a legacy compile
+// holds is never served to a scoped request: that work has no scope.
+export const runCommand = async ({ policy, run, worker, authToken, connectionId, taskId, inputDigest, idempotencyKey, lang, request, create, anonymous = false, service = null, now = Date.now }) => {
+  const allocated = await policy.allocate({ authToken, connectionId, taskId, inputDigest, idempotencyKey, lang: normalizeLang(lang), request, worker, create, ...(anonymous ? { anonymous: true } : {}), ...(service ? { service } : {}) });
+  if (service && allocated.protocol === "legacy") throw new PolicyRefused("idempotency-key-reused", null);
   if (allocated.protocol !== "command") return allocated;
+  if (service) checkEcho(allocated, expectedEcho(service));
   let state = allocated;
   if (allocated.owned) {
     state = await run({ commandId: allocated.commandId, generation: allocated.generation });
