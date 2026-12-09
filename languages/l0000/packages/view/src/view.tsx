@@ -105,7 +105,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import type { ComponentType, CSSProperties } from "react";
 import useSWR from "swr";
 import { compile, getData } from "./swr/fetchers";
-import { DataLoad, dataGenerationsFor, type DataGenerations } from "./lib/api";
+import { DataLoad, dataSourceFor, type DataLoadSource } from "./lib/api";
 import { isDisplayOnlyCapture } from "./lib/capture";
 import "./index.css";
 
@@ -479,7 +479,9 @@ export const View = ({
   // would re-apply the STORED model over whatever the learner has since entered — the form
   // silently reverting when you tab away and back.
   // The generations the api's /form named for this item's data (B4), in the key and the URL.
-  const [dataGenerations] = useState<DataGenerations>(() => (id ? dataGenerationsFor(window.location.search, id) : {}));
+  // Through a connection, the host's attesting relay, when the host opened the view
+  // through one (lib/api.ts dataSourceFor; installation boundary I4).
+  const [dataGenerations] = useState<DataLoadSource>(() => (id ? dataSourceFor(window.location.search, id, { connection, origin: targetOrigin }) : {}));
   const dataKey = id ? { accessToken, id, connection, publication, ...dataGenerations } : null;
   const getDataResp = useSWR(dataKey, getData, {
     revalidateOnFocus: false,

@@ -21,6 +21,39 @@ export interface DataGenerations {
 }
 
 export function dataGenerationsFor(search: string, id: string): DataGenerations {
+  const { generation, generations } = dataSourceFor(search, id);
+  return { ...(generation ? { generation } : {}), ...(generations ? { generations } : {}) };
+}
+
+// Where a view through a connection loads its data when its host opened it
+// through the host's own attesting relay (installation boundary I4). A view
+// through a connection reads the user's stored result through Policy, which a
+// strict api grants only to a request carrying a frontend server's identity;
+// a browser has none. The host (the console) then opens the view through
+// itself, and the api's /form names the host's relay as `?url=`:
+// `<host>/api/view/data?id=…&connection=…`. The relay reads the api's /data
+// with the host's identity; this page sends it what it sends the api, the
+// user's token as Authorization included, and no service token ever reaches
+// the browser.
+//
+// Fetched only when it is exactly that: the relay path, on the `?origin=` host
+// the View already trusts with its form state (postMessage), for this id and
+// this connection, over https (http only on localhost). Anything else is the
+// api's /data, as before.
+export const ATTESTED_RELAY_PATH = "/api/view/data";
+
+export interface DataLoadSource extends DataGenerations {
+  /** The relay's data endpoint, when the view is loaded through one; otherwise the api's /data. */
+  endpoint?: string;
+}
+
+const localHost = (hostname: string) => hostname === "localhost" || hostname === "127.0.0.1";
+
+export function dataSourceFor(
+  search: string,
+  id: string,
+  { connection, origin }: { connection?: string; origin?: string } = {},
+): DataLoadSource {
   const raw = new URLSearchParams(search).get("url");
   if (!raw) return {};
   let url: URL;
@@ -29,8 +62,22 @@ export function dataGenerationsFor(search: string, id: string): DataGenerations 
   } catch {
     return {};
   }
-  if (url.pathname !== "/data" || url.searchParams.get("id") !== id) return {};
-  const out: DataGenerations = {};
+  if (url.searchParams.get("id") !== id) return {};
+  const out: DataLoadSource = {};
+  if (url.pathname === ATTESTED_RELAY_PATH) {
+    if (!connection || url.searchParams.get("connection") !== connection || !origin) return {};
+    let host: URL;
+    try {
+      host = new URL(origin);
+    } catch {
+      return {};
+    }
+    if (url.origin !== host.origin) return {};
+    if (url.protocol !== "https:" && !(url.protocol === "http:" && localHost(url.hostname))) return {};
+    out.endpoint = `${url.origin}${ATTESTED_RELAY_PATH}`;
+  } else if (url.pathname !== "/data") {
+    return {};
+  }
   const generation = url.searchParams.get("generation");
   const generations = url.searchParams.get("generations");
   if (generation) out.generation = generation;
@@ -56,7 +103,7 @@ export const getApiData = async (args: {
   id: string;
   connection?: string;
   publication?: string;
-} & DataGenerations) => (await getApiDataLoad(args)).payload;
+} & DataLoadSource) => (await getApiDataLoad(args)).payload;
 
 export const getApiDataLoad = async ({
   accessToken,
@@ -65,18 +112,21 @@ export const getApiDataLoad = async ({
   publication,
   generation,
   generations,
+  endpoint,
 }: {
   accessToken?: string;
   id: string;
   connection?: string;
   publication?: string;
-} & DataGenerations) => {
+} & DataLoadSource) => {
   const query = new URLSearchParams({ id });
   if (connection) query.set("connection", connection);
   if (publication) query.set("publication", publication);
   if (generation) query.set("generation", generation);
   if (generations) query.set("generations", generations);
-  const resp = await fetch(`${getApiUrl()}/data?${query}`, {
+  // A relay serves only views through a connection (dataSourceFor).
+  const base = endpoint && connection ? endpoint : `${getApiUrl()}/data`;
+  const resp = await fetch(`${base}?${query}`, {
     headers: { Authorization: accessToken || "" },
   });
   const { status, error, data, refreshAt } = await resp.json();

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { postApiCompile, getApiDataLoad, type DataGenerations } from "../lib/api";
+import { postApiCompile, getApiDataLoad, type DataLoadSource } from "../lib/api";
 
 export const compile = async ({
   accessToken,
@@ -25,11 +25,12 @@ export const getData = async ({
   publication,
   generation,
   generations,
+  endpoint,
 }: {
   accessToken?: string;
   id: string;
   connection?: string;
   publication?: string;
-} & DataGenerations) => {
-  return await getApiDataLoad({ accessToken, id, connection, publication, generation, generations });
+} & DataLoadSource) => {
+  return await getApiDataLoad({ accessToken, id, connection, publication, generation, generations, endpoint });
 };
