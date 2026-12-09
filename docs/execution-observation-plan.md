@@ -99,6 +99,7 @@ Items 1–3 don't touch I3's code. Items 4 and 5 change Policy's admission and a
   - A separate W1 Policy release wasn't needed: `9bfc1b40` already carries `4be1e8e1`, and Policy's code is identical at `a76ccc15`.
   - Recovery is forward-only. The API's requirement holds Policy at or above `D-3-code`, with no override.
 - Item 5 (D-4) proceeds with D-3 inert. D-3's activation needs the W6 worker (`jobs-run@`), which M1 builds, so it must come before the first M1 write, not before D-4 (owner decision, 2026-12-09).
+- D-4's implementation is inert until `NONBLOCKING_COMMANDS=on`: contract version 2 on `POST /command`, Policy's `dispatch: "deferred"` allocation with the intent in the command record, a wake hint after the answer, and the existing sweeper and lease fencing for recovery and one owner. The wire contract is in [`packages/api/docs/command.md`](../packages/api/docs/command.md). Turning it on comes after Policy carries it, and needs its own approval.
 
 ### Release gate
 

@@ -8,7 +8,7 @@
 X-Graffiticode-Command-Version: 1
 ```
 
-- **Supported versions:** `1`, today's contract.
+- **Supported versions:** `1`, today's contract. `2` (nonblocking submission, below) only where `NONBLOCKING_COMMANDS=on`; it is off by default, and then `2` is refused like any unsupported version.
 - **No header:** the request gets the default, version `1`. Callers that send no header today don't change.
 - **A supported version:** the request is served under it. Every answer from a supported version, refusals included, names that version in the same response header.
 - **Anything else is refused** with `command-version-unsupported`:
@@ -22,13 +22,40 @@ X-Graffiticode-Command-Version: 1
 
   The request is never served as another version. When the value is a plain number, the refusal's `detail.version` names it, as a string (`"2"`). A refusal of an unsupported version carries no `X-Graffiticode-Command-Version` header.
 
+## Version 2: nonblocking submission (D-4)
+
+Version 2 changes `POST /command` only. It is the opt-in from execution observation plan D-4: the request returns once the command is allocated, and execution proceeds independently. `GET /command/:id`, repair and materialize answer under version 2 exactly as under version 1, and a repair still runs in its request.
+
+**Request.** Unchanged, with `X-Graffiticode-Command-Version: 2`.
+
+**Allocation.** The API asks Policy to allocate with `dispatch: "deferred"`. Policy commits, in one transaction:
+- the idempotency key and the invocation, as for every command;
+- the command record, carrying its dispatch intent (`dispatch: { state: "intended", at }`) in the same document. Nobody owns it: its generation-1 lease is already expired, so it is due at once.
+
+A refused allocation writes none of them.
+
+**Answer.**
+- `202` while the command is `pending`, with `data: { commandId, outcome: "pending", result: "none", statusUrl }`. Nothing has run in the request. Poll `statusUrl` (`GET /command/:id`) for progress and the outcome.
+- `200` when the key already held a command that has settled: the same body as version 1, from its record. Nothing runs.
+- Every refusal, a legacy key's answer and a `none` answer are as in version 1.
+
+**Execution, after the answer.**
+- **Wake hint:** the API that answered takes the command over at generation 2 and runs it. A retry of the key whose command is pending with an expired lease gets a hint too, as version 1 would take it over. A command pending under a live owner gets none.
+- **Sweeper:** `POST /internal/commands/sweep`, every minute, takes over any due command, so a command whose hint never ran (a crash between allocation and dispatch) or stopped is recovered.
+- **One owner:** every takeover names the generation it saw, and Policy grants it only to the first. Duplicate wake hints and a racing sweep produce one owner; the rest are refused and skip.
+- The first takeover marks the intent `claimed` (`dispatch: { state: "claimed", at, claimedAt }`). Policy's summary of a deferred command carries `dispatch: "intended" | "claimed"`; an inline command's carries none.
+
+**Older Policy.** A Policy without D-4 ignores `dispatch` and allocates as for version 1: the requesting worker owns the command with a live lease, and no intent is echoed. The answer is still `202`; the wake hint then runs it at generation 1 without a takeover. Version 2 should be turned on only once Policy carries D-4, so that a crash before the hint runs is recovered as soon as the command is due.
+
+**Service scopes.** A scoped request under version 2 is checked and bound exactly as under version 1 (D-3), before anything is answered.
+
 ## Not Policy's contract version
 
 Policy versions its own tokens and admissions (`cv`, `POLICY_CONTRACT_VERSIONS`), and refuses an unsupported one with `contract-version-unsupported`, classified `conflict`. Callers never send those versions. This header is a separate sequence, for callers of `/command`, with its own reason.
 
 ## Adding a version
 
-A new version is added to `COMMAND_VERSIONS` in `src/routes/command.js`, together with what it changes. The default stays `1` until a decision says otherwise. Removing a version is a breaking change for anyone who sends it.
+A new version is added to `COMMAND_VERSIONS` in `src/routes/command.js`, together with what it changes. Version 2 is added only behind its flag (`NONBLOCKING_VERSION`, `src/commands/dispatch-deferred.js`). The default stays `1` until a decision says otherwise. Removing a version is a breaking change for anyone who sends it.
 
 ## Per-operation evidence
 

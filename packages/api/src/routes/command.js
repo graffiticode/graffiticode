@@ -78,6 +78,7 @@ import { normalizeLang, PreflightRefused, PreflightUnavailable } from "../admiss
 import { legacyOutcome } from "../commands/dispatch.js";
 import { commandsEnabled, completeStages, connectionRequired, eligibilityOf, runCommand, scopesEnabled, undeclaredStart, UNDECLARED_OPERATION_REASON } from "../commands/bridge.js";
 import { INTERPRETER_DECLARATIONS } from "@graffiticode/common/interpreter-manifest";
+import { NONBLOCKING_VERSION, buildWake, parseNonblocking } from "../commands/dispatch-deferred.js";
 import { checkEcho, expectedEcho, parseServiceScopes, requestedScope, scopeRefusal, ScopeEchoMismatch, storedScopeDigest } from "../commands/service-scope.js";
 
 export { commandsEnabled };
@@ -170,7 +171,9 @@ export const commandVersionOf = (raw, versions = COMMAND_VERSIONS) => {
 // to this api's interpreter and artifact store.
 // `declarations`: the interpreter manifest's, for the capability preflight.
 // `commandEvidence(commandId)`: commands/evidence.js's, over `policy`.
-export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${randomUUID()}`, env = process.env, legacy = null, eligible = null, materialize = null, now = Date.now, declarations = INTERPRETER_DECLARATIONS, commandEvidence = buildCommandEvidence({ policy }) }) => {
+// `wake`: D-4's wake hint (commands/dispatch-deferred.js buildWake), for a
+// version 2 submission.
+export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${randomUUID()}`, env = process.env, legacy = null, eligible = null, materialize = null, now = Date.now, declarations = INTERPRETER_DECLARATIONS, commandEvidence = buildCommandEvidence({ policy }), wake = buildWake({ policy, run, worker }) }) => {
   // express's Router is callable; its types reject `new`, which works.
   const router = new (/** @type {any} */ (Router))();
   const postTasks = buildPostTasks({ taskStorer });
@@ -178,6 +181,9 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
   const isEligible = eligible ?? (async tasks => tasks.some(t => commandsEnabled(t.lang, env)));
   // D-3: read once, so a bad value stops startup.
   const serviceScopes = parseServiceScopes(env);
+  // D-4: version 2 (nonblocking submission) is served only with
+  // NONBLOCKING_COMMANDS=on, read once; off, it is refused as unsupported.
+  const versions = parseNonblocking(env) ? [...COMMAND_VERSIONS, NONBLOCKING_VERSION] : COMMAND_VERSIONS;
   // Its category (spec FAIL-01): one decided where the refusal was read (a
   // preflight's), else its reason's, else its status's. The public fields are
   // added beside the existing ones (common/public-error, PR 2b).
@@ -194,12 +200,13 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
   // refused before anything is read, looked up or allocated.
   router.use((req, res, next) => {
     const raw = req.get(COMMAND_VERSION_HEADER);
-    const version = commandVersionOf(raw);
+    const version = commandVersionOf(raw, versions);
     if (version === null) {
       setNoStoreCacheHeaders(res);
       return refused(res, 400, COMMAND_VERSION_REASON, PLAIN_VERSION_RE.test(raw ?? "") ? { version: raw } : null);
     }
     res.set(COMMAND_VERSION_HEADER, String(version));
+    res.locals.commandVersion = version;
     next();
   });
 
@@ -210,6 +217,9 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
     const authToken = parseAuthTokenFromRequest(req);
     const body = req.body ?? {};
     const service = requestedScope(body);
+    // D-4: version 2 returns once the command and its dispatch intent are
+    // allocated; nothing runs in this request.
+    const deferred = res.locals.commandVersion === NONBLOCKING_VERSION;
     const scopeRefused = service ? scopeRefusal({ enabled: serviceScopes }) : null;
     if (scopeRefused) return refused(res, 403, scopeRefused);
     const connectionId = parseConnectionId(body.connectionId, { auth });
@@ -239,6 +249,7 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
       request: JSON.stringify({ id, connectionId, options: body.options ?? {} }),
       create,
       service,
+      deferred,
     });
     // Policy's refusal, at its status (403 unless it says otherwise); and a
     // scoped allocation Policy didn't confirm runs nothing (D-3).
@@ -357,7 +368,10 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
       return;
     }
 
-    res.status(200).json({ status: "success", data: answer(outcome.state), error: null });
+    // D-4: a deferred submission still pending answers 202, then its wake
+    // hint runs; whatever it finds already settled answers 200, as version 1.
+    res.status(deferred && outcome.state.status === "pending" ? 202 : 200).json({ status: "success", data: answer(outcome.state), error: null });
+    if (outcome.wake) wake(outcome.wake);
   }));
 
   // The command, for its own user (their token reads it), with repairs on for

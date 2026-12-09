@@ -65,7 +65,7 @@ import { decodeChainId } from "@graffiticode/common/chain";
 import { issueToken, verifyToken, installationClaim, claimedInstallation } from "./tokens.js";
 import { grantIdFor, isExpired } from "./grants.js";
 import { InvocationConflict, AdmissionRefused, ProtocolMismatch } from "./invocations.js";
-import { CommandRefused, COMMAND_ID_RE, WORKER_RE, commandIdIn, commandSummary, ownerRefusal, pendingReasonOf, requestProblem } from "./commands.js";
+import { CommandRefused, COMMAND_ID_RE, DISPATCH_MODES, WORKER_RE, commandIdIn, commandSummary, ownerRefusal, pendingReasonOf, requestProblem } from "./commands.js";
 import { deadlinePassed, deadlineProblem, isScopeProblem, narrowsScope, parseServiceScope } from "@graffiticode/common/service-scope";
 import { RUNTIME_PREFIX, runtimeOccurrenceId, repairGate, canonicalStages, budgetExceeded } from "./command-records.js";
 import { newPublicationId } from "./publications.js";
@@ -442,7 +442,7 @@ export const createPolicy = ({
   };
   const allocateCommand = async ({
     caller, user, connectionId = null, taskId, inputDigest, idempotencyKey, lang, request, worker, create = true, anonymous = false, scopes = 0, installation = GRAFFITICODE, installations = 0,
-    scoped = false, serviceScope = undefined, deadline = undefined, callerHeader = undefined, serviceScopes = 0, preview = false, gatewayRequestId = undefined
+    scoped = false, serviceScope = undefined, deadline = undefined, callerHeader = undefined, serviceScopes = 0, preview = false, gatewayRequestId = undefined, dispatch = undefined
   }) => {
     const uid = anonymous === true ? ANONYMOUS_SUBJECT : user?.uid;
     // A scoped request: by its route, or by a scope sent on the unscoped one.
@@ -475,6 +475,11 @@ export const createPolicy = ({
       return deny("bad-request", record);
     }
     if (installations !== 0 && installations !== 1) return deny("bad-request", record);
+    // D-4: `dispatch` is absent or "inline" (the allocating worker owns and
+    // runs the command), or "deferred" (nobody owns it yet; see
+    // newCommandRecord). Anything else is refused, never read as either.
+    if (dispatch !== undefined && !DISPATCH_MODES.includes(dispatch)) return deny("bad-request", record);
+    const deferred = dispatch === "deferred";
     if (connectionId === null && scopes !== 1) return deny("worker-unsupported", record);
     if (installation !== GRAFFITICODE) {
       if (anonymous) return deny("anonymous-not-allowed", record);
@@ -493,7 +498,7 @@ export const createPolicy = ({
     }
     let allocated;
     try {
-      allocated = await commands.allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey, lang, request, worker, now: now(), create, scopes, installation, service, refuseNew });
+      allocated = await commands.allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey, lang, request, worker, now: now(), create, scopes, installation, service, refuseNew, deferred });
     } catch (e) {
       if (e instanceof InvocationConflict) return deny("idempotency-key-reused", record);
       if (e instanceof CommandRefused) return deny(e.reason, record, e.detail ? { detail: e.detail } : undefined);
@@ -506,8 +511,9 @@ export const createPolicy = ({
     }
     const { command, reused } = allocated;
     await audit({ ...record, commandId: command.commandId, invocationId: command.invocationId, outcome: "allowed", reason: reused ? "reused" : "new" });
-    // A new command is owned by the worker that allocated it, at generation 1.
-    return { ...commandSummary(command), reused, owned: !reused, ownerUid: connection?.ownerUid ?? null };
+    // A new command is owned by the worker that allocated it, at generation 1,
+    // unless its dispatch was deferred (D-4): then nobody owns it yet.
+    return { ...commandSummary(command), reused, owned: !reused && !deferred, ownerUid: connection?.ownerUid ?? null };
   };
 
   // A repair (B6 slice 3, docs/b6-command-repair-plan.md decisions 1, 3, 11):
