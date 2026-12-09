@@ -42,12 +42,17 @@ export const Form = ({ state }: FormProps) => {
   const data = state.data ?? {};
   const cards: Card[] = Array.isArray(data.cards) ? data.cards : [];
 
-  // The program picks the starting theme; the learner's toggle wins from then on. Reported as
-  // `update` so it persists like any other edit to the deck's configuration.
+  // The program picks the starting theme; the learner's toggle wins from then on. Only a toggle
+  // is reported (as `update`, so it persists like any other edit to the deck's configuration):
+  // mounting with the default theme is not an edit, and reporting it made every load recompile.
   const [theme, setTheme] = useState<string>(data.theme ?? "light");
   useEffect(() => {
-    if (data.theme !== theme) state.apply({ type: "update", args: { theme } });
-  }, [theme]);
+    if (data.theme && data.theme !== theme) setTheme(data.theme);
+  }, [data.theme]);
+  const toggleTheme = (next: string) => {
+    setTheme(next);
+    if (data.theme !== next) state.apply({ type: "update", args: { theme: next } });
+  };
 
   const onStudy = (response: Study) => state.apply({ type: "response", args: { response } });
 
@@ -78,7 +83,7 @@ export const Form = ({ state }: FormProps) => {
               </p>
             )}
           </div>
-          <ThemeToggle theme={theme} setTheme={setTheme} />
+          <ThemeToggle theme={theme} setTheme={toggleTheme} />
         </div>
         {body()}
       </div>
