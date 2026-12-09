@@ -32,7 +32,10 @@ Code references are to `graffiticode` (this repository) and `graffiticode-app` (
   - a registry `actAs` caller, proven by a Google ID token;
   - a job-bound HMAC grant (`act-as.v2`, the installation's `actAsSecret`).
 
-  It answers a 5-minute user token whose `act` claim names the caller, purpose, subject and installation. Purposes are `generation` and `effect` (`packages/common/src/act-as.ts:15`). The API refuses an `act` installation that isn't the request's own (`packages/api/src/installation.js:123-130`).
+  It answers a 5-minute user token whose `act` claim names the caller, purpose, subject and installation. Purposes are `generation` and `effect` (`packages/common/src/act-as.ts:15`, and auth's `ACT_AS_PURPOSES`). The API refuses an `act` installation that isn't the request's own (`packages/api/src/installation.js:123-130`).
+- **Who can sign and who can exchange.**
+  - The registry parser allows an `actAs` caller only with role `console`, and no key but `role` (`packages/common/src/installations.ts:158`). So `console-run@` is today's only exchanger.
+  - But the grant secret (`ACT_AS_GRANT_SECRET:1`) is mounted on three app services: `console`, `mcp` (`mcp-run@`) and `openapi` (`openapi-run@`) (`app:deploy.json`). The two relays can already sign grants for any uid and subject; they just have no exchanger that accepts them for a writing purpose.
 - **D-3, released inert.** A `serviceRuntime` caller's `serviceScope` and `deadline` are bound into a command's admission and checked at admission, bind and every effect ([`service-scope-contract.md`](service-scope-contract.md)).
 - **D-4, merged inert.** Version 2 submission, `dispatch: "deferred"`, and the wake hint with the sweeper (`packages/api/docs/command.md`).
 - **The write.** L0176's write is the protected operation `learnosity.write-items` (`packages/common/src/protected-registry.ts:181, 263`).
@@ -92,14 +95,21 @@ job state and external outcome derived from the evidence; job_get reports them
 
 The worker acts for the job's principal through a grant the user's authenticated request created. It never holds the user's own credential.
 
-- **A new act-as purpose, `service-job`** (`packages/common/src/act-as.ts`).
+- **A new act-as purpose, `service-job`**, in common's `ACT_AS_PURPOSES` and auth's check.
   - **Subject:** `${jobId}:${stepId}`.
-  - **Signed by** `mcp-run@`, with the installation's `actAsSecret`, when it records the save step, and in the same transaction. That is the point where the caller has just authenticated, for this uid, in this installation.
   - **Expiry:** the job's `deadlineAt` plus a small margin, never the effects' 7 days.
   - **Stored** on the step record, as the effects outbox stores its grant.
+- **Who mints it: an owner decision (§9, decision 6).** Making `jobs-run@` an exchanger makes every holder of the grant secret able to start writes as any user. Today that is the console and the two relays. Two designs:
+  - **(a) The relay signs.** `mcp-run@` signs the grant with the secret it already holds, when it records the step. This is simplest, but a compromised or misbehaving relay of user bodies could then mint a `service-job` grant for any uid and subject, write a matching job record, and have `jobs-run@` write as that user. That's the same reason D-3 keeps relays from issuing scopes.
+  - **(b) Auth mints it from the user's own credential (proposed).** A new auth route, for example `POST /internal/service-job-grant {subject, deadline}`, presented with the user's own verified credential: the MCP caller's API key, resolved to its token. Auth signs a `service-job` grant for the uid *that credential proves*, never one the relay names, and audits it.
+    - `mcp-run@` only requests a grant for a job it is creating.
+    - The `service-job` purpose is never accepted when signed with the shared `ACT_AS_GRANT_SECRET`, only under a key only auth holds (a separate secret, or a new grant version).
+    - Taking the grant secret off the relays is a separate cleanup, worth doing either way.
 - **The exchange.**
-  - `jobs-run@` is added as an `actAs` caller for Graffiticode in the auth part of the installation registry. That is a registry revision, and it goes into the same `:3` as its `serviceRuntime` entry.
-  - `mcp-run@` can sign but can't exchange, as today.
+  - `jobs-run@` becomes an `actAs` caller for Graffiticode, with a new role, `service-job`, allowed only the `service-job` purpose.
+  - **Parser first.** Today's parser refuses that role and any key but `role`, and with I-1 agreement every reader (Policy, auth, the API) refuses a registry it can't parse. So the common parser change ships, and Policy, auth and the API are each released with it, before any of them pins a registry that uses it. That's the same sequence as `serviceRuntime` (`4be1e8e1`).
+  - **Not in `:3`.** [`service-scope-activation.md`](service-scope-activation.md) (#589) fixes `:3` as exactly `:2` plus `jobs-run@`'s `callers.api` entry. The `actAs` entry goes into a later revision, `:4`, unless the owner explicitly revises #589.
+  - `mcp-run@` and `openapi-run@` never exchange, as today.
 - **What the API checks for a scoped request with an `act` claim** (new, in the API's identity middleware):
   - `act.sub` equals the verified `X-Caller-Identity` caller, so a token exchanged by one worker can't ride another's identity;
   - `act.purpose` is `service-job`;
@@ -182,11 +192,16 @@ The head is Policy's, because Policy already holds the keys and command records 
    - the save head (records, routes, `adoptable`, `attempt-not-retryable` and the act-as `service-job` purpose), unused while nothing calls it;
    - the API's `act` checks for scoped requests;
    - released Policy-first, as D-4-code is.
-3. **Auth:** the `service-job` purpose accepted.
+3. **Common parser and auth:**
+   - the `actAs` role `service-job` in common's parser;
+   - auth's `service-job` purpose, and the grant route if design (b) is chosen.
+
+   Then Policy, auth and the API are each released with that parser, before any registry uses it.
 4. **Frontend, inert:** the worker service, the step lease, the grant, the save step and the outcome mapping, behind `SERVICE_WRITES_L0176` (off). The no-writes baseline is unchanged while it's off.
 5. **IAM and identity:**
    - `jobs-run@`, `jobs-invoker@`, the deny policy and the IAM gate (activation §1);
-   - registry `:3`, with `jobs-run@` as `serviceRuntime` for the API and as an `actAs` caller for auth.
+   - registry `:3` exactly as #589 fixes it (`jobs-run@` as `serviceRuntime` for the API);
+   - then `:4`, adding `jobs-run@` as a `service-job` `actAs` caller, only after step 3's parser releases.
 6. **D-3 activation**, activation steps 0–3, including the paired probes, which use this worker.
 7. **The first M1 write:** `SERVICE_WRITES_L0176` on in a canary installation or for a named test account first, with the M1 exit evidence: completed, failed, partial and uncertain saves, scope escalation refused, a preview that tries to write refused, and an older worker refused a scoped record.
 
@@ -222,3 +237,5 @@ The head is Policy's, because Policy already holds the keys and command records 
 3. **The grant's margin past `deadlineAt`.** Proposed: 15 minutes, so observation after the deadline can still read.
 4. **The worker's contract version before D-4 is on:** version 1 (proposed), or wait for version 2.
 5. **`maxOperations`:** from the item's question count (proposed), or a fixed limit in the definition.
+6. **Who mints `service-job` grants** (§4): (b) auth, from the user's own verified credential (proposed), or (a) the relay `mcp-run@`, with the risk stated. Separately: whether to take `ACT_AS_GRANT_SECRET` off `mcp` and `openapi`.
+7. **Registry content:** the `actAs` entry in a later `:4` (proposed, keeping #589's `:3`), or an explicit revision of #589.
