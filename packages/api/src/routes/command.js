@@ -15,6 +15,11 @@
 //     (bridge.js buildChainEligibility). A signed-in user is always required
 //     here: an anonymous capture runs through the compile bridge only.
 //   GET  /command/:id -> the same, for the command's own user
+//   GET  /command/:id?evidence=operations -> the same, plus the command's
+//     per-operation evidence (W1; commands/evidence.js, docs/command.md):
+//     `operations`, one row per (stage, occurrence), and `repairOf` for a
+//     repair. Opt-in, so polling without it reads Policy exactly as before.
+//     Any other `evidence` (empty, repeated, unknown) is refused 400.
 //
 // Contract version (execution observation plan W1; design §9, "Versions";
 // packages/api/docs/command.md). Every /command request may name the
@@ -57,6 +62,7 @@ import { inputDigest } from "../invocations.js";
 import { categoryForStatus, classify, statusFor } from "@graffiticode/common/failures";
 import { toPublicError, withPublicFields } from "@graffiticode/common/public-error";
 import { PolicyRefused } from "../commands/policy-commands.js";
+import { buildCommandEvidence } from "../commands/evidence.js";
 import { normalizeLang, PreflightRefused, PreflightUnavailable } from "../admission.js";
 import { legacyOutcome } from "../commands/dispatch.js";
 import { commandsEnabled, completeStages, connectionRequired, eligibilityOf, runCommand, scopesEnabled, undeclaredStart, UNDECLARED_OPERATION_REASON } from "../commands/bridge.js";
@@ -118,6 +124,15 @@ const answer = state => {
   };
 };
 
+// GET /command/:id's `evidence` parameter: absent, or exactly "operations".
+// An empty, repeated or unknown selection is refused, never ignored.
+export const EVIDENCE_OPERATIONS = "operations";
+const parseOperationsEvidence = value => {
+  if (value === undefined) return false;
+  if (value === EVIDENCE_OPERATIONS) return true;
+  throw new InvalidArgumentError(`evidence must be "${EVIDENCE_OPERATIONS}"`);
+};
+
 // The /command contract's versions: those this api serves, and the one a
 // request with no header gets.
 export const COMMAND_VERSION_HEADER = "X-Graffiticode-Command-Version";
@@ -142,7 +157,8 @@ export const commandVersionOf = (raw, versions = COMMAND_VERSIONS) => {
 // `materialize({ commandId })`: commands/records.js's materializeCommand, bound
 // to this api's interpreter and artifact store.
 // `declarations`: the interpreter manifest's, for the capability preflight.
-export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${randomUUID()}`, env = process.env, legacy = null, eligible = null, materialize = null, now = Date.now, declarations = INTERPRETER_DECLARATIONS }) => {
+// `commandEvidence(commandId)`: commands/evidence.js's, over `policy`.
+export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${randomUUID()}`, env = process.env, legacy = null, eligible = null, materialize = null, now = Date.now, declarations = INTERPRETER_DECLARATIONS, commandEvidence = buildCommandEvidence({ policy }) }) => {
   // express's Router is callable; its types reject `new`, which works.
   const router = new (/** @type {any} */ (Router))();
   const postTasks = buildPostTasks({ taskStorer });
@@ -385,13 +401,28 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
   router.get("/:id", buildHttpHandler(async (req, res) => {
     setNoStoreCacheHeaders(res);
     if (!req.auth?.context?.uid) return refused(res, 401, "no-user");
+    const withEvidence = parseOperationsEvidence(req.query.evidence);
+    let state;
     try {
-      const state = await policy.get({ commandId: req.params.id, authToken: parseAuthTokenFromRequest(req) });
-      res.status(200).json({ status: "success", data: answer(state), error: null });
+      // The user's own read, first: another user's, or another
+      // installation's, command is not found before any service read.
+      state = await policy.get({ commandId: req.params.id, authToken: parseAuthTokenFromRequest(req) });
     } catch (e) {
       if (e instanceof PolicyRefused) return refused(res, 404, e.reason);
       throw e;
     }
+    let evidence = null;
+    if (withEvidence) {
+      // Asked-for evidence is never answered empty: a read that fails fails
+      // the request.
+      try {
+        evidence = await commandEvidence(state.commandId ?? req.params.id);
+      } catch {
+        // Unreachable, refused or malformed: Policy couldn't give it now.
+        return refused(res, 503, "policy-unavailable");
+      }
+    }
+    res.status(200).json({ status: "success", data: { ...answer(state), ...(evidence ?? {}) }, error: null });
   }));
   return router;
 };
