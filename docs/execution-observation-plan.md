@@ -1,6 +1,6 @@
 # Unified plan: execution observation, durable runs and A2A service jobs
 
-**Status:** Plan, reviewed (2026-11-16). Refreshed against main on 2026-12-08 (see "Status against main"), with W1's progress to 2026-12-09. W1 started after the installation boundary's I3, which merged on 2026-12-08. Parts of W6 and W7 shipped on the frontend in November.\
+**Status:** Plan, reviewed (2026-11-16). Refreshed against main on 2026-12-08 (see "Status against main"), with W1's progress and releases to 2026-12-09. W1 started after the installation boundary's I3, which merged on 2026-12-08. Parts of W6 and W7 shipped on the frontend in November.\
 **Spans:** `graffiticode` (backend) and `graffiticode-app` (frontend).
 
 ## Context
@@ -84,21 +84,27 @@ Each W1 item is its own PR, in this order:
 
 Items 1–3 don't touch I3's code. Items 4 and 5 change Policy's admission and allocation.
 
-**Progress (2026-12-09).** None of it is released.
-- Items 1 and 2 are merged (#577, #578).
-- Item 3 is in review (#579).
+**Progress (2026-12-09).** Items 1–3 and D-3's inert halves are merged and released; D-3 is off.
+- Items 1 and 2 are merged (#577, #578); item 3 is merged (#579).
 - Item 4, D-3, is pinned down in [`service-scope-contract.md`](service-scope-contract.md) (#580). It ships in four steps, each separately approved:
-  - the inert Policy half is merged (#582);
-  - the inert API half is #585;
-  - the registry revision marking service runtimes;
-  - activation.
-- Item 5 (D-4) follows D-3.
+  - the inert Policy half (#582, `4be1e8e1`), released;
+  - the inert API half (#585, `b783c32a`), released; its `requires` on Policy's non-floor `D-3-code` milestone is #587;
+  - the registry revision marking service runtimes, proposed;
+  - activation, proposed. See [`service-scope-activation.md`](service-scope-activation.md).
+- **Released 2026-12-09,** in one coordinated rollout with the boundary's registry `:2` (I5):
+  - Policy `policy-rmxgfnjcj-6c6357` from `9bfc1b40`;
+  - auth `auth-rmxgggqb9-88508d` from `a76ccc15`;
+  - API `api-rmxgig224-a80e75` from `a76ccc15`.
+  - `SERVICE_SCOPES` is unset on all three. W1's API checks passed before promotion; the first sweep after promotion asked Policy for due commands with `serviceScopes=1` and got 200; `release-check` passes for all three. Evidence is in `.gc-deploy/evidence/i5-{policy,auth,api}-2/` in the release checkout.
+  - A separate W1 Policy release wasn't needed: `9bfc1b40` already carries `4be1e8e1`, and Policy's code is identical at `a76ccc15`.
+  - Recovery is forward-only. The API's requirement holds Policy at or above `D-3-code`, with no override.
+- Item 5 (D-4) proceeds with D-3 inert. D-3's activation needs the W6 worker (`jobs-run@`), which M1 builds, so it must come before the first M1 write, not before D-4 (owner decision, 2026-12-09).
 
 ### Release gate
 
 W1 PRs merge on review, but none is released before the boundary's rollout is complete. That rollout runs Policy → l0176r → API, including the API's registry IAM prerequisite.
 - The boundary's rollback floors have merged (#573, #574), and its rollout finished on 2026-12-08, so the gate is cleared. Each W1 release still needs its own approval, and W1 coordinates any `deploy.json` change with the boundary work.
-- D-3 releases in the contract's order. First Policy, with the non-floor `D-3-code` milestone. Then the inert API, which `requires` that milestone. Activation comes later: after I4 makes a verified service runtime possible, and after every registry reader parses `serviceRuntime`. It runs approved runtime identities, then the `D-3-scopes` rollback floors, then `SERVICE_SCOPES=on`. A scoped record's rollback floor is the same kind of floor as the installation floors.
+- D-3 released in the contract's order on 2026-12-09: first Policy, carrying the code of the non-floor `D-3-code` milestone, then the inert API, which `requires` that milestone. Activation comes later: after I4 makes a verified service runtime possible, and after every registry reader parses `serviceRuntime`. It runs approved runtime identities, then the `D-3-scopes` rollback floors, then `SERVICE_SCOPES=on` (the API, then Policy). It's done before the first M1 write, and D-4 doesn't wait for it; [`service-scope-activation.md`](service-scope-activation.md) proposes the identities, the registry revision, the floor commits and the flag sequence. A scoped record's rollback floor is the same kind of floor as the installation floors.
 
 ### M1 beyond W1
 
