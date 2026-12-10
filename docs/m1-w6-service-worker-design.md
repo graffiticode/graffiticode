@@ -1,6 +1,6 @@
 # M1 / W6: the service-job worker, delegated authority, the L0176 save, and the save head
 
-**Status:** design draft (2026-12-09), revised with the owner's decisions (§10) and two corrections. For review; still a draft. It covers the write half of M1 that W6 still owes ([`execution-observation-plan.md`](execution-observation-plan.md), "Frontend work that shipped" and W6). Nothing here is approved to build past a draft, to configure, to release or to activate.
+**Status:** design draft (2026-12-09), revised with the owner's decisions (§10) and two rounds of corrections. For review; still a draft. It covers the write half of M1 that W6 still owes ([`execution-observation-plan.md`](execution-observation-plan.md), "Frontend work that shipped" and W6). Nothing here is approved to build past a draft, to configure, to release or to activate.
 - **Production writes stay gated on D-3 activation** ([`service-scope-activation.md`](service-scope-activation.md)).
 - **`sendWrite` stays on contract version 1** until the production path below is enabled and verified.
 - **Every IAM change, registry revision, configuration merge and release** is its own approval.
@@ -59,8 +59,9 @@ jobs-worker (Cloud Run, runs as jobs-run@, ingress internal)
   │ 2. act-as: the grant → a 5-minute user token (act.sub = jobs-run@, purpose service-job)
   │ 3. resolves the save head: adopt, or submit attempt n
   │ 4. scoped POST /command (X-Caller-Identity jobs-run@, user token, serviceScope, deadline)
-  │ 5. observes the execution until it settles or is reconciled, with read-only authority
-  │    once write authority has expired (§3, §4)
+  │ 5. observes the execution until it settles or is reconciled, with renewable
+  │    read-only authority once write authority has expired (§3, §4)
+  │ every turn bounded: soft stop, hard stop, fenced recovery (§3)
   ▼
 job state and external outcome derived from current per-operation evidence (§5);
 job_get reports them
@@ -83,6 +84,8 @@ job_get reports them
 - **What wakes it.**
   - **A task per job step**, enqueued once the step's grant is persisted (§4). It carries the job id only; the worker reads everything else from Firestore. The task's name is derived from the job, the step and the turn, so a repeated enqueue is a no-op.
   - **A scheduled sweep** (every minute) for every non-terminal job whose step has no live lease and whose next turn is due. **There is no deadline cutoff.** An execution the job owns is observed until it settles or is reconciled, however long that takes (§3, "The deadline").
+    - A step whose grants are stored (`grant: "issued"`) is ready for the sweep, whether or not its task was ever enqueued. A crash between persisting the grants and enqueuing the wake costs at most one sweep interval, and the user never has to return (§4).
+    - Only a step with no stored grants (`grant: "pending"`) waits for the user's credential.
 - **Ownership: a step lease.** Service jobs have no lease today. The save step gets one on its step record, `{owner, generation, leaseExpiresAt}`, taken by compare-and-set and renewed while working.
   - Every step write is conditioned on the generation. So of a duplicate task, a retry and the sweep, one owner works and the rest leave.
   - It reuses the claim and takeover pattern of `app:idempotency.ts` and `generation-jobs.ts`.
@@ -92,12 +95,20 @@ job_get reports them
   - settled or reconciled: derive the job state.
 
   The attempt key is persisted before submission, and the execution reference as soon as it's known (D-5). A transport failure or a crash between any two calls resumes on the same key and reference, never a new one.
+- **A bounded turn.** Cloud Run's request timeout ends the request, not the work: the container keeps running, and so would an unbounded turn and its lease renewal ([request timeout](https://docs.cloud.google.com/run/docs/configuring/request-timeout)). The turn therefore bounds itself, from its own clock, never from the transport:
+  - **Budgets.** With the worker's request timeout `T` (300 s), and the task's `dispatchDeadline` set to `T`, the turn has a soft stop at `T − 90 s` and a hard stop at `T − 30 s`.
+  - **At the soft stop**, the turn starts nothing new: no submit, adoption, claim, takeover or effect bind, and no new observation call. Lease renewal stops. Every outgoing call made before it carries the hard stop as its deadline.
+  - **Between the soft and hard stops**, a call already in flight may return, and its result is recorded under the turn's generation, as usual.
+  - **At the hard stop**, the turn returns.
+    - With nothing in flight, it first releases its lease by compare-and-set on its generation, so the sweep's next pass, or a continuation task named for the next turn, takes the step at once.
+    - With a call still in flight, it returns without releasing, and the lease runs out on its own. The lease's term is 60 s, renewed every 20 s and never after the soft stop, so it has lapsed by the hard stop at the latest.
+  - **What survives the stop.** A step write is fenced by generation, so a call that returns after a new owner has taken over can't change the step. An effect whose outcome never came back stays unresolved in Policy (`lost-response`, then `uncertain`), and the job reports it as §5 does, never as `failed`. The next owner resumes from the step record, on the same key and reference.
 - **Contract version.** The worker submits under version 1 at first, which is acceptable because it is itself a background request with its own CPU. A lost answer is resolved by resubmitting the same key, which Policy answers from the record. It moves to version 2 only after D-4 is enabled and verified.
 - **The deadline.** The job's `deadlineAt` is the scope's `deadline`, which Policy bounds to 24 hours after admission.
   - **Before it:** the worker may submit, adopt and observe.
   - **After it:** the worker starts nothing new. Policy refuses admission and new effects anyway (D-3).
   - **An adopted execution still pending at the deadline:** the job detaches, ending `failed`, `detached`, with the reference (D-5).
-  - **An execution the job owns** is never abandoned. The worker goes on observing it, on the sweep's cadence with backoff, until it settles, or, if it is `uncertain`, until a reconciliation the caller starts settles it. Past the write grant's 15-minute grace, it observes with read-only authority (§4).
+  - **An execution the job owns** is never abandoned. The worker goes on observing it, on the sweep's cadence with backoff, until it settles, or, if it is `uncertain`, until a reconciliation the caller starts settles it. Past the write grant's 15-minute grace, it observes with renewable read-only authority (§4, "Observation authority").
 
 ## 4. Delegated user authority
 
@@ -105,26 +116,44 @@ The worker acts for the job's principal through grants that auth issues from the
 
 - **Two act-as purposes**, in common's `ACT_AS_PURPOSES` and in auth:
   - **`service-job`** (write): exchanged for a token that may submit exactly the job's save (below). It expires at `deadlineAt + 15 minutes`. The 15 minutes are grace for a submission already under way, not the observation window.
-  - **`service-job-observe`** (read only): exchanged for a token that may only read (below). It expires at the end of the job's retry window, so a job that owns a pending execution can follow it to settlement or reconciliation.
+  - **`service-job-observe`** (read only): exchanged for a token that may only read (below). It has a short term and is renewed only while the job's execution is unsettled ("Observation authority", below). Its expiry is never tied to the retry window, which starts only when the job is terminal.
 - **The issuer is auth** (owner decision 6).
   - The MCP server presents the caller's own verified credential (its API key, resolved to its token) to a new auth route, `POST /internal/service-job-grants`.
   - Auth signs both grants for the uid that credential proves, never one the relay names, and audits the issuance.
   - **An auth-only signing key and a distinct grant format.** The grants are signed with a key only auth holds (`SERVICE_JOB_GRANT_KEY`, never mounted on an app service), in their own format (`svc-grant.v1`), with their own verifier. A shared-key grant under a new version number is not enough, and the `service-job` purposes are refused in any other format.
-  - The relays keep no way to mint them. Taking `ACT_AS_GRANT_SECRET` off `mcp` and `openapi` is its own cleanup, and it must be verified before `:4` (§8, step 5).
+  - The relays keep no way to mint them. Taking `ACT_AS_GRANT_SECRET` off `mcp` and `openapi` is its own cleanup, together with removing their IAM access to it, and both must be verified before `:4` (§8, step 5).
 - **What a grant binds:**
   - the **principal**: installation and uid;
   - the **job and step**: `${jobId}:${stepId}`;
   - the **save authorization**, immutable once issued: the save identity (item, task, connection), the input digest, the definition digest, the one action (`learnosity.write-items`), `maxOperations: 1`, and the deadline. Its digest goes into the grant and, through the exchange, into the token's `act` claim (`act.authz`).
 - **Issuance is idempotent and survives a crash before dispatch.** Auth can't join the app's Firestore transaction, so:
-  1. The MCP server records the job and its save step, with `grant: "pending"`, the save authorization and the grant's fixed expiry, in one Firestore transaction.
-  2. It asks auth for the grants, with idempotency key `installation:jobId:stepId`. Auth's signature is deterministic over the grant's fields, including the fixed expiry, so a repeated request gets the same grants. Auth audits every request.
-  3. It persists the grants on the step, only if none are stored yet.
+  1. The MCP server records the job and its save step, with `grant: "pending"`, the save authorization and the write grant's fixed expiry, in one Firestore transaction.
+  2. It asks auth for the grants, with idempotency key `installation:jobId:stepId`.
+     - On first use, auth stores an issuance record under that key: the principal, the save authorization's digest, the write grant's expiry and the grants it signed.
+     - A repeat with the same key and the same fields gets the stored grants back.
+     - A repeat whose principal, authorization or expiry differs in any field is refused `grant-request-mismatch`, and nothing is signed. The key can never be rebound to another save.
+     - Auth audits every request, refusals included.
+  3. It persists the grants on the step, only if none are stored yet, and marks it `grant: "issued"`.
   4. It enqueues the wake.
 
-  If anything crashes before step 4, the step stays `grant: "pending"`.
-  - The worker can't finish issuance, because it has no user credential.
-  - The caller's next `job_get` or retry, which carries their credential, repeats steps 2 to 4 idempotently.
-  - Otherwise the sweep ends the job `failed` with `grant-unavailable` at its deadline. Nothing was submitted.
+  What a crash leaves:
+  - **After step 3** (grants stored, no task): nothing waits on the user. The sweep dispatches every step whose grants are stored (§3), so the job proceeds as if the task had been delivered.
+  - **Before step 3** (no grants stored, even if auth signed them): the step stays `grant: "pending"`. Only this case needs the user's credential, which the worker never has. The caller's next `job_get` or retry repeats steps 2 to 4, and auth's issuance record returns the same grants. Otherwise the sweep ends the job `failed` with `grant-unavailable` at its deadline. Nothing was submitted.
+- **Observation authority.** Read authority lasts as long as the execution is unsettled, is renewable only by the worker, can be revoked, and still ends.
+  - **Term.** Each `service-job-observe` grant is valid for 24 hours from issuance. Auth issues the first with the write grant (step 2).
+  - **Renewal.** `POST /internal/service-job-grants/renew`, called by `jobs-run@` (Google ID token, its registry `actAs` entry) with its current, unexpired observe grant and the execution reference.
+    - Auth verifies the grant and its issuance record, then asks Policy, read only, whether that execution is still unsettled, for the grant's principal and save authorization. An adopted legacy invocation is answered as the legacy read below answers it.
+    - Unsettled means: a command not yet settled, an occurrence still `pending`, or an `uncertain` occurrence with no settled reconciliation or ledger entry.
+    - If it is, auth issues the next grant in the chain, with the same binding, a sequence number one higher and another 24-hour term, and records it on the issuance record. If it isn't, the renewal is refused `execution-settled`.
+    - The worker renews when less than a third of the term remains. A grant that lapses without renewal (say, a long worker outage) can't be renewed. It is reissued only from the user's credential, as in step 2.
+  - **Revocation.** The issuance record carries `revokedAt`. Auth checks it at every exchange and every renewal, so a revocation takes effect within the 5-minute life of a token already exchanged. It is set when:
+    - the user cancels the job and asks to stop observing it;
+    - the user's account is disabled, or the credential the grant came from is revoked;
+    - the installation revokes service-job act-as.
+
+    A revoked job keeps its last observed state and outcome. Nothing at the provider changes.
+  - **Eventual expiry.** Renewal also stops at a cap of 30 days after the execution's admission. A job that reaches it, still unsettled, stays `input_required` with `observation-expired`, and its outcome stays as last observed. The caller's next `job_get` reissues the observe grant from their credential, which starts a new cap. Once the execution settles, the last grant simply runs out, and nothing renews it.
+  - **Retry window.** It applies only after the job is terminal, as D-1's key retention does. It never shortens observation of an unsettled execution, and it never extends a grant.
 - **The exchange.**
   - `jobs-run@` becomes an `actAs` caller for Graffiticode with a new role, `service-job`, allowed only the two `service-job` purposes.
   - **Parser first.** Today's parser refuses that role and any key but `role` (`packages/common/src/installations.ts:158`). With I-1 agreement, every reader (Policy, auth, the API) refuses a registry it can't parse. So the common parser change ships first, and Policy, auth and the API are each released with it before any of them pins a registry that uses it. That's the same sequence as `serviceRuntime` (`4be1e8e1`).
@@ -139,7 +168,9 @@ The worker acts for the job's principal through grants that auth issues from the
     - the compile bridge (`POST /compile` through a connection, `data.js`) and every other write route: refused (`service-job-not-permitted`).
   - **Read token (`service-job-observe`):**
     - allowed: `GET /command/:id` (with evidence), the reference read in §5, and the save-head resolve, for commands whose principal is the token's uid and whose save identity is the grant's;
-    - every write path, the bridge included: refused.
+    - allowed: the legacy invocation read in §6, for an invocation whose uid is the token's and whose idempotency key is attempt 1's key for the grant's save identity;
+    - every write path, the bridge included: refused. That covers `POST /command` with a legacy key, which would run the legacy compile path.
+  - **Both tokens** may use the read paths, under the read token's conditions. The worker reads with the write token until it expires, then with the read token.
   - **Unchanged:** a token without these purposes is handled exactly as today.
 - **Policy.** The principal is the act-as uid, which is the job's principal. The issuer is `jobs-run@`. Connection access, grants and connection policy are checked for that uid as today, and the scope can only narrow them (D-3). A connection revoked or disabled after the job started is refused at admission or at the next effect, as for any command.
 - **Why not have the MCP server call `/command` itself?** It would be in-request with the caller's API key, and the save outlives the request. A narrowly bound grant held by a dedicated worker is the shape the effects outbox already uses. This design makes it narrower: the grant comes from auth, and is bound to one save.
@@ -167,24 +198,32 @@ The worker acts for the job's principal through grants that auth issues from the
 
   - **`maxOperations` is a fixed limit in the service definition**, counted in logical operation occurrences (owner decision 5). A save is one occurrence of `learnosity.write-items`, so it's `1`. The item's question count and the provider's substeps (questions, then items) don't increase it.
 - **External outcome from current per-operation evidence.** The job's external outcome comes from W1's evidence, `GET /command/:id?evidence=operations`, as it reads at each observation, never from the command's summary `outcome`.
-  - Each row's `outcome` already follows Policy's precedence: a repair's or a reconciliation's settled ledger status, then the recorded outcome, then a refused bind.
-  - `aggregateExternalOutcome` maps the rows: all `completed` → `applied`; some `completed` → `partially_applied`; `uncertain` or `pending` → `unknown`; none applied → `not_started`.
+  - Each row's `outcome` already follows Policy's precedence: a repair's or a reconciliation's settled ledger status, then the recorded outcome, then a refused bind, else `pending`.
+  - **The adapter.** Each row becomes one `EffectEvidence` whose `recorded` is the row's `outcome`, with no `ledger` or `reconciled` field, since Policy's precedence is already applied. `aggregateExternalOutcome` is used unchanged, with its rules in their existing order:
+    1. any `pending` occurrence → `pending`;
+    2. else any `uncertain` occurrence, settled as uncertain → `unknown`;
+    3. else every occurrence `failed` → `not_started`;
+    4. else every occurrence `completed` → `applied`;
+    5. else → `partially_applied`. That includes a single `partial` occurrence, as well as a mix of `completed` with `failed` or `partial`.
+  - **Empty evidence isn't settled evidence.** `aggregateExternalOutcome([])` is `not_started`, which is right only for a command that settled without binding an occurrence. So the job aggregates only once the command itself is settled. While it isn't, with no rows or some, the external outcome is `pending` and the job stays `working`, whatever the rows say. A crashed owner, a lease takeover or a slow bind never ends a job `failed`.
   - So a reconciliation that settles an `uncertain` occurrence changes the job's outcome on the next observation, without a new command.
+  - An adopted legacy invocation is mapped the same way, from the legacy read's rows (§6).
 - **Provider references for `written()`: a new reference-only read.** The operation evidence carries receipt ids, not Learnosity references, and `written()` needs the references.
   - A new route, `GET /command/:id/references`, answers per occurrence: `{stage, occurrenceId, operationId, references: {items: [ref], questions: [ref]}}`.
   - The references are read from Broker's receipt for that `operationId`. Only reference fields are returned, from an allowlist: no content, no payload, no provider response.
   - It's authorized like `GET /command/:id`: the command's principal, including a `service-job-observe` token for that save.
   - `written()` passes only when every applied occurrence has its references.
-- **The mapping.** The command and external outcome columns are from the evidence above. `uncertain` is the case M1's exit evidence must show.
+- **The mapping.** Rows are checked top to bottom, matching the aggregator's order. `uncertain` is the case M1's exit evidence must show.
 
-| Evidence | External outcome | Job state |
+| Command and evidence | External outcome | Job state |
 | --- | --- | --- |
-| all occurrences `completed` | `applied` | `completed` if `written()` passes, else `failed` with the finding |
-| none applied (`failed`, refused) | `not_started` | `failed`, keeping the attempt's reference; no automatic retry (§6) |
-| some `completed` | `partially_applied` | `failed` (the definition permits no exclusions for M1); never retried, it goes to repair or reconciliation |
-| any `uncertain` | `unknown` | `input_required` with a reconciliation interrupt, **never `failed`**; observation continues |
-| `pending`, job owns it | `unknown` | `working`, observed until it settles (no cutoff) |
-| `pending`, adopted, at the deadline | `unknown` | `failed`, `detached`, with the reference |
+| command not settled, with or without rows | `pending` | `working`, observed until it settles (no cutoff) |
+| settled, any occurrence `pending` | `pending` | `working`, observed until it settles |
+| adopted, still `pending` at the deadline | `pending` | `failed`, `detached`, with the reference |
+| settled, any occurrence `uncertain` | `unknown` | `input_required` with a reconciliation interrupt, **never `failed`**; observation continues |
+| settled, every occurrence `failed`, or none bound | `not_started` | `failed`, keeping the attempt's reference; no automatic retry (§6) |
+| settled, every occurrence `completed` | `applied` | `completed` if `written()` passes, else `failed` with the finding |
+| settled, anything else (a single `partial`, or a mix) | `partially_applied` | `failed` (the definition permits no exclusions for M1); never retried, it goes to repair or reconciliation |
 
 ## 6. The save head and adoption (D-5)
 
@@ -204,12 +243,18 @@ The head is Policy's, because Policy already holds the keys and command records 
     - A `partial` or `uncertain` attempt is refused `attempt-not-retryable`: it goes to reconciliation or repair.
     - A concurrent claimant loses the compare-and-set and gets `adoptable` for *n+1*.
     - The head never advances past a legacy attempt.
+- **`GET /command/save-heads/:identity/legacy/:invocationId`** (legacy read, read only). This is how an adopted legacy invocation is observed. It never runs the legacy compile path, never allocates, and never manufactures a command record (D-5).
+  - **Authorization.** The invocation must be the one Policy holds under attempt 1's key for `:identity`, and its uid must be the caller's. For a service-job token, `:identity` must also be the grant's save identity (§4). Anything else is refused `404`, so the route reveals nothing about other users' invocations.
+  - **What it reads.** Policy's invocation record (uid, binding, `createdAt`), and Broker's receipts for that invocation's key and connection, the same receipts `reconcileSave` finds.
+  - **What it answers.** `{protocol: "legacy", invocationId, settled, rows}`. Each row, one per receipt, is `{operationId, outcome, references}`, with `outcome` one of `completed`, `failed`, `partial` or `uncertain`, and `references` from the §5 allowlist. No payload, content or provider response is returned.
+  - **When it's settled.** A legacy invocation has no lease and no settlement record. It counts as settled once it has a receipt for every write, or once it is older than the legacy path's request timeout (300 s) plus a margin of 60 s. A settled invocation with a write but no receipt is answered as one `uncertain` row, and the job goes to `input_required`, with reconciliation through `reconcileSave` on attempt 1's key, as the caller starts it. Before then it is `settled: false`, and the job keeps observing.
+  - The job maps the rows with §5's adapter and table. The head never advances past a legacy attempt, so a `failed` legacy save is retried only by the console's existing path, not by a claim.
 - **`adoptable` only for the same underlying save.** On submit or claim, a key already bound is `adoptable`, carrying the winner's execution reference, only when it's the same save: same installation, uid, connection, task and input digest. Only the scope and deadline may differ (one scoped, one not, or two jobs). Any other binding mismatch stays `idempotency-key-reused`, as today.
 - **Retries are caller-initiated for M1** (owner decision 2).
   - A job whose attempt fails reports `failed` and keeps the attempt's reference. It never claims another attempt itself.
   - A retry is a new request from the caller: a new save job, or the console's Retry. Its save step resolves the head, sees the failed attempt *n*, and claims *n+1*.
 - **A job's save step:**
-  1. Resolve. If an attempt exists, adopt it: record `adopted: <ref>`, and observe. The job doesn't own it, so its deadline and cancel never touch it.
+  1. Resolve. If an attempt exists, adopt it: record `adopted: <ref>`, and observe it, through `GET /command/:id` for a command and the legacy read for a legacy invocation. The job doesn't own it, so its deadline and cancel never touch it.
   2. If none exists, submit. On `adoptable`, adopt.
   3. If the resolved attempt is `failed` and this job was started as a retry, claim *n+1*. Otherwise report `failed` with the reference.
 - **The console** moves to the head in its own later PR, still on version 1. Until then, the console's first save and a job's first save meet on attempt 1's key:
@@ -227,7 +272,13 @@ D-4's wake hint is delivered as an authenticated request through Cloud Tasks, no
 - **Delivery.**
   - Cloud Tasks sends the task with an OIDC token for a dedicated invoker identity, never `api-run@`.
   - The route verifies it as the sweep route verifies the scheduler: the audience, and a configured caller list.
-- **Execution.** The receiving request stays open for its whole worker turn: the takeover at the generation it names, then the run. Cloud Run allocates CPU while a request is being processed, so the turn isn't starved.
+- **Execution.** The receiving request stays open for its worker turn: the takeover at the generation it names, then the run. Cloud Run allocates CPU while a request is being processed, so the turn isn't starved.
+- **A bounded turn,** as the worker's is (§3), because Cloud Run's timeout doesn't stop the process or its lease renewal:
+  - The task's `dispatchDeadline` is the API's request timeout `T` (300 s).
+  - The turn runs under its own deadline (`runWithDeadline` from `deadline.js`), never the request's, with a soft stop at `T − 90 s` and a hard stop at `T − 30 s`.
+  - At the soft stop, it binds no new effect, starts no new stage, takes over nothing and stops renewing the lease. A call in flight may finish until the hard stop, and its outcome is recorded under the turn's generation.
+  - At the hard stop, the route answers. With nothing in flight, the turn first releases the lease on its generation, and the sweeper continues the command. With a call in flight, it answers without releasing, and the lease (renewed only before the soft stop) lapses by itself.
+  - A late result can't overwrite a new owner's, because of lease fencing. An effect whose outcome never came back stays unresolved in Policy (`lost-response`, then `uncertain`), and is never marked failed.
 - **Kept as they are:**
   - Policy's dispatch intent;
   - lease fencing, which gives a duplicate delivery, a retried task and a racing sweep one owner;
@@ -239,21 +290,23 @@ D-4's wake hint is delivered as an authenticated request through Cloud Tasks, no
   - the API's wake route and its configuration.
 
   `NONBLOCKING_COMMANDS` stays off until all of that is released and verified.
-- **A turn longer than the API's request timeout (300 s)** loses its lease, and the sweeper continues the command, as for any stopped owner.
+- **Independent of M1.** D-4's activation is its own track. M1's first write uses the version-1 worker (§3), so it doesn't wait for D-4, and D-4 doesn't wait for M1. The worker moves to version 2 only after D-4 is enabled and verified.
 
 ## 8. Rollout order (each step separately approved)
 
 1. **This design**, reviewed and merged as docs.
 2. **Policy and API, inert:**
    - the save head (records, routes, `adoptable`, `attempt-not-retryable`);
-   - the reference read;
+   - the reference read and the legacy invocation read;
+   - Policy's read-only "unsettled" answer that auth's renewal uses;
    - the API's and Policy's service-job token restrictions on every path;
    - D-4's wake route.
 
    They're released Policy-first, as D-4-code is (#595 held until that Policy release).
 3. **Common parser and auth:**
    - the `actAs` role `service-job` in common's parser;
-   - auth's grant route, signing key, grant format and verifier, and its two purposes.
+   - auth's grant route, signing key, grant format and verifier, and its two purposes;
+   - auth's issuance records (`grant-request-mismatch`), observe-grant renewal and revocation.
 
    Then Policy, auth and the API are each released with that parser, before any registry uses it.
 4. **Frontend, inert:**
@@ -266,18 +319,22 @@ D-4's wake hint is delivered as an authenticated request through Cloud Tasks, no
    - registry `:3` exactly as #589 fixes it;
    - then `:4`, adding `jobs-run@` as a `service-job` `actAs` caller, only after both:
      - step 3's releases;
-     - the **verified act-as secret cleanup**, which the boundary owner requires before any new act-as caller. In that cleanup, the console signs `generation` and `effect` grants for the MCP and OpenAPI services through an internal endpoint, which refuses `service-job`, and `ACT_AS_GRANT_SECRET` is removed from `mcp` and `openapi`. It counts as verified only when no serving or still-reachable revision of those services mounts the secret. It's a separate change, [graffiticode-app#192](https://github.com/graffiticode/graffiticode-app/pull/192), independent of this design's auth-only grants.
+     - the **verified act-as secret cleanup**, which the boundary owner requires before any new act-as caller. In that cleanup, the console signs `generation` and `effect` grants for the MCP and OpenAPI services through an internal endpoint, which refuses `service-job`, and `ACT_AS_GRANT_SECRET` is removed from `mcp` and `openapi`. It's a separate change, [graffiticode-app#192](https://github.com/graffiticode/graffiticode-app/pull/192), independent of this design's auth-only grants.
        - The secret is in `mcp`'s and `openapi`'s `forbiddenEnv` as well as `removeSecrets`, so promotion, release-check and rollback all refuse a revision that still mounts it.
        - The order is console, then `mcp`, then `openapi`. While `mcp` and `openapi` run with `ACT_AS_GRANT_SIGNER=console`, the console can't be rolled back below #192.
-       - Whether to also remove `mcp-run@`'s and `openapi-run@`'s IAM access to the secret is an open owner decision, and would be a separate IAM change.
+       - **IAM access is removed too** (owner decision 8). After the `mcp` and `openapi` releases, a separately reviewed IAM change removes `mcp-run@`'s and `openapi-run@`'s access to the secret. Removing the mount alone isn't enough, since an identity with `secretmanager.versions.access` can still read the secret through the Secret Manager API ([access control](https://docs.cloud.google.com/secret-manager/docs/access-control)).
+       - The cleanup counts as verified only when both are true:
+         - no serving or still-reachable revision of `mcp` or `openapi` mounts the secret;
+         - neither `mcp-run@` nor `openapi-run@` has effective `secretmanager.versions.access` on it. That is checked on the secret, the project, the folder and the organization, including inherited and group grants and broader roles that carry the permission (for example `roles/secretmanager.admin`, `roles/owner`), and confirmed with the Policy Troubleshooter for each identity.
 6. **D-3 activation**, activation steps 0–3, including the paired probes, which use this worker.
-7. **D-4 activation:** the Cloud Tasks wake (§7), then `NONBLOCKING_COMMANDS`, verified.
-8. **The first M1 write:** `SERVICE_WRITES_L0176` on for a canary installation or a named test account first, with the M1 exit evidence:
+7. **The first M1 write:** `SERVICE_WRITES_L0176` on for a canary installation or a named test account first, with the M1 exit evidence:
    - completed, failed, partial and uncertain saves;
    - scope escalation refused;
    - a preview that tries to write refused;
    - an older worker refused a scoped record;
    - a service-job token refused on the bridge, the repair route and an unscoped `/command`.
+
+**D-4 activation is a separate track,** not a step of M1 and not one of its gates (§7). It goes in this order: D-4-code's Policy release (#595 stays held until then), then the Cloud Tasks wake (§7), then `NONBLOCKING_COMMANDS`, verified. It can come before or after step 7.
 
 `sendWrite` stays on version 1 until D-4's production path is enabled and verified. Its move to the save head is its own PR.
 
@@ -285,16 +342,22 @@ D-4's wake hint is delivered as an authenticated request through Cloud Tasks, no
 
 - **Frontend (`packages/core`):**
   - the outcome table above, read from per-operation evidence, including a reconciliation that settles an `uncertain` occurrence;
+  - `aggregateExternalOutcome`'s order kept: `pending` beats `uncertain`; a single `partial` is `partially_applied`; settled `uncertain` is `unknown`;
+  - an unsettled command with no evidence rows keeps the job `working`, never `failed`;
   - the state mapping: uncertain plus a reconciliation interrupt makes the job `input_required`, not `failed`;
   - stable step and attempt keys across retries and transport failures;
   - one owner from duplicate tasks plus a sweep;
-  - the grant issuance sequence with a crash after each step;
-  - observation of an owned pending execution past the deadline and the write grant, with the read grant;
+  - the grant issuance sequence with a crash after each step. After step 3, the sweep dispatches the job with no user action. Before it, only `job_get` or a retry recovers it;
+  - the bounded turn, with a fake clock: nothing new started and no renewal after the soft stop; the lease released at the hard stop when idle; a late result after a takeover is fenced out; an effect with no outcome left unresolved;
+  - observation of an owned pending execution past the deadline and the write grant, with the read grant, across several renewals;
+  - an adopted legacy invocation observed through the legacy read, with no command created and nothing re-executed;
   - deadline handling with the backend unreachable;
   - the no-writes baseline with the switch off.
 - **Auth:**
   - grants only for the uid the presented credential proves;
-  - deterministic re-issuance;
+  - a repeated issuance key returns the stored grants, and one with any changed field is refused `grant-request-mismatch`;
+  - renewal only for `jobs-run@` with an unexpired observe grant, only while Policy reports the execution unsettled, and never past the cap;
+  - revocation refused at the next exchange and renewal;
   - the auth-only key and format;
   - `service-job` purposes refused in any other format, and under the shared secret.
 - **Policy (memory and Firestore emulator):**
@@ -303,6 +366,8 @@ D-4's wake hint is delivered as an authenticated request through Cloud Tasks, no
   - a claim-retry race has one winner;
   - `partial` and `uncertain` aren't retryable;
   - a legacy key resolves and never advances;
+  - the legacy read: only for attempt 1's invocation of that identity and that uid, `404` otherwise, allowlisted fields only, and no allocation or compile;
+  - the "unsettled" answer for a command, an `uncertain` occurrence awaiting reconciliation, and a legacy invocation;
   - heads of two users never collide;
   - service-job `act` claims refused on the paths above.
 - **API:**
@@ -310,7 +375,8 @@ D-4's wake hint is delivered as an authenticated request through Cloud Tasks, no
   - a read token refused on every write path;
   - `act.sub` must equal the verified caller;
   - the reference read's allowlist and authorization;
-  - the D-4 wake route's caller check, and a wake task delivered after the request's own budget ended.
+  - the D-4 wake route's caller check, and a wake task delivered after the request's own budget ended;
+  - the wake turn's soft and hard stops, as for the worker.
 - **End to end** (the API router against a real Policy app, as in `service-scope.spec.js`):
   - a job's save adopting the console's, and the console's adopting a job's;
   - a caller-initiated retry claiming *n+1* after `failed`.
@@ -319,10 +385,18 @@ D-4's wake hint is delivered as an authenticated request through Cloud Tasks, no
 
 1. **Head routes:** under `/command/save-heads`. Heads are namespaced by installation, uid and save identity. `adoptable` only for the same underlying save, where only scope and deadline differ.
 2. **Retries:** caller-initiated for M1. A job reports failure and keeps its reference.
-3. **Grant margin:** 15 minutes, as grace only. An owned pending execution is observed through settlement or reconciliation with read-only authority after write authority expires. No sweep cutoff abandons it.
+3. **Grant margin:** 15 minutes, as grace only. An owned pending execution is observed through settlement or reconciliation with read-only authority after write authority expires. That authority is renewable while the execution is unsettled, revocable, and capped (§4). No sweep cutoff abandons it.
 4. **Worker version:** version 1 first, persisting key and reference and resuming after transport failures. Version 2 after D-4 is enabled and verified.
 5. **Operation budget:** a fixed definition limit in logical occurrences. One save is `maxOperations: 1`.
 6. **Grant issuer:** auth, from the user's own verified credential, with an auth-only key and a distinct format. The grant is bound to the principal, the job and step, and the immutable save authorization. Its restrictions are enforced on the command, bridge, repair and save-head paths, scoped or not.
-7. **Registry:** `:3` exactly as agreed. The `actAs` entry goes into `:4`, after every reader has the parser.
+7. **Registry:** `:3` exactly as agreed. The `actAs` entry goes into `:4`, after every reader has the parser and the verified act-as secret cleanup.
+8. **Act-as secret IAM (graffiticode-app#192):** remove `mcp-run@`'s and `openapi-run@`'s access to `ACT_AS_GRANT_SECRET` through a separately reviewed IAM change after their releases. `:4` requires verified absence of effective access, inherited grants included (§8, step 5).
 
-Also decided: D-4's wake is an authenticated request through Cloud Tasks (§7).
+Also decided:
+- D-4's wake is an authenticated request through Cloud Tasks (§7).
+- D-4's activation is independent of M1's initial version-1 worker, and isn't an M1 gate (§7, §8).
+
+**Proposed here, for the owner to confirm:**
+- the observe grant's 24-hour term and 30-day renewal cap (§4);
+- the turn budget: a soft stop at `T − 90 s`, a hard stop at `T − 30 s`, and a 60-second lease renewed every 20 s (§3, §7);
+- the legacy settlement margin of 60 s past the legacy request timeout (§6).
