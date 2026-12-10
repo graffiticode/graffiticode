@@ -326,10 +326,16 @@ D-4's wake hint is delivered as an authenticated request through Cloud Tasks, no
        - The cleanup counts as verified only when both are true:
          - no serving or still-reachable revision of `mcp` or `openapi` mounts the secret;
          - neither `mcp-run@` nor `openapi-run@` has effective `secretmanager.versions.access` on it. That is checked on the secret, the project, the folder and the organization, including inherited and group grants and broader roles that carry the permission (for example `roles/secretmanager.admin`, `roles/owner`), and confirmed with the Policy Troubleshooter for each identity.
-       - **A precondition for that confirmation:** `policytroubleshooter.googleapis.com` isn't enabled in `graffiticode-app` (read-only check, 2026-12-09). Enabling it is its own owner approval, and the cleanup can't be recorded as verified until it's on. The same read-only check found that each identity's only access path today is its own secret-level `secretAccessor` binding:
-         - no folder sits between the project and the organization;
-         - the organization grants no secret-reading role;
-         - at project level, both identities hold only `datastore.user`, and no group or domain member holds anything.
+       - **The Troubleshooter is enabled.** `policytroubleshooter.googleapis.com` was enabled in `graffiticode-app` on 2026-12-09, with the boundary owner's approval, for this verification only. No IAM grant or revocation came with it. Name the secret by project number: `//secretmanager.googleapis.com/projects/290218862769/secrets/ACT_AS_GRANT_SECRET`. The project id gives `INVALID_ARGUMENT`.
+       - **Baseline (read only, 2026-12-09):**
+         - `mcp-run@`, `openapi-run@` and `console-run@` are each `GRANTED` only through their own secret-level `secretAccessor` binding. Project and organization are `NOT_GRANTED`.
+         - No folder sits between the project and the organization, and no group or domain member holds anything at project level.
+         - Deny shows `UNKNOWN_INFO`, because the operator can't read deny policies. With allow `NOT_GRANTED`, the expected overall result is `CANNOT_ACCESS`, as the project-level check already shows.
+       - **Order (set by the boundary owner, recorded in #192):**
+         1. Release `mcp` and `openapi`, and retire every reachable revision that mounts the secret.
+         2. Remove the two bindings, as a separately approved IAM change.
+         3. The Troubleshooter shows `CANNOT_ACCESS` for `mcp-run@` and `openapi-run@`, with `console-run@` still `GRANTED`.
+         4. Only then is the cleanup recorded as verified.
 6. **D-3 activation**, activation steps 0–3, including the paired probes, which use this worker.
 7. **The first M1 write:** `SERVICE_WRITES_L0176` on for a canary installation or a named test account first, with the M1 exit evidence:
    - completed, failed, partial and uncertain saves;
