@@ -96,12 +96,15 @@ job_get reports them
 
   The attempt key is persisted before submission, and the execution reference as soon as it's known (D-5). A transport failure or a crash between any two calls resumes on the same key and reference, never a new one.
 - **A bounded turn.** Cloud Run's request timeout ends the request, not the work: the container keeps running, and so would an unbounded turn and its lease renewal ([request timeout](https://docs.cloud.google.com/run/docs/configuring/request-timeout)). The turn therefore bounds itself, from its own clock, never from the transport:
-  - **Budgets.** With the worker's request timeout `T` (300 s), and the task's `dispatchDeadline` set to `T`, the turn has a soft stop at `T − 90 s` and a hard stop at `T − 30 s`.
-  - **At the soft stop**, the turn starts nothing new: no submit, adoption, claim, takeover or effect bind, and no new observation call. Lease renewal stops. Every outgoing call made before it carries the hard stop as its deadline.
+  - **Budgets.** With the worker's request timeout `T` (300 s), and the task's `dispatchDeadline` set to `T`, the turn has a soft stop at `T − 90 s` (210 s) and a hard stop at `T − 30 s` (270 s).
+  - **At the soft stop**, the turn starts nothing new: no submit, adoption, claim, takeover or effect bind, and no new observation call. No new lease renewal is sent. Every outgoing call made before it carries the hard stop as its deadline.
   - **Between the soft and hard stops**, a call already in flight may return, and its result is recorded under the turn's generation, as usual.
   - **At the hard stop**, the turn returns.
     - With nothing in flight, it first releases its lease by compare-and-set on its generation, so the sweep's next pass, or a continuation task named for the next turn, takes the step at once.
-    - With a call still in flight, it returns without releasing, and the lease runs out on its own. The lease's term is 60 s, renewed every 20 s and never after the soft stop, so it has lapsed by the hard stop at the latest.
+    - With a call still in flight, it returns without releasing, and the lease runs out on its own.
+  - **The lease's real expiry is the store's.** The lease's term is 60 s, renewed every 20 s, and no renewal is sent after the soft stop. That doesn't mean it has lapsed by the hard stop. A renewal sent just before the soft stop can commit later, and its commit sets the expiry 60 s from then. The turn's own clock never decides that a lease has expired.
+    - A takeover, by the sweep or a continuation task, is the store's compare-and-set against the lease's recorded expiry and generation: Policy's for a command, the step record's for a job step. It succeeds only once that recorded expiry has passed, by the store's clock.
+    - Until then, recovery waits, and the sweep retries on its next pass.
   - **What survives the stop.** A step write is fenced by generation, so a call that returns after a new owner has taken over can't change the step. An effect whose outcome never came back stays unresolved in Policy (`lost-response`, then `uncertain`), and the job reports it as §5 does, never as `failed`. The next owner resumes from the step record, on the same key and reference.
 - **Contract version.** The worker submits under version 1 at first, which is acceptable because it is itself a background request with its own CPU. A lost answer is resolved by resubmitting the same key, which Policy answers from the record. It moves to version 2 only after D-4 is enabled and verified.
 - **The deadline.** The job's `deadlineAt` is the scope's `deadline`, which Policy bounds to 24 hours after admission.
@@ -140,19 +143,26 @@ The worker acts for the job's principal through grants that auth issues from the
   - **After step 3** (grants stored, no task): nothing waits on the user. The sweep dispatches every step whose grants are stored (§3), so the job proceeds as if the task had been delivered.
   - **Before step 3** (no grants stored, even if auth signed them): the step stays `grant: "pending"`. Only this case needs the user's credential, which the worker never has. The caller's next `job_get` or retry repeats steps 2 to 4, and auth's issuance record returns the same grants. Otherwise the sweep ends the job `failed` with `grant-unavailable` at its deadline. Nothing was submitted.
 - **Observation authority.** Read authority lasts as long as the execution is unsettled, is renewable only by the worker, can be revoked, and still ends.
-  - **Term.** Each `service-job-observe` grant is valid for 24 hours from issuance. Auth issues the first with the write grant (step 2).
+  - **Term.** Each `service-job-observe` grant is valid for 24 hours from issuance, clipped to the observation period's cap (below). Auth issues the first with the write grant (step 2).
+  - **Clipping.** A grant never outlives its period's cap: its expiry is the earlier of issuance plus 24 hours and the cap. A token exchanged from it expires at the earlier of 5 minutes and the grant's expiry. Auth signs these clipped expiries; the worker doesn't compute them.
   - **Renewal.** `POST /internal/service-job-grants/renew`, called by `jobs-run@` (Google ID token, its registry `actAs` entry) with its current, unexpired observe grant and the execution reference.
     - Auth verifies the grant and its issuance record, then asks Policy, read only, whether that execution is still unsettled, for the grant's principal and save authorization. An adopted legacy invocation is answered as the legacy read below answers it.
     - Unsettled means: a command not yet settled, an occurrence still `pending`, or an `uncertain` occurrence with no settled reconciliation or ledger entry.
-    - If it is, auth issues the next grant in the chain, with the same binding, a sequence number one higher and another 24-hour term, and records it on the issuance record. If it isn't, the renewal is refused `execution-settled`.
-    - The worker renews when less than a third of the term remains. A grant that lapses without renewal (say, a long worker outage) can't be renewed. It is reissued only from the user's credential, as in step 2.
+    - If it is, auth issues the next grant in the chain, with the same binding, a sequence number one higher and another 24-hour term, clipped to the cap, and records it on the issuance record. The first renewal records the execution reference on the issuance record, and every later renewal must name the same one. If it isn't, the renewal is refused `execution-settled`.
+    - The worker renews when less than a third of the term remains. A grant that lapses without renewal (say, a long worker outage) can't be renewed. It is restored only by reauthorization (below).
   - **Revocation.** The issuance record carries `revokedAt`. Auth checks it at every exchange and every renewal, so a revocation takes effect within the 5-minute life of a token already exchanged. It is set when:
     - the user cancels the job and asks to stop observing it;
     - the user's account is disabled, or the credential the grant came from is revoked;
     - the installation revokes service-job act-as.
 
     A revoked job keeps its last observed state and outcome. Nothing at the provider changes.
-  - **Eventual expiry.** Renewal also stops at a cap of 30 days after the execution's admission. A job that reaches it, still unsettled, stays `input_required` with `observation-expired`, and its outcome stays as last observed. The caller's next `job_get` reissues the observe grant from their credential, which starts a new cap. Once the execution settles, the last grant simply runs out, and nothing renews it.
+  - **Eventual expiry.** The first observation period's cap is 30 days after the execution's admission. Renewal stops at the cap, and no grant or token outlives it. A job that reaches it, still unsettled, stays `input_required` with `observation-expired`, and its outcome stays as last observed. Once the execution settles, the last grant simply runs out, and nothing renews it.
+  - **Reauthorization: a new observation period.** Only fresh user authentication can start one, through its own operation, `POST /internal/service-job-grants/reauthorize`. It is never the issuance route repeated: a repeat of the original issuance key still returns the original grants, expired or not (step 2).
+    - The MCP server calls it on the caller's `job_get` or retry, presenting the caller's freshly verified credential, the issuance key and the job's execution reference.
+    - Auth requires the credential to prove the issuance record's uid. It requires the record to be unrevoked, and the execution reference to equal the one the record holds.
+    - It issues only a new `service-job-observe` grant, in a new period numbered one higher, with its cap 30 days after reauthorization. It never issues or extends a write grant.
+    - The write grant's deadline, the save authorization and its digest, and the execution reference are copied unchanged from the issuance record. A request that names any of them differently is refused `grant-request-mismatch`.
+    - Auth audits every reauthorization, refusals included.
   - **Retry window.** It applies only after the job is terminal, as D-1's key retention does. It never shortens observation of an unsettled execution, and it never extends a grant.
 - **The exchange.**
   - `jobs-run@` becomes an `actAs` caller for Graffiticode with a new role, `service-job`, allowed only the two `service-job` purposes.
@@ -217,7 +227,8 @@ The worker acts for the job's principal through grants that auth issues from the
 
 | Command and evidence | External outcome | Job state |
 | --- | --- | --- |
-| command not settled, with or without rows | `pending` | `working`, observed until it settles (no cutoff) |
+| adopted legacy invocation, not settled, `escalation: "reconcile"` | `pending` | `input_required` with a reconciliation interrupt; observation continues |
+| command (or legacy invocation) not settled, with or without rows | `pending` | `working`, observed until it settles (no cutoff) |
 | settled, any occurrence `pending` | `pending` | `working`, observed until it settles |
 | adopted, still `pending` at the deadline | `pending` | `failed`, `detached`, with the reference |
 | settled, any occurrence `uncertain` | `unknown` | `input_required` with a reconciliation interrupt, **never `failed`**; observation continues |
@@ -246,8 +257,12 @@ The head is Policy's, because Policy already holds the keys and command records 
 - **`GET /command/save-heads/:identity/legacy/:invocationId`** (legacy read, read only). This is how an adopted legacy invocation is observed. It never runs the legacy compile path, never allocates, and never manufactures a command record (D-5).
   - **Authorization.** The invocation must be the one Policy holds under attempt 1's key for `:identity`, and its uid must be the caller's. For a service-job token, `:identity` must also be the grant's save identity (§4). Anything else is refused `404`, so the route reveals nothing about other users' invocations.
   - **What it reads.** Policy's invocation record (uid, binding, `createdAt`), and Broker's receipts for that invocation's key and connection, the same receipts `reconcileSave` finds.
-  - **What it answers.** `{protocol: "legacy", invocationId, settled, rows}`. Each row, one per receipt, is `{operationId, outcome, references}`, with `outcome` one of `completed`, `failed`, `partial` or `uncertain`, and `references` from the §5 allowlist. No payload, content or provider response is returned.
-  - **When it's settled.** A legacy invocation has no lease and no settlement record. It counts as settled once it has a receipt for every write, or once it is older than the legacy path's request timeout (300 s) plus a margin of 60 s. A settled invocation with a write but no receipt is answered as one `uncertain` row, and the job goes to `input_required`, with reconciliation through `reconcileSave` on attempt 1's key, as the caller starts it. Before then it is `settled: false`, and the job keeps observing.
+  - **What it answers.** `{protocol: "legacy", invocationId, settled, escalation, rows}`. Each row, one per receipt, is `{operationId, outcome, references}`, with `outcome` one of `completed`, `failed`, `partial` or `uncertain`, and `references` from the §5 allowlist. No payload, content or provider response is returned.
+  - **When it's settled.** A legacy invocation has no lease and no settlement record, and elapsed time is never proof that it's done: Cloud Run can go on processing after its request timeout ([request timeout](https://docs.cloud.google.com/run/docs/configuring/request-timeout)). It is `settled: true` only on evidence: a final receipt for the save's write, or a settled reconciliation of attempt 1's key. Until then it is `settled: false`.
+  - **Escalation, not settlement.** If the invocation is older than the legacy path's request timeout (300 s) plus 60 s and has no final receipt, the read answers `escalation: "reconcile"`, still with `settled: false`.
+    - The job goes to `input_required`, with a reconciliation interrupt for `reconcileSave` on attempt 1's key, which the caller starts. Its external outcome stays `pending`.
+    - The job keeps observing. A later receipt, or the reconciliation settling, updates the rows and settles the invocation, and the job maps it as usual.
+    - Elapsed time never authorizes a retry, never marks the invocation `failed` or `uncertain`, and never ends observation.
   - The job maps the rows with §5's adapter and table. The head never advances past a legacy attempt, so a `failed` legacy save is retried only by the console's existing path, not by a claim.
 - **`adoptable` only for the same underlying save.** On submit or claim, a key already bound is `adoptable`, carrying the winner's execution reference, only when it's the same save: same installation, uid, connection, task and input digest. Only the scope and deadline may differ (one scoped, one not, or two jobs). Any other binding mismatch stays `idempotency-key-reused`, as today.
 - **Retries are caller-initiated for M1** (owner decision 2).
@@ -275,9 +290,9 @@ D-4's wake hint is delivered as an authenticated request through Cloud Tasks, no
 - **Execution.** The receiving request stays open for its worker turn: the takeover at the generation it names, then the run. Cloud Run allocates CPU while a request is being processed, so the turn isn't starved.
 - **A bounded turn,** as the worker's is (§3), because Cloud Run's timeout doesn't stop the process or its lease renewal:
   - The task's `dispatchDeadline` is the API's request timeout `T` (300 s).
-  - The turn runs under its own deadline (`runWithDeadline` from `deadline.js`), never the request's, with a soft stop at `T − 90 s` and a hard stop at `T − 30 s`.
-  - At the soft stop, it binds no new effect, starts no new stage, takes over nothing and stops renewing the lease. A call in flight may finish until the hard stop, and its outcome is recorded under the turn's generation.
-  - At the hard stop, the route answers. With nothing in flight, the turn first releases the lease on its generation, and the sweeper continues the command. With a call in flight, it answers without releasing, and the lease (renewed only before the soft stop) lapses by itself.
+  - The turn runs under its own deadline (`runWithDeadline` from `deadline.js`), never the request's, with a soft stop at `T − 90 s` (210 s) and a hard stop at `T − 30 s` (270 s).
+  - At the soft stop, it binds no new effect, starts no new stage, takes over nothing and sends no new lease renewal. A call in flight may finish until the hard stop, and its outcome is recorded under the turn's generation.
+  - At the hard stop, the route answers. With nothing in flight, the turn first releases the lease on its generation, and the sweeper continues the command. With a call in flight, it answers without releasing. The lease then lapses at the expiry Policy recorded, which a renewal committed late can push past the hard stop. The sweeper takes over only once Policy's recorded expiry has passed (§3).
   - A late result can't overwrite a new owner's, because of lease fencing. An effect whose outcome never came back stays unresolved in Policy (`lost-response`, then `uncertain`), and is never marked failed.
 - **Kept as they are:**
   - Policy's dispatch intent;
@@ -359,8 +374,10 @@ D-4's wake hint is delivered as an authenticated request through Cloud Tasks, no
   - one owner from duplicate tasks plus a sweep;
   - the grant issuance sequence with a crash after each step. After step 3, the sweep dispatches the job with no user action. Before it, only `job_get` or a retry recovers it;
   - the bounded turn, with a fake clock: nothing new started and no renewal after the soft stop; the lease released at the hard stop when idle; a late result after a takeover is fenced out; an effect with no outcome left unresolved;
+  - a delayed renewal: one sent just before the soft stop commits after it, the recorded expiry moves past the hard stop, and no takeover succeeds until that recorded expiry has passed;
   - observation of an owned pending execution past the deadline and the write grant, with the read grant, across several renewals;
   - an adopted legacy invocation observed through the legacy read, with no command created and nothing re-executed;
+  - a legacy invocation with no receipt past the 60 s threshold: `input_required` with a reconciliation interrupt, still observed, never retried or failed; a later receipt settles it;
   - deadline handling with the backend unreachable;
   - the no-writes baseline with the switch off.
 - **Auth:**
@@ -368,6 +385,8 @@ D-4's wake hint is delivered as an authenticated request through Cloud Tasks, no
   - a repeated issuance key returns the stored grants, and one with any changed field is refused `grant-request-mismatch`;
   - renewal only for `jobs-run@` with an unexpired observe grant, only while Policy reports the execution unsettled, and never past the cap;
   - revocation refused at the next exchange and renewal;
+  - grant and token expiries clipped to the period's cap;
+  - reauthorization: needs a fresh credential for the same uid and the recorded execution reference; it starts a new period, never issues a write grant, and refuses any changed deadline, authorization or reference; the original issuance key still returns the original grants;
   - the auth-only key and format;
   - `service-job` purposes refused in any other format, and under the shared secret.
 - **Policy (memory and Firestore emulator):**
@@ -377,7 +396,7 @@ D-4's wake hint is delivered as an authenticated request through Cloud Tasks, no
   - `partial` and `uncertain` aren't retryable;
   - a legacy key resolves and never advances;
   - the legacy read: only for attempt 1's invocation of that identity and that uid, `404` otherwise, allowlisted fields only, and no allocation or compile;
-  - the "unsettled" answer for a command, an `uncertain` occurrence awaiting reconciliation, and a legacy invocation;
+  - the "unsettled" answer for a command, an `uncertain` occurrence awaiting reconciliation, and a legacy invocation, including one past the escalation threshold;
   - heads of two users never collide;
   - service-job `act` claims refused on the paths above.
 - **API:**
@@ -406,7 +425,6 @@ Also decided:
 - D-4's wake is an authenticated request through Cloud Tasks (§7).
 - D-4's activation is independent of M1's initial version-1 worker, and isn't an M1 gate (§7, §8).
 
-**Proposed here, for the owner to confirm:**
-- the observe grant's 24-hour term and 30-day renewal cap (§4);
-- the turn budget: a soft stop at `T − 90 s`, a hard stop at `T − 30 s`, and a 60-second lease renewed every 20 s (§3, §7);
-- the legacy settlement margin of 60 s past the legacy request timeout (§6).
+9. **Observation term (2026-12-10):** a 24-hour observe grant and a 30-day cap, with grant and token expiries clipped to the cap. Only fresh user authentication, through the separate reauthorization operation, starts a new period, and it keeps the write deadline, the authorization and the execution reference. Repeating the original issuance key returns the original grants (§4).
+10. **Turn timings (2026-12-10):** with `T` = 300 s, new work stops at 210 s and the turn returns by 270 s. The lease is 60 s, renewed every 20 s. A renewal already in flight can extend the lease past the hard stop, so recovery goes by the lease expiry the store recorded, and a delayed-renewal test covers it (§3, §7, §9).
+11. **Legacy threshold (2026-12-10):** 60 s past the legacy request timeout escalates missing evidence to reconciliation. Elapsed time is never proof of settlement. It never authorizes a retry and never ends observation (§6).
