@@ -40,10 +40,14 @@ import { buildHttpHandler, sendSuccessResponse } from "@graffiticode/common/http
 import { InvalidArgumentError, UnauthorizedError, UnavailableError } from "@graffiticode/common/errors";
 import { ACT_AS_PURPOSES, isServiceJobPurpose, roleMayExchange } from "@graffiticode/common/act-as";
 import { Refusal, toHttpError } from "../service-job/service.js";
+import { MAX_SVC_GRANT_LENGTH } from "../service-job/grant.js";
 import { PresentedGrantError, verifyPresentedActAsGrant } from "@graffiticode/common/installation-auth";
 
+// Field bounds. A shared-secret grant (act-as.v1/v2) is held to 512, as
+// before; an svc-grant.v1 to the longest its bounded fields can make
+// (MAX_SVC_GRANT_LENGTH, about 1 KiB).
 const MAX_FIELD = 512;
-const isField = v => typeof v === "string" && v.length > 0 && v.length <= MAX_FIELD;
+const isField = (v, max = MAX_FIELD) => typeof v === "string" && v.length > 0 && v.length <= max;
 
 const buildActAs = ({ actAs, serviceJob, authService }) => async (req, res) => {
   if (!actAs) throw new UnavailableError("act-as is not configured");
@@ -67,7 +71,8 @@ const buildActAs = ({ actAs, serviceJob, authService }) => async (req, res) => {
 
   const { purpose, uid, subject, grant } = body;
   const serviceJobPurpose = isServiceJobPurpose(purpose);
-  if ((!ACT_AS_PURPOSES.includes(purpose) && !serviceJobPurpose) || !isField(uid) || !isField(subject) || !isField(grant)) {
+  if ((!ACT_AS_PURPOSES.includes(purpose) && !serviceJobPurpose) || !isField(uid) || !isField(subject) ||
+      !isField(grant, serviceJobPurpose ? MAX_SVC_GRANT_LENGTH : MAX_FIELD)) {
     audit({ ...record, outcome: "denied", reason: "bad-request" });
     throw new InvalidArgumentError("act-as needs purpose, uid, subject and grant");
   }

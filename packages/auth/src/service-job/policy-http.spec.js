@@ -40,14 +40,17 @@ afterAll(async () => { await new Promise(resolve => server.close(resolve)); });
 beforeEach(() => { seen = []; });
 
 const idToken = async audience => `idt-for-${audience}`;
+const A = Date.UTC(2026, 11, 9);
+const unsettledOf = async (r, a) => (await judgeUnsettled(r, a)).verdict;
+const validityOf = async (r, a) => (await judgeValidation(r, a)).verdict;
 const reader = (over = {}) => createHttpPolicyReader({ policyUrl: url, idToken, timeoutMs: 300, ...over });
 const ok = data => (req, res) => res.status(200).json({ status: "success", error: null, data });
 const err = (status, reason) => (req, res) => res.status(status).json({ status: "error", error: { reason, message: reason }, data: null });
 
 describe("HTTP PolicyReader", () => {
   it("asks as caller role auth: its two ID tokens, no user token, the principal in the body", async () => {
-    reply = ok({ state: "unsettled", reason: "command-unsettled", protocol: "command", commandId: "cmd-1", attempt: 1 });
-    expect(await reader().isUnsettled(args())).toEqual({ state: "unsettled" });
+    reply = ok({ state: "unsettled", reason: "command-unsettled", protocol: "command", commandId: "cmd-1", attempt: 1, admittedAt: A });
+    expect(await reader().isUnsettled(args())).toEqual({ state: "unsettled", admittedAt: A });
     const [req] = seen;
     expect(req.path).toBe(`/v1/save-heads/${D("1")}/unsettled`);
     expect(req.headers["x-serverless-authorization"]).toBe(`Bearer idt-for-${url}`);
@@ -57,19 +60,19 @@ describe("HTTP PolicyReader", () => {
   });
 
   it("reads unsettled and settled, for a command or a legacy invocation, only when the answer names this execution", async () => {
-    reply = ok({ state: "settled", reason: "command-settled", protocol: "command", commandId: "cmd-1", attempt: 1 });
-    expect(await judgeUnsettled(reader(), args())).toBe("settled");
-    reply = ok({ state: "unsettled", reason: "legacy-no-settlement-record", protocol: "legacy", invocationId: "inv-1", attempt: 1 });
-    expect(await judgeUnsettled(reader(), args(LEGACY))).toBe("unsettled");
-    reply = ok({ state: "unsettled", protocol: "command", commandId: "cmd-2", attempt: 1 });
-    expect(await judgeUnsettled(reader(), args())).toBe("unavailable");
-    reply = ok({ state: "unsettled", protocol: "legacy", invocationId: "cmd-1" });
-    expect(await judgeUnsettled(reader(), args())).toBe("unavailable");
+    reply = ok({ state: "settled", reason: "command-settled", protocol: "command", commandId: "cmd-1", attempt: 1, admittedAt: A });
+    expect(await unsettledOf(reader(), args())).toBe("settled");
+    reply = ok({ state: "unsettled", reason: "legacy-no-settlement-record", protocol: "legacy", invocationId: "inv-1", attempt: 1, admittedAt: A });
+    expect(await unsettledOf(reader(), args(LEGACY))).toBe("unsettled");
+    reply = ok({ state: "unsettled", protocol: "command", commandId: "cmd-2", attempt: 1, admittedAt: A });
+    expect(await unsettledOf(reader(), args())).toBe("unavailable");
+    reply = ok({ state: "unsettled", protocol: "legacy", invocationId: "cmd-1", admittedAt: A });
+    expect(await unsettledOf(reader(), args())).toBe("unavailable");
   });
 
   it("reads a 404 execution-mismatch as a mismatch, and every other status, shape or failure as no answer", async () => {
     reply = err(404, "execution-mismatch");
-    expect(await judgeUnsettled(reader(), args())).toBe("mismatch");
+    expect(await unsettledOf(reader(), args())).toBe("mismatch");
     const none = [
       err(403, "execution-mismatch"), err(403, "caller-not-permitted"), err(403, "installation-unknown"),
       err(404, "not-found"), err(500, "internal"), err(503, "policy-unavailable"), err(429, "busy"),
@@ -81,33 +84,49 @@ describe("HTTP PolicyReader", () => {
     ];
     for (const r of none) {
       reply = r;
-      expect(await judgeUnsettled(reader(), args())).toBe("unavailable");
+      expect(await unsettledOf(reader(), args())).toBe("unavailable");
     }
   });
 
   it("reads validate-execution: valid only on 200 valid: true naming this execution; 403 execution-mismatch is invalid; anything else no answer", async () => {
-    reply = ok({ valid: true, protocol: "command", commandId: "cmd-1", attempt: 1 });
-    expect(await judgeValidation(reader(), args())).toBe("valid");
+    reply = ok({ valid: true, protocol: "command", commandId: "cmd-1", attempt: 1, admittedAt: A });
+    expect(await judgeValidation(reader(), args())).toEqual({ verdict: "valid", admittedAt: A });
     expect(seen[0].path).toBe(`/v1/save-heads/${D("1")}/validate-execution`);
     expect(seen[0].body.principal).toEqual({ installation: "graffiticode", uid: "alice" });
     reply = err(403, "execution-mismatch");
-    expect(await judgeValidation(reader(), args())).toBe("invalid");
+    expect(await validityOf(reader(), args())).toBe("invalid");
     for (const r of [
       err(403, "bad-request"), err(404, "execution-mismatch"), err(500, "x"), err(502, "x"),
-      ok({ valid: "true", protocol: "command", commandId: "cmd-1" }), ok({ valid: true, protocol: "command", commandId: "cmd-9" }),
+      ok({ valid: "true", protocol: "command", commandId: "cmd-1" }), ok({ valid: true, protocol: "command", commandId: "cmd-9", admittedAt: A }),
       ok({}), (req, res) => res.status(200).send("{not json"), () => {},
     ]) {
       reply = r;
-      expect(await judgeValidation(reader(), args())).toBe("unavailable");
+      expect(await validityOf(reader(), args())).toBe("unavailable");
+    }
+  });
+
+  // #603 (8367ce29): admittedAt is epoch ms or an explicit null on every
+  // successful answer. Null is "can't establish"; anything else malformed.
+  it("passes a null admission time through as can't-establish, and refuses a malformed one", async () => {
+    reply = ok({ state: "unsettled", protocol: "command", commandId: "cmd-1", admittedAt: null });
+    expect(await reader().isUnsettled(args())).toEqual({ state: "unsettled", admittedAt: null });
+    expect(await unsettledOf(reader(), args())).toBe("admission-unknown");
+    reply = ok({ valid: true, protocol: "command", commandId: "cmd-1", admittedAt: null });
+    expect(await validityOf(reader(), args())).toBe("admission-unknown");
+    for (const admittedAt of [-1, 0, 1.5, "1765238400000", true, {}, undefined]) {
+      reply = ok({ state: "unsettled", protocol: "command", commandId: "cmd-1", admittedAt });
+      expect(await unsettledOf(reader(), args())).toBe("unavailable");
+      reply = ok({ valid: true, protocol: "command", commandId: "cmd-1", admittedAt });
+      expect(await validityOf(reader(), args())).toBe("unavailable");
     }
   });
 
   it("treats an unreachable Policy and a failed identity token as no answer", async () => {
     const closed = createHttpPolicyReader({ policyUrl: "http://127.0.0.1:1", idToken, timeoutMs: 300 });
     await expect(closed.isUnsettled(args())).rejects.toBeInstanceOf(PolicyUnavailableError);
-    expect(await judgeValidation(closed, args())).toBe("unavailable");
+    expect(await validityOf(closed, args())).toBe("unavailable");
     const noToken = reader({ idToken: async () => { throw new Error("metadata down"); } });
-    expect(await judgeUnsettled(noToken, args())).toBe("unavailable");
+    expect(await unsettledOf(noToken, args())).toBe("unavailable");
     expect(seen).toEqual([]);
   });
 

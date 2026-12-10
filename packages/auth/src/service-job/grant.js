@@ -22,6 +22,12 @@ export const MIN_SERVICE_JOB_GRANT_KEY_LENGTH = 32;
 
 const INSTALLATION_RE = /^[a-z][a-z0-9-]{1,62}$/;
 const DIGEST_RE = /^[a-f0-9]{64}$/;
+// The supported identifiers, bounded, and all ASCII that JSON leaves
+// unescaped, so a grant's length has a fixed maximum (MAX_SVC_GRANT_LENGTH).
+// A uid as Policy accepts a principal's (#603); a job and step id each.
+export const UID_RE = /^[A-Za-z0-9_:.-]{1,128}$/;
+export const STEP_ID_RE = /^[A-Za-z0-9_.-]{1,128}$/;
+const SUBJECT_RE = /^[A-Za-z0-9_.-]{1,128}:[A-Za-z0-9_.-]{1,128}$/;
 
 export class ServiceJobGrantError extends Error {
   /** @param {string} reason */
@@ -43,10 +49,10 @@ const mac = (key, payload) => createHmac("sha256", key).update(`${SVC_GRANT_PREF
 
 const isCount = n => Number.isSafeInteger(n) && n >= 0;
 const isTime = n => Number.isSafeInteger(n) && n > 0;
-const isText = s => typeof s === "string" && s.length > 0 && s.length <= 512;
+const matches = (re, v) => typeof v === "string" && re.test(v);
 
-const wellFormed = g => !!g && (SERVICE_JOB_PURPOSES).includes(g.purpose) && INSTALLATION_RE.test(g.installation ?? "") &&
-  isText(g.uid) && isText(g.subject) && DIGEST_RE.test(g.authz ?? "") && DIGEST_RE.test(g.record ?? "") &&
+const wellFormed = g => !!g && (SERVICE_JOB_PURPOSES).includes(g.purpose) && matches(INSTALLATION_RE, g.installation) &&
+  matches(UID_RE, g.uid) && matches(SUBJECT_RE, g.subject) && matches(DIGEST_RE, g.authz) && matches(DIGEST_RE, g.record) &&
   isCount(g.period) && g.period >= 1 && isCount(g.seq) && isTime(g.issuedAt) && isTime(g.notAfter) && g.notAfter > g.issuedAt;
 
 /**
@@ -88,6 +94,7 @@ export const signServiceJobGrant = (key, grant) => {
 export const verifyServiceJobGrant = (key, token, now) => {
   checkServiceJobGrantKey(key);
   if (typeof token !== "string" || !token.startsWith(SVC_GRANT_PREFIX)) throw new ServiceJobGrantError("wrong-format");
+  if (token.length > MAX_SVC_GRANT_LENGTH) throw new ServiceJobGrantError("malformed");
   const parts = token.slice(SVC_GRANT_PREFIX.length).split(".");
   if (parts.length !== 2 || !parts[0] || !parts[1]) throw new ServiceJobGrantError("malformed");
   const [payload, signature] = parts;
@@ -116,3 +123,20 @@ export const verifyServiceJobGrant = (key, token, now) => {
   if (now >= grant.notAfter) throw new ServiceJobGrantError("expired");
   return /** @type {ServiceJobGrant} */ (grant);
 };
+
+// The longest grant this format can carry: every field at its maximum (the
+// longest purpose, installation id, uid, job and step ids, and safe-integer
+// counts and times). /internal/act-as and the renewal accept a service-job
+// grant up to this length, and no longer.
+export const MAX_SVC_GRANT_LENGTH = signServiceJobGrant("m".repeat(MIN_SERVICE_JOB_GRANT_KEY_LENGTH), {
+  purpose: "service-job-observe",
+  installation: `a${"b".repeat(62)}`,
+  uid: "u".repeat(128),
+  subject: `${"j".repeat(128)}:${"s".repeat(128)}`,
+  authz: "f".repeat(64),
+  record: "f".repeat(64),
+  period: Number.MAX_SAFE_INTEGER,
+  seq: Number.MAX_SAFE_INTEGER,
+  issuedAt: Number.MAX_SAFE_INTEGER - 1,
+  notAfter: Number.MAX_SAFE_INTEGER,
+}).length;

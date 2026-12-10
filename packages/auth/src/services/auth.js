@@ -34,8 +34,9 @@ const buildVerifyToken = ({ firebaseAuth, keysService }) => async ({ token }) =>
 };
 
 const buildGenerateRefreshToken = ({ refreshTokenStorer }) => async ({ uid, additionalClaims, meta }) => {
-  const { token } = await refreshTokenStorer.createRefreshToken({ uid, additionalClaims, meta });
-  return token;
+  // The token and its session id, which the session's access tokens name.
+  const { token, id } = await refreshTokenStorer.createRefreshToken({ uid, additionalClaims, meta });
+  return { token, id };
 };
 
 const buildGetRefreshToken = ({ refreshTokenStorer }) => async ({ refreshToken }) => {
@@ -78,9 +79,13 @@ const buildCreateAccessToken = ({ keysService }) => async ({ uid, additionalClai
   return jwt;
 };
 
+// An access token from a session names it (`src`), so a service-job grant
+// issued from it ends when the session does (service-job/revocation.js).
+const sessionClaims = (additionalClaims, id) => (id ? { ...additionalClaims, src: { kind: "session", id } } : additionalClaims);
+
 const buildGenerateAccessToken = ({ getRefreshToken, createAccessToken }) => async ({ refreshToken }) => {
-  const { uid, additionalClaims } = await getRefreshToken({ refreshToken });
-  return createAccessToken({ uid, additionalClaims });
+  const { id, uid, additionalClaims } = await getRefreshToken({ refreshToken });
+  return createAccessToken({ uid, additionalClaims: sessionClaims(additionalClaims, id) });
 };
 
 const buildCreateFirebaseCustomToken = ({ firebaseAuth }) => async ({ uid, additionalClaims }) => {
@@ -95,11 +100,14 @@ const buildGenerateFirebaseCustomToken = ({ getRefreshToken, createFirebaseCusto
 
 export const buildGenerateTokens = ({ refreshTokenStorer, generateRefreshToken, createAccessToken, createFirebaseCustomToken }) => async ({ uid, additionalClaims, meta }) => {
   // meta ({ method, userAgent }) describes the session for the sessions page; it isn't a claim.
-  const refreshToken = await generateRefreshToken({ uid, additionalClaims, meta });
+  // The token, or { token, id }: its session id, which the access token names.
+  const created = await generateRefreshToken({ uid, additionalClaims, meta });
+  const refreshToken = typeof created === "string" ? created : created.token;
+  const sessionId = typeof created === "string" ? null : created.id;
 
   try {
     const [accessToken, firebaseCustomToken] = await Promise.all([
-      createAccessToken({ uid, additionalClaims }),
+      createAccessToken({ uid, additionalClaims: sessionClaims(additionalClaims, sessionId) }),
       createFirebaseCustomToken({ uid, additionalClaims }),
     ]);
     return { refreshToken, accessToken, firebaseCustomToken };

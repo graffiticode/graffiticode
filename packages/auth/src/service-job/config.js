@@ -5,10 +5,11 @@
 //                           mounted on auth and nothing else; never equal to an
 //                           act-as secret
 //   INSTALLATION_REGISTRY   the registry (installation-config.js): issuers are
-//                           its `api` callers that aren't service runtimes (the
-//                           MCP server, mcp-run@); workers are its `actAs`
-//                           callers, of which only role "service-job" renews
-//                           or exchanges a service-job grant
+//                           exactly its `serviceJobGrants` callers, an explicit
+//                           allowlist per installation (Graffiticode: mcp-run@
+//                           only); being an `api` caller confers nothing.
+//                           Workers are its `actAs` callers, of which only role
+//                           "service-job" renews or exchanges a service-job grant
 //   AUDIT_PSEUDONYM_SECRET  as for act-as
 //
 //   POLICY_URL              optional: Policy's run.app URL, for the two
@@ -22,7 +23,8 @@
 import { createCallerIdentity, buildGoogleIdTokenVerifier } from "@graffiticode/common/caller";
 import { registryCallers } from "@graffiticode/common/installations";
 import { auditSink, createPseudonymizer } from "../act-as-config.js";
-import { createFirestoreIssuanceStore } from "../storage/service-job-grants.js";
+import { createFirestoreInstallationRevocations, createFirestoreIssuanceStore } from "../storage/service-job-grants.js";
+import { createRevocationChecks } from "./revocation.js";
 import { checkServiceJobGrantKey } from "./grant.js";
 import { buildMetadataIdToken, createHttpPolicyReader } from "./policy-http.js";
 import { unconfiguredPolicyReader } from "./policy-reader.js";
@@ -32,10 +34,12 @@ import { createServiceJobGrants } from "./service.js";
  * @param {Record<string, string | undefined>} env
  * @param {{ OAuth2Client?: any, verifyIdToken?: any, installations?: { registry: any, credentials: any } | null,
  *   authService: { verifyToken: (args: { token: string }) => Promise<any>, createAccessToken: (args: any) => Promise<string> },
+ *   firebaseAuth?: any, apiKeyStorer?: any, refreshTokenStorer?: any, revocation?: any,
  *   store?: any, policy?: any, audit?: (record: object) => void, now?: () => number }} deps
  */
 export const buildServiceJobConfig = (env, {
   OAuth2Client = undefined, verifyIdToken = undefined, installations = null, authService,
+  firebaseAuth = undefined, apiKeyStorer = undefined, refreshTokenStorer = undefined, revocation = undefined,
   store = undefined, policy = undefined, audit = auditSink, now = () => Date.now(),
 }) => {
   const { SERVICE_JOB_GRANT_KEY: key, AUDIT_PSEUDONYM_SECRET } = env;
@@ -54,15 +58,14 @@ export const buildServiceJobConfig = (env, {
     callers,
     requireServerlessMatch: false,
   });
-  const issuers = Object.create(null);
-  for (const [email, caller] of Object.entries(registryCallers(installations.registry, "api"))) {
-    if (!caller.serviceRuntime) issuers[email] = caller;
-  }
   return createServiceJobGrants({
     key,
     store: store ?? createFirestoreIssuanceStore(),
     policy: policy ?? (env.POLICY_URL ? createHttpPolicyReader({ policyUrl: env.POLICY_URL, idToken: buildMetadataIdToken() }) : unconfiguredPolicyReader),
-    identifyIssuer: identify(Object.freeze(issuers)),
+    revocation: revocation ?? createRevocationChecks({
+      firebaseAuth, apiKeyStorer, refreshTokenStorer, installationRevocations: createFirestoreInstallationRevocations(),
+    }),
+    identifyIssuer: identify(registryCallers(installations.registry, "serviceJobGrants")),
     identifyWorker: identify(registryCallers(installations.registry, "actAs")),
     verifyCredential: token => authService.verifyToken({ token }),
     createAccessToken: args => authService.createAccessToken(args),

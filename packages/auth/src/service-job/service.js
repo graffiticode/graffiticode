@@ -2,13 +2,38 @@
 // renewal, reauthorization and revocation, and the exchange check that
 // /internal/act-as runs for the two service-job purposes.
 //
-// Issuance, reauthorization and revocation are called by a frontend (the MCP
-// server) presenting the user's own verified credential; the uid is the one
+// Issuance, reauthorization and revocation are called by an installation's
+// listed issuer (the registry's `serviceJobGrants` callers: Graffiticode's
+// mcp-run@) presenting the user's own verified credential; the uid is the one
 // that credential proves, never one the caller names, and a delegated token
 // (any `act` claim) is refused. Renewal and the exchange are called by the
 // service-job worker (the registry's `service-job` actAs caller, jobs-run@).
 // Every request is audited, refusals included, with the uid pseudonymized
 // and no grant or credential in the record.
+//
+// The issuance record (storage/service-job-grants.js):
+//   { key, installation, uid, jobId, stepId, authorization, authz,
+//     writeNotAfter, issued: { writeGrant, observeGrant, observeNotAfter },
+//     createdAt, updatedAt, revokedAt, executionRef, admittedAt,
+//     period, seq, observeGrant, observeNotAfter,
+//     periods: { "<n>": { startedAt, cap, provisional, source } } }
+//
+// Observation periods and their caps. Period 1's cap is the execution's
+// admission (Policy's admittedAt) + 30 days. Until the execution reference is
+// bound, admission is unknown: the job's own save is admitted after issuance,
+// but an adopted execution may have been admitted long before. So until then
+// period 1's cap is provisional, issuance + 24 hours (the first observe
+// grant's own term, so nothing longer is ever signed without an admission
+// time), and an observe grant can't be exchanged at all: the exchange refuses
+// `execution-unbound`, so no read token exists before the cap is
+// authoritative. The worker binds by renewing, which it may do at any time
+// after submitting. Binding sets the cap to admittedAt + 30 days, which for
+// an older, adopted execution can be well short of issuance + 30 days, or
+// already past. Each reauthorization starts period n + 1, capped 30 days
+// after it.
+//
+// Reaching a cap ends observation authority; it never settles the execution.
+// Policy alone says whether an execution is settled.
 
 import { canonicalDigest } from "@graffiticode/common/canonical";
 import {
@@ -16,7 +41,7 @@ import {
 } from "@graffiticode/common/errors";
 import { issuanceRecordId } from "../storage/service-job-grants.js";
 import { judgeUnsettled, judgeValidation } from "./policy-reader.js";
-import { ServiceJobGrantError, signServiceJobGrant, verifyServiceJobGrant } from "./grant.js";
+import { STEP_ID_RE, ServiceJobGrantError, UID_RE, signServiceJobGrant, verifyServiceJobGrant } from "./grant.js";
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -25,12 +50,11 @@ export const WRITE_GRACE = 15 * MINUTE; // write grant: deadlineAt + 15 minutes
 export const OBSERVE_TERM = 24 * HOUR; // each observe grant
 export const PERIOD_CAP = 30 * DAY; // an observation period's cap
 export const TOKEN_LIFE = 5 * MINUTE; // an exchanged token, at most
-// How far ahead a save's deadline may be. Not fixed by the design: an upper
-// bound so a write grant can't be made long-lived by its request.
-export const MAX_DEADLINE_AHEAD = 7 * DAY;
+// A new save's deadline, at most this far ahead: D-3's admission horizon
+// (owner decision, 2026-12-10). A repeated issuance keeps its original one.
+export const DEADLINE_HORIZON = 24 * HOUR;
 export const SAVE_ACTION = "learnosity.write-items";
 
-const STEP_ID_RE = /^[A-Za-z0-9_.-]{1,128}$/;
 const DIGEST_RE = /^[a-f0-9]{64}$/;
 const ID_RE = /^[A-Za-z0-9_:.-]{1,256}$/;
 
@@ -66,7 +90,7 @@ export const normalizeAuthorization = a => {
   return { identity, connectionId, taskId, inputDigest, definitionDigest, action, maxOperations, deadlineAt };
 };
 
-// An execution reference, as Policy names one (#599), or null.
+// An execution reference, as Policy names one (#599, #603), or null.
 export const normalizeReference = r => {
   if (!r || typeof r !== "object" || Array.isArray(r)) return null;
   if (r.protocol === "command" && Object.keys(r).length === 2 && ID_RE.test(r.commandId ?? "")) return { protocol: "command", commandId: r.commandId };
@@ -75,11 +99,28 @@ export const normalizeReference = r => {
 };
 const sameReference = (a, b) => canonicalDigest(a) === canonicalDigest(b);
 
+// The credential a verified token came from, as revocation.js checks it: the
+// `src` claim auth's own access tokens carry (an API key or a session), and a
+// Firebase ID token's auth_time. Null: nothing names it, and nothing could
+// tell when it's revoked.
+export const sourceOf = claims => {
+  const src = claims?.src;
+  let source = null;
+  if (src && typeof src === "object" && (src.kind === "api-key" || src.kind === "session") && ID_RE.test(src.id ?? "")) {
+    source = { kind: src.kind, id: src.id };
+  }
+  if (claims?.firebase && typeof claims.firebase === "object" && Number.isSafeInteger(claims.auth_time)) {
+    source = { ...(source ?? { kind: "firebase" }), authTime: claims.auth_time };
+  }
+  return source;
+};
+
 /**
  * @param {{
  *   key: string,
  *   store: import("../storage/service-job-grants.js").IssuanceStore,
  *   policy: import("./policy-reader.js").PolicyReader,
+ *   revocation: { check(args: { installation: string, uid: string, source: any, createdAt: number }): Promise<string | null> },
  *   identifyIssuer: (req: any) => Promise<{ email: string, installation: string }>,
  *   identifyWorker: (req: any) => Promise<{ email: string, installation: string, role: string }>,
  *   verifyCredential: (token: string) => Promise<any>,
@@ -89,7 +130,7 @@ const sameReference = (a, b) => canonicalDigest(a) === canonicalDigest(b);
  *   now: () => number,
  * }} deps
  */
-export const createServiceJobGrants = ({ key, store, policy, identifyIssuer, identifyWorker, verifyCredential, createAccessToken, audit, pseudonymize, now }) => {
+export const createServiceJobGrants = ({ key, store, policy, revocation, identifyIssuer, identifyWorker, verifyCredential, createAccessToken, audit, pseudonymize, now }) => {
   const sign = (record, purpose, { period, seq, issuedAt, notAfter }) => signServiceJobGrant(key, {
     purpose,
     installation: record.installation,
@@ -132,8 +173,9 @@ export const createServiceJobGrants = ({ key, store, policy, identifyIssuer, ide
     }
   };
 
-  // The user's own credential: the uid it proves. A delegated token is
-  // refused; an outage is 503, never a refusal of the user.
+  // The user's own credential: the uid it proves, and the credential it came
+  // from. A delegated token is refused; an outage is 503, never a refusal of
+  // the user.
   const user = async (credential, record) => {
     if (typeof credential !== "string" || !credential || credential.length > 8192) throw refusal(400, "bad-request");
     let claims;
@@ -145,110 +187,156 @@ export const createServiceJobGrants = ({ key, store, policy, identifyIssuer, ide
     }
     if (!claims || typeof claims !== "object" || typeof claims.uid !== "string" || !claims.uid) throw refusal(503, "credential-unavailable");
     if (claims.act !== undefined) throw refusal(401, "delegated-credential");
+    if (!UID_RE.test(claims.uid)) throw refusal(400, "unsupported-uid");
     record.uid = pseudonymize(claims.uid);
-    return claims.uid;
+    const source = sourceOf(claims);
+    if (!source) throw refusal(401, "credential-source-unknown");
+    return { uid: claims.uid, source };
   };
 
   const stepOf = (body, record) => {
     const { jobId, stepId } = body;
-    if (!STEP_ID_RE.test(jobId ?? "") || !STEP_ID_RE.test(stepId ?? "")) throw refusal(400, "bad-request");
+    if (typeof jobId !== "string" || !STEP_ID_RE.test(jobId) || typeof stepId !== "string" || !STEP_ID_RE.test(stepId)) throw refusal(400, "bad-request");
     record.jobId = jobId;
     record.stepId = stepId;
     return { jobId, stepId };
   };
 
-  // The execution reference, checked against the record's, or validated by
-  // Policy and bound in one transaction if the record has none. Returns the
-  // record as it stands after.
-  const bindReference = async (id, rec, ref) => {
-    const principal = { installation: rec.installation, uid: rec.uid, authorization: rec.authorization, ref };
+  // The revocation checks (./revocation.js); a store that can't be read is 503.
+  const unrevoked = async ({ installation, uid, source, createdAt }) => {
+    let reason;
+    try {
+      reason = await revocation.check({ installation, uid, source, createdAt });
+    } catch {
+      throw refusal(503, "revocation-unavailable");
+    }
+    if (reason) throw refusal(403, reason);
+  };
+  const recordUnrevoked = (rec, period) => {
+    if (rec.revokedAt) throw refusal(403, "revoked");
+    return unrevoked({ installation: rec.installation, uid: rec.uid, source: rec.periods?.[String(period)]?.source ?? null, createdAt: rec.createdAt });
+  };
+
+  // What Policy must establish before any observation authority is issued
+  // beyond the first grant: the execution reference (checked against the
+  // record's, or validated and bound if it has none, with its admission
+  // time), and that the execution is still unsettled. Anything else refuses.
+  // Returns the record as it stands after.
+  const establish = async (id, rec, ref) => {
     if (rec.executionRef) {
       if (!sameReference(rec.executionRef, ref)) throw refusal(409, "grant-request-mismatch");
-      return rec;
+    } else {
+      const v = await judgeValidation(policy, { installation: rec.installation, uid: rec.uid, authorization: rec.authorization, ref });
+      if (v.verdict === "unavailable") throw refusal(503, "policy-unavailable");
+      if (v.verdict === "admission-unknown") throw refusal(409, "admission-unknown");
+      if (v.verdict !== "valid") throw refusal(409, "execution-mismatch");
+      rec = await store.transact(id, current => {
+        if (!current) throw refusal(404, "unknown-issuance");
+        if (current.revokedAt) throw refusal(403, "revoked");
+        if (current.executionRef) {
+          // Bound concurrently: this request is judged against that one.
+          if (!sameReference(current.executionRef, ref)) throw refusal(409, "grant-request-mismatch");
+          return { result: current };
+        }
+        const periods = { ...current.periods };
+        if (periods["1"]?.provisional) periods["1"] = { ...periods["1"], cap: v.admittedAt + PERIOD_CAP, provisional: false };
+        const next = { ...current, executionRef: ref, admittedAt: v.admittedAt, periods, updatedAt: now() };
+        return { write: next, result: next };
+      });
     }
-    const verdict = await judgeValidation(policy, principal);
-    if (verdict === "unavailable") throw refusal(503, "policy-unavailable");
-    if (verdict !== "valid") throw refusal(409, "execution-mismatch");
-    return store.transact(id, current => {
-      if (!current) throw refusal(404, "unknown-issuance");
-      if (current.revokedAt) throw refusal(403, "revoked");
-      if (current.executionRef) {
-        // Bound concurrently: this request is judged against that one.
-        if (!sameReference(current.executionRef, ref)) throw refusal(409, "grant-request-mismatch");
-        return { result: current };
-      }
-      const next = { ...current, executionRef: ref, updatedAt: now() };
-      return { write: next, result: next };
-    });
+    const u = await judgeUnsettled(policy, { installation: rec.installation, uid: rec.uid, authorization: rec.authorization, ref: rec.executionRef });
+    if (u.verdict === "unavailable") throw refusal(503, "policy-unavailable");
+    if (u.verdict === "settled") throw refusal(409, "execution-settled");
+    if (u.verdict === "mismatch") throw refusal(409, "execution-mismatch");
+    if (u.verdict === "admission-unknown") throw refusal(409, "admission-unknown");
+    if (u.verdict !== "unsettled") throw refusal(409, "execution-state-unknown");
+    // Policy's two answers must agree on when it admitted the execution.
+    if (u.admittedAt !== rec.admittedAt) throw refusal(409, "admission-unknown");
+    return rec;
   };
 
   const respond = (rec, extra = {}) => ({
     record: issuanceRecordId(rec.key),
     authz: rec.authz,
     period: rec.period,
-    periodCap: rec.periodCap,
+    periodCap: rec.periods[String(rec.period)].cap,
     observeGrant: rec.observeGrant,
     observeNotAfter: rec.observeNotAfter,
     ...extra,
   });
+  const issued = (id, rec) => ({
+    record: id,
+    authz: rec.authz,
+    writeGrant: rec.issued.writeGrant,
+    writeNotAfter: rec.writeNotAfter,
+    observeGrant: rec.issued.observeGrant,
+    observeNotAfter: rec.issued.observeNotAfter,
+  });
 
   // POST /internal/service-job-grants
+  //   { credential, jobId, stepId, authorization }
   const issue = (req) => run("service-job-grant-issue", req.body, async (record, body) => {
     const issuer = await caller(identifyIssuer, req, record);
-    const uid = await user(body.credential, record);
+    const { uid, source } = await user(body.credential, record);
     const { jobId, stepId } = stepOf(body, record);
     const authorization = normalizeAuthorization(body.authorization);
     if (!authorization) throw refusal(400, "bad-request");
-    const t = now();
-    if (authorization.deadlineAt <= t || authorization.deadlineAt > t + MAX_DEADLINE_AHEAD) throw refusal(400, "bad-deadline");
     const key = `${issuer.installation}:${jobId}:${stepId}`;
     const id = issuanceRecordId(key);
     const authz = canonicalDigest(authorization);
-    const periodCap = t + PERIOD_CAP;
-    const writeNotAfter = Math.min(authorization.deadlineAt + WRITE_GRACE, periodCap);
-    const observeNotAfter = Math.min(t + OBSERVE_TERM, periodCap);
-    const fresh = {
-      key,
-      installation: issuer.installation,
-      uid,
-      jobId,
-      stepId,
-      authorization,
-      authz,
-      writeNotAfter,
-      period: 1,
-      periodCap,
-      seq: 0,
-      observeNotAfter,
-      executionRef: null,
-      revokedAt: null,
-      createdAt: t,
-      updatedAt: t,
+    const writeNotAfter = authorization.deadlineAt + WRITE_GRACE;
+    // The key is never rebound: the same principal, authorization and write
+    // expiry get the original grants back, even past the deadline and their
+    // expiry; any other field is a mismatch.
+    const same = current => {
+      if (current.installation !== issuer.installation || current.uid !== uid || current.authz !== authz || current.writeNotAfter !== writeNotAfter) {
+        throw refusal(409, "grant-request-mismatch");
+      }
+      if (current.revokedAt) throw refusal(403, "revoked");
     };
-    const writeGrant = sign(fresh, "service-job", { period: 1, seq: 0, issuedAt: t, notAfter: writeNotAfter });
-    const observeGrant = sign(fresh, "service-job-observe", { period: 1, seq: 0, issuedAt: t, notAfter: observeNotAfter });
+    const existing = await store.get(id);
+    if (existing) same(existing);
+    const t = now();
+    await unrevoked({ installation: issuer.installation, uid, source, createdAt: existing?.createdAt ?? t });
+    if (existing) {
+      record.repeat = true;
+      return issued(id, existing);
+    }
     const out = await store.transact(id, current => {
       if (current) {
-        // The key is never rebound: the same principal, authorization and
-        // write expiry get the original grants back, expired or not.
-        if (current.installation !== fresh.installation || current.uid !== uid || current.authz !== authz || current.writeNotAfter !== writeNotAfter) {
-          throw refusal(409, "grant-request-mismatch");
-        }
+        same(current);
         return { result: { rec: current, repeat: true } };
       }
-      const rec = { ...fresh, issued: { writeGrant, observeGrant, observeNotAfter }, observeGrant };
+      // Only a new issuance is held to the horizon.
+      if (authorization.deadlineAt <= t || authorization.deadlineAt > t + DEADLINE_HORIZON) throw refusal(400, "bad-deadline");
+      const provisionalCap = t + OBSERVE_TERM;
+      const observeNotAfter = provisionalCap;
+      const fresh = {
+        key,
+        installation: issuer.installation,
+        uid,
+        jobId,
+        stepId,
+        authorization,
+        authz,
+        writeNotAfter,
+        createdAt: t,
+        updatedAt: t,
+        revokedAt: null,
+        executionRef: null,
+        admittedAt: null,
+        period: 1,
+        seq: 0,
+        observeNotAfter,
+        periods: { 1: { startedAt: t, cap: provisionalCap, provisional: true, source } },
+      };
+      const writeGrant = sign(fresh, "service-job", { period: 1, seq: 0, issuedAt: t, notAfter: writeNotAfter });
+      const observeGrant = sign(fresh, "service-job-observe", { period: 1, seq: 0, issuedAt: t, notAfter: observeNotAfter });
+      const rec = { ...fresh, observeGrant, issued: { writeGrant, observeGrant, observeNotAfter } };
       return { write: rec, result: { rec, repeat: false } };
     });
     record.repeat = out.repeat;
-    const { rec } = out;
-    return {
-      record: id,
-      authz: rec.authz,
-      writeGrant: rec.issued.writeGrant,
-      writeNotAfter: rec.writeNotAfter,
-      observeGrant: rec.issued.observeGrant,
-      observeNotAfter: rec.issued.observeNotAfter,
-    };
+    return issued(id, out.rec);
   });
 
   // The worker's grant, and the issuance record it names, both still good.
@@ -264,8 +352,8 @@ export const createServiceJobGrants = ({ key, store, policy, identifyIssuer, ide
     const rec = await store.get(grant.record);
     if (!rec) throw refusal(403, "unknown-issuance");
     if (rec.installation !== grant.installation || rec.uid !== grant.uid || rec.authz !== grant.authz ||
-        `${rec.jobId}:${rec.stepId}` !== grant.subject) throw refusal(403, "grant-record-mismatch");
-    if (rec.revokedAt) throw refusal(403, "revoked");
+        `${rec.jobId}:${rec.stepId}` !== grant.subject || !rec.periods?.[String(grant.period)]) throw refusal(403, "grant-record-mismatch");
+    await recordUnrevoked(rec, grant.period);
     return { grant, rec };
   };
 
@@ -281,13 +369,9 @@ export const createServiceJobGrants = ({ key, store, policy, identifyIssuer, ide
     const ref = normalizeReference(body.executionRef);
     if (!ref) throw refusal(400, "bad-request");
     if (grant.period !== rec.period || (grant.seq !== rec.seq && grant.seq !== rec.seq - 1)) throw refusal(403, "grant-superseded");
-    if (grant.notAfter >= rec.periodCap || now() >= rec.periodCap) throw refusal(409, "observation-expired");
-    const bound = await bindReference(grant.record, rec, ref);
-    const state = await judgeUnsettled(policy, { installation: bound.installation, uid: bound.uid, authorization: bound.authorization, ref: bound.executionRef });
-    if (state === "unavailable") throw refusal(503, "policy-unavailable");
-    if (state === "settled") throw refusal(409, "execution-settled");
-    if (state === "mismatch") throw refusal(409, "execution-mismatch");
-    if (state !== "unsettled") throw refusal(409, "execution-state-unknown");
+    const bound = await establish(grant.record, rec, ref);
+    const cap = bound.periods[String(bound.period)].cap;
+    if (now() >= cap || grant.notAfter >= cap) throw refusal(409, "observation-expired");
     const t = now();
     const out = await store.transact(grant.record, current => {
       if (!current) throw refusal(404, "unknown-issuance");
@@ -296,7 +380,8 @@ export const createServiceJobGrants = ({ key, store, policy, identifyIssuer, ide
       // A repeat of a renewal already made (its answer lost) gets that one.
       if (current.seq === grant.seq + 1) return { result: current };
       if (current.seq !== grant.seq) throw refusal(403, "grant-superseded");
-      const observeNotAfter = Math.min(t + OBSERVE_TERM, current.periodCap);
+      const periodCap = current.periods[String(current.period)].cap;
+      const observeNotAfter = Math.min(t + OBSERVE_TERM, periodCap);
       const seq = current.seq + 1;
       const observeGrant = sign(current, "service-job-observe", { period: current.period, seq, issuedAt: t, notAfter: observeNotAfter });
       const next = { ...current, seq, observeGrant, observeNotAfter, updatedAt: t };
@@ -307,11 +392,12 @@ export const createServiceJobGrants = ({ key, store, policy, identifyIssuer, ide
 
   // POST /internal/service-job-grants/reauthorize
   //   { credential, jobId, stepId, authorization, executionRef }
-  // A new observation period, from fresh user authentication. Never a write
-  // grant; the deadline, the authorization and the reference unchanged.
+  // A new observation period, from fresh user authentication, and only while
+  // Policy reports the execution unsettled. Never a write grant; the
+  // deadline, the authorization and the reference unchanged.
   const reauthorize = (req) => run("service-job-grant-reauthorize", req.body, async (record, body) => {
     const issuer = await caller(identifyIssuer, req, record);
-    const uid = await user(body.credential, record);
+    const { uid, source } = await user(body.credential, record);
     const { jobId, stepId } = stepOf(body, record);
     const authorization = normalizeAuthorization(body.authorization);
     const ref = normalizeReference(body.executionRef);
@@ -322,7 +408,9 @@ export const createServiceJobGrants = ({ key, store, policy, identifyIssuer, ide
     if (rec.uid !== uid) throw refusal(403, "uid-mismatch");
     if (rec.revokedAt) throw refusal(403, "revoked");
     if (rec.authz !== canonicalDigest(authorization)) throw refusal(409, "grant-request-mismatch");
-    const bound = await bindReference(id, rec, ref);
+    // The fresh credential is the new period's source.
+    await unrevoked({ installation: rec.installation, uid, source, createdAt: rec.createdAt });
+    const bound = await establish(id, rec, ref);
     const t = now();
     const out = await store.transact(id, current => {
       if (!current) throw refusal(404, "unknown-issuance");
@@ -332,7 +420,8 @@ export const createServiceJobGrants = ({ key, store, policy, identifyIssuer, ide
       const periodCap = t + PERIOD_CAP;
       const observeNotAfter = Math.min(t + OBSERVE_TERM, periodCap);
       const observeGrant = sign(current, "service-job-observe", { period, seq: 0, issuedAt: t, notAfter: observeNotAfter });
-      const next = { ...current, period, periodCap, seq: 0, observeGrant, observeNotAfter, updatedAt: t };
+      const periods = { ...current.periods, [String(period)]: { startedAt: t, cap: periodCap, provisional: false, source } };
+      const next = { ...current, period, seq: 0, periods, observeGrant, observeNotAfter, updatedAt: t };
       return { write: next, result: next };
     });
     record.period = out.period;
@@ -343,7 +432,7 @@ export const createServiceJobGrants = ({ key, store, policy, identifyIssuer, ide
   // The user stops the job's delegated authority. One-way; idempotent.
   const revoke = (req) => run("service-job-grant-revoke", req.body, async (record, body) => {
     const issuer = await caller(identifyIssuer, req, record);
-    const uid = await user(body.credential, record);
+    const { uid } = await user(body.credential, record);
     const { jobId, stepId } = stepOf(body, record);
     const id = issuanceRecordId(`${issuer.installation}:${jobId}:${stepId}`);
     const t = now();
@@ -366,9 +455,17 @@ export const createServiceJobGrants = ({ key, store, policy, identifyIssuer, ide
     if (grant.uid !== uid) throw refusal(403, "grant-uid-mismatch");
     if (grant.subject !== subject) throw refusal(403, "grant-subject-mismatch");
     if (grant.installation !== worker.installation) throw refusal(403, "grant-installation-mismatch");
-    if (purpose === "service-job" && grant.notAfter !== rec.writeNotAfter) throw refusal(403, "grant-record-mismatch");
     const t = now();
-    const expiresAt = Math.min(t + TOKEN_LIFE, grant.notAfter);
+    let expiresAt = Math.min(t + TOKEN_LIFE, grant.notAfter);
+    if (purpose === "service-job") {
+      if (grant.period !== 1 || grant.seq !== 0 || grant.notAfter !== rec.writeNotAfter) throw refusal(403, "grant-record-mismatch");
+    } else {
+      // No read token before the cap is authoritative, and none past it.
+      if (!rec.executionRef) throw refusal(409, "execution-unbound");
+      const cap = rec.periods[String(grant.period)].cap;
+      if (t >= cap) throw refusal(409, "observation-expired");
+      expiresAt = Math.min(expiresAt, cap);
+    }
     const accessToken = await createAccessToken({
       uid,
       additionalClaims: { act: { sub: worker.email, purpose, subject, installation: grant.installation, authz: grant.authz } },

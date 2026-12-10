@@ -130,6 +130,7 @@ export const itemObjectName = (installation: string, item: string): string =>
 //         "policy": { "console-run@p.iam.gserviceaccount.com": { "role": "console" } },
 //         "actAs":  { "console-run@p.iam.gserviceaccount.com": { "role": "console" } }
 //                   (a later revision may add { "role": "service-job" }, e.g. jobs-run@)
+//         "serviceJobGrants": { "mcp-run@p.iam.gserviceaccount.com": { "role": "issuer" } }   optional
 //       },
 //       "itemAuthority": { "url": "https://…", "audience": "https://…" },
 //       "actAsSecret": "act-as-grant-secret:1",     Secret Manager name:version
@@ -145,7 +146,13 @@ export const itemObjectName = (installation: string, item: string): string =>
 // (given a lookup) a reference to a missing secret. Whether every service
 // pinned the same version is gc-deploy's check (release-check), not this one.
 
-export const REGISTRY_SERVICES = ["api", "policy", "actAs"] as const;
+// `serviceJobGrants` (M1/W6, docs/m1-w6-service-worker-design.md §4): the
+// identities an installation lets ask auth for service-job grants
+// (POST /internal/service-job-grants), each with role "issuer". Being an API
+// caller confers nothing here: an installation lists its issuers explicitly
+// (Graffiticode: mcp-run@ only). Optional, as every service's map is, so a
+// registry without it (:3) parses unchanged.
+export const REGISTRY_SERVICES = ["api", "policy", "actAs", "serviceJobGrants"] as const;
 export type RegistryService = (typeof REGISTRY_SERVICES)[number];
 
 // What an installation's caller may be, per service. Policy admits a
@@ -162,6 +169,7 @@ const ROLE_CHECK: Record<RegistryService, (role: unknown) => boolean> = {
   api: role => role === "frontend",
   policy: role => role === "console",
   actAs: role => typeof role === "string" && (ACT_AS_ROLES as readonly string[]).includes(role),
+  serviceJobGrants: role => role === "issuer",
 };
 
 // Internal routes another installation may be granted (I-5). The legacy
@@ -280,7 +288,9 @@ export const parseInstallationRegistry = (input: unknown, { secretExists }: Pars
 
     if (!isPlainObject(raw.callers)) throw new InstallationError(`${where}: callers must be an object`);
     onlyKeys(`${where} callers`, raw.callers, REGISTRY_SERVICES, []);
-    const callers = { api: Object.create(null), policy: Object.create(null), actAs: Object.create(null) } as InstallationEntry["callers"];
+    const callers = {
+      api: Object.create(null), policy: Object.create(null), actAs: Object.create(null), serviceJobGrants: Object.create(null),
+    } as InstallationEntry["callers"];
     for (const service of REGISTRY_SERVICES) {
       const map = raw.callers[service] ?? {};
       if (!isPlainObject(map)) throw new InstallationError(`${where} callers.${service} must be an object`);

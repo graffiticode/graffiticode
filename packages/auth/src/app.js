@@ -21,7 +21,14 @@ export const createApp = () => {
   const actAs = buildActAsConfig(process.env, { OAuth2Client, installations });
   // M1/W6: auth-issued service-job grants (null, answering 503, until
   // SERVICE_JOB_GRANT_KEY and the registry are both present).
-  const serviceJob = buildServiceJobConfig(process.env, { OAuth2Client, installations, authService: services.authService });
+  const serviceJob = buildServiceJobConfig(process.env, {
+    OAuth2Client,
+    installations,
+    authService: services.authService,
+    firebaseAuth,
+    apiKeyStorer: storers.apiKeyStorer,
+    refreshTokenStorer: storers.refreshTokenStorer,
+  });
   const app = createHttpAuthApp({ firebaseAuth, ...storers, ...services, actAs, serviceJob, internalAuth });
   return { ...storers, ...services, installations, app };
 };

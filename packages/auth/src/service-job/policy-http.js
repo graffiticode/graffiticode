@@ -12,15 +12,20 @@
 // service-job grant's, named in the body.
 //
 // What counts as an answer, and nothing else does:
-//   validate-execution  200 { data: { valid: true, protocol, commandId | invocationId } }
-//                         naming this ref                         -> { valid: true }
+//   validate-execution  200 { data: { valid: true, protocol, commandId | invocationId, admittedAt } }
+//                         naming this ref                         -> { valid: true, admittedAt }
 //                       403 reason execution-mismatch             -> { valid: false }
-//   unsettled           200 { data: { state: "unsettled" | "settled", protocol, commandId | invocationId } }
-//                         naming this ref                         -> { state }
+//   unsettled           200 { data: { state: "unsettled" | "settled", protocol, commandId | invocationId, admittedAt } }
+//                         naming this ref                         -> { state, admittedAt }
 //                       404 reason execution-mismatch             -> { state: "mismatch" }
 // Every other status (another 403 or 404, 5xx), a malformed body, an answer
 // about another execution, a timeout or a network error throws
 // PolicyUnavailableError, which auth refuses as policy-unavailable.
+// `admittedAt` (#603, 8367ce29) is on every successful answer: epoch ms, or
+// an explicit null when Policy can't establish it. Null is passed through,
+// and policy-reader.js refuses it as "can't establish"; anything else that
+// isn't a positive integer (missing, a string, zero, negative, fractional) is
+// a malformed answer, refused as policy-unavailable. Never defaulted.
 
 import { PolicyUnavailableError } from "./policy-reader.js";
 
@@ -47,6 +52,7 @@ export const buildMetadataIdToken = ({ fetch: doFetch = fetch, timeoutMs = 2000 
 };
 
 const isObject = v => !!v && typeof v === "object" && !Array.isArray(v);
+const admission = data => (data.admittedAt === null ? null : Number.isSafeInteger(data.admittedAt) && data.admittedAt > 0 ? data.admittedAt : undefined);
 const namesRef = (data, ref) => data.protocol === ref.protocol &&
   (ref.protocol === "command" ? data.commandId === ref.commandId : data.invocationId === ref.invocationId);
 
@@ -84,13 +90,17 @@ export const createHttpPolicyReader = ({ policyUrl, idToken, fetch: doFetch = fe
   return {
     validateExecution: async args => {
       const { status, data, reason } = await post("validate-execution", args);
-      if (status === 200 && data && data.valid === true && namesRef(data, args.ref)) return { valid: true };
+      if (status === 200 && data && data.valid === true && namesRef(data, args.ref) && admission(data) !== undefined) {
+        return { valid: true, admittedAt: admission(data) };
+      }
       if (status === 403 && reason === "execution-mismatch") return { valid: false };
       throw new PolicyUnavailableError(`policy-answer: ${status}`);
     },
     isUnsettled: async args => {
       const { status, data, reason } = await post("unsettled", args);
-      if (status === 200 && data && (data.state === "unsettled" || data.state === "settled") && namesRef(data, args.ref)) return { state: data.state };
+      if (status === 200 && data && (data.state === "unsettled" || data.state === "settled") && namesRef(data, args.ref) && admission(data) !== undefined) {
+        return { state: data.state, admittedAt: admission(data) };
+      }
       if (status === 404 && reason === "execution-mismatch") return { state: "mismatch" };
       throw new PolicyUnavailableError(`policy-answer: ${status}`);
     },

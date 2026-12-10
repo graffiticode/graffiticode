@@ -235,11 +235,13 @@ describe("the registry (I-1)", () => {
   // act-as role, for the service-job worker, and only an act-as role.
   it("reads the service-job act-as role, at actAs only", () => {
     const jobs = SA("jobs-run");
-    const doc = registry(entry("graffiticode", 1, { callers: {
-      api: { [SA("graffiticode-app")]: { role: "frontend" }, [jobs]: { role: "frontend", serviceRuntime: true } },
-      policy: { [SA("graffiticode-console")]: { role: "console" } },
-      actAs: { [SA("graffiticode-console")]: { role: "console" }, [jobs]: { role: "service-job" } },
-    } }));
+    const doc = registry(entry("graffiticode", 1, {
+      callers: {
+        api: { [SA("graffiticode-app")]: { role: "frontend" }, [jobs]: { role: "frontend", serviceRuntime: true } },
+        policy: { [SA("graffiticode-console")]: { role: "console" } },
+        actAs: { [SA("graffiticode-console")]: { role: "console" }, [jobs]: { role: "service-job" } },
+      }
+    }));
     const actAs = registryCallers(parseInstallationRegistry(doc), "actAs");
     expect(actAs[jobs]).toEqual({ role: "service-job", installation: "graffiticode" });
     expect(actAs[SA("graffiticode-console")]).toEqual({ role: "console", installation: "graffiticode" });
@@ -256,18 +258,60 @@ describe("the registry (I-1)", () => {
   // and reads exactly as before this parser change.
   it("reads a :3-shaped registry exactly as before", () => {
     const jobs = SA("jobs-run");
-    const doc = { revision: 3, installations: [entry("graffiticode", 1, { callers: {
-      api: { [SA("app-run")]: { role: "frontend" }, [jobs]: { role: "frontend", serviceRuntime: true } },
-      policy: { [SA("console-run")]: { role: "console" } },
-      actAs: { [SA("console-run")]: { role: "console" } },
-    } })] };
+    const doc = {
+      revision: 3,
+      installations: [entry("graffiticode", 1, {
+        callers: {
+          api: { [SA("app-run")]: { role: "frontend" }, [jobs]: { role: "frontend", serviceRuntime: true } },
+          policy: { [SA("console-run")]: { role: "console" } },
+          actAs: { [SA("console-run")]: { role: "console" } },
+        }
+      })]
+    };
     const parsed = parseInstallationRegistry(doc);
     expect(JSON.parse(JSON.stringify(parsed.installations.graffiticode.callers))).toEqual({
       api: { [SA("app-run")]: { role: "frontend" }, [jobs]: { role: "frontend", serviceRuntime: true } },
       policy: { [SA("console-run")]: { role: "console" } },
       actAs: { [SA("console-run")]: { role: "console" } },
+      // The issuer map is always present, and empty when the document has none.
+      serviceJobGrants: {},
     });
+    expect(registryCallers(parsed, "api")).toEqual({
+      [SA("app-run")]: { role: "frontend", installation: "graffiticode" },
+      [jobs]: { role: "frontend", serviceRuntime: true, installation: "graffiticode" },
+    });
+    expect(registryCallers(parsed, "policy")).toEqual({ [SA("console-run")]: { role: "console", installation: "graffiticode" } });
     expect(registryCallers(parsed, "actAs")).toEqual({ [SA("console-run")]: { role: "console", installation: "graffiticode" } });
+    expect(registryCallers(parsed, "serviceJobGrants")).toEqual({});
+  });
+
+  // M1/W6: auth's service-job grant issuers, an explicit allowlist per
+  // installation. An API caller is not an issuer unless listed here.
+  it("reads serviceJobGrants issuers, role issuer only, one installation per identity", () => {
+    const mcp = SA("mcp-run");
+    const doc = registry(entry("graffiticode", 1, {
+      callers: {
+        api: { [mcp]: { role: "frontend" }, [SA("app-run")]: { role: "frontend" } },
+        serviceJobGrants: { [mcp]: { role: "issuer" } },
+      },
+    }));
+    const issuers = registryCallers(parseInstallationRegistry(doc), "serviceJobGrants");
+    expect(issuers).toEqual({ [mcp]: { role: "issuer", installation: "graffiticode" } });
+    for (const role of ["frontend", "console", "service-job", ""]) {
+      const bad = registry(entry("graffiticode", 1, { callers: { serviceJobGrants: { [mcp]: { role } } } }));
+      expect(refused(() => parseInstallationRegistry(bad))).toMatch(/role it may not hold/);
+    }
+    for (const service of ["api", "policy", "actAs"]) {
+      const bad = registry(entry("graffiticode", 1, { callers: { [service]: { [mcp]: { role: "issuer" } } } }));
+      expect(refused(() => parseInstallationRegistry(bad))).toMatch(/role it may not hold/);
+    }
+    const extra = registry(entry("graffiticode", 1, { callers: { serviceJobGrants: { [mcp]: { role: "issuer", serviceRuntime: true } } } }));
+    expect(refused(() => parseInstallationRegistry(extra))).toMatch(/unknown field serviceRuntime/);
+    const shared = registry(
+      entry("graffiticode", 1, { callers: { serviceJobGrants: { [mcp]: { role: "issuer" } } } }),
+      entry("artcompiler", 2, { callers: { api: { [mcp]: { role: "frontend" } } } }),
+    );
+    expect(refused(() => parseInstallationRegistry(shared))).toMatch(/mapped to both graffiticode and artcompiler/);
   });
 
   it("refuses a role an installation may not hold", () => {
