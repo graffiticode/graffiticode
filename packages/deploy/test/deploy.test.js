@@ -342,7 +342,6 @@ test("the source archive carries no macOS AppleDouble sidecars", { skip: process
   await mkdir(source);
   await writeFile(path.join(source, "generate.ts"), "export {};\n");
   // An extended attribute is what makes bsdtar emit `._generate.ts`.
-  // @ts-expect-error TS-MIGRATE: test double or fixture does not match the type checkJs infers for the real dependency
   await run("xattr", ["-w", "com.example.test", "1", path.join(source, "generate.ts")]);
   const archive = path.join(dir, "source.tar.gz");
   await archiveSource(source, archive);
