@@ -6,9 +6,12 @@
 // costs no /compile; one answer is exactly one edit, one /compile carrying the namespaced
 // response, and one accepted result; and the item is still rendered after the merge.
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { createElement } from "react";
+import { createElement, version as reactVersion } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { version as reactDomVersion } from "react-dom";
 import { act } from "react";
+import { readFileSync } from "fs";
+import { resolve } from "path";
 import { SWRConfig } from "swr";
 import { Form } from "./Form";
 
@@ -65,7 +68,17 @@ async function open(loaded: any) {
 const option = (text: string) =>
   [...document.querySelectorAll("label")].find((l) => l.textContent?.includes(text)) as HTMLElement;
 
+// The /form bundle is built from packages/view, so these tests must run on that React too.
+const viewReact = (pkg: string) =>
+  JSON.parse(readFileSync(resolve(import.meta.dirname, `../../../node_modules/${pkg}/package.json`), "utf8")).version;
+
 describe("L0175 Form through View 0.6.0", () => {
+  it("runs on the view package's React and ReactDOM, as the /form bundle does", () => {
+    expect(reactVersion).toBe(viewReact("react"));
+    expect(reactDomVersion).toBe(viewReact("react-dom"));
+    expect(reactVersion.startsWith("18.")).toBe(true);
+  });
+
   it("loading an item is not an edit and sends no /compile", async () => {
     const { compiles, posted, fetchSpy } = await open(MC);
     expect(document.body.textContent).toContain("Which sentence shows the main idea?");
