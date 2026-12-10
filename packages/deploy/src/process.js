@@ -2,10 +2,11 @@ import { spawn } from "node:child_process";
 
 // No shell interpolation: configuration and paths are always individual arguments.
 // @ts-expect-error TS-MIGRATE: checkJs infers a destructured parameter's type from its default; optional fields read as missing
-// `binary` resolves the exact output bytes as a Buffer (a Git blob).
-export function run(command, args, { cwd, stream = false, raw = false, binary = false } = {}) {
+// `binary` resolves the exact output bytes as a Buffer (a Git blob). `env`, when
+// given, is the child's whole environment (spread process.env to extend it).
+export function run(command, args, { cwd, stream = false, raw = false, binary = false, env = undefined } = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, stdio: ["ignore", stream ? "inherit" : "pipe", "inherit"] });
+    const child = spawn(command, args, { cwd, env, stdio: ["ignore", stream ? "inherit" : "pipe", "inherit"] });
     const chunks = [];
     child.stdout?.on("data", data => { chunks.push(data); });
     child.on("error", reject);
