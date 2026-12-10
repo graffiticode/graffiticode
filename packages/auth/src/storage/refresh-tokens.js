@@ -51,7 +51,7 @@ const buildCreateRefreshToken = ({ db }) => async ({ uid, additionalClaims = {},
 
   await batchWriter.commit();
 
-  return { uid, additionalClaims, token };
+  return { id, uid, additionalClaims, token };
 };
 
 const buildGetRefreshToken = ({ db }) => async (token) => {
@@ -75,7 +75,17 @@ const buildGetRefreshToken = ({ db }) => async (token) => {
     await refreshTokenRef.update({ lastUsedAt: admin.firestore.FieldValue.serverTimestamp() })
       .catch(err => console.warn(`Failed to record refresh token use: ${err.message}`));
   }
-  return { uid, additionalClaims, expiresAt };
+  return { id, uid, additionalClaims, expiresAt };
+};
+
+// A session by its id, as service-job revocation reads it: its uid and
+// whether it has ended (expired, idle, or deleted: null). Reads only.
+const buildFindSession = ({ db }) => async (id) => {
+  if (typeof id !== "string" || !id || id.includes("/")) return null;
+  const doc = await db.doc(`refresh-tokens/${id}`).get();
+  const data = doc.exists ? doc.data() : null;
+  if (!data) return null;
+  return { uid: data.uid, ended: isEnded(data) };
 };
 
 const buildDeleteRefreshToken = ({ db }) => async (token) => {
@@ -204,7 +214,9 @@ export const buildRefreshTokenStorer = () => {
   const listSessions = buildListSessions({ db });
   const deleteSession = buildDeleteSession({ db });
   const deleteAllSessions = buildDeleteAllSessions({ db });
+  const findSession = buildFindSession({ db });
   return {
+    findSession,
     createRefreshToken,
     deleteRefreshToken,
     getRefreshToken,

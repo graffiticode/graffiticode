@@ -1,6 +1,9 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "@jest/globals";
-import { ActAsGrantError, ActAsGrantV2Error, signActAsGrant, signActAsGrantV2, verifyActAsGrant, verifyActAsGrantV2 } from "./act-as.js";
+import {
+  ACT_AS_PURPOSES, ACT_AS_ROLE_PURPOSES, ActAsGrantError, ActAsGrantV2Error, SERVICE_JOB_PURPOSES, isServiceJobPurpose, roleMayExchange,
+  signActAsGrant, signActAsGrantV2, verifyActAsGrant, verifyActAsGrantV2,
+} from "./act-as.js";
 
 const SECRET = "s".repeat(32);
 const grant = { purpose: "generation" as const, uid: "alice", subject: "gen-1", notAfter: 2_000 };
@@ -125,5 +128,54 @@ describe("act-as v2 grants", () => {
     expect(refusalV2(() => verifyActAsGrantV2(SECRET, `${payload}.${sig}`, { ...expectV2, installation: "Bad/Id" }, 1_000))).toBe("malformed");
     expect(() => signActAsGrantV2(SECRET, { ...grantV2, installation: "Bad/Id" })).toThrow(/installation/);
     expect(() => signActAsGrantV2(SECRET, { ...grant } as any)).toThrow(/installation/);
+  });
+});
+
+// M1/W6 (docs/m1-w6-service-worker-design.md §4): the service-job purposes are
+// never a shared-secret grant's, and each act-as role exchanges only its own.
+describe("service-job purposes", () => {
+  const SECRET = "s".repeat(32);
+  const forge = (purpose: string, version: 1 | 2) => {
+    const fields: Record<string, unknown> = { p: purpose, u: "alice", s: "job-1:step-1", n: Date.now() + 60_000, ...(version === 2 ? { i: "graffiticode" } : {}) };
+    const payload = Buffer.from(JSON.stringify(fields)).toString("base64url");
+    return `${payload}.${createHmac("sha256", SECRET).update(`act-as.v${version}.${payload}`).digest("base64url")}`;
+  };
+
+  it("are their own list, disjoint from the shared-secret purposes", () => {
+    expect([...SERVICE_JOB_PURPOSES]).toEqual(["service-job", "service-job-observe"]);
+    expect([...ACT_AS_PURPOSES]).toEqual(["generation", "effect"]);
+    expect(SERVICE_JOB_PURPOSES.some(p => (ACT_AS_PURPOSES as readonly string[]).includes(p))).toBe(false);
+    expect(isServiceJobPurpose("service-job")).toBe(true);
+    expect(isServiceJobPurpose("generation")).toBe(false);
+  });
+
+  it("can't be signed under the shared secret, in either version", () => {
+    for (const purpose of SERVICE_JOB_PURPOSES) {
+      expect(() => signActAsGrant(SECRET, { purpose: purpose as never, uid: "alice", subject: "job-1:step-1", notAfter: Date.now() + 60_000 })).toThrow();
+      expect(() => signActAsGrantV2(SECRET, { purpose: purpose as never, uid: "alice", subject: "job-1:step-1", notAfter: Date.now() + 60_000, installation: "graffiticode" })).toThrow();
+    }
+  });
+
+  it("are refused when a correctly signed shared-secret grant carries one", () => {
+    for (const purpose of SERVICE_JOB_PURPOSES) {
+      expect(() => verifyActAsGrant(SECRET, forge(purpose, 1), { purpose: purpose as never, uid: "alice", subject: "job-1:step-1" }))
+        .toThrow(expect.objectContaining({ reason: "malformed" }));
+      expect(() => verifyActAsGrantV2(SECRET, forge(purpose, 2), { purpose: purpose as never, uid: "alice", subject: "job-1:step-1", installation: "graffiticode" }))
+        .toThrow(expect.objectContaining({ reason: "malformed" }));
+    }
+  });
+
+  it("separate the roles: the console exchanges generation and effect, the service-job worker only its two", () => {
+    expect(Object.keys(ACT_AS_ROLE_PURPOSES).sort()).toEqual(["console", "service-job"]);
+    for (const p of ACT_AS_PURPOSES) {
+      expect(roleMayExchange("console", p)).toBe(true);
+      expect(roleMayExchange("service-job", p)).toBe(false);
+    }
+    for (const p of SERVICE_JOB_PURPOSES) {
+      expect(roleMayExchange("service-job", p)).toBe(true);
+      expect(roleMayExchange("console", p)).toBe(false);
+    }
+    for (const role of ["", "frontend", "toString", "__proto__", undefined]) expect(roleMayExchange(role, "generation")).toBe(false);
+    expect(roleMayExchange("service-job", "toString")).toBe(false);
   });
 });

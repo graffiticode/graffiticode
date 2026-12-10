@@ -78,8 +78,10 @@ const buildList = ({ apiKeyStorer }) => async (params) => {
 
 const buildAuthenticate = ({ apiKeyStorer }) => async ({ token }) => {
   try {
-    const { uid } = await apiKeyStorer.findByToken(token);
-    const additionalClaims = { apiKey: true };
+    const { id, uid } = await apiKeyStorer.findByToken(token);
+    // `src` names the credential a token came from, so a service-job grant
+    // issued from it ends when the key is removed (service-job/revocation.js).
+    const additionalClaims = { apiKey: true, src: { kind: "api-key", id } };
     return { uid, additionalClaims };
   } catch (err) {
     if (err instanceof NotFoundError) {
@@ -95,7 +97,7 @@ const buildAuthenticateWithId = ({ apiKeyStorer }) => async ({ id, token }) => {
     if (tokenId !== id) {
       throw new UnauthenticatedError();
     }
-    const additionalClaims = { apiKey: true, apiKeyId: tokenId };
+    const additionalClaims = { apiKey: true, apiKeyId: tokenId, src: { kind: "api-key", id: tokenId } };
     return { uid, additionalClaims };
   } catch (err) {
     if (err instanceof NotFoundError) {

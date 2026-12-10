@@ -129,6 +129,8 @@ export const itemObjectName = (installation: string, item: string): string =>
 //                     "jobs-run@p.iam.gserviceaccount.com": { "role": "frontend", "serviceRuntime": true } },
 //         "policy": { "console-run@p.iam.gserviceaccount.com": { "role": "console" } },
 //         "actAs":  { "console-run@p.iam.gserviceaccount.com": { "role": "console" } }
+//                   (a later revision may add { "role": "service-job" }, e.g. jobs-run@)
+//         "serviceJobGrants": { "mcp-run@p.iam.gserviceaccount.com": { "role": "issuer" } }   optional
 //       },
 //       "itemAuthority": { "url": "https://…", "audience": "https://…" },
 //       "actAsSecret": "act-as-grant-secret:1",     Secret Manager name:version
@@ -144,18 +146,30 @@ export const itemObjectName = (installation: string, item: string): string =>
 // (given a lookup) a reference to a missing secret. Whether every service
 // pinned the same version is gc-deploy's check (release-check), not this one.
 
-export const REGISTRY_SERVICES = ["api", "policy", "actAs"] as const;
+// `serviceJobGrants` (M1/W6, docs/m1-w6-service-worker-design.md §4): the
+// identities an installation lets ask auth for service-job grants
+// (POST /internal/service-job-grants), each with role "issuer". Being an API
+// caller confers nothing here: an installation lists its issuers explicitly
+// (Graffiticode: mcp-run@ only). Optional, as every service's map is, so a
+// registry without it (:3) parses unchanged.
+export const REGISTRY_SERVICES = ["api", "policy", "actAs", "serviceJobGrants"] as const;
 export type RegistryService = (typeof REGISTRY_SERVICES)[number];
 
 // What an installation's caller may be, per service. Policy admits a
 // frontend only as "console": the backend roles (gateway, compiler, broker,
 // policy) are never an installation's, so a frontend can't attest an
-// installation or mint. Act-as roles are a closed list too, though auth
-// doesn't check them yet: "console" is today's caller.
+// installation or mint. Act-as roles are a closed list too: "console" (the
+// generation and effect worker) and "service-job" (the service-job worker,
+// jobs-run@, docs/m1-w6-service-worker-design.md §4). Which purposes each may
+// exchange is act-as.ts's ACT_AS_ROLE_PURPOSES, which auth checks. A
+// service-job caller appears only in a registry revision after every reader
+// has this parser (§8): an older parser refuses the role.
+export const ACT_AS_ROLES = ["console", "service-job"] as const;
 const ROLE_CHECK: Record<RegistryService, (role: unknown) => boolean> = {
   api: role => role === "frontend",
   policy: role => role === "console",
-  actAs: role => role === "console",
+  actAs: role => typeof role === "string" && (ACT_AS_ROLES as readonly string[]).includes(role),
+  serviceJobGrants: role => role === "issuer",
 };
 
 // Internal routes another installation may be granted (I-5). The legacy
@@ -274,7 +288,9 @@ export const parseInstallationRegistry = (input: unknown, { secretExists }: Pars
 
     if (!isPlainObject(raw.callers)) throw new InstallationError(`${where}: callers must be an object`);
     onlyKeys(`${where} callers`, raw.callers, REGISTRY_SERVICES, []);
-    const callers = { api: Object.create(null), policy: Object.create(null), actAs: Object.create(null) } as InstallationEntry["callers"];
+    const callers = {
+      api: Object.create(null), policy: Object.create(null), actAs: Object.create(null), serviceJobGrants: Object.create(null),
+    } as InstallationEntry["callers"];
     for (const service of REGISTRY_SERVICES) {
       const map = raw.callers[service] ?? {};
       if (!isPlainObject(map)) throw new InstallationError(`${where} callers.${service} must be an object`);

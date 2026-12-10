@@ -12,8 +12,39 @@
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 
+// The purposes a shared-secret grant (act-as.v1/v2, below) may carry. The
+// service-job purposes are deliberately not among them: the verifiers here
+// refuse any other purpose as malformed, so a service-job grant can never be
+// made or accepted under ACT_AS_GRANT_SECRET or an installation's actAsSecret.
 export const ACT_AS_PURPOSES = ["generation", "effect"] as const;
 export type ActAsPurpose = (typeof ACT_AS_PURPOSES)[number];
+
+// The service-job purposes (docs/m1-w6-service-worker-design.md §4): auth
+// issues their grants itself, from the user's own verified credential, signed
+// with an auth-only key in their own format (svc-grant.v1, auth's
+// service-job/grant.js). Nothing else signs or verifies them.
+//   service-job          write: exactly the job's save
+//   service-job-observe  read only, renewable while the execution is unsettled
+export const SERVICE_JOB_PURPOSES = ["service-job", "service-job-observe"] as const;
+export type ServiceJobPurpose = (typeof SERVICE_JOB_PURPOSES)[number];
+
+// Which purposes an act-as caller may exchange, by its registry role
+// (installations.ts, callers.actAs). The two sets are disjoint: the console's
+// worker never exchanges a service-job grant, and the service-job worker
+// (jobs-run@) never a generation or effect grant.
+export const ACT_AS_ROLE_PURPOSES: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  console: ACT_AS_PURPOSES,
+  "service-job": SERVICE_JOB_PURPOSES,
+});
+
+export const isServiceJobPurpose = (p: unknown): p is ServiceJobPurpose =>
+  typeof p === "string" && (SERVICE_JOB_PURPOSES as readonly string[]).includes(p);
+
+// Whether a caller of this role may exchange this purpose. An unknown role may
+// exchange nothing.
+export const roleMayExchange = (role: unknown, purpose: unknown): boolean =>
+  typeof role === "string" && Object.prototype.hasOwnProperty.call(ACT_AS_ROLE_PURPOSES, role) &&
+  typeof purpose === "string" && ACT_AS_ROLE_PURPOSES[role].includes(purpose);
 
 export type ActAsGrant = {
   purpose: ActAsPurpose;

@@ -34,8 +34,9 @@ const buildVerifyToken = ({ firebaseAuth, keysService }) => async ({ token }) =>
 };
 
 const buildGenerateRefreshToken = ({ refreshTokenStorer }) => async ({ uid, additionalClaims, meta }) => {
-  const { token } = await refreshTokenStorer.createRefreshToken({ uid, additionalClaims, meta });
-  return token;
+  // The token and its session id, which the session's access tokens name.
+  const { token, id } = await refreshTokenStorer.createRefreshToken({ uid, additionalClaims, meta });
+  return { token, id };
 };
 
 const buildGetRefreshToken = ({ refreshTokenStorer }) => async ({ refreshToken }) => {
@@ -53,24 +54,38 @@ const buildRevokeRefreshToken = ({ refreshTokenStorer }) => async ({ refreshToke
   await refreshTokenStorer.deleteRefreshToken(refreshToken);
 };
 
-const buildCreateAccessToken = ({ keysService }) => async ({ uid, additionalClaims }) => {
+// Five minutes, or sooner: `expiresAt` (milliseconds since the epoch) can
+// only shorten it, as a service-job token's grant expiry does.
+const ACCESS_TOKEN_LIFE_SECONDS = 5 * 60;
+/** @param {{ keysService: any }} deps */
+const buildCreateAccessToken = ({ keysService }) => async ({ uid, additionalClaims, expiresAt = undefined }) => {
   const { kid, alg, privateJwk } = await keysService.getCurrentKey();
 
   const privateKey = await importJWK(privateJwk, alg);
+  const issuedAt = Math.floor(Date.now() / 1000);
+  let exp = issuedAt + ACCESS_TOKEN_LIFE_SECONDS;
+  if (expiresAt !== undefined) {
+    if (!Number.isFinite(expiresAt)) throw new Error("expiresAt must be a time");
+    exp = Math.min(exp, Math.floor(expiresAt / 1000));
+  }
   const jwt = await new SignJWT({ ...additionalClaims })
     .setProtectedHeader({ typ: "JWT", alg, kid })
     .setIssuer(ISSUER)
     .setSubject(uid)
-    .setIssuedAt()
-    .setExpirationTime("5m")
+    .setIssuedAt(issuedAt)
+    .setExpirationTime(exp)
     .sign(privateKey);
 
   return jwt;
 };
 
+// An access token from a session names it (`src`), so a service-job grant
+// issued from it ends when the session does (service-job/revocation.js).
+const sessionClaims = (additionalClaims, id) => (id ? { ...additionalClaims, src: { kind: "session", id } } : additionalClaims);
+
 const buildGenerateAccessToken = ({ getRefreshToken, createAccessToken }) => async ({ refreshToken }) => {
-  const { uid, additionalClaims } = await getRefreshToken({ refreshToken });
-  return createAccessToken({ uid, additionalClaims });
+  const { id, uid, additionalClaims } = await getRefreshToken({ refreshToken });
+  return createAccessToken({ uid, additionalClaims: sessionClaims(additionalClaims, id) });
 };
 
 const buildCreateFirebaseCustomToken = ({ firebaseAuth }) => async ({ uid, additionalClaims }) => {
@@ -85,11 +100,14 @@ const buildGenerateFirebaseCustomToken = ({ getRefreshToken, createFirebaseCusto
 
 export const buildGenerateTokens = ({ refreshTokenStorer, generateRefreshToken, createAccessToken, createFirebaseCustomToken }) => async ({ uid, additionalClaims, meta }) => {
   // meta ({ method, userAgent }) describes the session for the sessions page; it isn't a claim.
-  const refreshToken = await generateRefreshToken({ uid, additionalClaims, meta });
+  // The token, or { token, id }: its session id, which the access token names.
+  const created = await generateRefreshToken({ uid, additionalClaims, meta });
+  const refreshToken = typeof created === "string" ? created : created.token;
+  const sessionId = typeof created === "string" ? null : created.id;
 
   try {
     const [accessToken, firebaseCustomToken] = await Promise.all([
-      createAccessToken({ uid, additionalClaims }),
+      createAccessToken({ uid, additionalClaims: sessionClaims(additionalClaims, sessionId) }),
       createFirebaseCustomToken({ uid, additionalClaims }),
     ]);
     return { refreshToken, accessToken, firebaseCustomToken };
