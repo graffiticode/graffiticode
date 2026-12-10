@@ -55,14 +55,14 @@ describe("Form theme", () => {
     expect(apply).toHaveBeenLastCalledWith({ type: "update", args: { theme: "dark" } });
   });
 
-  test("two quick toggles report twice, and a late answer to the first doesn't undo the second", () => {
-    const { apply, rerender } = mount(DARK);
+  test("two quick toggles report twice, each with its own theme", () => {
+    // Late responses are covered through the real View below.
+    const { apply } = mount(DARK);
     fireEvent.click(toggle());
     fireEvent.click(toggle());
     expect(apply).toHaveBeenCalledTimes(2);
-    expect(apply).toHaveBeenLastCalledWith({ type: "update", args: { theme: "dark" } });
-    rerender({ ...DARK, theme: "dark" });
-    expect(toggle().getAttribute("aria-label")).toBe("Switch to light theme");
+    expect(apply).toHaveBeenNthCalledWith(1, { type: "update", args: { theme: "light" } });
+    expect(apply).toHaveBeenNthCalledWith(2, { type: "update", args: { theme: "dark" } });
   });
 
   test("a program theme that arrives after mount is shown, not reported", () => {
@@ -77,13 +77,15 @@ describe("Form theme", () => {
 describe("Form theme through the shared View", () => {
   const tick = (ms: number) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 
-  async function open(loaded: Record<string, unknown>) {
+  // `hold(n)` returns a promise that delays the answer to the nth /compile (1-based); none by default.
+  async function open(loaded: Record<string, unknown>, hold: (n: number) => Promise<void> | undefined = () => undefined) {
     window.history.replaceState({}, "", "/form?id=item-1");
     const compiles: any[] = [];
     const fetchSpy = vi.fn(async (url: string, init?: any) => {
       if (String(url).includes("/compile")) {
         const posted = JSON.parse(init.body).data ?? {};
         compiles.push(posted);
+        await hold(compiles.length);
         return { ok: true, status: 200, json: async () => ({ status: "success", data: { ...loaded, ...posted } }) };
       }
       return { ok: true, status: 200, json: async () => ({ status: "success", data: loaded }) };
@@ -123,6 +125,22 @@ describe("Form theme through the shared View", () => {
     await tick(50);
     expect(compiles).toHaveLength(2);
     expect(compiles[1]).toMatchObject({ theme: "dark" });
+    expect(toggle().getAttribute("aria-label")).toBe("Switch to light theme");
+  });
+
+  test("two quick toggles: the first answer arriving last doesn't undo the second", async () => {
+    let release!: () => void;
+    const late = new Promise<void>((r) => { release = r; });
+    const { compiles } = await open(DARK, (n) => (n === 1 ? late : undefined));
+    fireEvent.click(toggle()); // light, answer held
+    await tick(20);
+    fireEvent.click(toggle()); // back to dark, answered at once
+    await tick(50);
+    expect(compiles.map((c) => c.theme)).toEqual(["light", "dark"]);
+    expect(toggle().getAttribute("aria-label")).toBe("Switch to light theme");
+    release(); // the stale "light" answer now arrives
+    await tick(50);
+    expect(compiles).toHaveLength(2);
     expect(toggle().getAttribute("aria-label")).toBe("Switch to light theme");
   });
 });
