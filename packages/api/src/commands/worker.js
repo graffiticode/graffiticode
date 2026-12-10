@@ -223,9 +223,11 @@ export const buildCommandWorker = ({
     const manifests = [];
     for (const [index, task] of tasks.entries()) {
       const stage = `s${index}`;
-      checkTurn(`${stage}'s model and preflight`);
       const baseUrl = await language.baseUrlFor(task.lang);
       if (!installed.has(stage)) {
+        // Each new call is checked against the turn just before it is sent,
+        // after whatever was awaited before it.
+        checkTurn(`${stage}'s model`);
         const out = await language.model({ lang: task.lang, code: task.code, baseUrl });
         // No answer: try again later (the command stays pending, and recovery
         // continues it). A compile error is the program's: nothing runs.
@@ -248,6 +250,7 @@ export const buildCommandWorker = ({
         await step(() => policy.installModel({ commandId: id, generation: g, stage, text: JSON.stringify(out.model), revision: out.revision ?? null }));
       }
       let out;
+      checkTurn(`${stage}'s preflight`);
       try {
         out = await language.preflight({ baseUrl, lang: task.lang, stage, code: task.code });
       } catch (e) {
@@ -430,7 +433,6 @@ export const buildCommandWorker = ({
     };
     for (const [position, stage] of stages.entries()) {
       if (position < resumeAt) continue;
-      checkTurn(stage);
       const admitted = state.admission.stages[stage];
       const model = modelOf.get(stage);
       const notReached = stages.slice(position + 1);
@@ -441,6 +443,7 @@ export const buildCommandWorker = ({
       if (!admitted.intents.length) {
         // One line per call to a stage's service, naming the command: the
         // B6 drive's evidence that a recorded stage was never run again.
+        checkTurn(stage);
         log(`command ${id}: call interpret ${stage} L${admitted.lang} at ${admitted.tagUrl}`);
         const answer = await language.interpret({ lang: admitted.lang, model, input, mode: "evaluate", baseUrl: admitted.tagUrl });
         // A stage with no effects is safe to ask again: a lost answer leaves
@@ -459,6 +462,7 @@ export const buildCommandWorker = ({
       }
       // The input is pinned before the first effect, once: a resumed run
       // starts from the input the first run pinned, never a new one.
+      checkTurn(stage);
       const pinned = await step(() => policy.installInput({ commandId: id, generation: g, stage, text: JSON.stringify(input) }));
       let sessionToken;
       try {
@@ -473,6 +477,9 @@ export const buildCommandWorker = ({
         await failWith({ stage, reason: registered(e.reason) ?? SESSION_REFUSED_REASON, phase: "session" });
         return stop();
       }
+      // Checked again after the session's acquisition: the stop may have
+      // passed while it was awaited.
+      checkTurn(`${stage}'s start`);
       log(`command ${id}: call start ${stage} L${admitted.lang} at ${admitted.tagUrl}${recorded ? " (repair, with its recorded occurrences)" : ""}`);
       let answer = await language.start({ lang: admitted.lang, model, input: JSON.parse(pinned.text), commandSession: sessionToken, stage, baseUrl: admitted.tagUrl, ...(recorded ? { recorded: recorded(stage) } : {}) });
       // The drive's faults (faults.js), never set in production: the writes

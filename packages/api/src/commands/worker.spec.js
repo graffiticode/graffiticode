@@ -1498,6 +1498,39 @@ describe("a bounded wake turn", () => {
     expect(provider).toHaveLength(0);
   });
 
+  it("sends no preflight when the stop passes during the model call, and still installs the model it got", async () => {
+    const { commandId, generation } = await allocate();
+    const turn = turnAt();
+    const calls = [];
+    const stopping = {
+      ...language,
+      model: async args => { calls.push("model"); const out = await language.model(args); turn.stopped = true; return out; },
+      preflight: async args => { calls.push("preflight"); return language.preflight(args); },
+    };
+    expect(await workerAs("w1", stopping)({ commandId, generation, turn })).toMatchObject({ status: "pending", resume: true });
+    expect(calls).toEqual(["model"]);
+    // The earlier result is recorded: recovery reuses the model, asking for it no more.
+    const { models } = await policy.commandRead({ caller: GATEWAY, commandId, what: "models" });
+    expect(models.map(m => m.stage)).toEqual(["s0"]);
+  });
+
+  it("starts no stage when the stop passes while its session is acquired", async () => {
+    const { commandId, generation } = await allocate();
+    const turn = turnAt();
+    const base = client();
+    const starts = [];
+    const watched = { ...base, session: async args => { const out = await base.session(args); turn.stopped = true; return out; } };
+    const counting2 = { ...language, start: async args => { starts.push(args.stage); return language.start(args); } };
+    const worker = buildCommandWorker({ policy: watched, taskStorer, language: counting2, artifactStorer: artifacts, worker: "w1", setInterval: () => null, clearInterval: () => {}, log: () => {} });
+    expect(await worker({ commandId, generation, turn })).toMatchObject({ status: "pending", resume: true });
+    expect(starts).toEqual([]);
+    expect(provider).toHaveLength(0);
+    // Recovery starts it once.
+    const taken = await takeOver(commandId, generation, "w2");
+    expect((await workerAs("w2")({ commandId, generation: taken.generation })).status).toBe("completed");
+    expect(provider).toHaveLength(1);
+  });
+
   it("runs nothing at all when the turn starts past its soft stop", async () => {
     const { commandId, generation } = await allocate();
     const turn = turnAt();

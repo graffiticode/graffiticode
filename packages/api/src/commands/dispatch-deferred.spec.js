@@ -392,6 +392,52 @@ describe("the wake queue's settings", () => {
   });
 });
 
+describe("the enqueue's one deadline", () => {
+  const config = parseWakeConfig({
+    WAKE_QUEUE: "projects/graffiticode/locations/us-central1/queues/command-wake",
+    WAKE_URL: "https://api.example.run.app/internal/commands/wake",
+    WAKE_INVOKER: "command-wake@graffiticode.iam.gserviceaccount.com",
+    WAKE_AUDIENCE: "https://api.example.run.app",
+  });
+  const target = { commandId: "c:1", generation: 2, owned: false };
+  const never = () => new Promise(() => {});
+  const after = (ms, value) => new Promise(resolve => setTimeout(() => resolve(value), ms));
+  // A fetch that answers at once, with a body that never ends unless aborted.
+  const stalledBody = async (_url, init) => new Response(new ReadableStream({
+    start(controller) { init.signal.addEventListener("abort", () => controller.error(new Error("aborted"))); },
+  }), { status: 200 });
+  const timed = async (enqueue, ms = 50) => {
+    const started = Date.now();
+    const outcome = await enqueue(target);
+    const took = Date.now() - started;
+    expect(took).toBeLessThan(ms + 500);
+    return outcome;
+  };
+  const enqueuer = (accessToken, fetchFn) => buildWakeEnqueuer({ config, accessToken, fetch: fetchFn, log: () => {}, deadlineMs: 50 });
+
+  it("abandons a token that never comes, and sends nothing", async () => {
+    const sent = [];
+    expect(await timed(enqueuer(never, async () => { sent.push(1); return new Response("{}"); }))).toBe("failed");
+    expect(sent).toEqual([]);
+  });
+
+  it("abandons a call that never answers", async () => {
+    expect(await timed(enqueuer(async () => "t", (_url, init) => new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => reject(new Error("aborted"))))))).toBe("failed");
+    // Even one that ignores the abort.
+    expect(await timed(enqueuer(async () => "t", never))).toBe("failed");
+  });
+
+  it("abandons an answer whose body never ends", async () => {
+    expect(await timed(enqueuer(async () => "t", stalledBody))).toBe("failed");
+  });
+
+  it("holds the token and the call to one deadline, not one each", async () => {
+    // 30 ms for the token and 30 ms for the call: each within 50, both not.
+    expect(await timed(enqueuer(() => after(30, "t"), () => after(30, new Response("{}"))))).toBe("failed");
+    expect(await enqueuer(() => after(5, "t"), () => after(5, new Response("{}")))(target)).toBe("enqueued");
+  });
+});
+
 describe("POST /command, version 2, with the wake queue", () => {
   it("enqueues the wake before answering, and runs nothing in process", async () => {
     const { url, commandStore } = await policyServer();
@@ -418,6 +464,9 @@ describe("POST /command, version 2, with the wake queue", () => {
     const { app } = apiApp({ policy: client(url), env: { NONBLOCKING_COMMANDS: "on" }, runs, enqueueWake: async () => "failed" });
     const res = await post(app, NONBLOCKING_VERSION);
     expect(res.status).toBe(202);
+    // Due once the recorded lease expiry has passed: the due query is strict.
+    const expiry = commandStore.commands.get(res.body.data.commandId).owner.leaseExpiresAt;
+    while (Date.now() <= expiry) await tick();
     const swept = await buildSweep({ policy: client(url), run: async args => { runs.push(args); return { status: "completed" }; }, worker: "api-2", log: () => {} })();
     expect(swept).toMatchObject({ due: 1, taken: 1 });
     expect(commandStore.commands.get(res.body.data.commandId)).toMatchObject({ owner: { generation: 2, worker: "api-2" } });

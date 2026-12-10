@@ -26,7 +26,7 @@
 
 import { createHash } from "node:crypto";
 import { PolicyRefused } from "./policy-commands.js";
-import { CLOUD_RUN_REQUEST_TIMEOUT_MS, runWithDeadline, runWithoutDeadline, budgetedFetch } from "../deadline.js";
+import { CLOUD_RUN_REQUEST_TIMEOUT_MS, runBounded, runWithDeadline, runWithoutDeadline, budgetedFetch, withinBudget } from "../deadline.js";
 
 export const WAKE_SETTINGS = Object.freeze(["WAKE_QUEUE", "WAKE_URL", "WAKE_INVOKER", "WAKE_AUDIENCE"]);
 export const WAKE_ROUTE = "/internal/commands/wake";
@@ -38,7 +38,8 @@ const COMMAND_ID_RE = /^c:[a-f0-9]{64}$/;
 export const WAKE_DISPATCH_DEADLINE_S = CLOUD_RUN_REQUEST_TIMEOUT_MS / 1000;
 export const WAKE_SOFT_STOP_MS = CLOUD_RUN_REQUEST_TIMEOUT_MS - 90_000;
 export const WAKE_HARD_STOP_MS = CLOUD_RUN_REQUEST_TIMEOUT_MS - 30_000;
-// An enqueue call never holds the submission longer than this.
+// An enqueue never holds the submission longer than this, all of it: the
+// access token, the call and its answer's body.
 export const WAKE_ENQUEUE_DEADLINE_MS = 10_000;
 
 // All four settings, or none (null). Some but not all, or a malformed one,
@@ -94,24 +95,31 @@ export const wakeTask = ({ queue, url, invoker, audience }, target) => ({
 
 // `enqueue(target)` -> "enqueued" | "exists" | "failed"; it never throws.
 // `accessToken()`: the API's own token for Cloud Tasks (api-run@, which
-// must be allowed to enqueue as the invoker).
-export const buildWakeEnqueuer = ({ config, accessToken, fetch: doFetch = fetch, log = line => console.log(line) }) => {
-  const call = budgetedFetch(doFetch, { capMs: WAKE_ENQUEUE_DEADLINE_MS });
+// must be allowed to enqueue as the invoker). One deadline, `deadlineMs`
+// (cut to what the submitting request has left), holds the token, the call
+// and its body: whatever is still waited for at its end is abandoned, and
+// the wake is left to the sweeper.
+export const buildWakeEnqueuer = ({ config, accessToken, fetch: doFetch = fetch, log = line => console.log(line), deadlineMs = WAKE_ENQUEUE_DEADLINE_MS }) => {
+  const call = budgetedFetch(doFetch, { capMs: deadlineMs });
   return async target => {
     let outcome;
     let status = null;
     try {
-      const token = await accessToken();
-      const res = await call(`https://cloudtasks.googleapis.com/v2/${config.queue}/tasks`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify(wakeTask(config, target)),
-      });
-      status = res.status;
-      await res.text().catch(() => "");
-      // 409: a task of this name exists (or did recently): this wake is
-      // already queued, or was delivered.
-      outcome = res.ok ? "enqueued" : res.status === 409 ? "exists" : "failed";
+      ({ outcome, status } = await runBounded(deadlineMs, async () => {
+        const token = await withinBudget(accessToken);
+        // Raced against the deadline too, so a transport that ignores the
+        // abort still can't hold the submission.
+        const res = await withinBudget(() => call(`https://cloudtasks.googleapis.com/v2/${config.queue}/tasks`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify(wakeTask(config, target)),
+        }));
+        // The body, read under the same deadline: a call isn't done until it is.
+        await withinBudget(() => res.text());
+        // 409: a task of this name exists (or did recently): this wake is
+        // already queued, or was delivered.
+        return { outcome: res.ok ? "enqueued" : res.status === 409 ? "exists" : "failed", status: res.status };
+      }));
     } catch {
       outcome = "failed";
     }
