@@ -108,6 +108,29 @@ export const retryRefusal = (command, states: Map<string, { current: string | nu
   return null;
 };
 
+// Why a save's command is still unsettled (§4, renewal and
+// reauthorization), or null once it is settled. Settled is said only on
+// evidence: a finished command (completed, failed, partial or uncertain)
+// whose every occurrence has a settled outcome, a reconciliation or ledger
+// entry's where one is settled. Anything else is unsettled, absence
+// included: no command, a status this doesn't know, an uncertain command
+// with no occurrence records.
+const FINISHED = new Set(["completed", "failed", "partial", "uncertain"]);
+export const unsettledReason = (command, states: Map<string, { current: string | null, heldBy: string | null, bound?: boolean }>) => {
+  if (!command) return "no-settlement-record";
+  if (command.status === "pending") return "command-pending";
+  if (!FINISHED.has(command.status)) return "no-settlement-record";
+  let uncertain = false;
+  for (const st of states.values()) {
+    if (st.heldBy) return "occurrence-pending";
+    if (st.current === null || st.current === undefined) return "occurrence-pending";
+    if (st.current === "uncertain") uncertain = true;
+  }
+  if (uncertain) return "occurrence-uncertain";
+  if (command.status === "uncertain" && states.size === 0) return "no-settlement-record";
+  return null;
+};
+
 const refOf = hit => (hit.protocol === "legacy" ? { protocol: "legacy", invocationId: hit.invocationId } : { protocol: "command", commandId: hit.commandId });
 
 // The flows, over a transaction's operations:
@@ -250,7 +273,9 @@ export const createMemorySaveHeadStore = ({ invocationStore, commandStore, backe
         commandStore.commands.set(commandId, { ...command, supersededBy, updatedAt: new Date(now()).toISOString() });
       },
     };
-    const op = () => fn(flows({ installation, uid, identity, now: now() }), ops);
+    return serial(() => fn(flows({ installation, uid, identity, now: now() }), ops));
+  };
+  const serial = op => {
     if (backend) return backend.transaction(op);
     const result = queue.then(op);
     queue = result.catch(() => {});
@@ -262,6 +287,11 @@ export const createMemorySaveHeadStore = ({ invocationStore, commandStore, backe
     submit: ({ installation, uid, identity, allocation }: HeadArgs & { allocation: any }) => run({ installation, uid, identity }, (f, ops) => f.submit(ops, allocation)),
     claimRetry: ({ installation, uid, identity, allocation, fromAttempt }: HeadArgs & { allocation: any, fromAttempt: number }) =>
       run({ installation, uid, identity }, (f, ops) => f.claimRetry(ops, allocation, fromAttempt)),
+    // A command and its occurrence states, read together (the unsettled read).
+    commandState: ({ commandId }: { commandId: string }) => serial(async () => ({
+      command: await commandStore.get(commandId),
+      states: currentOccurrenceStates({ occurrences: list(commandId, "occurrences"), outcomes: list(commandId, "outcomes"), refusals: list(commandId, "refusals"), ledger: list(commandId, "ledger") }),
+    })),
   };
 };
 
@@ -306,6 +336,15 @@ export const createFirestoreSaveHeadStore = (db, { now = () => Date.now() } = {}
   };
   return {
     resolve: (args: HeadArgs) => run(args, (f, ops) => f.resolve(ops), { readOnly: true }),
+    // A command and its occurrence states, in one read-only transaction.
+    commandState: ({ commandId }: { commandId: string }) => db.runTransaction(async tx => {
+      const snap = await tx.get(commandRef(commandId));
+      const read = async collection => (await tx.get(commandRef(commandId).collection(collection))).docs.map(d => d.data());
+      return {
+        command: snap.exists ? snap.data() : null,
+        states: currentOccurrenceStates({ occurrences: await read("occurrences"), outcomes: await read("outcomes"), refusals: await read("refusals"), ledger: await read("ledger") }),
+      };
+    }, { readOnly: true }),
     submit: ({ installation, uid, identity, allocation }: HeadArgs & { allocation: any }) => run({ installation, uid, identity }, (f, ops) => f.submit(ops, allocation)),
     claimRetry: ({ installation, uid, identity, allocation, fromAttempt }: HeadArgs & { allocation: any, fromAttempt: number }) =>
       run({ installation, uid, identity }, (f, ops) => f.claimRetry(ops, allocation, fromAttempt)),

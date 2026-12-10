@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import {
   createPolicy,
   PolicyDenied,
+  PolicyNotFound,
   createLocalSigner,
   createMemoryConnectionStore,
   createMemoryInvocationStore,
@@ -24,6 +25,7 @@ import {
   attemptKey,
   attemptOfKey,
   retryRefusal,
+  unsettledReason,
   sameSave,
   SaveHeadRefused,
   COMMAND_LEASE_MS,
@@ -54,7 +56,7 @@ const build = async ({ enabled = true } = {}) => {
   const signer = await createLocalSigner({ privateJwk, kid: "k1" });
   records = [];
   clock = T0;
-  invocationStore = createMemoryInvocationStore();
+  invocationStore = createMemoryInvocationStore({ now: () => clock });
   commandStore = createMemoryCommandStore({ invocationStore });
   backend = createMemoryCommandBackend({ commandStore });
   heads = createMemorySaveHeadStore({ invocationStore, commandStore, backend, now: () => clock });
@@ -228,7 +230,7 @@ describe("legacy adoption", () => {
 
   it("validates the legacy invocation for this save only", async () => {
     const inv = await legacy();
-    expect(await validate({ protocol: "legacy", invocationId: inv.invocationId })).toEqual({ valid: true, protocol: "legacy", invocationId: inv.invocationId, attempt: 1 });
+    expect(await validate({ protocol: "legacy", invocationId: inv.invocationId })).toEqual({ valid: true, protocol: "legacy", invocationId: inv.invocationId, attempt: 1, admittedAt: T0 });
     await denied(validate({ protocol: "legacy", invocationId: "inv-someone-else" }), "execution-mismatch");
     await denied(validate({ protocol: "legacy", invocationId: inv.invocationId }, { inputDigest: digest("other") }), "execution-mismatch");
     await denied(validate({ protocol: "legacy", invocationId: inv.invocationId }, { user: { uid: OTHER } }), "execution-mismatch");
@@ -314,7 +316,7 @@ describe("principal isolation", () => {
 describe("validating an execution reference (read only)", () => {
   it("accepts any attempt's command of this save for its user", async () => {
     const first = await submit();
-    expect(await validate({ protocol: "command", commandId: first.commandId })).toEqual({ valid: true, protocol: "command", commandId: first.commandId, attempt: 1 });
+    expect(await validate({ protocol: "command", commandId: first.commandId })).toEqual({ valid: true, protocol: "command", commandId: first.commandId, attempt: 1, admittedAt: T0 });
     settle(first.commandId, "failed");
     const second = await claim(1);
     expect(await validate({ protocol: "command", commandId: second.commandId })).toMatchObject({ valid: true, attempt: 2 });
@@ -333,6 +335,197 @@ describe("validating an execution reference (read only)", () => {
     await denied(validate({ protocol: "command", commandId: `c:${"0".repeat(64)}` }), "execution-mismatch");
     await denied(validate({ protocol: "other" }), "bad-request");
     expect({ commands: commandStore.commands.size, heads: heads.heads.size }).toEqual(before);
+  });
+});
+
+// §4 renewal and reauthorization: whether this save's execution is still
+// unsettled, read only, for the gateway's user or a principal auth names.
+describe("the unsettled read (§4)", () => {
+  const AUTH = { role: "auth" };
+  const unsettled = (ref, over: Record<string, unknown> = {}) => policy.saveExecutionState({
+    caller: AUTH, user: { uid: OWNER }, identity: IDENTITY, connectionId: "conn-1", taskId: "task-1", inputDigest: digest("input"), ref, ...over,
+  });
+  const notFound = async promise => {
+    await expect(promise).rejects.toBeInstanceOf(PolicyNotFound);
+    await expect(promise).rejects.toMatchObject({ reason: "execution-mismatch" });
+  };
+  const commandRef = id => ({ protocol: "command", commandId: id });
+
+  it("answers a pending command unsettled, to the gateway and to auth alike", async () => {
+    const first = await submit();
+    const answer = { state: "unsettled", reason: "command-pending", protocol: "command", commandId: first.commandId, attempt: 1, admittedAt: T0 };
+    expect(await unsettled(commandRef(first.commandId))).toEqual(answer);
+    expect(await unsettled(commandRef(first.commandId), { caller: GATEWAY })).toEqual(answer);
+  });
+
+  it.each([
+    ["an uncertain occurrence awaiting reconciliation", "uncertain", { outcomes: [["o1", "uncertain"]] }, "occurrence-uncertain"],
+    ["an uncertain occurrence beside a completed one", "uncertain", { outcomes: [["o1", "completed"], ["o2", "uncertain"]] }, "occurrence-uncertain"],
+    ["an occurrence a repair holds", "failed", { outcomes: [["o1", "failed"]], ledger: [{ occurrenceId: "o1", status: "pending", prior: "failed", repairId: "c:r" }] }, "occurrence-pending"],
+    ["an uncertain occurrence a repair holds", "uncertain", { outcomes: [["o1", "uncertain"]], ledger: [{ occurrenceId: "o1", status: "pending", prior: "uncertain", repairId: "c:r" }] }, "occurrence-pending"],
+    ["an uncertain command with no occurrence records", "uncertain", {}, "no-settlement-record"],
+    ["an occurrence a repair left uncertain", "failed", { outcomes: [["o1", "failed"]], ledger: [{ occurrenceId: "o1", status: "uncertain", prior: "failed" }] }, "occurrence-uncertain"],
+    ["a status Policy doesn't know", "settling", { outcomes: [["o1", "completed"]] }, "no-settlement-record"],
+  ])("answers %s unsettled", async (_label, status, evidence: any, reason) => {
+    const first = await submit();
+    settle(first.commandId, status, evidence);
+    expect(await unsettled(commandRef(first.commandId))).toEqual({ state: "unsettled", reason, protocol: "command", commandId: first.commandId, attempt: 1, admittedAt: T0 });
+  });
+
+  it("answers an occurrence bound with no outcome unsettled, on a finished command", async () => {
+    const first = await submit();
+    settle(first.commandId, "failed", { outcomes: [["o1", "failed"]] });
+    backend.docs.set(`commands/${first.commandId}/occurrences/s1:o2`, { stage: "s1", occurrenceId: "o2" });
+    expect(await unsettled(commandRef(first.commandId))).toMatchObject({ state: "unsettled", reason: "occurrence-pending" });
+  });
+
+  it.each([
+    ["completed", "completed", { outcomes: [["o1", "completed"]] }],
+    ["failed", "failed", { outcomes: [["o1", "failed"]] }],
+    ["partial", "partial", { outcomes: [["o1", "completed"], ["o2", "failed"]] }],
+    ["uncertain, settled by reconciliation", "uncertain", { outcomes: [["o1", "uncertain"]], ledger: [{ occurrenceId: "o1", status: "completed", prior: "uncertain" }] }],
+    ["failed, settled by a repair", "failed", { outcomes: [["o1", "failed"]], ledger: [{ occurrenceId: "o1", status: "completed", prior: "failed" }] }],
+  ])("answers a %s command settled, from its records", async (_label, status, evidence: any) => {
+    const first = await submit();
+    settle(first.commandId, status, evidence);
+    expect(await unsettled(commandRef(first.commandId))).toEqual({ state: "settled", reason: "command-settled", protocol: "command", commandId: first.commandId, attempt: 1, admittedAt: T0 });
+  });
+
+  it("answers a later attempt's command", async () => {
+    const first = await submit();
+    settle(first.commandId, "failed", { outcomes: [["o1", "failed"]] });
+    const second = await claim(1);
+    expect(await unsettled(commandRef(second.commandId))).toMatchObject({ state: "unsettled", attempt: 2, commandId: second.commandId });
+    expect(await unsettled(commandRef(first.commandId))).toMatchObject({ state: "settled", attempt: 1, admittedAt: T0 });
+  });
+
+  it("answers a legacy invocation unsettled, however old: time never settles it", async () => {
+    const inv = await policy.allocateInvocation({ caller: GATEWAY, user: { uid: OWNER }, connectionId: "conn-1", taskId: "task-1", inputDigest: digest("input"), idempotencyKey: KEY1 });
+    const ref = { protocol: "legacy", invocationId: inv.invocationId };
+    const answer = { state: "unsettled", reason: "legacy-no-settlement-record", protocol: "legacy", invocationId: inv.invocationId, attempt: 1, admittedAt: T0 };
+    expect(await unsettled(ref)).toEqual(answer);
+    // Past the legacy path's 300 s request timeout plus the 60 s threshold,
+    // and past the 30-day cap.
+    clock = T0 + 361_000;
+    expect(await unsettled(ref)).toEqual(answer);
+    clock = T0 + 31 * 24 * 3600_000;
+    expect(await unsettled(ref)).toEqual(answer);
+    await notFound(unsettled(ref, { user: { uid: OTHER } }));
+    await notFound(unsettled(ref, { inputDigest: digest("other") }));
+    await notFound(unsettled(ref, { identity: digest("other") }));
+    await notFound(unsettled({ protocol: "legacy", invocationId: "inv-someone-else" }));
+  });
+
+  it("answers admittedAt from the stored record, never the request or the clock", async () => {
+    const first = await submit();
+    expect(commandStore.commands.get(first.commandId).createdAt).toBe(new Date(T0).toISOString());
+    // Adopted five days later by the same save: the original time.
+    clock = T0 + 5 * 24 * 3600_000;
+    expect(await submit({ worker: "jobs-2" })).toMatchObject({ attempt: 1, commandId: first.commandId, owned: false });
+    expect(await unsettled(commandRef(first.commandId))).toMatchObject({ admittedAt: T0 });
+    expect(await validate(commandRef(first.commandId), { caller: AUTH })).toMatchObject({ admittedAt: T0 });
+    expect(await unsettled(commandRef(first.commandId), { admittedAt: 1 } as any)).toMatchObject({ admittedAt: T0 });
+    // A later attempt has its own time.
+    settle(first.commandId, "failed", { outcomes: [["o1", "failed"]] });
+    const second = await claim(1);
+    expect(await unsettled(commandRef(second.commandId))).toMatchObject({ attempt: 2, admittedAt: clock });
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["unparseable", "not a time"],
+    ["zero", 0],
+  ])("answers admittedAt null, never now, for a record whose time is %s", async (_label, createdAt) => {
+    const first = await submit();
+    commandStore.commands.set(first.commandId, { ...commandStore.commands.get(first.commandId), createdAt });
+    clock = T0 + 3600_000;
+    expect(await unsettled(commandRef(first.commandId))).toMatchObject({ state: "unsettled", admittedAt: null });
+    expect(await validate(commandRef(first.commandId), { caller: AUTH })).toMatchObject({ valid: true, admittedAt: null });
+  });
+
+  it("answers a legacy invocation's own createdAt, and null when it has none", async () => {
+    const inv = await policy.allocateInvocation({ caller: GATEWAY, user: { uid: OWNER }, connectionId: "conn-1", taskId: "task-1", inputDigest: digest("input"), idempotencyKey: KEY1 });
+    const ref = { protocol: "legacy", invocationId: inv.invocationId };
+    clock = T0 + 10 * 24 * 3600_000;
+    expect(await unsettled(ref)).toMatchObject({ admittedAt: T0 });
+    expect(await validate(ref, { caller: AUTH })).toMatchObject({ admittedAt: T0 });
+    delete invocationStore.invocations.get(inv.invocationId).createdAt;
+    expect(await unsettled(ref)).toMatchObject({ state: "unsettled", admittedAt: null });
+    expect(await validate(ref, { caller: AUTH })).toMatchObject({ valid: true, admittedAt: null });
+  });
+
+  it("refuses, as not found, any execution that isn't this principal's save's, and writes nothing", async () => {
+    const first = await submit();
+    settle(first.commandId, "completed", { outcomes: [["o1", "completed"]] });
+    const unrelated = await policy.allocateCommand({
+      caller: GATEWAY, user: { uid: OWNER }, connectionId: "conn-1", taskId: "task-1", inputDigest: digest("input"), idempotencyKey: "key-1", lang: "0176", request: REQUEST, worker: "api-1",
+    });
+    const before = { commands: commandStore.commands.size, heads: heads.heads.size, docs: backend.docs.size };
+    const ref = commandRef(first.commandId);
+    await notFound(unsettled(ref, { user: { uid: OTHER } }));
+    await notFound(unsettled(ref, { connectionId: "conn-2" }));
+    await notFound(unsettled(ref, { taskId: "task-2" }));
+    await notFound(unsettled(ref, { inputDigest: digest("other") }));
+    await notFound(unsettled(ref, { identity: digest("other") }));
+    await notFound(unsettled(ref, { installation: "acme" }));
+    await notFound(unsettled(commandRef(unrelated.commandId)));
+    await notFound(unsettled(commandRef(`c:${"0".repeat(64)}`)));
+    expect({ commands: commandStore.commands.size, heads: heads.heads.size, docs: backend.docs.size }).toEqual(before);
+    expect(records.filter(r => r.event === "save-head-unsettled" && r.outcome === "denied").every(r => r.reason === "execution-mismatch")).toBe(true);
+  });
+
+  it("refuses a malformed request as bad-request, not not-found", async () => {
+    const first = await submit();
+    for (const [ref, over] of [
+      [{ protocol: "other" }, {}],
+      [commandRef("not-a-command-id"), {}],
+      [null, {}],
+      [commandRef(first.commandId), { inputDigest: "short" }],
+      [commandRef(first.commandId), { identity: "not-hex" }],
+    ] as [any, Record<string, unknown>][]) {
+      const out = unsettled(ref, over);
+      await denied(out, "bad-request");
+      await expect(out).rejects.not.toBeInstanceOf(PolicyNotFound);
+    }
+  });
+
+  it("is refused to every caller but the gateway and auth, and while save heads are off", async () => {
+    const first = await submit();
+    for (const role of ["compiler", "console", "broker", "policy"]) {
+      await denied(unsettled(commandRef(first.commandId), { caller: { role } }), "caller-not-entry-point");
+    }
+    await denied(unsettled(commandRef(first.commandId), { user: null }), "no-user");
+    await build({ enabled: false });
+    await denied(unsettled(commandRef(first.commandId)), "save-heads-disabled");
+  });
+
+  it("gives auth validate-execution and nothing else of the save heads", async () => {
+    const first = await submit();
+    expect(await validate(commandRef(first.commandId), { caller: AUTH })).toEqual({ valid: true, protocol: "command", commandId: first.commandId, attempt: 1, admittedAt: T0 });
+    await denied(validate(commandRef(first.commandId), { caller: AUTH, user: { uid: OTHER } }), "execution-mismatch");
+    await denied(resolve({ caller: AUTH }), "caller-not-entry-point");
+    await denied(submit({ caller: AUTH }), "caller-not-entry-point");
+    settle(first.commandId, "failed", { outcomes: [["o1", "failed"]] });
+    await denied(claim(1, { caller: AUTH }), "caller-not-entry-point");
+    expect(commandStore.commands.size).toBe(1);
+  });
+});
+
+describe("the unsettled rule", () => {
+  const states = (...list: [string | null, string | null, boolean?][]) =>
+    new Map(list.map(([current, heldBy, bound = true], i) => [`s1:o${i}`, { current, heldBy, bound }]));
+  it("says settled only from a finished command and every occurrence's settled outcome", () => {
+    expect(unsettledReason({ status: "completed" }, states(["completed", null]))).toBeNull();
+    expect(unsettledReason({ status: "failed" }, new Map())).toBeNull();
+    expect(unsettledReason({ status: "partial" }, states(["completed", null], ["failed", null]))).toBeNull();
+    expect(unsettledReason({ status: "uncertain" }, states(["completed", null]))).toBeNull();
+    expect(unsettledReason(null, new Map())).toBe("no-settlement-record");
+    expect(unsettledReason({}, new Map())).toBe("no-settlement-record");
+    expect(unsettledReason({ status: "pending" }, states(["completed", null]))).toBe("command-pending");
+    expect(unsettledReason({ status: "completed" }, states(["completed", null], [null, null]))).toBe("occurrence-pending");
+    expect(unsettledReason({ status: "failed" }, states(["failed", "c:r"]))).toBe("occurrence-pending");
+    expect(unsettledReason({ status: "partial" }, states(["completed", null], ["uncertain", null]))).toBe("occurrence-uncertain");
+    expect(unsettledReason({ status: "uncertain" }, new Map())).toBe("no-settlement-record");
   });
 });
 

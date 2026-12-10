@@ -74,7 +74,9 @@ export const sameInvocationBinding = (a, b) =>
 export const newInvocationId = () => `inv-${randomUUID()}`;
 
 // `leases` is shared with createMemoryLeaseFence, as Policy's database is.
-export const createMemoryInvocationStore = ({ leases = new Map() } = {}) => {
+// `now`: when an invocation is created, recorded as `createdAt` as the
+// Firestore store records it.
+export const createMemoryInvocationStore = ({ leases = new Map(), now = () => Date.now() } = {}) => {
   const keys = new Map();
   const seqs = new Map();
   const invocations = new Map();
@@ -86,7 +88,7 @@ export const createMemoryInvocationStore = ({ leases = new Map() } = {}) => {
     const seq = (seqs.get(seqId) ?? 0) + 1;
     seqs.set(seqId, seq);
     const invocation = { invocationId: newInvocationId(), seq };
-    invocations.set(invocation.invocationId, { invocationId: invocation.invocationId, uid, ...binding, seq, contract, planDigest: null, protocol, ...(commandId ? { commandId } : {}), ...installationTag(installation) });
+    invocations.set(invocation.invocationId, { invocationId: invocation.invocationId, uid, ...binding, seq, contract, planDigest: null, protocol, ...(commandId ? { commandId } : {}), ...installationTag(installation), createdAt: new Date(now()).toISOString() });
     if (idempotencyKey) keys.set(keyOf(installation, uid, idempotencyKey), { binding, invocation, protocol, ...(commandId ? { commandId } : {}), ...installationTag(installation) });
     return invocation;
   };
