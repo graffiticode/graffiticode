@@ -27,6 +27,8 @@ import { PREVIEW_CONTEXT_HEADER } from "./preview-context.js";
 import { createStorers } from "./storage/index.js";
 import { clearFirestore } from "./testing/firestore.js";
 import { startLangApp } from "./testing/lang.js";
+import http from "node:http";
+import { listenForTest } from "./testing/listen.js";
 
 const SA = name => `${name}@example.iam.gserviceaccount.com`;
 const entry = id => ({
@@ -84,8 +86,8 @@ beforeAll(async () => {
     audit: async () => {},
     installations,
   });
-  policyServer = app.listen(0);
-  policyBase = `http://127.0.0.1:${/** @type {import("node:net").AddressInfo} */ (policyServer.address()).port}`;
+  policyServer = http.createServer(app);
+  policyBase = await listenForTest(policyServer);
 });
 
 afterAll(async () => {

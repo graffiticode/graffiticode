@@ -11,4 +11,6 @@ export default {
   },
   extensionsToTreatAsEsm: [".ts"],
   resolver: fileURLToPath(new URL("../../scripts/jest-ts-resolver.cjs", import.meta.url)),
+  // supertest with its test servers on 127.0.0.1 (scripts/jest-supertest-loopback.mjs).
+  moduleNameMapper: { "^supertest$": fileURLToPath(new URL("../../scripts/jest-supertest-loopback.mjs", import.meta.url)) },
 };

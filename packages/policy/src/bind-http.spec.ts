@@ -91,9 +91,9 @@ beforeEach(async () => {
     audit,
   });
   server = createServer(app);
-  // Every interface, as supertest listens: a 127.0.0.1-only server can share its
-  // port with a later wildcard listener on macOS (graffiticode#503).
-  await new Promise<void>(resolve => server.listen(0, () => resolve()));
+  // On 127.0.0.1, as every test server listens (scripts/jest-supertest-loopback.mjs):
+  // no other listener can be handed its port.
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", () => resolve()));
   policyUrl = `http://127.0.0.1:${server.address().port}`;
 });
 

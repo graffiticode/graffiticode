@@ -1,16 +1,19 @@
-// #503: api route specs failed now and then in the combined emulated run with a
-// 404 from a route that exists, or a 401 for a request that sent no credentials.
-// The request had reached another test server: supertest listens on every
-// interface, port 0, for each request, and the fake language, Policy and command
-// servers listened on 127.0.0.1 alone. On macOS a wildcard listen can be handed
-// a port a 127.0.0.1-only server holds, and 127.0.0.1 on that port then reaches
-// the 127.0.0.1-only server. The more ports the run goes through (the combined
-// run's earlier targets), the sooner the allocator comes back round to a held
-// port. Test servers now listen the way supertest does (testing/listen.js).
+// How test servers listen (testing/listen.js).
+//
+// #503: api route specs failed now and then with a 404 from a route that
+// exists, or a 401 for a request that sent no credentials. On macOS a wildcard
+// listen can be handed a port another listener holds on 127.0.0.1 alone, and
+// 127.0.0.1 on that port then reaches that listener. #503 made test servers
+// listen the way supertest did, on every interface. That keeps them off each
+// other's ports, but not off listeners outside the run, which hold 127.0.0.1
+// ports of their own. Every test server now binds 127.0.0.1, supertest's too
+// (scripts/jest-supertest-loopback.mjs). Each case below uses only listeners
+// it owns.
 import http from "node:http";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import request from "supertest";
 import { listenForTest } from "./listen.js";
 import { startLangApp } from "./lang.js";
 
@@ -21,24 +24,24 @@ const listenOn = (server, port, host) => new Promise((resolve, reject) => {
 });
 const close = server => new Promise(resolve => server.close(() => resolve(undefined)));
 const answer = async url => (await fetch(url)).text();
-// Expects a second wildcard server to be refused the port, and closes it if it wasn't.
+// Expects a second 127.0.0.1 server to be refused the port, and closes it if it wasn't.
 const refusedPort = async port => {
   const second = named("second");
-  const outcome = await listenOn(second, port).then(() => "bound", e => e.code);
+  const outcome = await listenOn(second, port, "127.0.0.1").then(() => "bound", e => e.code);
   if (second.listening) await close(second);
   expect(outcome).toBe("EADDRINUSE");
 };
 
-describe("test servers (#503)", () => {
-  it("a server on 127.0.0.1 alone does not keep a wildcard server off its port, and then gets its requests", async () => {
+describe("test servers", () => {
+  it("a wildcard server can share a port held on 127.0.0.1, and then loses its requests (the collision)", async () => {
     const loopbackOnly = named("127.0.0.1-only server");
     const port = await listenOn(loopbackOnly, 0, "127.0.0.1");
     const wildcard = named("wildcard server");
     try {
-      // The address supertest would request, had it been handed this port.
+      // The address supertest requests, had a wildcard listen been handed this port.
       const bound = await listenOn(wildcard, port).then(() => true, e => e.code);
       if (bound === true) {
-        // macOS: both hold the port, and 127.0.0.1 reaches the wrong one.
+        // macOS: both hold the port, and 127.0.0.1 reaches the 127.0.0.1-only one.
         expect(await answer(`http://127.0.0.1:${port}/`)).toBe("127.0.0.1-only server");
       } else {
         // Linux refuses the second bind, so it never hands the port out.
@@ -50,16 +53,21 @@ describe("test servers (#503)", () => {
     }
   });
 
-  it("a server listening as tests do keeps every other wildcard server off its port", async () => {
-    const first = http.createServer((_req, res) => res.end("first"));
+  it("a server listening as tests do is on 127.0.0.1, and keeps every other 127.0.0.1 server off its port", async () => {
+    const first = named("first");
     const url = await listenForTest(first);
-    const port = Number(new URL(url).port);
     try {
-      await refusedPort(port);
+      expect(first.address()).toMatchObject({ address: "127.0.0.1" });
+      await refusedPort(Number(new URL(url).port));
       expect(await answer(`${url}/`)).toBe("first");
     } finally {
       await close(first);
     }
+  });
+
+  it("supertest's server listens as tests do", async () => {
+    const res = await request((req, res) => res.end(JSON.stringify(/** @type {any} */ (req.socket).server.address()))).get("/");
+    expect(JSON.parse(res.text)).toMatchObject({ address: "127.0.0.1" });
   });
 
   it("the fake language server listens as tests do", async () => {
@@ -71,7 +79,7 @@ describe("test servers (#503)", () => {
     }
   });
 
-  it("no api test listens on 127.0.0.1 alone", () => {
+  it("no api test listens on every interface", () => {
     const root = join(dirname(fileURLToPath(import.meta.url)), "..");
     const files = [];
     const walk = dir => {
@@ -83,8 +91,9 @@ describe("test servers (#503)", () => {
     };
     walk(root);
     const self = fileURLToPath(import.meta.url);
-    const loopbackListen = /\.listen\(\s*0\s*,\s*["'](127\.0\.0\.1|localhost|::1)["']/;
-    const offenders = files.filter(f => f !== self && loopbackListen.test(readFileSync(f, "utf8"))).map(f => relative(root, f));
+    // listen(0) or listen(0, callback): port 0 on every interface.
+    const wildcardListen = /\.listen\(\s*0\s*(\)|,\s*(\(|async|function|[A-Za-z_$][\w$]*\s*\)))/;
+    const offenders = files.filter(f => f !== self && wildcardListen.test(readFileSync(f, "utf8"))).map(f => relative(root, f));
     expect(offenders).toEqual([]);
   });
 });
