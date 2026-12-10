@@ -136,6 +136,9 @@ export const REASON_CATEGORIES: Readonly<Record<string, FailureCategory>> = Obje
     "command-pending", "not-selected", "binding-mismatch", "occurrence-not-claimed",
     // A repair pinning an input other than the stage's canonical one.
     "input-conflict",
+    // M1/W6: an original a save head's retry claim has superseded. Its save
+    // moved on to a later attempt, so repairing it could write twice.
+    "command-superseded",
   ]),
   ...cat("malformed", ["not-original", "kind-mismatch"]),
   // B6 slice 4, the api's repair and materialize routes: repairs off for the
@@ -240,6 +243,12 @@ export const REASON_CATEGORIES: Readonly<Record<string, FailureCategory>> = Obje
   ...cat("malformed", ["service-scope-invalid"]),
   ...cat("permission", ["service-scope-unverified", "service-scope-exceeded", "service-scopes-disabled"]),
   ...cat("conflict", ["admission-deadline-passed"]),
+  // M1/W6 save heads (docs/m1-w6-service-worker-design.md §4, §6): refused
+  // while Policy's SAVE_HEADS is off; an attempt that can't be retried (a
+  // partial, uncertain, pending, repaired or legacy one); and an execution
+  // that isn't this save's, for this user.
+  ...cat("permission", ["save-heads-disabled"]),
+  ...cat("conflict", ["attempt-not-retryable", "execution-mismatch"]),
 ]));
 
 // What a caller may safely do next (error handling proposal, step 2). An
@@ -341,6 +350,11 @@ const SPEC_EXTRAS: Readonly<Record<string, Omit<Partial<FailureSpec>, "category"
   "service-scope-exceeded": { details: { operation: "operation" }, recovery: "none" },
   "service-scopes-disabled": { recovery: "none" },
   "admission-deadline-passed": { recovery: "none" },
+  // M1/W6: nothing was allocated or bound. A retry needs a cleanly failed
+  // attempt; the status says what the attempt is instead.
+  "save-heads-disabled": { recovery: "none" },
+  "attempt-not-retryable": { details: { status: "token" }, recovery: "read-existing" },
+  "execution-mismatch": { recovery: "none" },
 });
 
 // Legacy spellings of a reason, resolved before lookup. None are known yet;

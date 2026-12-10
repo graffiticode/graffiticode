@@ -56,6 +56,7 @@ import {
 } from "@graffiticode/common/protected-registry";
 import { CONTRACT_VERSION_SCOPED, canonicalScopes, scopeProblems, CONTRACT_VERSION, SUPPORTED_CONTRACT_VERSIONS, manifestProblems, pinnedStage, planDigest as digestOf, stageBinding, sameStage } from "@graffiticode/common/contract";
 import { GATEWAY_REQUEST_ID } from "./audit.js";
+import { SAVE_IDENTITY_RE, SaveHeadRefused, attemptKey, attemptOfKey, sameSave } from "./save-heads.js";
 import { itemAccess } from "./item-authority.js";
 import { GRAFFITICODE, ITEM_ID_RE, belongsTo, installationOf, installationTag } from "@graffiticode/common/installations";
 import { MAX_STAGED_BYTES, isPng, sha256Hex, stagedName } from "./staging.js";
@@ -240,6 +241,11 @@ export const createPolicy = ({
   // refused `service-scopes-disabled`, so no scoped record exists before
   // activation, whatever a caller sends.
   serviceScopes: serviceScopesEnabled = false,
+  // M1/W6 (docs/m1-w6-service-worker-design.md §6): the save-head store
+  // (save-heads.js), and whether its routes are accepted. Off (main reads
+  // SAVE_HEADS=on), every save-head request is refused `save-heads-disabled`,
+  // so no head exists before it's enabled.
+  saveHeads: saveHeadStore = null, saveHeadsEnabled = false,
 }) => {
   const acceptedRegistry = v => isAcceptedRegistryVersion(v, { current: registryVersion, window: registryWindow });
   // No default: a policy built without the switch would run ungated.
@@ -442,13 +448,18 @@ export const createPolicy = ({
   };
   const allocateCommand = async ({
     caller, user, connectionId = null, taskId, inputDigest, idempotencyKey, lang, request, worker, create = true, anonymous = false, scopes = 0, installation = GRAFFITICODE, installations = 0,
-    scoped = false, serviceScope = undefined, deadline = undefined, callerHeader = undefined, serviceScopes = 0, preview = false, gatewayRequestId = undefined, dispatch = undefined
+    scoped = false, serviceScope = undefined, deadline = undefined, callerHeader = undefined, serviceScopes = 0, preview = false, gatewayRequestId = undefined, dispatch = undefined,
+    saveHead = null
+  }: {
+    caller?: any, user?: any, connectionId?: any, taskId?: any, inputDigest?: any, idempotencyKey?: any, lang?: any, request?: any, worker?: any, create?: any, anonymous?: any,
+    scopes?: any, installation?: string, installations?: any, scoped?: boolean, serviceScope?: any, deadline?: any, callerHeader?: any, serviceScopes?: any, preview?: boolean,
+    gatewayRequestId?: any, dispatch?: any, saveHead?: { identity: string, op: "submit" | "retry", fromAttempt?: number } | null
   }) => {
     const uid = anonymous === true ? ANONYMOUS_SUBJECT : user?.uid;
     // A scoped request: by its route, or by a scope sent on the unscoped one.
     const scopedRequest = scoped || serviceScope !== undefined || deadline !== undefined;
     const record = {
-      event: "command",
+      event: saveHead ? "save-head" : "command",
       uid,
       connectionId,
       callerRole: caller?.role,
@@ -456,6 +467,9 @@ export const createPolicy = ({
       ...(scopedRequest ? gatewayAttested({ caller, callerHeader, installation, gatewayRequestId }) : {}),
     };
     if (!commands) return deny("unavailable", record);
+    // A save head's attempt key is derived from its identity and number,
+    // never sent (save-heads.js); attempt 1's stands in for the checks below.
+    if (saveHead) idempotencyKey = attemptKey(saveHead.identity, 1);
     if (caller?.role !== "gateway") return deny("caller-not-entry-point", record);
     // A scope never rides the unscoped route, where it would be dropped, nor
     // a preview, nor an anonymous capture.
@@ -496,6 +510,10 @@ export const createPolicy = ({
       const access = await accessFor(connection, uid, { installation });
       if (access.refusal) return deny(access.refusal, { ...record, ownerUid: connection?.ownerUid });
     }
+    if (saveHead) {
+      const allocation = { uid, connectionId, taskId, inputDigest, lang, request, worker, now: now(), create: true, scopes, installation, service, refuseNew, deferred };
+      return saveHeadAllocation({ saveHead, record, allocation, uid, installation, deferred, connection });
+    }
     let allocated;
     try {
       allocated = await commands.allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey, lang, request, worker, now: now(), create, scopes, installation, service, refuseNew, deferred });
@@ -514,6 +532,99 @@ export const createPolicy = ({
     // A new command is owned by the worker that allocated it, at generation 1,
     // unless its dispatch was deferred (D-4): then nobody owns it yet.
     return { ...commandSummary(command), reused, owned: !reused && !deferred, ownerUid: connection?.ownerUid ?? null };
+  };
+
+  // Save heads (M1/W6, docs/m1-w6-service-worker-design.md §6). Each route
+  // is the gateway's, for the user its token proves, in the attested
+  // installation: a head is namespaced by both, so no other user's head,
+  // key or execution is ever read. Refused `save-heads-disabled` while off.
+  const saveHeadGate = ({ caller, user, identity, record }) => {
+    if (!saveHeadStore) return deny("unavailable", record);
+    if (caller?.role !== "gateway") return deny("caller-not-entry-point", record);
+    if (!saveHeadsEnabled) return deny("save-heads-disabled", record);
+    if (!user?.uid) return deny("no-user", record);
+    if (typeof identity !== "string" || !SAVE_IDENTITY_RE.test(identity)) return deny("bad-request", record);
+    return null;
+  };
+  // A submit or a retry claim, after allocateCommand's checks: the store
+  // decides the attempt and allocates it in one transaction.
+  const saveHeadAllocation = async ({ saveHead, record, allocation, uid, installation, deferred, connection }) => {
+    let outcome;
+    try {
+      outcome = saveHead.op === "submit"
+        ? await saveHeadStore.submit({ installation, uid, identity: saveHead.identity, allocation })
+        : await saveHeadStore.claimRetry({ installation, uid, identity: saveHead.identity, fromAttempt: saveHead.fromAttempt, allocation });
+    } catch (e) {
+      if (e instanceof SaveHeadRefused || e instanceof CommandRefused) return deny(e.reason, record, e.detail ? { detail: e.detail } : undefined);
+      if (e instanceof InvocationConflict) return deny("idempotency-key-reused", record);
+      throw e;
+    }
+    // `headOutcome`: the attempt was created here, is this request's own
+    // (same binding), or is adoptable (the same save, another scope or
+    // deadline). A command summary's own `kind` (command or repair) stays.
+    const answer = { headOutcome: outcome.kind, attempt: outcome.attempt, adoptable: outcome.kind === "adoptable" };
+    const reason = outcome.kind === "new" ? "new" : outcome.kind;
+    if (outcome.protocol === "legacy") {
+      await audit({ ...record, invocationId: outcome.invocationId, outcome: "allowed", reason });
+      return { ...answer, protocol: "legacy", invocationId: outcome.invocationId, seq: outcome.seq, reused: true, owned: false };
+    }
+    const { command } = outcome;
+    await audit({ ...record, commandId: command.commandId, invocationId: command.invocationId, outcome: "allowed", reason });
+    return { ...commandSummary(command), ...answer, reused: outcome.kind !== "new", owned: outcome.kind === "new" && !deferred, ownerUid: connection?.ownerUid ?? null };
+  };
+  // POST /v1/save-heads/:identity/attempts: attempt 1, or the attempt there.
+  const submitSave = async ({ identity, ...args }) => {
+    const record = { event: "save-head", uid: args.user?.uid, callerRole: args.caller?.role, installation: args.installation ?? GRAFFITICODE };
+    await saveHeadGate({ caller: args.caller, user: args.user, identity, record });
+    return allocateCommand({ ...args, scoped: args.serviceScope !== undefined || args.deadline !== undefined, saveHead: { identity, op: "submit" } });
+  };
+  // POST /v1/save-heads/:identity/retries: attempt n + 1, from failed n.
+  const claimSaveRetry = async ({ identity, fromAttempt, ...args }) => {
+    const record = { event: "save-head", uid: args.user?.uid, callerRole: args.caller?.role, installation: args.installation ?? GRAFFITICODE };
+    await saveHeadGate({ caller: args.caller, user: args.user, identity, record });
+    if (!Number.isInteger(fromAttempt) || fromAttempt < 1) return deny("bad-request", record, { detail: { field: "fromAttempt" } });
+    return allocateCommand({ ...args, scoped: args.serviceScope !== undefined || args.deadline !== undefined, saveHead: { identity, op: "retry", fromAttempt } });
+  };
+  // GET /v1/save-heads/:identity: read only. The head, or attempt 1's key
+  // when it has none (a command or legacy invocation from before the head).
+  const resolveSave = async ({ caller, user, identity, installation = GRAFFITICODE }) => {
+    const record = { event: "save-head", uid: user?.uid, callerRole: caller?.role, installation };
+    await saveHeadGate({ caller, user, identity, record });
+    const found = await saveHeadStore.resolve({ installation, uid: user.uid, identity });
+    return found ? { found: true, ...found } : { found: false };
+  };
+  // POST /v1/save-heads/:identity/validate-execution (§4, "Binding the
+  // execution reference"): read only. Whether `ref` is an execution of this
+  // save, for the user and installation asking, under the save
+  // authorization's connection, task and input digest: a command whose key
+  // is one of the identity's attempt keys, or the legacy invocation Policy
+  // holds under attempt 1's key. Anything else is `execution-mismatch`, and
+  // which part didn't match isn't said.
+  const validateSaveExecution = async ({ caller, user, identity, connectionId, taskId, inputDigest, ref, installation = GRAFFITICODE }) => {
+    const record = { event: "save-head-validate", uid: user?.uid, callerRole: caller?.role, connectionId, installation };
+    await saveHeadGate({ caller, user, identity, record });
+    if (!isId(connectionId) || !isTaskId(taskId) || typeof inputDigest !== "string" || !DIGEST_RE.test(inputDigest) || !ref || typeof ref !== "object") return deny("bad-request", record);
+    const authorization = { connectionId, taskId, inputDigest };
+    if (ref.protocol === "command") {
+      if (typeof ref.commandId !== "string" || !COMMAND_ID_RE.test(ref.commandId)) return deny("bad-request", record);
+      const command = commands ? await commands.get(ref.commandId) : null;
+      const attempt = command ? attemptOfKey(identity, command.idempotencyKey) : null;
+      const valid = command && command.uid === user.uid && belongsTo(command, installation) && (command.kind ?? "command") === "command" &&
+        command.protocol === "command" && sameSave(command.binding ?? {}, authorization) && attempt !== null;
+      if (!valid) return deny("execution-mismatch", record);
+      await audit({ ...record, commandId: command.commandId, outcome: "allowed", reason: "validated" });
+      return { valid: true, protocol: "command", commandId: command.commandId, attempt };
+    }
+    if (ref.protocol === "legacy") {
+      if (!isId(ref.invocationId)) return deny("bad-request", record);
+      const invocation = await invocations.findByKey(user.uid, attemptKey(identity, 1), installation);
+      const valid = invocation && invocation.invocationId === ref.invocationId && (invocation.protocol ?? "legacy") === "legacy" && invocation.uid === user.uid &&
+        sameSave(invocation, authorization);
+      if (!valid) return deny("execution-mismatch", record);
+      await audit({ ...record, invocationId: invocation.invocationId, outcome: "allowed", reason: "validated" });
+      return { valid: true, protocol: "legacy", invocationId: invocation.invocationId, attempt: 1 };
+    }
+    return deny("bad-request", record);
   };
 
   // A repair (B6 slice 3, docs/b6-command-repair-plan.md decisions 1, 3, 11):
@@ -2467,5 +2578,5 @@ export const createPolicy = ({
     return { enabled, source };
   };
 
-  return { allocateInvocation, allocateCommand, allocateRepair, leaseCommand, getCommand, commandWrite, settleCommand, commandRead, transitionCommand, admitCommand, commandSession, commandBind, commandObserve, commandReserve, commandStage, dueCommands, createPublication, deletePublication, authorizeView, snapshot, previewSession, issuePreviewContext, mint, authorizeExecution, planLookup, admit, reconcile, protectedExecution };
+  return { allocateInvocation, allocateCommand, submitSave, claimSaveRetry, resolveSave, validateSaveExecution, allocateRepair, leaseCommand, getCommand, commandWrite, settleCommand, commandRead, transitionCommand, admitCommand, commandSession, commandBind, commandObserve, commandReserve, commandStage, dueCommands, createPublication, deletePublication, authorizeView, snapshot, previewSession, issuePreviewContext, mint, authorizeExecution, planLookup, admit, reconcile, protectedExecution };
 };

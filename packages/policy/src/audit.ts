@@ -67,6 +67,9 @@ const ANNOTATIONS = [
   "refused",
   // Commands (B5): a key the legacy path holds, and a lease taken over.
   "legacy-key", "takeover",
+  // Save heads (M1/W6): an attempt adopted (the same save, another scope or
+  // deadline), and an execution reference validated for a save.
+  "adoptable", "validated",
 ];
 const reason = v => {
   if (typeof v !== "string") return INVALID;

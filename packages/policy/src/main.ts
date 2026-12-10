@@ -48,6 +48,7 @@ import {
   createFirestoreInvocationStore,
   createFirestoreCommandStore,
   createFirestoreCommandBackend,
+  createFirestoreSaveHeadStore,
   createCommandRecords,
   createFirestorePublicationStore,
   createFirestoreGrantStore,
@@ -58,7 +59,7 @@ import {
   createFirestoreFlagReader,
   parseHardDisable
 } from "./index.js";
-import { requireEnv, parseCallers, parseSystemConnections, refuseRemovedSettings, parseMinContractVersion, parseServiceScopes, parseSystemSigningLimits, auditSink, createIdTokenSource } from "./config.js";
+import { requireEnv, parseCallers, parseSystemConnections, refuseRemovedSettings, parseMinContractVersion, parseServiceScopes, parseSaveHeads, parseSystemSigningLimits, auditSink, createIdTokenSource } from "./config.js";
 import { createFirestoreApprovals, createFirestoreLeaseFence } from "./revisions.js";
 import { checkGraffiticodeItemAuthority, checkRegistryCallers, createInstallations, itemAuthoritiesFrom, loadInstallationRegistry } from "./installations.js";
 import { identityLeniency } from "@graffiticode/common/installations";
@@ -132,6 +133,10 @@ const policy = createPolicy({
   staging,
   // D-3: off unless SERVICE_SCOPES=on; any other value stops startup.
   serviceScopes: parseServiceScopes(env.SERVICE_SCOPES),
+  // M1/W6: save heads, in the same database as the keys and commands they
+  // commit with. Off unless SAVE_HEADS=on; any other value stops startup.
+  saveHeads: createFirestoreSaveHeadStore(db),
+  saveHeadsEnabled: parseSaveHeads(env.SAVE_HEADS),
   brokerReconcile: brokerAdmin.reconcile,
   signer,
   jwks: publicJwks,

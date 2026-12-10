@@ -88,6 +88,10 @@ export const commandIdFor = (uid, idempotencyKey) => `c:${keyDigest(uid, idempot
 // [installation, uid, key], so the two can't name the same command.
 export const commandIdIn = (installation: string, uid: string, idempotencyKey: string) => installationCommandId(installation, uid, idempotencyKey);
 export const COMMAND_ID_RE = /^c:[a-f0-9]{64}$/;
+// A save attempt's idempotency key (M1/W6, save-heads.ts): attempt 1's is the
+// console's saveWriteKey, `save:<identity>`; attempt n > 1's adds `:<n>`.
+// Only such a command can be superseded by a retry claim.
+export const SAVE_ATTEMPT_KEY_RE = /^save:[a-f0-9]{64}(?::[1-9][0-9]{0,3})?$/;
 export const WORKER_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 
 // The request's exact text, if it is a JSON object within the cap; else null.

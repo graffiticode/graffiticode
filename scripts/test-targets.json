@@ -17,7 +17,8 @@
         "/node_modules/",
         "/.compiled-test/",
         "src/revisions.spec.ts",
-        "src/commands-firestore.spec.ts"
+        "src/commands-firestore.spec.ts",
+        "src/save-heads-firestore.spec.ts"
       ]
     },
     {
@@ -82,7 +83,8 @@
       "cwd": "packages/policy",
       "args": [
         "src/revisions.spec.ts",
-        "src/commands-firestore.spec.ts"
+        "src/commands-firestore.spec.ts",
+        "src/save-heads-firestore.spec.ts"
       ]
     }
   ],
@@ -100,7 +102,8 @@
         "--testPathIgnorePatterns",
         "/node_modules/",
         "revisions.spec.ts",
-        "commands-firestore.spec.ts"
+        "commands-firestore.spec.ts",
+        "save-heads-firestore.spec.ts"
       ]
     },
     {
@@ -150,7 +153,8 @@
       "config": "packages/policy/.compiled-test/jest.config.js",
       "args": [
         "revisions.spec.ts",
-        "commands-firestore.spec.ts"
+        "commands-firestore.spec.ts",
+        "save-heads-firestore.spec.ts"
       ]
     }
   ]
