@@ -627,6 +627,24 @@ export const createPolicy = ({
     }
     return { refusal: "bad-request" };
   };
+  // An execution's admission time as Policy recorded it, in epoch ms: a
+  // command's `createdAt` (its allocation, which precedes its admission), a
+  // legacy invocation's `createdAt`. Never from the request. A record without
+  // a readable one is null, which a caller must read as "can't establish",
+  // never as now.
+  const recordedTime = value => {
+    if (typeof value === "number") return Number.isFinite(value) && value > 0 ? value : null;
+    if (typeof value === "string") {
+      const ms = Date.parse(value);
+      return Number.isFinite(ms) && ms > 0 ? ms : null;
+    }
+    if (value && typeof value.toMillis === "function") {
+      const ms = value.toMillis();
+      return Number.isFinite(ms) && ms > 0 ? ms : null;
+    }
+    return null;
+  };
+  const admittedAtOf = match => recordedTime(match.protocol === "command" ? match.command.createdAt : match.invocation.createdAt);
   const saveExecutionArgsProblem = ({ connectionId, taskId, inputDigest, ref }) =>
     !isId(connectionId) || !isTaskId(taskId) || typeof inputDigest !== "string" || !DIGEST_RE.test(inputDigest) || !ref || typeof ref !== "object";
   // POST /v1/save-heads/:identity/validate-execution (§4, "Binding the
@@ -641,10 +659,10 @@ export const createPolicy = ({
     if (match.refusal) return deny(match.refusal, record);
     if (match.protocol === "command") {
       await audit({ ...record, commandId: match.command.commandId, outcome: "allowed", reason: "validated" });
-      return { valid: true, protocol: "command", commandId: match.command.commandId, attempt: match.attempt };
+      return { valid: true, protocol: "command", commandId: match.command.commandId, attempt: match.attempt, admittedAt: admittedAtOf(match) };
     }
     await audit({ ...record, invocationId: match.invocation.invocationId, outcome: "allowed", reason: "validated" });
-    return { valid: true, protocol: "legacy", invocationId: match.invocation.invocationId, attempt: 1 };
+    return { valid: true, protocol: "legacy", invocationId: match.invocation.invocationId, attempt: 1, admittedAt: admittedAtOf(match) };
   };
   // POST /v1/save-heads/:identity/unsettled (§4, "Renewal" and
   // "Reauthorization"): read only. Whether this save's execution `ref` is
@@ -658,6 +676,9 @@ export const createPolicy = ({
   //     holds, and elapsed time is never proof that it's done (§6), so it is
   //     always unsettled here, however old. The job's legacy read (§6) is
   //     where receipts settle it.
+  // Every answer carries `admittedAt` (admittedAtOf): auth caps the first
+  // observation period at it plus 30 days, and an adopted execution may
+  // predate the grant.
   // A reference that isn't this principal's save's is refused 404
   // (PolicyNotFound), never answered settled.
   const saveExecutionState = async ({ caller, user, identity, connectionId, taskId, inputDigest, ref, installation = GRAFFITICODE }) => {
@@ -673,15 +694,15 @@ export const createPolicy = ({
     if (match.protocol === "legacy") {
       const invocationId = match.invocation.invocationId;
       await audit({ ...record, invocationId, outcome: "allowed", reason: "legacy-unsettled" });
-      return { state: "unsettled", reason: "legacy-no-settlement-record", protocol: "legacy", invocationId, attempt: 1 };
+      return { state: "unsettled", reason: "legacy-no-settlement-record", protocol: "legacy", invocationId, attempt: 1, admittedAt: admittedAtOf(match) };
     }
     const commandId = match.command.commandId;
     const { command, states } = await saveHeadStore.commandState({ commandId });
     const reason = unsettledReason(command, states);
     await audit({ ...record, commandId, outcome: "allowed", reason: reason ? "unsettled" : "settled" });
     return reason
-      ? { state: "unsettled", reason, protocol: "command", commandId, attempt: match.attempt }
-      : { state: "settled", reason: "command-settled", protocol: "command", commandId, attempt: match.attempt };
+      ? { state: "unsettled", reason, protocol: "command", commandId, attempt: match.attempt, admittedAt: admittedAtOf(match) }
+      : { state: "settled", reason: "command-settled", protocol: "command", commandId, attempt: match.attempt, admittedAt: admittedAtOf(match) };
   };
 
   // A repair (B6 slice 3, docs/b6-command-repair-plan.md decisions 1, 3, 11):

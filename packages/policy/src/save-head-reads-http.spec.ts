@@ -50,6 +50,7 @@ const as = (req, email, { user = `user:${OWNER}` }: { user?: string | null } = {
   if (user) r = r.set("Authorization", `Bearer ${user}`);
   return r;
 };
+const T0 = Date.parse("2026-12-10T12:00:00Z");
 const digest = s => createHash("sha256").update(s).digest("hex");
 const IDENTITY = digest("item-1|task-1|conn-1");
 const REQUEST = "{\"id\":\"task-1\",\"data\":{},\"connectionId\":\"conn-1\"}";
@@ -69,7 +70,7 @@ beforeEach(async () => {
   const pair = await generateKeyPair("ES256", { extractable: true });
   const signer = await createLocalSigner({ privateJwk: await exportJWK(pair.privateKey), kid: "k1" });
   records = [];
-  const invocationStore = createMemoryInvocationStore();
+  const invocationStore = createMemoryInvocationStore({ now: () => T0 });
   commandStore = createMemoryCommandStore({ invocationStore });
   const backend = createMemoryCommandBackend({ commandStore });
   const audit = createAudit({ sink: r => records.push(r), pseudonymize: createPseudonymizer({ secret: "test-secret-0123456789" }) });
@@ -85,6 +86,7 @@ beforeEach(async () => {
     commands: commandStore,
     publications: createMemoryPublicationStore(),
     audit,
+    now: () => T0,
     saveHeads: createMemorySaveHeadStore({ invocationStore, commandStore, backend }),
     saveHeadsEnabled: true,
   });
@@ -103,7 +105,7 @@ describe("the unsettled read over http", () => {
   it("answers auth, for the principal it names, and the gateway, for its user, alike", async () => {
     const { commandId } = await submit();
     const ref = { protocol: "command", commandId };
-    const answer = { state: "unsettled", reason: "command-pending", protocol: "command", commandId, attempt: 1 };
+    const answer = { state: "unsettled", reason: "command-pending", protocol: "command", commandId, attempt: 1, admittedAt: T0 };
     const viaAuth = await byAuth("unsettled", { ...authorization, ref, principal: PRINCIPAL });
     expect(viaAuth.status).toBe(200);
     expect(viaAuth.body.data).toEqual(answer);
@@ -124,7 +126,7 @@ describe("the unsettled read over http", () => {
     const inv = await policy.allocateInvocation({ caller: { role: "gateway" }, user: { uid: OWNER }, ...authorization, idempotencyKey: attemptKey(IDENTITY, 1) });
     const res = await byAuth("unsettled", { ...authorization, ref: { protocol: "legacy", invocationId: inv.invocationId }, principal: PRINCIPAL });
     expect(res.status).toBe(200);
-    expect(res.body.data).toEqual({ state: "unsettled", reason: "legacy-no-settlement-record", protocol: "legacy", invocationId: inv.invocationId, attempt: 1 });
+    expect(res.body.data).toEqual({ state: "unsettled", reason: "legacy-no-settlement-record", protocol: "legacy", invocationId: inv.invocationId, attempt: 1, admittedAt: T0 });
   });
 
   it("refuses 404 anything but the principal's save's execution, the same whether it exists or not", async () => {
@@ -178,7 +180,7 @@ describe("validate-execution over http", () => {
     const { commandId } = await submit();
     const ok = await read("validate-execution", SA.gateway, { ...authorization, ref: { protocol: "command", commandId } });
     expect(ok.status).toBe(200);
-    expect(ok.body.data).toEqual({ valid: true, protocol: "command", commandId, attempt: 1 });
+    expect(ok.body.data).toEqual({ valid: true, protocol: "command", commandId, attempt: 1, admittedAt: T0 });
     const other = await read("validate-execution", SA.gateway, { ...authorization, ref: { protocol: "command", commandId } }, { user: `user:${OTHER}` });
     expect([other.status, other.body.error?.reason]).toEqual([403, "execution-mismatch"]);
     const noUser = await read("validate-execution", SA.gateway, { ...authorization, ref: { protocol: "command", commandId } }, { user: null });
@@ -189,7 +191,7 @@ describe("validate-execution over http", () => {
     const { commandId } = await submit();
     const ok = await byAuth("validate-execution", { ...authorization, ref: { protocol: "command", commandId }, principal: PRINCIPAL });
     expect(ok.status).toBe(200);
-    expect(ok.body.data).toEqual({ valid: true, protocol: "command", commandId, attempt: 1 });
+    expect(ok.body.data).toEqual({ valid: true, protocol: "command", commandId, attempt: 1, admittedAt: T0 });
     const other = await byAuth("validate-execution", { ...authorization, ref: { protocol: "command", commandId }, principal: { ...PRINCIPAL, uid: OTHER } });
     expect([other.status, other.body.error?.reason]).toEqual([403, "execution-mismatch"]);
   });

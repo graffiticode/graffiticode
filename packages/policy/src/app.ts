@@ -16,9 +16,10 @@
 //                                            { headOutcome: new | reused | adoptable, attempt, adoptable, … }
 //   POST /v1/save-heads/:identity/retries    { fromAttempt, … }  attempt n + 1, from a cleanly failed n
 //   POST /v1/save-heads/:identity/validate-execution { connectionId, taskId, inputDigest, ref }  read only
-//                                            -> { valid: true, protocol, commandId | invocationId, attempt }; 403 execution-mismatch
+//                                            -> { valid: true, protocol, commandId | invocationId, attempt, admittedAt }; 403 execution-mismatch
 //   POST /v1/save-heads/:identity/unsettled  { connectionId, taskId, inputDigest, ref }  read only (§4)
-//                                            -> { state: "unsettled" | "settled", reason, protocol, commandId | invocationId, attempt };
+//                                            -> { state: "unsettled" | "settled", reason, protocol, commandId | invocationId, attempt, admittedAt };
+//                                               admittedAt: the record's own creation time, epoch ms, or null when it has none
 //                                               404 execution-mismatch for anything but this principal's save's execution
 //   These two reads, and no other route, also take caller role `auth` (§4
 //   renewal and reauthorization, which hold a service-job grant, not a user

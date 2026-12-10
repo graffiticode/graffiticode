@@ -302,7 +302,7 @@ run("the unsettled read in Firestore", () => {
 
   it("answers a pending command unsettled", async () => {
     const first = await policy.submitSave(save());
-    expect(await unsettled(ref(first.commandId))).toEqual({ state: "unsettled", reason: "command-pending", protocol: "command", commandId: first.commandId, attempt: 1 });
+    expect(await unsettled(ref(first.commandId))).toEqual({ state: "unsettled", reason: "command-pending", protocol: "command", commandId: first.commandId, attempt: 1, admittedAt: T0 });
   });
 
   it("answers an uncertain occurrence awaiting reconciliation unsettled, and settled once reconciliation settles it", async () => {
@@ -310,7 +310,7 @@ run("the unsettled read in Firestore", () => {
     await record(first.commandId, { status: "uncertain", outcomes: [["o1", "uncertain"]] });
     expect(await unsettled(ref(first.commandId))).toMatchObject({ state: "unsettled", reason: "occurrence-uncertain" });
     await record(first.commandId, { status: "uncertain", ledger: [{ occurrenceId: "o1", status: "completed", prior: "uncertain" }] });
-    expect(await unsettled(ref(first.commandId))).toEqual({ state: "settled", reason: "command-settled", protocol: "command", commandId: first.commandId, attempt: 1 });
+    expect(await unsettled(ref(first.commandId))).toEqual({ state: "settled", reason: "command-settled", protocol: "command", commandId: first.commandId, attempt: 1, admittedAt: T0 });
   });
 
   it("answers an occurrence a repair holds unsettled, and a cleanly finished command settled", async () => {
@@ -324,12 +324,28 @@ run("the unsettled read in Firestore", () => {
   it("answers a legacy invocation unsettled, past the escalation threshold too", async () => {
     const inv = await policy.allocateInvocation({ caller: GATEWAY, user: { uid }, connectionId: "conn-1", taskId: "task-1", inputDigest: digest("input"), idempotencyKey: attemptKey(identity, 1) });
     const legacy = { protocol: "legacy", invocationId: inv.invocationId };
-    const answer = { state: "unsettled", reason: "legacy-no-settlement-record", protocol: "legacy", invocationId: inv.invocationId, attempt: 1 };
+    // The invocation's own createdAt, as the Firestore store wrote it.
+    const stored = (await db.collection("invocations").doc(inv.invocationId).get()).data();
+    const answer = { state: "unsettled", reason: "legacy-no-settlement-record", protocol: "legacy", invocationId: inv.invocationId, attempt: 1, admittedAt: Date.parse(stored.createdAt) };
+    expect(answer.admittedAt).toBeGreaterThan(0);
     expect(await unsettled(legacy)).toEqual(answer);
     clock = T0 + 361_000;
     expect(await unsettled(legacy)).toEqual(answer);
     await notFound(unsettled(legacy, { user: { uid: OTHER } }));
     await notFound(unsettled(legacy, { taskId: "task-2" }));
+  });
+
+  it("answers admittedAt from the stored record: an adopted attempt keeps its own, and a record without one is null", async () => {
+    const first = await policy.submitSave(save());
+    const stored = (await db.collection("commands").doc(first.commandId).get()).data();
+    expect(Date.parse(stored.createdAt)).toBe(T0);
+    clock = T0 + 5 * 24 * 3600_000;
+    // A later submit of the same save adopts attempt 1; its time stays T0.
+    expect(await policy.submitSave(save())).toMatchObject({ attempt: 1, commandId: first.commandId });
+    expect(await unsettled(ref(first.commandId))).toMatchObject({ admittedAt: T0 });
+    expect(await policy.validateSaveExecution({ caller: AUTH, user: { uid }, identity, connectionId: "conn-1", taskId: "task-1", inputDigest: digest("input"), ref: ref(first.commandId) })).toMatchObject({ admittedAt: T0 });
+    await db.collection("commands").doc(first.commandId).update({ createdAt: admin.firestore.FieldValue.delete() });
+    expect(await unsettled(ref(first.commandId))).toMatchObject({ state: "unsettled", admittedAt: null });
   });
 
   it("refuses, as not found, another uid, connection, task, input digest or save identity, writing nothing", async () => {
