@@ -27,10 +27,13 @@
 // time), and an observe grant can't be exchanged at all: the exchange refuses
 // `execution-unbound`, so no read token exists before the cap is
 // authoritative. The worker binds by renewing, which it may do at any time
-// after submitting. Binding sets the cap to admittedAt + 30 days, which for
-// an older, adopted execution can be well short of issuance + 30 days, or
-// already past. Each reauthorization starts period n + 1, capped 30 days
-// after it.
+// after submitting. The binding is written only in the transaction that
+// issues the renewed grant, after both of Policy's answers; a refused renewal
+// binds nothing. Binding sets the cap to admittedAt + 30 days, which for an
+// older, adopted execution can be well short of issuance + 30 days, or
+// already past; a renewal is refused only once the cap has passed, and every
+// grant and token is clipped to it. Each reauthorization starts period
+// n + 1, capped 30 days after it.
 //
 // Reaching a cap ends observation authority; it never settles the execution.
 // Policy alone says whether an execution is settled.
@@ -221,38 +224,52 @@ export const createServiceJobGrants = ({ key, store, policy, revocation, identif
   // beyond the first grant: the execution reference (checked against the
   // record's, or validated and bound if it has none, with its admission
   // time), and that the execution is still unsettled. Anything else refuses.
-  // Returns the record as it stands after.
-  const establish = async (id, rec, ref) => {
+  // Asks Policy both questions and writes nothing. A refusal or failure
+  // here leaves the record exactly as it was: no reference, no cap, and no
+  // change to whether an observe grant may be exchanged. The answer is
+  // committed by bind(), inside the transaction that issues the grant.
+  const judge = async (rec, ref) => {
+    let admittedAt;
     if (rec.executionRef) {
       if (!sameReference(rec.executionRef, ref)) throw refusal(409, "grant-request-mismatch");
+      admittedAt = rec.admittedAt;
     } else {
       const v = await judgeValidation(policy, { installation: rec.installation, uid: rec.uid, authorization: rec.authorization, ref });
       if (v.verdict === "unavailable") throw refusal(503, "policy-unavailable");
       if (v.verdict === "admission-unknown") throw refusal(409, "admission-unknown");
       if (v.verdict !== "valid") throw refusal(409, "execution-mismatch");
-      rec = await store.transact(id, current => {
-        if (!current) throw refusal(404, "unknown-issuance");
-        if (current.revokedAt) throw refusal(403, "revoked");
-        if (current.executionRef) {
-          // Bound concurrently: this request is judged against that one.
-          if (!sameReference(current.executionRef, ref)) throw refusal(409, "grant-request-mismatch");
-          return { result: current };
-        }
-        const periods = { ...current.periods };
-        if (periods["1"]?.provisional) periods["1"] = { ...periods["1"], cap: v.admittedAt + PERIOD_CAP, provisional: false };
-        const next = { ...current, executionRef: ref, admittedAt: v.admittedAt, periods, updatedAt: now() };
-        return { write: next, result: next };
-      });
+      admittedAt = v.admittedAt;
     }
-    const u = await judgeUnsettled(policy, { installation: rec.installation, uid: rec.uid, authorization: rec.authorization, ref: rec.executionRef });
+    const executionRef = rec.executionRef ?? ref;
+    const u = await judgeUnsettled(policy, { installation: rec.installation, uid: rec.uid, authorization: rec.authorization, ref: executionRef });
     if (u.verdict === "unavailable") throw refusal(503, "policy-unavailable");
     if (u.verdict === "settled") throw refusal(409, "execution-settled");
     if (u.verdict === "mismatch") throw refusal(409, "execution-mismatch");
     if (u.verdict === "admission-unknown") throw refusal(409, "admission-unknown");
     if (u.verdict !== "unsettled") throw refusal(409, "execution-state-unknown");
     // Policy's two answers must agree on when it admitted the execution.
-    if (u.admittedAt !== rec.admittedAt) throw refusal(409, "admission-unknown");
-    return rec;
+    if (u.admittedAt !== admittedAt) throw refusal(409, "admission-unknown");
+    return { executionRef, admittedAt };
+  };
+
+  // The cap a period has once the judged execution is bound: period 1's
+  // provisional cap becomes admission + 30 days.
+  const capOnceBound = (rec, period, judged) => {
+    const p = rec.periods[String(period)];
+    return p.provisional ? judged.admittedAt + PERIOD_CAP : p.cap;
+  };
+
+  // Inside a transaction: the record with the judged execution bound. A
+  // record bound meanwhile must name the same reference (the concurrent
+  // bind race); a record already bound is returned as it is.
+  const bind = (current, judged) => {
+    if (current.executionRef) {
+      if (!sameReference(current.executionRef, judged.executionRef)) throw refusal(409, "grant-request-mismatch");
+      return current;
+    }
+    const periods = { ...current.periods };
+    if (periods["1"]?.provisional) periods["1"] = { ...periods["1"], cap: judged.admittedAt + PERIOD_CAP, provisional: false };
+    return { ...current, executionRef: judged.executionRef, admittedAt: judged.admittedAt, periods };
   };
 
   const respond = (rec, extra = {}) => ({
@@ -369,18 +386,22 @@ export const createServiceJobGrants = ({ key, store, policy, revocation, identif
     const ref = normalizeReference(body.executionRef);
     if (!ref) throw refusal(400, "bad-request");
     if (grant.period !== rec.period || (grant.seq !== rec.seq && grant.seq !== rec.seq - 1)) throw refusal(403, "grant-superseded");
-    const bound = await establish(grant.record, rec, ref);
-    const cap = bound.periods[String(bound.period)].cap;
-    if (now() >= cap || grant.notAfter >= cap) throw refusal(409, "observation-expired");
+    const judged = await judge(rec, ref);
+    // Refused only once the period's cap has passed. A grant whose
+    // provisional expiry lies past the authoritative cap is renewed, and the
+    // new grant is clipped to the window that remains.
+    if (now() >= capOnceBound(rec, grant.period, judged)) throw refusal(409, "observation-expired");
     const t = now();
-    const out = await store.transact(grant.record, current => {
-      if (!current) throw refusal(404, "unknown-issuance");
-      if (current.revokedAt) throw refusal(403, "revoked");
-      if (current.period !== grant.period) throw refusal(403, "grant-superseded");
+    const out = await store.transact(grant.record, found => {
+      if (!found) throw refusal(404, "unknown-issuance");
+      if (found.revokedAt) throw refusal(403, "revoked");
+      if (found.period !== grant.period) throw refusal(403, "grant-superseded");
+      const current = bind(found, judged);
       // A repeat of a renewal already made (its answer lost) gets that one.
       if (current.seq === grant.seq + 1) return { result: current };
       if (current.seq !== grant.seq) throw refusal(403, "grant-superseded");
       const periodCap = current.periods[String(current.period)].cap;
+      if (t >= periodCap) throw refusal(409, "observation-expired");
       const observeNotAfter = Math.min(t + OBSERVE_TERM, periodCap);
       const seq = current.seq + 1;
       const observeGrant = sign(current, "service-job-observe", { period: current.period, seq, issuedAt: t, notAfter: observeNotAfter });
@@ -410,12 +431,12 @@ export const createServiceJobGrants = ({ key, store, policy, revocation, identif
     if (rec.authz !== canonicalDigest(authorization)) throw refusal(409, "grant-request-mismatch");
     // The fresh credential is the new period's source.
     await unrevoked({ installation: rec.installation, uid, source, createdAt: rec.createdAt });
-    const bound = await establish(id, rec, ref);
+    const judged = await judge(rec, ref);
     const t = now();
-    const out = await store.transact(id, current => {
-      if (!current) throw refusal(404, "unknown-issuance");
-      if (current.revokedAt) throw refusal(403, "revoked");
-      if (!current.executionRef || !sameReference(current.executionRef, bound.executionRef)) throw refusal(409, "grant-request-mismatch");
+    const out = await store.transact(id, found => {
+      if (!found) throw refusal(404, "unknown-issuance");
+      if (found.revokedAt) throw refusal(403, "revoked");
+      const current = bind(found, judged);
       const period = current.period + 1;
       const periodCap = t + PERIOD_CAP;
       const observeNotAfter = Math.min(t + OBSERVE_TERM, periodCap);

@@ -608,7 +608,7 @@ describe("renewal: POST /internal/service-job-grants/renew", () => {
     expect(reasonOf(await renew(grants.observeGrant).expect(403))).toBe("grant-superseded");
   });
 
-  it("clips every grant to admission + 30 days, stops at it, and a token never outlives it", async () => {
+  it("clips every grant to admission + 30 days, renews up to it, and a token never outlives it", async () => {
     const cap = ADMITTED + PERIOD_CAP;
     let g = grants.observeGrant;
     let last;
@@ -620,13 +620,17 @@ describe("renewal: POST /internal/service-job-grants/renew", () => {
       g = last.observeGrant;
     }
     expect(last.observeNotAfter).toBe(cap);
+    // Before the cap a renewal still succeeds, clipped to it.
     clock = cap - 60 * MIN;
-    expect(reasonOf(await renew(g).expect(409))).toBe("observation-expired");
+    const atCap = (await renew(g).expect(200)).body.data;
+    expect(atCap.observeNotAfter).toBe(cap);
+    g = atCap.observeGrant;
     clock = cap - 2 * MIN;
     await observe(g).expect(200);
     expect(minted.at(-1).expiresAt).toBe(cap);
     clock = cap;
     expect(reasonOf(await observe(g).expect(403))).toBe("grant-expired");
+    expect(reasonOf(await renew(g).expect(403))).toBe("grant-expired");
   });
 
   // Owner decision 5: the cap comes from the execution's own admission, so
@@ -642,16 +646,125 @@ describe("renewal: POST /internal/service-job-grants/renew", () => {
       g = (await renew(g).expect(200)).body.data.observeGrant;
     }
     clock = T0 + 10 * DAY - MIN;
-    expect(reasonOf(await renew(g).expect(409))).toBe("observation-expired");
+    const last = (await renew(g).expect(200)).body.data;
+    expect(last.observeNotAfter).toBe(T0 + 10 * DAY);
+    await observe(last.observeGrant).expect(200);
+    clock = T0 + 10 * DAY;
+    expect(reasonOf(await renew(last.observeGrant).expect(403))).toBe("grant-expired");
     expect(minted.every(m => m.expiresAt <= T0 + 10 * DAY)).toBe(true);
   });
 
   it("ends at once for an adopted execution admitted 30 days or more before: no read token at all", async () => {
     policy.admittedAt = T0 - 31 * DAY;
+    const before = structuredClone(recordOf(grants.record));
     expect(reasonOf(await renew(grants.observeGrant).expect(409))).toBe("observation-expired");
-    expect(recordOf(grants.record).periods["1"].cap).toBe(T0 - DAY);
-    expect(reasonOf(await observe(grants.observeGrant).expect(409))).toBe("observation-expired");
+    // Refused, so nothing is bound: the record is as it was.
+    expect(recordOf(grants.record)).toEqual(before);
+    expect(reasonOf(await observe(grants.observeGrant).expect(409))).toBe("execution-unbound");
     expect(minted).toEqual([]);
+  });
+});
+
+// Owner review of #604 at 6fd413da, P1: a renewal or reauthorization that
+// Policy doesn't fully allow must leave the record exactly as it was. Before
+// the fix the reference and cap were written after validation and before the
+// unsettled answer, so a refused renewal unlocked the original observe grant.
+describe("a refused renewal or reauthorization binds nothing", () => {
+  let grants;
+  beforeEach(async () => { grants = (await issue().expect(200)).body.data; });
+
+  const unavailable = () => { policy.isUnsettled = async () => { throw new Error("ECONNRESET"); }; };
+  const settled = () => { policy.isUnsettled = async () => ({ state: "settled", admittedAt: ADMITTED }); };
+  const mismatch = () => { policy.validateExecution = async () => ({ valid: false }); };
+  /** @type {any[]} */
+  const attempts = [
+    ["renewal", () => renew(grants.observeGrant)],
+    ["reauthorization", () => reauthorize()],
+  ];
+  /** @type {any[]} */
+  const answers = [
+    ["validate ok, unsettled unavailable", unavailable, 503, "policy-unavailable"],
+    ["validate ok, unsettled answers settled", settled, 409, "execution-settled"],
+    ["validate answers a mismatch", mismatch, 409, "execution-mismatch"],
+  ];
+  for (const [what, attempt] of attempts) {
+    for (const [when, answer, status, reason] of answers) {
+      it(`${what}, ${when}: nothing bound, and the original observe grant still can't be exchanged`, async () => {
+        answer();
+        const before = structuredClone(recordOf(grants.record));
+        expect(reasonOf(await attempt().expect(status))).toBe(reason);
+        expect(recordOf(grants.record)).toEqual(before);
+        expect(recordOf(grants.record).executionRef).toBeNull();
+        expect(recordOf(grants.record).periods["1"]).toMatchObject({ cap: T0 + OBSERVE_TERM, provisional: true });
+        expect(reasonOf(await observe(grants.observeGrant).expect(409))).toBe("execution-unbound");
+        expect(minted).toEqual([]);
+      });
+    }
+  }
+
+  it("a later allowed renewal then binds as usual", async () => {
+    unavailable();
+    await renew(grants.observeGrant).expect(503);
+    policy.isUnsettled = async () => ({ state: "unsettled", admittedAt: ADMITTED });
+    const next = (await renew(grants.observeGrant).expect(200)).body.data;
+    expect(next.periodCap).toBe(ADMITTED + PERIOD_CAP);
+    await observe(grants.observeGrant).expect(200);
+  });
+});
+
+// Owner review of #604 at 6fd413da, P2: an execution admitted long ago keeps
+// what remains of its window. The first observe grant's provisional expiry
+// (issuance + 24h) may lie past the authoritative cap; the renewal is still
+// allowed, clipped to the cap, and refused only once the cap has passed.
+describe("renewal near the cap of an older execution", () => {
+  let grants;
+  beforeEach(async () => { grants = (await issue().expect(200)).body.data; });
+
+  it("admitted 29.5 days earlier: renewal succeeds and its grant expires exactly at the cap", async () => {
+    policy.admittedAt = T0 - 29.5 * DAY;
+    const cap = policy.admittedAt + PERIOD_CAP;
+    expect(cap).toBe(T0 + 12 * 60 * MIN);
+    expect(grants.observeNotAfter).toBeGreaterThan(cap);
+    const next = (await renew(grants.observeGrant).expect(200)).body.data;
+    expect(next.periodCap).toBe(cap);
+    expect(next.observeNotAfter).toBe(cap);
+    expect(decode(next.observeGrant).n).toBe(cap);
+    expect(recordOf(grants.record)).toMatchObject({ executionRef: COMMAND, admittedAt: policy.admittedAt, observeNotAfter: cap });
+  });
+
+  it("a token from it expires at min(5 minutes, the cap)", async () => {
+    policy.admittedAt = T0 - 29.5 * DAY;
+    const cap = policy.admittedAt + PERIOD_CAP;
+    const next = (await renew(grants.observeGrant).expect(200)).body.data;
+    await observe(next.observeGrant).expect(200);
+    expect(minted.at(-1).expiresAt).toBe(T0 + TOKEN_LIFE);
+    clock = cap - 3 * MIN;
+    await observe(next.observeGrant).expect(200);
+    expect(minted.at(-1).expiresAt).toBe(cap);
+    // The original grant, past the cap on paper, is clipped the same way.
+    await observe(grants.observeGrant).expect(200);
+    expect(minted.at(-1).expiresAt).toBe(cap);
+  });
+
+  it("admitted 30 days and 1 ms earlier: refused, and nothing bound", async () => {
+    policy.admittedAt = T0 - PERIOD_CAP - 1;
+    const before = structuredClone(recordOf(grants.record));
+    expect(reasonOf(await renew(grants.observeGrant).expect(409))).toBe("observation-expired");
+    expect(recordOf(grants.record)).toEqual(before);
+    expect(minted).toEqual([]);
+  });
+
+  it("at the boundary: refused exactly at the cap, allowed 1 ms before it with a grant ending at the cap", async () => {
+    policy.admittedAt = T0 - PERIOD_CAP;
+    expect(reasonOf(await renew(grants.observeGrant).expect(409))).toBe("observation-expired");
+    policy.admittedAt = T0 - PERIOD_CAP + 1;
+    const next = (await renew(grants.observeGrant).expect(200)).body.data;
+    expect(next.observeNotAfter).toBe(T0 + 1);
+    await observe(next.observeGrant).expect(200);
+    expect(minted.at(-1).expiresAt).toBe(T0 + 1);
+    clock = T0 + 1;
+    expect(reasonOf(await observe(next.observeGrant).expect(403))).toBe("grant-expired");
+    expect(reasonOf(await observe(grants.observeGrant).expect(409))).toBe("observation-expired");
   });
 });
 
