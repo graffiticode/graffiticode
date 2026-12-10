@@ -1,4 +1,4 @@
-export { createPolicy, PolicyDenied, PolicyMaintenance, PolicyUnavailable, opidParts, ADMISSION_MAX_AGE_MS, COMMAND_SETTLE_GRACE_MS, MAX_INTENT_OCCURRENCES, modelIntents, intentScope, admittedScope, PUBLIC_CAPTURE_LIMIT } from "./policy.js";
+export { createPolicy, PolicyDenied, PolicyMaintenance, PolicyUnavailable, PolicyNotFound, opidParts, ADMISSION_MAX_AGE_MS, COMMAND_SETTLE_GRACE_MS, MAX_INTENT_OCCURRENCES, modelIntents, intentScope, admittedScope, PUBLIC_CAPTURE_LIMIT } from "./policy.js";
 export { buildStagingStore, createMemoryStagingStore, MAX_STAGED_BYTES, stagedName, isPng } from "./staging.js";
 export { buildItemAuthority, createMemoryItemAuthority, itemAccess, ItemAuthorityUnavailable, ITEM_ID_RE, ITEM_AUTHORITY_TIMEOUT_MS } from "./item-authority.js";
 export { SYSTEM_PREVIEW_SUBJECT, ANONYMOUS_SUBJECT, PROVENANCES, sessionProvenance, provenanceRefusal } from "./provenance.js";
@@ -10,7 +10,7 @@ export { createCallerIdentity, buildGoogleIdTokenVerifier } from "./caller.js";
 export { createPolicyApp, verifyUserWithRetry, authUnreachable, withTimeout } from "./app.js";
 export { createKmsSigner, derToJose } from "./kms.js";
 export { createFirestoreConnectionStore, createFirestoreInvocationStore, createFirestorePublicationStore, createFirestoreGrantStore, createFirestoreCommandStore, createFirestoreCommandBackend, allocateCommandIn } from "./firestore.js";
-export { createMemorySaveHeadStore, createFirestoreSaveHeadStore, SaveHeadRefused, attemptKey, attemptOfKey, saveHeadId, sameSave, retryRefusal, SAVE_IDENTITY_RE, MAX_SAVE_ATTEMPT } from "./save-heads.js";
+export { createMemorySaveHeadStore, createFirestoreSaveHeadStore, SaveHeadRefused, attemptKey, attemptOfKey, saveHeadId, sameSave, retryRefusal, unsettledReason, SAVE_IDENTITY_RE, MAX_SAVE_ATTEMPT } from "./save-heads.js";
 export { createCommandRecords, declaresItemScope, capturePayloadDigest, createMemoryCommandBackend, runtimeOccurrenceId, observationId, RUNTIME_PREFIX, repairGate, canonicalStages } from "./command-records.js";
 export { aggregateStatus, outcomeFromReceipt, OPERATION_OUTCOMES } from "./command-outcomes.js";
 export { createMemoryCommandStore, CommandRefused, commandIdFor, commandIdIn, commandSummary, ownerRefusal, ownableBy, requestProblem, COMMAND_LEASE_MS, MAX_PAYLOAD_BYTES, COMMAND_ID_RE } from "./commands.js";

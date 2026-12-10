@@ -56,7 +56,7 @@ import {
 } from "@graffiticode/common/protected-registry";
 import { CONTRACT_VERSION_SCOPED, canonicalScopes, scopeProblems, CONTRACT_VERSION, SUPPORTED_CONTRACT_VERSIONS, manifestProblems, pinnedStage, planDigest as digestOf, stageBinding, sameStage } from "@graffiticode/common/contract";
 import { GATEWAY_REQUEST_ID } from "./audit.js";
-import { SAVE_IDENTITY_RE, SaveHeadRefused, attemptKey, attemptOfKey, sameSave } from "./save-heads.js";
+import { SAVE_IDENTITY_RE, SaveHeadRefused, attemptKey, attemptOfKey, sameSave, unsettledReason } from "./save-heads.js";
 import { itemAccess } from "./item-authority.js";
 import { GRAFFITICODE, ITEM_ID_RE, belongsTo, installationOf, installationTag } from "@graffiticode/common/installations";
 import { MAX_STAGED_BYTES, isPng, sha256Hex, stagedName } from "./staging.js";
@@ -74,6 +74,10 @@ import { MAINTENANCE, admission } from "./maintenance.js";
 import { SYSTEM_PREVIEW_SUBJECT, ANONYMOUS_SUBJECT, sessionProvenance, provenanceRefusal } from "./provenance.js";
 import { DEFAULT_SYSTEM_SIGNING, createTokenBucket } from "./rate-limit.js";
 import { createInstallations } from "./installations.js";
+// Who may ask the save-head routes: the gateway, for all of them; auth, only
+// for the two read-only execution reads (§4).
+const SAVE_HEAD_ROLES = Object.freeze(["gateway"]);
+const SAVE_HEAD_READ_ROLES = Object.freeze(["gateway", "auth"]);
 
 // Decision 4: at most 12 captures of one item an hour under the public-capture
 // exception, across every non-owner caller. Owners have no per-item limit.
@@ -104,6 +108,10 @@ export class PolicyDenied extends Error {
 // never recorded as a command's admission refusal, so the command stays
 // pending for recovery.
 export class PolicyUnavailable extends PolicyDenied {}
+// A save execution the asking principal's save doesn't hold (§4's unsettled
+// read): answered 404, the same for one that exists under another user,
+// connection, task, input digest or save identity as for one that doesn't.
+export class PolicyNotFound extends PolicyDenied {}
 
 // Protected execution is switched off (maintenance.js): not a judgement on the
 // request, which may be retried once it is back on.
@@ -538,9 +546,12 @@ export const createPolicy = ({
   // is the gateway's, for the user its token proves, in the attested
   // installation: a head is namespaced by both, so no other user's head,
   // key or execution is ever read. Refused `save-heads-disabled` while off.
-  const saveHeadGate = ({ caller, user, identity, record }) => {
+  // Every save-head route is the gateway's. Auth may ask the two read-only
+  // execution reads (validate-execution and unsettled, §4 renewal and
+  // reauthorization) and nothing else.
+  const saveHeadGate = ({ caller, user, identity, record, roles = SAVE_HEAD_ROLES }) => {
     if (!saveHeadStore) return deny("unavailable", record);
-    if (caller?.role !== "gateway") return deny("caller-not-entry-point", record);
+    if (!roles.includes(caller?.role)) return deny("caller-not-entry-point", record);
     if (!saveHeadsEnabled) return deny("save-heads-disabled", record);
     if (!user?.uid) return deny("no-user", record);
     if (typeof identity !== "string" || !SAVE_IDENTITY_RE.test(identity)) return deny("bad-request", record);
@@ -593,38 +604,84 @@ export const createPolicy = ({
     const found = await saveHeadStore.resolve({ installation, uid: user.uid, identity });
     return found ? { found: true, ...found } : { found: false };
   };
-  // POST /v1/save-heads/:identity/validate-execution (§4, "Binding the
-  // execution reference"): read only. Whether `ref` is an execution of this
-  // save, for the user and installation asking, under the save
-  // authorization's connection, task and input digest: a command whose key
-  // is one of the identity's attempt keys, or the legacy invocation Policy
-  // holds under attempt 1's key. Anything else is `execution-mismatch`, and
-  // which part didn't match isn't said.
-  const validateSaveExecution = async ({ caller, user, identity, connectionId, taskId, inputDigest, ref, installation = GRAFFITICODE }) => {
-    const record = { event: "save-head-validate", uid: user?.uid, callerRole: caller?.role, connectionId, installation };
-    await saveHeadGate({ caller, user, identity, record });
-    if (!isId(connectionId) || !isTaskId(taskId) || typeof inputDigest !== "string" || !DIGEST_RE.test(inputDigest) || !ref || typeof ref !== "object") return deny("bad-request", record);
-    const authorization = { connectionId, taskId, inputDigest };
+  // Whether `ref` is an execution of this save, for `uid` in `installation`,
+  // under the save authorization's connection, task and input digest: a
+  // command whose key is one of the identity's attempt keys, or the legacy
+  // invocation Policy holds under attempt 1's key. Read only. Which part
+  // didn't match is never said.
+  const matchSaveExecution = async ({ uid, identity, authorization, ref, installation }) => {
     if (ref.protocol === "command") {
-      if (typeof ref.commandId !== "string" || !COMMAND_ID_RE.test(ref.commandId)) return deny("bad-request", record);
+      if (typeof ref.commandId !== "string" || !COMMAND_ID_RE.test(ref.commandId)) return { refusal: "bad-request" };
       const command = commands ? await commands.get(ref.commandId) : null;
       const attempt = command ? attemptOfKey(identity, command.idempotencyKey) : null;
-      const valid = command && command.uid === user.uid && belongsTo(command, installation) && (command.kind ?? "command") === "command" &&
+      const valid = command && command.uid === uid && belongsTo(command, installation) && (command.kind ?? "command") === "command" &&
         command.protocol === "command" && sameSave(command.binding ?? {}, authorization) && attempt !== null;
-      if (!valid) return deny("execution-mismatch", record);
-      await audit({ ...record, commandId: command.commandId, outcome: "allowed", reason: "validated" });
-      return { valid: true, protocol: "command", commandId: command.commandId, attempt };
+      return valid ? { protocol: "command", command, attempt } : { refusal: "execution-mismatch" };
     }
     if (ref.protocol === "legacy") {
-      if (!isId(ref.invocationId)) return deny("bad-request", record);
-      const invocation = await invocations.findByKey(user.uid, attemptKey(identity, 1), installation);
-      const valid = invocation && invocation.invocationId === ref.invocationId && (invocation.protocol ?? "legacy") === "legacy" && invocation.uid === user.uid &&
+      if (!isId(ref.invocationId)) return { refusal: "bad-request" };
+      const invocation = await invocations.findByKey(uid, attemptKey(identity, 1), installation);
+      const valid = invocation && invocation.invocationId === ref.invocationId && (invocation.protocol ?? "legacy") === "legacy" && invocation.uid === uid &&
         sameSave(invocation, authorization);
-      if (!valid) return deny("execution-mismatch", record);
-      await audit({ ...record, invocationId: invocation.invocationId, outcome: "allowed", reason: "validated" });
-      return { valid: true, protocol: "legacy", invocationId: invocation.invocationId, attempt: 1 };
+      return valid ? { protocol: "legacy", invocation, attempt: 1 } : { refusal: "execution-mismatch" };
     }
-    return deny("bad-request", record);
+    return { refusal: "bad-request" };
+  };
+  const saveExecutionArgsProblem = ({ connectionId, taskId, inputDigest, ref }) =>
+    !isId(connectionId) || !isTaskId(taskId) || typeof inputDigest !== "string" || !DIGEST_RE.test(inputDigest) || !ref || typeof ref !== "object";
+  // POST /v1/save-heads/:identity/validate-execution (§4, "Binding the
+  // execution reference"): read only. Anything but this save's execution is
+  // `execution-mismatch`. The gateway asks for the user its token proves;
+  // auth, for a service-job grant's principal (app.ts).
+  const validateSaveExecution = async ({ caller, user, identity, connectionId, taskId, inputDigest, ref, installation = GRAFFITICODE }) => {
+    const record = { event: "save-head-validate", uid: user?.uid, callerRole: caller?.role, connectionId, installation };
+    await saveHeadGate({ caller, user, identity, record, roles: SAVE_HEAD_READ_ROLES });
+    if (saveExecutionArgsProblem({ connectionId, taskId, inputDigest, ref })) return deny("bad-request", record);
+    const match = await matchSaveExecution({ uid: user.uid, identity, authorization: { connectionId, taskId, inputDigest }, ref, installation });
+    if (match.refusal) return deny(match.refusal, record);
+    if (match.protocol === "command") {
+      await audit({ ...record, commandId: match.command.commandId, outcome: "allowed", reason: "validated" });
+      return { valid: true, protocol: "command", commandId: match.command.commandId, attempt: match.attempt };
+    }
+    await audit({ ...record, invocationId: match.invocation.invocationId, outcome: "allowed", reason: "validated" });
+    return { valid: true, protocol: "legacy", invocationId: match.invocation.invocationId, attempt: 1 };
+  };
+  // POST /v1/save-heads/:identity/unsettled (§4, "Renewal" and
+  // "Reauthorization"): read only. Whether this save's execution `ref` is
+  // still unsettled: `{ state: "unsettled" | "settled", reason }`.
+  //   - A command is unsettled while it is pending, while a repair holds one
+  //     of its occurrences, while an occurrence is bound with no outcome, or
+  //     while one is `uncertain` with no settled reconciliation or ledger
+  //     entry (unsettledReason, save-heads.ts). Settled is said only from a
+  //     finished command whose every occurrence has a settled outcome.
+  //   - A legacy invocation has no lease and no settlement record Policy
+  //     holds, and elapsed time is never proof that it's done (§6), so it is
+  //     always unsettled here, however old. The job's legacy read (§6) is
+  //     where receipts settle it.
+  // A reference that isn't this principal's save's is refused 404
+  // (PolicyNotFound), never answered settled.
+  const saveExecutionState = async ({ caller, user, identity, connectionId, taskId, inputDigest, ref, installation = GRAFFITICODE }) => {
+    const record = { event: "save-head-unsettled", uid: user?.uid, callerRole: caller?.role, connectionId, installation };
+    await saveHeadGate({ caller, user, identity, record, roles: SAVE_HEAD_READ_ROLES });
+    if (saveExecutionArgsProblem({ connectionId, taskId, inputDigest, ref })) return deny("bad-request", record);
+    const match = await matchSaveExecution({ uid: user.uid, identity, authorization: { connectionId, taskId, inputDigest }, ref, installation });
+    if (match.refusal === "execution-mismatch") {
+      await audit({ ...record, outcome: "denied", reason: "execution-mismatch" });
+      throw new PolicyNotFound("execution-mismatch");
+    }
+    if (match.refusal) return deny(match.refusal, record);
+    if (match.protocol === "legacy") {
+      const invocationId = match.invocation.invocationId;
+      await audit({ ...record, invocationId, outcome: "allowed", reason: "legacy-unsettled" });
+      return { state: "unsettled", reason: "legacy-no-settlement-record", protocol: "legacy", invocationId, attempt: 1 };
+    }
+    const commandId = match.command.commandId;
+    const { command, states } = await saveHeadStore.commandState({ commandId });
+    const reason = unsettledReason(command, states);
+    await audit({ ...record, commandId, outcome: "allowed", reason: reason ? "unsettled" : "settled" });
+    return reason
+      ? { state: "unsettled", reason, protocol: "command", commandId, attempt: match.attempt }
+      : { state: "settled", reason: "command-settled", protocol: "command", commandId, attempt: match.attempt };
   };
 
   // A repair (B6 slice 3, docs/b6-command-repair-plan.md decisions 1, 3, 11):
@@ -2578,5 +2635,5 @@ export const createPolicy = ({
     return { enabled, source };
   };
 
-  return { allocateInvocation, allocateCommand, submitSave, claimSaveRetry, resolveSave, validateSaveExecution, allocateRepair, leaseCommand, getCommand, commandWrite, settleCommand, commandRead, transitionCommand, admitCommand, commandSession, commandBind, commandObserve, commandReserve, commandStage, dueCommands, createPublication, deletePublication, authorizeView, snapshot, previewSession, issuePreviewContext, mint, authorizeExecution, planLookup, admit, reconcile, protectedExecution };
+  return { allocateInvocation, allocateCommand, submitSave, claimSaveRetry, resolveSave, validateSaveExecution, saveExecutionState, allocateRepair, leaseCommand, getCommand, commandWrite, settleCommand, commandRead, transitionCommand, admitCommand, commandSession, commandBind, commandObserve, commandReserve, commandStage, dueCommands, createPublication, deletePublication, authorizeView, snapshot, previewSession, issuePreviewContext, mint, authorizeExecution, planLookup, admit, reconcile, protectedExecution };
 };

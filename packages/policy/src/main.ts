@@ -67,7 +67,7 @@ import { identityLeniency } from "@graffiticode/common/installations";
 const env = process.env;
 const keyVersionName = requireEnv(env, "POLICY_KMS_KEY_VERSION");
 const kid = requireEnv(env, "POLICY_KMS_KID");
-const callers = parseCallers(requireEnv(env, "POLICY_CALLERS"));
+const callers = parseCallers(requireEnv(env, "POLICY_CALLERS"), { auth: true });
 const authUrl = requireEnv(env, "AUTH_URL");
 const brokerUrl = requireEnv(env, "BROKER_URL");
 const auditSecret = requireEnv(env, "AUDIT_PSEUDONYM_SECRET");

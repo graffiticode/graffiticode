@@ -16,6 +16,15 @@
 //                                            { headOutcome: new | reused | adoptable, attempt, adoptable, … }
 //   POST /v1/save-heads/:identity/retries    { fromAttempt, … }  attempt n + 1, from a cleanly failed n
 //   POST /v1/save-heads/:identity/validate-execution { connectionId, taskId, inputDigest, ref }  read only
+//                                            -> { valid: true, protocol, commandId | invocationId, attempt }; 403 execution-mismatch
+//   POST /v1/save-heads/:identity/unsettled  { connectionId, taskId, inputDigest, ref }  read only (§4)
+//                                            -> { state: "unsettled" | "settled", reason, protocol, commandId | invocationId, attempt };
+//                                               404 execution-mismatch for anything but this principal's save's execution
+//   These two reads, and no other route, also take caller role `auth` (§4
+//   renewal and reauthorization, which hold a service-job grant, not a user
+//   token): auth sends no user token and names the grant's principal in the
+//   body, `principal: { installation, uid }`, an installation this registry
+//   lists. The gateway never sends `principal`.
 //   Owner writes and bookkeeping, gateway only, each with { generation, … } (fenced):
 //   PUT  /v1/commands/:id/models/:stage   { text, revision?, tagUrl? }   installed once
 //   PUT  /v1/commands/:id/inputs/:stage   { text }                       installed once
@@ -91,7 +100,8 @@ import { Router } from "express";
 import { buildHttpHandler, createHttpApp, sendSuccessResponse, parseTokenFromRequest } from "@graffiticode/common/http";
 import { UnauthenticatedError, UnauthorizedError, UnavailableError } from "@graffiticode/common/errors";
 import { classify } from "@graffiticode/common/failures";
-import { PolicyDenied, PolicyMaintenance, PolicyUnavailable } from "./policy.js";
+import { PolicyDenied, PolicyMaintenance, PolicyNotFound, PolicyUnavailable } from "./policy.js";
+import { isInstallationId } from "@graffiticode/common/installations";
 import { withPublicFields } from "@graffiticode/common/public-error";
 import { CALLER_HEADER, GATEWAY_REQUEST_HEADER, INSTALLATION_HEADER, PREVIEW_CONTEXT_HEADER, createInstallations } from "./installations.js";
 
@@ -107,7 +117,10 @@ const ROUTE_ROLES = Object.freeze({
   mint: ["compiler"],
   "authorize-execution": ["broker"],
   connections: ["console"],
+  // M1/W6 §4: validate-execution and unsettled only.
+  "save-head-reads": ["gateway", "auth"],
 });
+const PRINCIPAL_UID_RE = /^[A-Za-z0-9_:.-]{1,128}$/;
 
 // The auth service couldn't be asked about a user token: a network error, or
 // an answer that isn't auth's (the client accepts only 200, 400 and 401, so a
@@ -217,6 +230,12 @@ export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, p
       if (err instanceof PolicyDenied && err.retryAfter !== undefined) {
         res.set("Retry-After", String(err.retryAfter));
         refuse(res, { code: 429, message: "policy busy", reason: err.reason, category: await categoryOf(err.reason, null), retryAfter: err.retryAfter }, { details: { retryAfter: err.retryAfter } });
+        return;
+      }
+      // Not this principal's save's execution (the unsettled read): 404,
+      // whether or not it exists for anyone else.
+      if (err instanceof PolicyNotFound) {
+        refuse(res, { code: 404, message: "no such execution for this save", reason: err.reason, category: await categoryOf(err.reason, null) });
         return;
       }
       if (err instanceof PolicyDenied) {
@@ -387,16 +406,30 @@ export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, p
   }));
   router.post("/save-heads/:identity/attempts", saveHeadAllocation("submit"));
   router.post("/save-heads/:identity/retries", saveHeadAllocation("retry"));
-  router.post("/save-heads/:identity/validate-execution", buildHttpHandler(async (req, res) => {
-    const caller = await authorize("commands")(req);
-    const u = await user(req);
-    const { connectionId, taskId, inputDigest, ref } = req.body ?? {};
+  // The two read-only execution reads (§4). The gateway asks for the user
+  // its token proves, in the installation it attests, as before. Auth asks
+  // for the principal it names, from a service-job grant it verified: it
+  // sends no user token, and the installation must be one this registry
+  // lists. Neither may send what belongs to the other.
+  const saveExecutionRead = (route: string, read: (args: Record<string, unknown>) => Promise<unknown>) => buildHttpHandler(async (req, res) => {
+    const caller = await authorize("save-head-reads")(req);
+    const { connectionId, taskId, inputDigest, ref, principal } = req.body ?? {};
+    const u = caller.role === "auth" ? null : await user(req);
     res.set("Cache-Control", "no-store");
     await decide(res, async () => {
-      const { installation } = await gatewayInstallation(req, caller, "save-head-validate");
-      return policy.validateSaveExecution({ caller, user: u, identity: req.params.identity, connectionId, taskId, inputDigest, ref, installation });
+      if (caller.role !== "auth") {
+        if (principal !== undefined) return refuseInstallation(route, "bad-request");
+        const { installation } = await gatewayInstallation(req, caller, route);
+        return read({ caller, user: u, identity: req.params.identity, connectionId, taskId, inputDigest, ref, installation });
+      }
+      if (parseTokenFromRequest(req) || !principal || typeof principal !== "object" || typeof principal.uid !== "string" || !PRINCIPAL_UID_RE.test(principal.uid) ||
+        !isInstallationId(principal.installation)) return refuseInstallation(route, "bad-request");
+      if (!installations.registered(principal.installation)) return refuseInstallation(route, "installation-unknown");
+      return read({ caller, user: { uid: principal.uid }, identity: req.params.identity, connectionId, taskId, inputDigest, ref, installation: principal.installation });
     });
-  }));
+  });
+  router.post("/save-heads/:identity/validate-execution", saveExecutionRead("save-head-validate", args => policy.validateSaveExecution(args)));
+  router.post("/save-heads/:identity/unsettled", saveExecutionRead("save-head-unsettled", args => policy.saveExecutionState(args)));
   router.get("/commands/:id", buildHttpHandler(async (req, res) => {
     const caller = await authorize("commands")(req);
     const u = await optionalUser(req);

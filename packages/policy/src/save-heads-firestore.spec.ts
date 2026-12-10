@@ -5,6 +5,7 @@
 // and one command, concurrent retry claims advance the head once, and a
 // refused submit writes nothing.
 import { randomUUID, createHash } from "node:crypto";
+import { generateKeyPair, exportJWK } from "jose";
 import admin from "firebase-admin";
 import { getFirestore } from "firebase-admin/firestore";
 import {
@@ -17,6 +18,14 @@ import {
   commandIdFor,
   commandIdIn,
   saveHeadId,
+  createPolicy,
+  PolicyNotFound,
+  createLocalSigner,
+  createMemoryConnectionStore,
+  createMemoryPublicationStore,
+  createAudit,
+  createPseudonymizer,
+  createProtectedSwitch,
 } from "./index.js";
 
 const run = process.env.FIRESTORE_EMULATOR_HOST ? describe : describe.skip;
@@ -223,5 +232,118 @@ run("save heads in Firestore", () => {
         }
       }
     }, 60_000);
+  });
+});
+
+// §4's unsettled read through Policy over the Firestore stores: the command's
+// state and its occurrence records read in one read-only transaction, the
+// legacy invocation found under attempt 1's key.
+run("the unsettled read in Firestore", () => {
+  let db;
+  let policy;
+  let commands;
+  let clock;
+  let uid;
+  let identity;
+  const OTHER = "0xotheruid";
+  const AUTH = { role: "auth" };
+  const GATEWAY = { role: "gateway" };
+  beforeAll(async () => {
+    const app = admin.apps.length ? admin.app() : admin.initializeApp({ projectId: "demo-graffiticode" });
+    db = getFirestore(app, "policy");
+    const pair = await generateKeyPair("ES256", { extractable: true });
+    const signer = await createLocalSigner({ privateJwk: await exportJWK(pair.privateKey), kid: "k1" });
+    commands = createFirestoreCommandStore(db);
+    clock = T0;
+    policy = createPolicy({
+      protectedSwitch: createProtectedSwitch({ readFlag: async () => ({ enabled: true }) }),
+      signer,
+      jwks: { keys: [{ ...(await exportJWK(pair.publicKey)), kid: "k1", alg: "ES256", use: "sig" }] },
+      // Each test's own store (beforeEach), so each test's user owns conn-1.
+      connections: new Proxy({}, { get: (_target, name) => (...args) => connections[name](...args) }),
+      invocations: createFirestoreInvocationStore(db),
+      commands,
+      publications: createMemoryPublicationStore(),
+      audit: createAudit({ sink: () => {}, pseudonymize: createPseudonymizer({ secret: "test-secret-0123456789" }) }),
+      now: () => clock,
+      saveHeads: createFirestoreSaveHeadStore(db, { now: () => clock }),
+      saveHeadsEnabled: true,
+    });
+  });
+  let connections;
+  beforeEach(() => {
+    uid = `0xu${randomUUID().replace(/-/g, "")}`;
+    identity = digest(randomUUID());
+    clock = T0;
+    connections = createMemoryConnectionStore([
+      { connectionId: "conn-1", ownerUid: uid, backend: "learnosity", status: "active" },
+      { connectionId: "conn-2", ownerUid: uid, backend: "learnosity", status: "active" },
+    ]);
+  });
+  const save = (over: Record<string, unknown> = {}) => ({
+    caller: GATEWAY, user: { uid }, identity, connectionId: "conn-1", taskId: "task-1", inputDigest: digest("input"), lang: "0176", request: REQUEST, worker: "jobs-1", ...over,
+  });
+  const unsettled = (ref, over: Record<string, unknown> = {}) => policy.saveExecutionState({
+    caller: AUTH, user: { uid }, identity, connectionId: "conn-1", taskId: "task-1", inputDigest: digest("input"), ref, ...over,
+  });
+  const notFound = async promise => {
+    await expect(promise).rejects.toBeInstanceOf(PolicyNotFound);
+    await expect(promise).rejects.toMatchObject({ reason: "execution-mismatch" });
+  };
+  const record = async (commandId, { status, outcomes = [], ledger = [] }: { status: string, outcomes?: [string, string][], ledger?: Record<string, unknown>[] }) => {
+    await db.collection("commands").doc(commandId).update({ status });
+    for (const [occurrenceId, outcome] of outcomes) {
+      await db.collection("commands").doc(commandId).collection("occurrences").doc(`s1:${occurrenceId}`).set({ stage: "s1", occurrenceId });
+      await db.collection("commands").doc(commandId).collection("outcomes").doc(`s1:${occurrenceId}`).set({ stage: "s1", occurrenceId, outcome });
+    }
+    for (const e of ledger) await db.collection("commands").doc(commandId).collection("ledger").doc(`s1:${e.occurrenceId}`).set({ stage: "s1", ...e });
+  };
+  const ref = commandId => ({ protocol: "command", commandId });
+
+  it("answers a pending command unsettled", async () => {
+    const first = await policy.submitSave(save());
+    expect(await unsettled(ref(first.commandId))).toEqual({ state: "unsettled", reason: "command-pending", protocol: "command", commandId: first.commandId, attempt: 1 });
+  });
+
+  it("answers an uncertain occurrence awaiting reconciliation unsettled, and settled once reconciliation settles it", async () => {
+    const first = await policy.submitSave(save());
+    await record(first.commandId, { status: "uncertain", outcomes: [["o1", "uncertain"]] });
+    expect(await unsettled(ref(first.commandId))).toMatchObject({ state: "unsettled", reason: "occurrence-uncertain" });
+    await record(first.commandId, { status: "uncertain", ledger: [{ occurrenceId: "o1", status: "completed", prior: "uncertain" }] });
+    expect(await unsettled(ref(first.commandId))).toEqual({ state: "settled", reason: "command-settled", protocol: "command", commandId: first.commandId, attempt: 1 });
+  });
+
+  it("answers an occurrence a repair holds unsettled, and a cleanly finished command settled", async () => {
+    const first = await policy.submitSave(save());
+    await record(first.commandId, { status: "failed", outcomes: [["o1", "failed"]], ledger: [{ occurrenceId: "o1", status: "pending", prior: "failed", repairId: "c:r" }] });
+    expect(await unsettled(ref(first.commandId))).toMatchObject({ state: "unsettled", reason: "occurrence-pending" });
+    await record(first.commandId, { status: "failed", ledger: [{ occurrenceId: "o1", status: "failed", prior: "failed" }] });
+    expect(await unsettled(ref(first.commandId))).toMatchObject({ state: "settled" });
+  });
+
+  it("answers a legacy invocation unsettled, past the escalation threshold too", async () => {
+    const inv = await policy.allocateInvocation({ caller: GATEWAY, user: { uid }, connectionId: "conn-1", taskId: "task-1", inputDigest: digest("input"), idempotencyKey: attemptKey(identity, 1) });
+    const legacy = { protocol: "legacy", invocationId: inv.invocationId };
+    const answer = { state: "unsettled", reason: "legacy-no-settlement-record", protocol: "legacy", invocationId: inv.invocationId, attempt: 1 };
+    expect(await unsettled(legacy)).toEqual(answer);
+    clock = T0 + 361_000;
+    expect(await unsettled(legacy)).toEqual(answer);
+    await notFound(unsettled(legacy, { user: { uid: OTHER } }));
+    await notFound(unsettled(legacy, { taskId: "task-2" }));
+  });
+
+  it("refuses, as not found, another uid, connection, task, input digest or save identity, writing nothing", async () => {
+    const first = await policy.submitSave(save());
+    await record(first.commandId, { status: "completed", outcomes: [["o1", "completed"]] });
+    const before = (await db.collection("commands").doc(first.commandId).get()).updateTime;
+    const headBefore = (await db.collection("save-heads").doc(saveHeadId("graffiticode", uid, identity)).get()).updateTime;
+    await notFound(unsettled(ref(first.commandId), { user: { uid: OTHER } }));
+    await notFound(unsettled(ref(first.commandId), { connectionId: "conn-2" }));
+    await notFound(unsettled(ref(first.commandId), { taskId: "task-2" }));
+    await notFound(unsettled(ref(first.commandId), { inputDigest: digest("other") }));
+    await notFound(unsettled(ref(first.commandId), { identity: digest("other") }));
+    await notFound(unsettled(ref(commandIdFor(uid, "unrelated-key"))));
+    expect((await db.collection("commands").doc(first.commandId).get()).updateTime).toEqual(before);
+    expect((await db.collection("save-heads").doc(saveHeadId("graffiticode", uid, identity)).get()).updateTime).toEqual(headBefore);
   });
 });

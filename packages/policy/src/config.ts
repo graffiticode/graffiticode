@@ -19,8 +19,11 @@ const ROLES = new Set(["broker", "compiler", "console", "gateway", "policy"]);
 //   {"l0176-run@graffiticode.iam.gserviceaccount.com": {"role": "compiler", "lang": "0176"},
 //    "console-run@graffiticode-app.iam.gserviceaccount.com": {"role": "console"},
 //    "broker-run@graffiticode.iam.gserviceaccount.com": {"role": "broker"}}
-// A broker may only ask authorize-execution (app.js ROUTE_ROLES).
-export const parseCallers = json => {
+// A broker may only ask authorize-execution (app.js ROUTE_ROLES); auth, only
+// the two read-only save-head execution reads (M1/W6 §4).
+// `auth` is Policy's only (`{ auth: true }`, main.js): the broker, which shares
+// this parser, still refuses to start with one.
+export const parseCallers = (json, { auth = false }: { auth?: boolean } = {}) => {
   let parsed;
   try {
     parsed = JSON.parse(json);
@@ -35,7 +38,7 @@ export const parseCallers = json => {
     if (!/^[^@\s]+@[^@\s]+\.iam\.gserviceaccount\.com$/.test(email)) {
       throw new Error(`CALLERS: ${email} is not a service account`);
     }
-    if (!spec || !ROLES.has(spec.role)) {
+    if (!spec || !(ROLES.has(spec.role) || (auth && spec.role === "auth"))) {
       throw new Error(`CALLERS: ${email} has an unknown role`);
     }
     if (spec.role === "compiler" && !/^\d{4}$/.test(spec.lang as string)) {
