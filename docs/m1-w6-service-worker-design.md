@@ -110,7 +110,7 @@ job_get reports them
 - **The deadline.** The job's `deadlineAt` is the scope's `deadline`, which Policy bounds to 24 hours after admission.
   - **Before it:** the worker may submit, adopt and observe.
   - **After it:** the worker starts nothing new. Policy refuses admission and new effects anyway (D-3).
-  - **An adopted execution still pending at the deadline:** the job detaches, ending `failed`, `detached`, with the reference (D-5).
+  - **An adopted execution still pending at the deadline,** a legacy invocation included: the job detaches, ending `failed`, `detached`, with the reference, and its external outcome stays `pending` (D-5). The execution or invocation itself is untouched: it isn't cancelled, marked or retried.
   - **An execution the job owns** is never abandoned. The worker goes on observing it, on the sweep's cadence with backoff, until it settles, or, if it is `uncertain`, until a reconciliation the caller starts settles it. Past the write grant's 15-minute grace, it observes with renewable read-only authority (§4, "Observation authority").
 
 ## 4. Delegated user authority
@@ -148,7 +148,7 @@ The worker acts for the job's principal through grants that auth issues from the
   - **Renewal.** `POST /internal/service-job-grants/renew`, called by `jobs-run@` (Google ID token, its registry `actAs` entry) with its current, unexpired observe grant and the execution reference.
     - Auth verifies the grant and its issuance record, then asks Policy, read only, whether that execution is still unsettled, for the grant's principal and save authorization. An adopted legacy invocation is answered as the legacy read below answers it.
     - Unsettled means: a command not yet settled, an occurrence still `pending`, or an `uncertain` occurrence with no settled reconciliation or ledger entry.
-    - If it is, auth issues the next grant in the chain, with the same binding, a sequence number one higher and another 24-hour term, clipped to the cap, and records it on the issuance record. The first renewal records the execution reference on the issuance record, and every later renewal must name the same one. If it isn't, the renewal is refused `execution-settled`.
+    - If it is, auth issues the next grant in the chain, with the same binding, a sequence number one higher and another 24-hour term, clipped to the cap, and records it on the issuance record. The execution reference is bound as "Binding the execution reference" (below) describes. If it isn't, the renewal is refused `execution-settled`.
     - The worker renews when less than a third of the term remains. A grant that lapses without renewal (say, a long worker outage) can't be renewed. It is restored only by reauthorization (below).
   - **Revocation.** The issuance record carries `revokedAt`. Auth checks it at every exchange and every renewal, so a revocation takes effect within the 5-minute life of a token already exchanged. It is set when:
     - the user cancels the job and asks to stop observing it;
@@ -159,10 +159,20 @@ The worker acts for the job's principal through grants that auth issues from the
   - **Eventual expiry.** The first observation period's cap is 30 days after the execution's admission. Renewal stops at the cap, and no grant or token outlives it. A job that reaches it, still unsettled, stays `input_required` with `observation-expired`, and its outcome stays as last observed. Once the execution settles, the last grant simply runs out, and nothing renews it.
   - **Reauthorization: a new observation period.** Only fresh user authentication can start one, through its own operation, `POST /internal/service-job-grants/reauthorize`. It is never the issuance route repeated: a repeat of the original issuance key still returns the original grants, expired or not (step 2).
     - The MCP server calls it on the caller's `job_get` or retry, presenting the caller's freshly verified credential, the issuance key and the job's execution reference.
-    - Auth requires the credential to prove the issuance record's uid. It requires the record to be unrevoked, and the execution reference to equal the one the record holds.
+    - Auth requires the credential to prove the issuance record's uid, and the record to be unrevoked. The execution reference is checked, or bound if the record has none, as below.
     - It issues only a new `service-job-observe` grant, in a new period numbered one higher, with its cap 30 days after reauthorization. It never issues or extends a write grant.
     - The write grant's deadline, the save authorization and its digest, and the execution reference are copied unchanged from the issuance record. A request that names any of them differently is refused `grant-request-mismatch`.
     - Auth audits every reauthorization, refusals included.
+  - **Binding the execution reference.** The issuance record holds at most one execution reference, and it never changes once set.
+    - **When the record has one,** every renewal and reauthorization must name the same reference, or it is refused `grant-request-mismatch`.
+    - **When it has none,** the first renewal or reauthorization that names one binds it. That covers a worker that stopped after submitting and stayed down until the first grant expired, so no renewal ever ran. Binding works like this:
+      1. Auth asks Policy, read only, to validate the reference against the record's immutable principal and save authorization.
+         - For a command: its installation and uid, and its connection, task and input digest must be the save authorization's, and its key must be an attempt key of that save identity.
+         - For a legacy invocation: it must be the one Policy holds under attempt 1's key for that save identity, with the same uid.
+         - Anything else is refused `execution-mismatch`, and nothing is bound.
+      2. Auth binds the validated reference in one transaction on the issuance record, conditioned on the record still having no reference. If a concurrent request bound one first, this request is checked against that reference instead, and refused if it differs.
+      3. Only after the bind does auth issue the observe grant.
+    - The binding never issues or extends write authority, and never changes the deadline or the save authorization.
   - **Retry window.** It applies only after the job is terminal, as D-1's key retention does. It never shortens observation of an unsettled execution, and it never extends a grant.
 - **The exchange.**
   - `jobs-run@` becomes an `actAs` caller for Graffiticode with a new role, `service-job`, allowed only the two `service-job` purposes.
@@ -227,10 +237,10 @@ The worker acts for the job's principal through grants that auth issues from the
 
 | Command and evidence | External outcome | Job state |
 | --- | --- | --- |
-| adopted legacy invocation, not settled, `escalation: "reconcile"` | `pending` | `input_required` with a reconciliation interrupt; observation continues |
+| adopted legacy invocation, not settled, `escalation: "reconcile"`, before the deadline | `pending` | `input_required` with a reconciliation interrupt; observation continues |
 | command (or legacy invocation) not settled, with or without rows | `pending` | `working`, observed until it settles (no cutoff) |
 | settled, any occurrence `pending` | `pending` | `working`, observed until it settles |
-| adopted, still `pending` at the deadline | `pending` | `failed`, `detached`, with the reference |
+| adopted (command or legacy), still `pending` at the deadline | `pending` | `failed`, `detached`, with the reference; the execution is untouched |
 | settled, any occurrence `uncertain` | `unknown` | `input_required` with a reconciliation interrupt, **never `failed`**; observation continues |
 | settled, every occurrence `failed`, or none bound | `not_started` | `failed`, keeping the attempt's reference; no automatic retry (§6) |
 | settled, every occurrence `completed` | `applied` | `completed` if `written()` passes, else `failed` with the finding |
@@ -262,7 +272,7 @@ The head is Policy's, because Policy already holds the keys and command records 
   - **Escalation, not settlement.** If the invocation is older than the legacy path's request timeout (300 s) plus 60 s and has no final receipt, the read answers `escalation: "reconcile"`, still with `settled: false`.
     - The job goes to `input_required`, with a reconciliation interrupt for `reconcileSave` on attempt 1's key, which the caller starts. Its external outcome stays `pending`.
     - The job keeps observing. A later receipt, or the reconciliation settling, updates the rows and settles the invocation, and the job maps it as usual.
-    - Elapsed time never authorizes a retry, never marks the invocation `failed` or `uncertain`, and never ends observation.
+    - Elapsed time never authorizes a retry, never marks the invocation `failed` or `uncertain`, and never ends observation. The threshold only prompts reconciliation before the job's deadline. At the deadline, the adopted-execution rule applies (§3, D-5): the job ends `failed`, `detached`, keeping the reference with external outcome `pending`, and the invocation is untouched.
   - The job maps the rows with §5's adapter and table. The head never advances past a legacy attempt, so a `failed` legacy save is retried only by the console's existing path, not by a claim.
 - **`adoptable` only for the same underlying save.** On submit or claim, a key already bound is `adoptable`, carrying the winner's execution reference, only when it's the same save: same installation, uid, connection, task and input digest. Only the scope and deadline may differ (one scoped, one not, or two jobs). Any other binding mismatch stays `idempotency-key-reused`, as today.
 - **Retries are caller-initiated for M1** (owner decision 2).
@@ -313,7 +323,7 @@ D-4's wake hint is delivered as an authenticated request through Cloud Tasks, no
 2. **Policy and API, inert:**
    - the save head (records, routes, `adoptable`, `attempt-not-retryable`);
    - the reference read and the legacy invocation read;
-   - Policy's read-only "unsettled" answer that auth's renewal uses;
+   - Policy's read-only "unsettled" answer and execution-reference validation, which auth's renewal and reauthorization use;
    - the API's and Policy's service-job token restrictions on every path;
    - D-4's wake route.
 
@@ -378,6 +388,7 @@ D-4's wake hint is delivered as an authenticated request through Cloud Tasks, no
   - observation of an owned pending execution past the deadline and the write grant, with the read grant, across several renewals;
   - an adopted legacy invocation observed through the legacy read, with no command created and nothing re-executed;
   - a legacy invocation with no receipt past the 60 s threshold: `input_required` with a reconciliation interrupt, still observed, never retried or failed; a later receipt settles it;
+  - an adopted legacy invocation still unsettled at the job's deadline: `failed`, `detached`, with the reference and external outcome `pending`, and the invocation untouched;
   - deadline handling with the backend unreachable;
   - the no-writes baseline with the switch off.
 - **Auth:**
@@ -387,6 +398,8 @@ D-4's wake hint is delivered as an authenticated request through Cloud Tasks, no
   - revocation refused at the next exchange and renewal;
   - grant and token expiries clipped to the period's cap;
   - reauthorization: needs a fresh credential for the same uid and the recorded execution reference; it starts a new period, never issues a write grant, and refuses any changed deadline, authorization or reference; the original issuance key still returns the original grants;
+  - recovery with no recorded reference: the submission succeeds, the worker stops before its first renewal, and the first observe grant expires. Fresh user authentication then has Policy validate the reference, binds it, and restores observation, with no write grant issued;
+  - a reference that fails Policy's validation is refused `execution-mismatch` and isn't bound; two concurrent binds of different references leave one bound and refuse the other; once bound, any other reference is refused;
   - the auth-only key and format;
   - `service-job` purposes refused in any other format, and under the shared secret.
 - **Policy (memory and Firestore emulator):**
@@ -397,6 +410,7 @@ D-4's wake hint is delivered as an authenticated request through Cloud Tasks, no
   - a legacy key resolves and never advances;
   - the legacy read: only for attempt 1's invocation of that identity and that uid, `404` otherwise, allowlisted fields only, and no allocation or compile;
   - the "unsettled" answer for a command, an `uncertain` occurrence awaiting reconciliation, and a legacy invocation, including one past the escalation threshold;
+  - the reference validation: a command or legacy invocation of the same principal and save authorization passes, and one of another uid, connection, task, input digest or save identity fails;
   - heads of two users never collide;
   - service-job `act` claims refused on the paths above.
 - **API:**
@@ -428,3 +442,5 @@ Also decided:
 9. **Observation term (2026-12-10):** a 24-hour observe grant and a 30-day cap, with grant and token expiries clipped to the cap. Only fresh user authentication, through the separate reauthorization operation, starts a new period, and it keeps the write deadline, the authorization and the execution reference. Repeating the original issuance key returns the original grants (§4).
 10. **Turn timings (2026-12-10):** with `T` = 300 s, new work stops at 210 s and the turn returns by 270 s. The lease is 60 s, renewed every 20 s. A renewal already in flight can extend the lease past the hard stop, so recovery goes by the lease expiry the store recorded, and a delayed-renewal test covers it (§3, §7, §9).
 11. **Legacy threshold (2026-12-10):** 60 s past the legacy request timeout escalates missing evidence to reconciliation. Elapsed time is never proof of settlement. It never authorizes a retry and never ends observation (§6).
+12. **Adopted executions at the deadline (2026-12-10):** the D-5 rule holds for legacy saves too. At the job's deadline, the job ends `failed`, `detached`, keeping the reference and external outcome `pending`, and the invocation is untouched. The 60 s threshold only prompts reconciliation before the deadline (§3, §6).
+13. **Reference recovery (2026-12-10):** when the issuance record holds no execution reference, a renewal or reauthorization has Policy validate the supplied one against the immutable principal and save authorization, then binds it atomically. Once recorded, it must match on every later request (§4).
