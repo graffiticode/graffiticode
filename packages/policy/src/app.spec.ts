@@ -628,6 +628,48 @@ describe("service-scope routes over http", () => {
   });
 });
 
+// M1/W6 save heads: each route reaches its Policy call with the identity from
+// the path, the user's token, the attested installation, and (for submit
+// and retry) what /commands/scoped takes but the key.
+describe("save-head routes over http", () => {
+  let calls;
+  let stubbed;
+  beforeEach(() => {
+    calls = [];
+    const record = name => async args => { calls.push([name, args]); return { ok: true }; };
+    const identifyCaller = createCallerIdentity({ verifyIdToken, audience: AUD, callers: { [SA.gateway]: { role: "gateway" }, [SA.l0176]: { role: "compiler" } } });
+    stubbed = createPolicyApp({
+      policy: { submitSave: record("submit"), claimSaveRetry: record("retry"), resolveSave: record("resolve"), validateSaveExecution: record("validate") },
+      manager: {},
+      identifyCaller,
+      verifyUser,
+      publicJwks: { keys: [] },
+      audit: async () => {},
+    });
+  });
+  const identity = "a".repeat(64);
+  const body = { connectionId: "conn-1", taskId: "t", inputDigest: "b".repeat(64), lang: "0176", request: "{}", worker: "jobs-1", dispatch: "deferred", deadline: "2026-12-10T13:00:00Z", serviceScopes: 1 };
+
+  it("routes resolve, submit, retry and validate to Policy with the path's identity", async () => {
+    expect((await as(request(stubbed).get(`/v1/save-heads/${identity}`), SA.gateway)).status).toBe(200);
+    expect((await as(request(stubbed).post(`/v1/save-heads/${identity}/attempts`), SA.gateway).set("X-Graffiticode-Caller", "jobs@p.iam.gserviceaccount.com").send({ ...body, idempotencyKey: "ignored" })).status).toBe(200);
+    expect((await as(request(stubbed).post(`/v1/save-heads/${identity}/retries`), SA.gateway).send({ ...body, fromAttempt: 1 })).status).toBe(200);
+    expect((await as(request(stubbed).post(`/v1/save-heads/${identity}/validate-execution`), SA.gateway).send({ connectionId: "conn-1", taskId: "t", inputDigest: "b".repeat(64), ref: { protocol: "command", commandId: "c:x" } })).status).toBe(200);
+    expect(calls.map(([name]) => name)).toEqual(["resolve", "submit", "retry", "validate"]);
+    for (const [, args] of calls) expect(args).toMatchObject({ identity, installation: "graffiticode", caller: { role: "gateway" } });
+    expect(calls[1][1]).toMatchObject({ dispatch: "deferred", deadline: "2026-12-10T13:00:00Z", serviceScopes: 1, callerHeader: "jobs@p.iam.gserviceaccount.com" });
+    expect(calls[1][1]).not.toHaveProperty("idempotencyKey");
+    expect(calls[2][1]).toMatchObject({ fromAttempt: 1 });
+    expect(calls[3][1]).toMatchObject({ ref: { protocol: "command", commandId: "c:x" } });
+  });
+
+  it("is refused to any caller but the gateway, and needs the user's token", async () => {
+    expect((await as(request(stubbed).get(`/v1/save-heads/${identity}`), SA.l0176)).status).toBe(403);
+    expect((await as(request(stubbed).post(`/v1/save-heads/${identity}/attempts`), SA.gateway, { user: null }).send(body)).status).toBe(401);
+    expect(calls).toEqual([]);
+  });
+});
+
 // C5 (§3, decision 4): the command routes carry the worker's `scopes`, and an
 // anonymous allocation (the bridge's) needs no user token.
 describe("v3 command routes over http", () => {

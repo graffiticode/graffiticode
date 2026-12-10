@@ -90,6 +90,14 @@
       "status": 503,
       "recovery": "retry-same-key"
     },
+    "attempt-not-retryable": {
+      "category": "conflict",
+      "status": 409,
+      "details": {
+        "status": "token"
+      },
+      "recovery": "read-existing"
+    },
     "auth-unreachable": {
       "category": "unavailable",
       "status": 503
@@ -294,6 +302,11 @@
         "lang": "token",
         "operation": "token"
       },
+      "recovery": "none"
+    },
+    "execution-mismatch": {
+      "category": "conflict",
+      "status": 409,
       "recovery": "none"
     },
     "fn-not-in-session": {
@@ -715,6 +728,11 @@
     "route-not-allowed-for-caller": {
       "category": "permission",
       "status": 403
+    },
+    "save-heads-disabled": {
+      "category": "permission",
+      "status": 403,
+      "recovery": "none"
     },
     "self-grant": {
       "category": "permission",

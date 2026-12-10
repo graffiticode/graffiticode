@@ -115,6 +115,44 @@ export const createFirestoreInvocationStore = db => ({
   },
 });
 
+// A command's allocation inside a transaction the caller runs (the command
+// store's own, or a save head's, save-heads.ts): every read comes before any
+// write, as Firestore requires, so a caller may read before it and write
+// after it.
+export const allocateCommandIn = async (db, tx, { uid, connectionId, taskId, inputDigest, idempotencyKey, lang, request, worker, now, leaseMs = COMMAND_LEASE_MS, create = true, repair = null, scopes = 0, installation = GRAFFITICODE, service = null, refuseNew = null, deferred = false }) => {
+  const binding = { connectionId, taskId, inputDigest, ...serviceBinding(service) };
+  const tag = installationTag(installation);
+  const keyRef = db.collection("idempotency-keys").doc(keyId(installation, [uid, idempotencyKey]));
+  const seqRef = db.collection("invocation-sequences").doc(keyId(installation, [uid, taskId, connectionId]));
+  const commandRef = commandId => db.collection("commands").doc(commandId);
+  const requestRef = commandId => commandRef(commandId).collection("request").doc("original");
+  const keySnap = await tx.get(keyRef);
+  if (keySnap.exists) {
+    const hit = keySnap.data();
+    if (!sameInvocationBinding(hit.binding, binding)) throw new InvocationConflict("idempotency key reused");
+    if ((hit.protocol ?? "legacy") === "legacy") return { protocol: "legacy", invocationId: hit.invocationId, seq: hit.seq };
+    const command = await tx.get(commandRef(hit.commandId));
+    return { protocol: "command", reused: true, command: command.data() };
+  }
+  if (!create) return { protocol: "none" };
+  // D-3: refuses a new command only; a held key answered above.
+  if (refuseNew) throw new CommandRefused(refuseNew.reason, refuseNew.detail ?? null);
+  const seqSnap = await tx.get(seqRef);
+  const seq = (seqSnap.exists ? seqSnap.data().seq : 0) + 1;
+  const invocationId = newInvocationId();
+  const commandId = commandIdIn(installation, uid, idempotencyKey);
+  const at = new Date(now).toISOString();
+  // D-4: a deferred command's dispatch intent is in this same document.
+  const command = newCommandRecord({ commandId, uid, idempotencyKey, invocationId, seq, lang, connectionId, taskId, inputDigest, worker, now, leaseMs, repair, scopes, installation, service, deferred });
+  tx.set(seqRef, { seq, ...tag, updatedAt: at });
+  tx.set(db.collection("invocations").doc(invocationId), { uid, ...binding, seq, contract: 2, protocol: "command", commandId, ...tag, createdAt: at });
+  tx.set(keyRef, { binding, invocationId, seq, protocol: "command", commandId, ...tag, createdAt: at });
+  tx.set(commandRef(commandId), command);
+  // The request's exact text, never re-serialized (decision 2).
+  tx.set(requestRef(commandId), { text: request });
+  return { protocol: "command", reused: false, command };
+};
+
 // See commands.js for the contract. Allocation is one transaction over the
 // idempotency key, the sequence counter, the invocation, the command and its
 // request, so concurrent first requests with one key get one command, and a
@@ -131,38 +169,8 @@ export const createFirestoreCommandStore = (db, { duePage = DUE_PAGE } = {}) => 
     return next;
   });
   return {
-    async allocate({ uid, connectionId, taskId, inputDigest, idempotencyKey, lang, request, worker, now, leaseMs = COMMAND_LEASE_MS, create = true, repair = null, scopes = 0, installation = GRAFFITICODE, service = null, refuseNew = null, deferred = false }) {
-      const binding = { connectionId, taskId, inputDigest, ...serviceBinding(service) };
-      const tag = installationTag(installation);
-      const keyRef = db.collection("idempotency-keys").doc(keyId(installation, [uid, idempotencyKey]));
-      const seqRef = db.collection("invocation-sequences").doc(keyId(installation, [uid, taskId, connectionId]));
-      return db.runTransaction(async tx => {
-        const keySnap = await tx.get(keyRef);
-        if (keySnap.exists) {
-          const hit = keySnap.data();
-          if (!sameInvocationBinding(hit.binding, binding)) throw new InvocationConflict("idempotency key reused");
-          if ((hit.protocol ?? "legacy") === "legacy") return { protocol: "legacy", invocationId: hit.invocationId, seq: hit.seq };
-          const command = await tx.get(commandRef(hit.commandId));
-          return { protocol: "command", reused: true, command: command.data() };
-        }
-        if (!create) return { protocol: "none" };
-        // D-3: refuses a new command only; a held key answered above.
-        if (refuseNew) throw new CommandRefused(refuseNew.reason, refuseNew.detail ?? null);
-        const seqSnap = await tx.get(seqRef);
-        const seq = (seqSnap.exists ? seqSnap.data().seq : 0) + 1;
-        const invocationId = newInvocationId();
-        const commandId = commandIdIn(installation, uid, idempotencyKey);
-        const at = new Date(now).toISOString();
-        // D-4: a deferred command's dispatch intent is in this same document.
-        const command = newCommandRecord({ commandId, uid, idempotencyKey, invocationId, seq, lang, connectionId, taskId, inputDigest, worker, now, leaseMs, repair, scopes, installation, service, deferred });
-        tx.set(seqRef, { seq, ...tag, updatedAt: at });
-        tx.set(db.collection("invocations").doc(invocationId), { uid, ...binding, seq, contract: 2, protocol: "command", commandId, ...tag, createdAt: at });
-        tx.set(keyRef, { binding, invocationId, seq, protocol: "command", commandId, ...tag, createdAt: at });
-        tx.set(commandRef(commandId), command);
-        // The request's exact text, never re-serialized (decision 2).
-        tx.set(requestRef(commandId), { text: request });
-        return { protocol: "command", reused: false, command };
-      });
+    async allocate(params) {
+      return db.runTransaction(tx => allocateCommandIn(db, tx, params));
     },
     async get(commandId) {
       const snap = await commandRef(commandId).get();

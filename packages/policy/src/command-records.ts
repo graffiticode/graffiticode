@@ -231,6 +231,33 @@ export const budgetExceeded = (original, repair) => {
   return limit !== null && budgetUsed(original) > limit;
 };
 
+// Every occurrence of an original command, with its current outcome (B6
+// decisions 1 and 4), from its records as read: `current` is the ledger's
+// settled outcome, else the original's own (a refused bind is `failed`, a
+// bound one with no outcome null); `heldBy` names the repair holding it, if
+// one does. Pure, so a save head's retry claim (save-heads.ts) decides on
+// the same states in its own transaction.
+export const currentOccurrenceStates = ({ occurrences, outcomes, refusals, ledger }) => {
+  const states = new Map();
+  const state = (stage, occurrenceId) => {
+    const k = docKey(stage, occurrenceId);
+    if (!states.has(k)) states.set(k, { stage, occurrenceId, original: null, entry: null });
+    return states.get(k);
+  };
+  for (const o of occurrences) state(o.stage, o.occurrenceId).bound = true;
+  for (const o of outcomes) state(o.stage, o.occurrenceId).original = o.outcome;
+  for (const r of refusals) {
+    const st = state(r.stage, r.occurrenceId);
+    if (!st.original) st.original = "failed";
+  }
+  for (const e of ledger) state(e.stage, e.occurrenceId).entry = e;
+  for (const st of states.values()) {
+    st.current = st.entry && SETTLED.has(st.entry.status) ? st.entry.status : (st.entry?.prior ?? st.original);
+    st.heldBy = st.entry?.status === "pending" ? st.entry.repairId : null;
+  }
+  return states;
+};
+
 export const createCommandRecords = ({ backend, now = () => Date.now() }) => {
   const cmdPath = id => ["commands", id];
   const sub = (id, collection, docId) => ["commands", id, collection, docId];
@@ -275,34 +302,13 @@ export const createCommandRecords = ({ backend, now = () => Date.now() }) => {
     tx.set(cmdPath(original.commandId), { ...original, canonical, updatedAt: at() });
   };
 
-  // Every occurrence of an original command, with its current outcome (B6
-  // decisions 1 and 4): `current` is the ledger's settled outcome, else the
-  // original's own (a refused bind is `failed`, a bound one with no outcome
-  // null); `heldBy` names the repair holding it, if one does.
-  const occurrenceStates = async (tx, originalId) => {
-    const occurrences = await tx.list(["commands", originalId, "occurrences"]);
-    const outcomes = await tx.list(["commands", originalId, "outcomes"]);
-    const refusals = await tx.list(["commands", originalId, "refusals"]);
-    const ledger = await tx.list(["commands", originalId, "ledger"]);
-    const states = new Map();
-    const state = (stage, occurrenceId) => {
-      const k = docKey(stage, occurrenceId);
-      if (!states.has(k)) states.set(k, { stage, occurrenceId, original: null, entry: null });
-      return states.get(k);
-    };
-    for (const o of occurrences) state(o.stage, o.occurrenceId).bound = true;
-    for (const o of outcomes) state(o.stage, o.occurrenceId).original = o.outcome;
-    for (const r of refusals) {
-      const st = state(r.stage, r.occurrenceId);
-      if (!st.original) st.original = "failed";
-    }
-    for (const e of ledger) state(e.stage, e.occurrenceId).entry = e;
-    for (const st of states.values()) {
-      st.current = st.entry && SETTLED.has(st.entry.status) ? st.entry.status : (st.entry?.prior ?? st.original);
-      st.heldBy = st.entry?.status === "pending" ? st.entry.repairId : null;
-    }
-    return states;
-  };
+  // An original's occurrence states (currentOccurrenceStates), read in `tx`.
+  const occurrenceStates = async (tx, originalId) => currentOccurrenceStates({
+    occurrences: await tx.list(["commands", originalId, "occurrences"]),
+    outcomes: await tx.list(["commands", originalId, "outcomes"]),
+    refusals: await tx.list(["commands", originalId, "refusals"]),
+    ledger: await tx.list(["commands", originalId, "ledger"]),
+  });
 
   return {
     // §6 step 2: a stage's model, installed once with its revision.

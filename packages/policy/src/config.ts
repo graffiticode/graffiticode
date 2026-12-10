@@ -151,3 +151,11 @@ export const parseServiceScopes = (value: string | undefined): boolean => {
   if (value === "on") return true;
   throw new Error(`SERVICE_SCOPES must be "on" or "off", not ${JSON.stringify(value)}`);
 };
+
+// M1/W6 (docs/m1-w6-service-worker-design.md §6): whether Policy accepts save
+// head requests. Absent or "off": every one is refused `save-heads-disabled`.
+export const parseSaveHeads = (value: string | undefined): boolean => {
+  if (value === undefined || value === "" || value === "off") return false;
+  if (value === "on") return true;
+  throw new Error(`SAVE_HEADS must be "on" or "off", not ${JSON.stringify(value)}`);
+};

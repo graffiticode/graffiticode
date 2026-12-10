@@ -1,0 +1,399 @@
+// Save heads (M1/W6, docs/m1-w6-service-worker-design.md §6), against memory
+// stores: submit, same-save adoption, caller-initiated retry claims, legacy
+// adoption, principal isolation and the read-only execution-reference
+// validation (§4). The Firestore store's transactions are in
+// save-heads-firestore.spec.ts.
+import { generateKeyPair, exportJWK } from "jose";
+import { createHash } from "node:crypto";
+import {
+  createPolicy,
+  PolicyDenied,
+  createLocalSigner,
+  createMemoryConnectionStore,
+  createMemoryInvocationStore,
+  createMemoryPublicationStore,
+  createMemoryCommandStore,
+  createMemoryCommandBackend,
+  createMemorySaveHeadStore,
+  createAudit,
+  createPseudonymizer,
+  createProtectedSwitch,
+  commandIdFor,
+  attemptKey,
+  attemptOfKey,
+  retryRefusal,
+  sameSave,
+  SaveHeadRefused,
+  COMMAND_LEASE_MS,
+} from "./index.js";
+
+const OWNER = "0xowneruid";
+const OTHER = "0xotheruid";
+const GATEWAY = { role: "gateway" };
+const digest = s => createHash("sha256").update(s).digest("hex");
+const T0 = Date.parse("2026-12-10T12:00:00Z");
+const IDENTITY = digest("item-1|task-1|conn-1");
+const KEY1 = attemptKey(IDENTITY, 1);
+const REQUEST = "{\"id\":\"task-1\",\"data\":{},\"connectionId\":\"conn-1\"}";
+
+let policy;
+let invocationStore;
+let commandStore;
+let backend;
+let heads;
+let records;
+let clock;
+
+const build = async ({ enabled = true } = {}) => {
+  const pair = await generateKeyPair("ES256", { extractable: true });
+  const privateJwk = await exportJWK(pair.privateKey);
+  const publicJwk = { ...(await exportJWK(pair.publicKey)), kid: "k1", alg: "ES256", use: "sig" };
+  const signer = await createLocalSigner({ privateJwk, kid: "k1" });
+  records = [];
+  clock = T0;
+  invocationStore = createMemoryInvocationStore();
+  commandStore = createMemoryCommandStore({ invocationStore });
+  backend = createMemoryCommandBackend({ commandStore });
+  heads = createMemorySaveHeadStore({ invocationStore, commandStore, backend, now: () => clock });
+  policy = createPolicy({
+    protectedSwitch: createProtectedSwitch({ readFlag: async () => ({ enabled: true }) }),
+    signer,
+    jwks: { keys: [publicJwk] },
+    connections: createMemoryConnectionStore([
+      { connectionId: "conn-1", ownerUid: OWNER, backend: "learnosity", status: "active" },
+      { connectionId: "conn-2", ownerUid: OWNER, backend: "learnosity", status: "active" },
+      { connectionId: "conn-other", ownerUid: OTHER, backend: "learnosity", status: "active" },
+    ]),
+    invocations: invocationStore,
+    commands: commandStore,
+    publications: createMemoryPublicationStore(),
+    audit: createAudit({ sink: r => records.push(r), pseudonymize: createPseudonymizer({ secret: "test-secret-0123456789" }) }),
+    now: () => clock,
+    saveHeads: heads,
+    saveHeadsEnabled: enabled,
+  });
+};
+beforeEach(() => build());
+
+const save = (over: Record<string, unknown> = {}) => ({
+  caller: GATEWAY,
+  user: { uid: OWNER },
+  identity: IDENTITY,
+  connectionId: "conn-1",
+  taskId: "task-1",
+  inputDigest: digest("input"),
+  lang: "0176",
+  request: REQUEST,
+  worker: "jobs-1",
+  ...over,
+});
+const submit = (over = {}) => policy.submitSave(save(over));
+const claim = (fromAttempt, over = {}) => policy.claimSaveRetry({ ...save(over), fromAttempt });
+const resolve = (over: Record<string, unknown> = {}) => policy.resolveSave({ caller: GATEWAY, user: { uid: OWNER }, identity: IDENTITY, ...over });
+const validate = (ref, over: Record<string, unknown> = {}) => policy.validateSaveExecution({
+  caller: GATEWAY, user: { uid: OWNER }, identity: IDENTITY, connectionId: "conn-1", taskId: "task-1", inputDigest: digest("input"), ref, ...over,
+});
+const denied = async (promise, reason, detail = undefined) => {
+  await expect(promise).rejects.toBeInstanceOf(PolicyDenied);
+  await expect(promise).rejects.toMatchObject(detail ? { reason, detail } : { reason });
+};
+// A command settled as `status`, with its occurrences' records.
+const settle = (commandId, status, { outcomes = [], ledger = [] }: { outcomes?: [string, string][], ledger?: Record<string, unknown>[] } = {}) => {
+  commandStore.commands.set(commandId, { ...commandStore.commands.get(commandId), status });
+  for (const [occurrenceId, outcome] of outcomes) {
+    backend.docs.set(`commands/${commandId}/occurrences/s1:${occurrenceId}`, { stage: "s1", occurrenceId });
+    backend.docs.set(`commands/${commandId}/outcomes/s1:${occurrenceId}`, { stage: "s1", occurrenceId, outcome });
+  }
+  for (const e of ledger) backend.docs.set(`commands/${commandId}/ledger/s1:${e.occurrenceId}`, { stage: "s1", ...e });
+};
+
+describe("attempt keys", () => {
+  it("are the console's save key for attempt 1, and derived from the identity and number after", () => {
+    expect(KEY1).toBe(`save:${IDENTITY}`);
+    expect(attemptKey(IDENTITY, 2)).toBe(`save:${IDENTITY}:2`);
+    expect(attemptOfKey(IDENTITY, KEY1)).toBe(1);
+    expect(attemptOfKey(IDENTITY, `save:${IDENTITY}:7`)).toBe(7);
+    expect(attemptOfKey(IDENTITY, `save:${IDENTITY}:1`)).toBeNull();
+    expect(attemptOfKey(IDENTITY, `save:${IDENTITY}:07`)).toBeNull();
+    expect(attemptOfKey(IDENTITY, `save:${digest("other")}:2`)).toBeNull();
+    expect(attemptOfKey(IDENTITY, "key-1")).toBeNull();
+  });
+
+  it("compare only the save: connection, task and input digest", () => {
+    const a = { connectionId: "c", taskId: "t", inputDigest: "d" };
+    expect(sameSave(a, { ...a, scopeDigest: "s", deadline: "x" })).toBe(true);
+    expect(sameSave(a, { ...a, inputDigest: "e" })).toBe(false);
+  });
+});
+
+describe("gating", () => {
+  it("refuses every route while SAVE_HEADS is off, creating nothing", async () => {
+    await build({ enabled: false });
+    await denied(submit(), "save-heads-disabled");
+    await denied(claim(1), "save-heads-disabled");
+    await denied(resolve(), "save-heads-disabled");
+    await denied(validate({ protocol: "command", commandId: commandIdFor(OWNER, KEY1) }), "save-heads-disabled");
+    expect(heads.heads.size).toBe(0);
+    expect(commandStore.commands.size).toBe(0);
+  });
+
+  it("is the gateway's, for a user, with a hex identity", async () => {
+    await denied(submit({ caller: { role: "compiler" } }), "caller-not-entry-point");
+    await denied(submit({ user: null }), "no-user");
+    await denied(submit({ identity: "not-hex" }), "bad-request");
+    await denied(resolve({ identity: IDENTITY.toUpperCase() }), "bad-request");
+    await denied(claim(0), "bad-request");
+  });
+});
+
+describe("submit", () => {
+  it("creates the head at attempt 1 and allocates attempt 1's command, under the console's key", async () => {
+    const out = await submit();
+    expect(out).toMatchObject({ headOutcome: "new", attempt: 1, adoptable: false, protocol: "command", commandId: commandIdFor(OWNER, KEY1), reused: false, owned: true });
+    expect(commandStore.commands.get(out.commandId)).toMatchObject({ idempotencyKey: KEY1, uid: OWNER });
+    expect(await resolve()).toEqual({ found: true, attempt: 1, ref: { protocol: "command", commandId: out.commandId }, source: "head" });
+    expect(records.at(-1)).toMatchObject({ event: "save-head", outcome: "allowed", reason: "new" });
+  });
+
+  it("carries D-4's deferred dispatch intent in the same allocation, owned by nobody", async () => {
+    clock = T0 + 5;
+    const out = await submit({ dispatch: "deferred" });
+    expect(out).toMatchObject({ headOutcome: "new", owned: false, dispatch: "intended", leaseExpiresAt: T0 + 5 });
+    await denied(submit({ identity: digest("x"), dispatch: "later" }), "bad-request");
+  });
+
+  it("answers the same request again as reused, writing nothing new", async () => {
+    const first = await submit();
+    const again = await submit({ worker: "jobs-2" });
+    expect(again).toMatchObject({ headOutcome: "reused", attempt: 1, commandId: first.commandId, reused: true, owned: false, adoptable: false });
+    expect(commandStore.commands.size).toBe(1);
+  });
+
+  it("refuses another save under the identity and writes nothing", async () => {
+    await submit();
+    await denied(submit({ inputDigest: digest("other") }), "idempotency-key-reused");
+    await denied(submit({ taskId: "task-2" }), "idempotency-key-reused");
+    await denied(submit({ connectionId: "conn-2" }), "idempotency-key-reused");
+    expect(commandStore.commands.size).toBe(1);
+    expect((await resolve()).attempt).toBe(1);
+  });
+
+  it("finds a console command allocated before the head, and records the head without allocating", async () => {
+    const consoleSave = await policy.allocateCommand({
+      caller: GATEWAY, user: { uid: OWNER }, connectionId: "conn-1", taskId: "task-1", inputDigest: digest("input"), idempotencyKey: KEY1, lang: "0176", request: REQUEST, worker: "api-1",
+    });
+    expect(await resolve()).toEqual({ found: true, attempt: 1, ref: { protocol: "command", commandId: consoleSave.commandId }, source: "key" });
+    expect(heads.heads.size).toBe(0);
+    const out = await submit();
+    expect(out).toMatchObject({ headOutcome: "reused", attempt: 1, commandId: consoleSave.commandId, owned: false });
+    expect(commandStore.commands.size).toBe(1);
+    expect((await resolve()).source).toBe("head");
+  });
+
+  it("refuses connections the user can't use, before anything is read", async () => {
+    await denied(submit({ connectionId: "conn-other" }), "not-owner");
+    expect(commandStore.commands.size).toBe(0);
+  });
+});
+
+describe("legacy adoption", () => {
+  const legacy = () => policy.allocateInvocation({ caller: GATEWAY, user: { uid: OWNER }, connectionId: "conn-1", taskId: "task-1", inputDigest: digest("input"), idempotencyKey: KEY1 });
+
+  it("resolves a legacy invocation under attempt 1's key, creating nothing", async () => {
+    const inv = await legacy();
+    expect(await resolve()).toEqual({ found: true, attempt: 1, ref: { protocol: "legacy", invocationId: inv.invocationId }, source: "key" });
+    expect(heads.heads.size).toBe(0);
+    expect(commandStore.commands.size).toBe(0);
+  });
+
+  it("answers a submit with the legacy invocation, manufacturing no command", async () => {
+    const inv = await legacy();
+    const out = await submit();
+    expect(out).toEqual({ headOutcome: "reused", attempt: 1, adoptable: false, protocol: "legacy", invocationId: inv.invocationId, seq: inv.seq, reused: true, owned: false });
+    expect(commandStore.commands.size).toBe(0);
+    expect(await resolve()).toMatchObject({ source: "head", ref: { protocol: "legacy", invocationId: inv.invocationId } });
+  });
+
+  it("never advances past a legacy attempt", async () => {
+    await legacy();
+    await submit();
+    await denied(claim(1), "attempt-not-retryable", { status: "legacy" });
+    expect(commandStore.commands.size).toBe(0);
+    expect((await resolve()).attempt).toBe(1);
+  });
+
+  it("validates the legacy invocation for this save only", async () => {
+    const inv = await legacy();
+    expect(await validate({ protocol: "legacy", invocationId: inv.invocationId })).toEqual({ valid: true, protocol: "legacy", invocationId: inv.invocationId, attempt: 1 });
+    await denied(validate({ protocol: "legacy", invocationId: "inv-someone-else" }), "execution-mismatch");
+    await denied(validate({ protocol: "legacy", invocationId: inv.invocationId }, { inputDigest: digest("other") }), "execution-mismatch");
+    await denied(validate({ protocol: "legacy", invocationId: inv.invocationId }, { user: { uid: OTHER } }), "execution-mismatch");
+  });
+});
+
+describe("retry claims", () => {
+  it("claims attempt 2 from a cleanly failed attempt 1, in one step with its command", async () => {
+    const first = await submit();
+    settle(first.commandId, "failed", { outcomes: [["o1", "failed"]] });
+    const out = await claim(1);
+    expect(out).toMatchObject({ headOutcome: "new", attempt: 2, commandId: commandIdFor(OWNER, attemptKey(IDENTITY, 2)), owned: true });
+    expect(await resolve()).toMatchObject({ attempt: 2, ref: { protocol: "command", commandId: out.commandId }, source: "head" });
+  });
+
+  it("claims from a failed console save that predates the head", async () => {
+    const consoleSave = await policy.allocateCommand({
+      caller: GATEWAY, user: { uid: OWNER }, connectionId: "conn-1", taskId: "task-1", inputDigest: digest("input"), idempotencyKey: KEY1, lang: "0176", request: REQUEST, worker: "api-1",
+    });
+    settle(consoleSave.commandId, "failed");
+    expect(await claim(1)).toMatchObject({ headOutcome: "new", attempt: 2 });
+  });
+
+  it.each([
+    ["pending", "pending", {}],
+    ["completed", "completed", { outcomes: [["o1", "completed"]] }],
+    ["partial", "partial", { outcomes: [["o1", "completed"], ["o2", "failed"]] }],
+    ["uncertain", "uncertain", { outcomes: [["o1", "uncertain"]] }],
+    ["failed, but a repair settled an occurrence", "repaired", { outcomes: [["o1", "failed"]], ledger: [{ occurrenceId: "o1", status: "completed", prior: "failed" }] }],
+    ["failed, with a repair holding an occurrence", "repair-pending", { outcomes: [["o1", "failed"]], ledger: [{ occurrenceId: "o1", status: "pending", prior: "failed", repairId: "c:r" }] }],
+  ])("refuses a %s attempt as not retryable", async (_label, status, evidence: any) => {
+    const first = await submit();
+    const commandStatus = ["repaired", "repair-pending"].includes(status) ? "failed" : status;
+    settle(first.commandId, commandStatus, evidence);
+    await denied(claim(1), "attempt-not-retryable", { status });
+    expect(commandStore.commands.size).toBe(1);
+    expect((await resolve()).attempt).toBe(1);
+  });
+
+  it("gives concurrent claimants one winner; the others adopt its attempt", async () => {
+    const first = await submit();
+    settle(first.commandId, "failed");
+    const results = await Promise.all(Array.from({ length: 8 }, (_, i) => claim(1, { worker: `jobs-${i}` })));
+    expect(results.filter(r => r.headOutcome === "new")).toHaveLength(1);
+    expect(results.filter(r => r.headOutcome !== "new").every(r => r.attempt === 2 && r.owned === false)).toBe(true);
+    expect(new Set(results.map(r => r.commandId)).size).toBe(1);
+    expect(commandStore.commands.size).toBe(2);
+  });
+
+  it("refuses a claim from an attempt the head hasn't reached, and one for another save", async () => {
+    const first = await submit();
+    settle(first.commandId, "failed");
+    await denied(claim(2), "bad-request", { field: "fromAttempt" });
+    await denied(claim(1, { inputDigest: digest("other") }), "idempotency-key-reused");
+    await denied(policy.claimSaveRetry({ ...save({ identity: digest("none") }), fromAttempt: 1 }), "bad-request");
+  });
+});
+
+describe("principal isolation", () => {
+  it("keeps two users' heads for one identity apart", async () => {
+    await build();
+    const owner = await submit();
+    // OTHER can't use conn-1; their head is reached through a connection of theirs.
+    expect(await resolve({ user: { uid: OTHER } })).toEqual({ found: false });
+    const other = await submit({ user: { uid: OTHER }, connectionId: "conn-other" });
+    expect(other.commandId).not.toBe(owner.commandId);
+    expect(other.commandId).toBe(commandIdFor(OTHER, KEY1));
+    expect((await resolve()).ref.commandId).toBe(owner.commandId);
+    expect((await resolve({ user: { uid: OTHER } })).ref.commandId).toBe(other.commandId);
+  });
+
+  it("never validates another user's execution", async () => {
+    const owner = await submit();
+    await denied(validate({ protocol: "command", commandId: owner.commandId }, { user: { uid: OTHER } }), "execution-mismatch");
+  });
+
+  it("namespaces heads by installation", async () => {
+    await submit();
+    expect([...heads.heads.keys()]).toEqual([`graffiticode:${OWNER}:${IDENTITY}`]);
+  });
+});
+
+describe("validating an execution reference (read only)", () => {
+  it("accepts any attempt's command of this save for its user", async () => {
+    const first = await submit();
+    expect(await validate({ protocol: "command", commandId: first.commandId })).toEqual({ valid: true, protocol: "command", commandId: first.commandId, attempt: 1 });
+    settle(first.commandId, "failed");
+    const second = await claim(1);
+    expect(await validate({ protocol: "command", commandId: second.commandId })).toMatchObject({ valid: true, attempt: 2 });
+  });
+
+  it("refuses an execution of another save, or of no save, writing nothing", async () => {
+    const first = await submit();
+    const unrelated = await policy.allocateCommand({
+      caller: GATEWAY, user: { uid: OWNER }, connectionId: "conn-1", taskId: "task-1", inputDigest: digest("input"), idempotencyKey: "key-1", lang: "0176", request: REQUEST, worker: "api-1",
+    });
+    const before = { commands: commandStore.commands.size, heads: heads.heads.size };
+    await denied(validate({ protocol: "command", commandId: unrelated.commandId }), "execution-mismatch");
+    await denied(validate({ protocol: "command", commandId: first.commandId }, { identity: digest("other") }), "execution-mismatch");
+    await denied(validate({ protocol: "command", commandId: first.commandId }, { taskId: "task-2" }), "execution-mismatch");
+    await denied(validate({ protocol: "command", commandId: first.commandId }, { connectionId: "conn-2" }), "execution-mismatch");
+    await denied(validate({ protocol: "command", commandId: `c:${"0".repeat(64)}` }), "execution-mismatch");
+    await denied(validate({ protocol: "other" }), "bad-request");
+    expect({ commands: commandStore.commands.size, heads: heads.heads.size }).toEqual(before);
+  });
+});
+
+describe("the store's retry rule", () => {
+  it("allows only a failed original command whose every occurrence is failed and unheld", () => {
+    const failed = { kind: "command", status: "failed" };
+    expect(retryRefusal(failed, new Map())).toBeNull();
+    expect(retryRefusal(failed, new Map([["s1:o1", { current: "failed", heldBy: null }]]))).toBeNull();
+    expect(retryRefusal({ ...failed, kind: "repair" }, new Map())).toBe("repair");
+    expect(retryRefusal(null, new Map())).toBe("missing");
+  });
+
+  it("is refused as a SaveHeadRefused at the store", async () => {
+    await expect(heads.claimRetry({ uid: OWNER, identity: IDENTITY, fromAttempt: 1, allocation: {} })).rejects.toBeInstanceOf(SaveHeadRefused);
+  });
+
+  it("leaves leases as allocation sets them", async () => {
+    const out = await submit();
+    expect(out.leaseExpiresAt).toBe(T0 + COMMAND_LEASE_MS);
+  });
+});
+
+describe("same-save adoption at the store (scope and deadline)", () => {
+  const SERVICE_A = { scope: { serviceJobId: "job-a" }, scopeDigest: digest("scope-a"), deadline: "2026-12-10T13:00:00.000Z", issuer: "jobs-run@graffiticode-app.iam.gserviceaccount.com" };
+  const SERVICE_B = { ...SERVICE_A, scope: { serviceJobId: "job-b" }, scopeDigest: digest("scope-b") };
+  const allocation = (over: Record<string, unknown> = {}) => ({
+    connectionId: "conn-1", taskId: "task-1", inputDigest: digest("input"), lang: "0176", request: REQUEST, worker: "jobs-1", now: T0, ...over,
+  });
+  const storeSubmit = (over = {}, uid = OWNER) => heads.submit({ uid, identity: IDENTITY, allocation: allocation(over) });
+
+  it("answers another job's scope, or an unscoped save, as adoptable, carrying the winner's execution", async () => {
+    const winner = await storeSubmit({ service: SERVICE_A });
+    expect(winner).toMatchObject({ kind: "new", attempt: 1 });
+    const otherJob = await storeSubmit({ service: SERVICE_B });
+    expect(otherJob).toMatchObject({ kind: "adoptable", attempt: 1, protocol: "command" });
+    expect(otherJob.command.commandId).toBe(winner.command.commandId);
+    expect(await storeSubmit({})).toMatchObject({ kind: "adoptable", attempt: 1 });
+    expect(await storeSubmit({ service: { ...SERVICE_A, deadline: "2026-12-10T14:00:00.000Z" } })).toMatchObject({ kind: "adoptable" });
+    expect(await storeSubmit({ service: SERVICE_A })).toMatchObject({ kind: "reused" });
+    expect(commandStore.commands.size).toBe(1);
+  });
+
+  it("adopts a scoped job's attempt from an unscoped console save the other way round", async () => {
+    await storeSubmit({});
+    expect(await storeSubmit({ service: SERVICE_A })).toMatchObject({ kind: "adoptable", attempt: 1 });
+  });
+
+  it("refuses another save even when only the input differs, writing nothing", async () => {
+    await storeSubmit({ service: SERVICE_A });
+    await expect(storeSubmit({ service: SERVICE_A, inputDigest: digest("other") })).rejects.toMatchObject({ reason: "idempotency-key-reused" });
+    expect(commandStore.commands.size).toBe(1);
+  });
+
+  it("writes nothing when a new attempt is refused (a passed deadline)", async () => {
+    await expect(storeSubmit({ service: SERVICE_A, refuseNew: { reason: "admission-deadline-passed" } })).rejects.toMatchObject({ reason: "admission-deadline-passed" });
+    expect(heads.heads.size).toBe(0);
+    expect(commandStore.commands.size).toBe(0);
+    expect(invocationStore.keyRecord(OWNER, KEY1)).toBeNull();
+  });
+
+  it("gives concurrent first submits one command and one head", async () => {
+    const results = await Promise.all(Array.from({ length: 8 }, (_, i) => storeSubmit({ worker: `jobs-${i}`, service: i % 2 ? SERVICE_A : SERVICE_B })));
+    expect(results.filter(r => r.kind === "new")).toHaveLength(1);
+    expect(new Set(results.map(r => r.command.commandId)).size).toBe(1);
+    expect(commandStore.commands.size).toBe(1);
+    expect(heads.heads.size).toBe(1);
+  });
+});

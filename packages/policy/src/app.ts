@@ -10,6 +10,12 @@
 //   POST /v1/commands/:id/repairs gateway + user  { idempotencyKey, occurrences?, worker }  a repair of the command (B6)
 //   POST /v1/commands/:id/lease gateway  { worker, generation, takeOver?, recording?, repairs? }  renew, or take over once expired
 //   GET  /v1/commands/:id gateway (+ user, who must own it)  the command's summary
+//   Save heads (M1/W6), gateway + user, refused save-heads-disabled until SAVE_HEADS=on:
+//   GET  /v1/save-heads/:identity            the head, or attempt 1's key -> { found, attempt?, ref?, source? }
+//   POST /v1/save-heads/:identity/attempts   as /v1/commands/scoped, no key -> attempt 1, or the attempt there
+//                                            { headOutcome: new | reused | adoptable, attempt, adoptable, … }
+//   POST /v1/save-heads/:identity/retries    { fromAttempt, … }  attempt n + 1, from a cleanly failed n
+//   POST /v1/save-heads/:identity/validate-execution { connectionId, taskId, inputDigest, ref }  read only
 //   Owner writes and bookkeeping, gateway only, each with { generation, … } (fenced):
 //   PUT  /v1/commands/:id/models/:stage   { text, revision?, tagUrl? }   installed once
 //   PUT  /v1/commands/:id/inputs/:stage   { text }                       installed once
@@ -329,6 +335,67 @@ export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, p
     const { worker, generation, takeOver = false, recording = 0, repairs = 0, scopes = 0, installations: knows = 0, serviceScopes = 0 } = req.body ?? {};
     res.set("Cache-Control", "no-store");
     await decide(res, () => policy.leaseCommand({ caller, commandId: req.params.id, worker, generation, takeOver, recording, repairs, scopes, installations: knows, serviceScopes }));
+  }));
+  // Save heads (M1/W6, docs/m1-w6-service-worker-design.md §6), each for the
+  // user the token proves, in the attested installation. Refused
+  // `save-heads-disabled` until SAVE_HEADS is on. Submit and retry take what
+  // POST /commands/scoped takes but the idempotency key, which is the
+  // attempt's; a scope here is accepted on the same terms (no older Policy
+  // has these routes, so none can drop it).
+  const saveHeadAllocation = (op: "submit" | "retry") => buildHttpHandler(async (req, res) => {
+    const caller = await authorize("commands")(req);
+    const u = await user(req);
+    const {
+      connectionId = null, taskId, inputDigest, lang, request, worker, scopes = 0, installations: knows = 0,
+      serviceScope = undefined, deadline = undefined, serviceScopes = 0, dispatch = undefined, fromAttempt = undefined
+    } = req.body ?? {};
+    res.set("Cache-Control", "no-store");
+    await decide(res, async () => {
+      const { installation } = await gatewayInstallation(req, caller, "save-head");
+      const args = {
+        caller,
+        user: u,
+        identity: req.params.identity,
+        connectionId,
+        taskId,
+        inputDigest,
+        lang,
+        request,
+        worker,
+        scopes,
+        installation,
+        installations: knows,
+        serviceScope,
+        deadline,
+        serviceScopes,
+        dispatch,
+        callerHeader: req.get(CALLER_HEADER) ?? undefined,
+        gatewayRequestId: req.get(GATEWAY_REQUEST_HEADER) ?? undefined,
+        preview: req.get(PREVIEW_CONTEXT_HEADER) !== undefined,
+      };
+      return op === "submit" ? policy.submitSave(args) : policy.claimSaveRetry({ ...args, fromAttempt });
+    });
+  });
+  router.get("/save-heads/:identity", buildHttpHandler(async (req, res) => {
+    const caller = await authorize("commands")(req);
+    const u = await user(req);
+    res.set("Cache-Control", "no-store");
+    await decide(res, async () => {
+      const { installation } = await gatewayInstallation(req, caller, "save-head");
+      return policy.resolveSave({ caller, user: u, identity: req.params.identity, installation });
+    });
+  }));
+  router.post("/save-heads/:identity/attempts", saveHeadAllocation("submit"));
+  router.post("/save-heads/:identity/retries", saveHeadAllocation("retry"));
+  router.post("/save-heads/:identity/validate-execution", buildHttpHandler(async (req, res) => {
+    const caller = await authorize("commands")(req);
+    const u = await user(req);
+    const { connectionId, taskId, inputDigest, ref } = req.body ?? {};
+    res.set("Cache-Control", "no-store");
+    await decide(res, async () => {
+      const { installation } = await gatewayInstallation(req, caller, "save-head-validate");
+      return policy.validateSaveExecution({ caller, user: u, identity: req.params.identity, connectionId, taskId, inputDigest, ref, installation });
+    });
   }));
   router.get("/commands/:id", buildHttpHandler(async (req, res) => {
     const caller = await authorize("commands")(req);

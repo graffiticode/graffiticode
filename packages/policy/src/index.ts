@@ -9,7 +9,8 @@ export { createAudit, createPseudonymizer, validateAuditRecord, requestContextMi
 export { createCallerIdentity, buildGoogleIdTokenVerifier } from "./caller.js";
 export { createPolicyApp, verifyUserWithRetry, authUnreachable, withTimeout } from "./app.js";
 export { createKmsSigner, derToJose } from "./kms.js";
-export { createFirestoreConnectionStore, createFirestoreInvocationStore, createFirestorePublicationStore, createFirestoreGrantStore, createFirestoreCommandStore, createFirestoreCommandBackend } from "./firestore.js";
+export { createFirestoreConnectionStore, createFirestoreInvocationStore, createFirestorePublicationStore, createFirestoreGrantStore, createFirestoreCommandStore, createFirestoreCommandBackend, allocateCommandIn } from "./firestore.js";
+export { createMemorySaveHeadStore, createFirestoreSaveHeadStore, SaveHeadRefused, attemptKey, attemptOfKey, saveHeadId, sameSave, retryRefusal, SAVE_IDENTITY_RE, MAX_SAVE_ATTEMPT } from "./save-heads.js";
 export { createCommandRecords, declaresItemScope, capturePayloadDigest, createMemoryCommandBackend, runtimeOccurrenceId, observationId, RUNTIME_PREFIX, repairGate, canonicalStages } from "./command-records.js";
 export { aggregateStatus, outcomeFromReceipt, OPERATION_OUTCOMES } from "./command-outcomes.js";
 export { createMemoryCommandStore, CommandRefused, commandIdFor, commandIdIn, commandSummary, ownerRefusal, ownableBy, requestProblem, COMMAND_LEASE_MS, MAX_PAYLOAD_BYTES, COMMAND_ID_RE } from "./commands.js";
@@ -20,7 +21,7 @@ export { createFirestoreApprovals, createFirestoreLeaseFence } from "./revisions
 export { createConnectionManager } from "./manage.js";
 export { createBrokerAdminClient, BrokerConflict } from "./broker-admin.js";
 export { buildPolicyRequest, PolicyRefused } from "./client.js";
-export { requireEnv, parseCallers, parseSystemConnections, refuseRemovedSettings, REMOVED_SETTINGS, parseMinContractVersion, parsePositiveInt, parseServiceScopes, parseSystemSigningLimits, auditSink, createIdTokenSource } from "./config.js";
+export { requireEnv, parseCallers, parseSystemConnections, refuseRemovedSettings, REMOVED_SETTINGS, parseMinContractVersion, parsePositiveInt, parseServiceScopes, parseSaveHeads, parseSystemSigningLimits, auditSink, createIdTokenSource } from "./config.js";
 export { createTokenBucket, DEFAULT_SYSTEM_SIGNING } from "./rate-limit.js";
 export { createFirestoreHolds, createMemoryHolds, decideAct, actProblem, HOLD_MARGIN_MS, HOLD_REASON_RE, HOLD_NOTE_MAX, ACT_ID_RE } from "./holds.js";
 export { CALLER_HEADER, INSTALLATION_HEADER, PREVIEW_CONTEXT_HEADER, INSTALLATION_REGISTRY_ENV, createInstallations, checkGraffiticodeItemAuthority, itemAuthoritiesFrom, loadInstallationRegistry, checkRegistryCallers } from "./installations.js";
