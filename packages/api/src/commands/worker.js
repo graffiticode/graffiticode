@@ -109,8 +109,17 @@ export const buildCommandWorker = ({
   policy, taskStorer, language, artifactStorer, worker, renewEveryMs = LEASE_RENEW_MS, faults = null,
   setInterval: every = setInterval, clearInterval: stopEvery = clearInterval,
   log = line => console.log(line),
-}) => async ({ commandId, generation }) => {
+}) => async ({ commandId, generation, turn = null }) => {
   let lost = null;
+  // D-4's bounded wake turn (commands/wake-tasks.js): past its soft stop, the
+  // run starts no new stage, model, preflight or publication, and renews no
+  // lease. It is left pending (ResumeLater), and the sweeper continues it
+  // once the lease Policy recorded has expired. A call already in flight
+  // finishes, and its outcome is recorded under this generation.
+  const turnEnded = () => Boolean(turn?.softStopped?.());
+  const checkTurn = where => {
+    if (turnEnded()) throw new ResumeLater(`the wake turn reached its soft stop before ${where}`);
+  };
   const owned = async step => {
     if (lost) throw new OwnershipLost(lost);
     try {
@@ -157,6 +166,7 @@ export const buildCommandWorker = ({
   const renewal = stopRenewal
     ? null
     : every(() => {
+      if (turnEnded()) return;
       policy.lease({ commandId, worker, generation }).catch(e => {
         lost = lost ?? (e?.reason ?? "renewal-failed");
         log(`WARN command ${commandId}: lease not renewed (${lost})`);
@@ -165,6 +175,7 @@ export const buildCommandWorker = ({
   renewal?.unref?.();
   const ids = { commandId, generation };
   try {
+    checkTurn("the run");
     let state = await owned(() => policy.read({ commandId, what: "state" }));
     if (state.status === "pending") {
       const repair = state.kind === "repair";
@@ -181,6 +192,7 @@ export const buildCommandWorker = ({
       state = await owned(() => policy.read({ commandId, what: "state" }));
     }
     if (state.publication?.state === "due") {
+      checkTurn("publication");
       await publish({ state, ids, owned });
       state = await owned(() => policy.read({ commandId, what: "state" }));
     }
@@ -213,6 +225,9 @@ export const buildCommandWorker = ({
       const stage = `s${index}`;
       const baseUrl = await language.baseUrlFor(task.lang);
       if (!installed.has(stage)) {
+        // Each new call is checked against the turn just before it is sent,
+        // after whatever was awaited before it.
+        checkTurn(`${stage}'s model`);
         const out = await language.model({ lang: task.lang, code: task.code, baseUrl });
         // No answer: try again later (the command stays pending, and recovery
         // continues it). A compile error is the program's: nothing runs.
@@ -235,6 +250,7 @@ export const buildCommandWorker = ({
         await step(() => policy.installModel({ commandId: id, generation: g, stage, text: JSON.stringify(out.model), revision: out.revision ?? null }));
       }
       let out;
+      checkTurn(`${stage}'s preflight`);
       try {
         out = await language.preflight({ baseUrl, lang: task.lang, stage, code: task.code });
       } catch (e) {
@@ -427,6 +443,7 @@ export const buildCommandWorker = ({
       if (!admitted.intents.length) {
         // One line per call to a stage's service, naming the command: the
         // B6 drive's evidence that a recorded stage was never run again.
+        checkTurn(stage);
         log(`command ${id}: call interpret ${stage} L${admitted.lang} at ${admitted.tagUrl}`);
         const answer = await language.interpret({ lang: admitted.lang, model, input, mode: "evaluate", baseUrl: admitted.tagUrl });
         // A stage with no effects is safe to ask again: a lost answer leaves
@@ -445,6 +462,7 @@ export const buildCommandWorker = ({
       }
       // The input is pinned before the first effect, once: a resumed run
       // starts from the input the first run pinned, never a new one.
+      checkTurn(stage);
       const pinned = await step(() => policy.installInput({ commandId: id, generation: g, stage, text: JSON.stringify(input) }));
       let sessionToken;
       try {
@@ -459,6 +477,9 @@ export const buildCommandWorker = ({
         await failWith({ stage, reason: registered(e.reason) ?? SESSION_REFUSED_REASON, phase: "session" });
         return stop();
       }
+      // Checked again after the session's acquisition: the stop may have
+      // passed while it was awaited.
+      checkTurn(`${stage}'s start`);
       log(`command ${id}: call start ${stage} L${admitted.lang} at ${admitted.tagUrl}${recorded ? " (repair, with its recorded occurrences)" : ""}`);
       let answer = await language.start({ lang: admitted.lang, model, input: JSON.parse(pinned.text), commandSession: sessionToken, stage, baseUrl: admitted.tagUrl, ...(recorded ? { recorded: recorded(stage) } : {}) });
       // The drive's faults (faults.js), never set in production: the writes

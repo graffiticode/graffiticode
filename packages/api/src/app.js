@@ -18,11 +18,13 @@ import { buildCommandWorker } from "./commands/worker.js";
 import { parseCommandFaults } from "./commands/faults.js";
 import { buildCommandRouter } from "./routes/command.js";
 import { buildSweep, buildSweepAuthorizer, parseSweepConfig } from "./commands/sweep.js";
+import { buildWakeEnqueuer, buildWakeHandler, wakeDeliveryFor, WAKE_ROUTE } from "./commands/wake-tasks.js";
+import { parseNonblocking } from "./commands/dispatch-deferred.js";
 import { buildCommandEnvelope } from "./commands/dispatch.js";
 import { buildEligibility, buildChainEligibility, buildCompileEnvelope, buildCommandBridge, scopesEnabled } from "./commands/bridge.js";
 import { buildGetData as buildRouteGetData } from "./routes/data.js";
 import { buildGoogleIdTokenVerifier } from "@graffiticode/common/caller";
-import { OAuth2Client } from "google-auth-library";
+import { GoogleAuth, OAuth2Client } from "google-auth-library";
 import { buildDataApi } from "./data.js";
 import { createApiAudit } from "./audit.js";
 import { buildCallerIdentity } from "./caller-identity.js";
@@ -225,6 +227,30 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
         return { policy: policyCommands, run, worker, materialize };
       })()
     : null;
+  // D-4's wake delivery (commands/wake-tasks.js; design §7): all of WAKE_*,
+  // or none, read once. NONBLOCKING_COMMANDS=on needs it, so a deferred
+  // command is never left to an in-process hint after its answer.
+  const wakeConfig = wakeDeliveryFor({ env: process.env, nonblocking: Boolean(commandWorker) && parseNonblocking(process.env) });
+  const enqueueWake = commandWorker && wakeConfig
+    ? (() => {
+        const auth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/cloud-platform"] });
+        return buildWakeEnqueuer({ config: wakeConfig, accessToken: async () => (await auth.getAccessToken()) ?? "" });
+      })()
+    : null;
+  if (commandWorker && wakeConfig) {
+    // Cloud Tasks, with the invoker's ID token, before user authentication,
+    // as the sweep below. Not under the request's budget: the turn has its own.
+    const authorized = buildSweepAuthorizer({ verifyIdToken: buildGoogleIdTokenVerifier({ OAuth2Client }), audience: wakeConfig.audience, callers: [wakeConfig.invoker] });
+    const handler = buildWakeHandler({ authorized, policy: commandWorker.policy, run: commandWorker.run, worker: commandWorker.worker });
+    app.post(WAKE_ROUTE, async (req, res) => {
+      try {
+        await handler(req, res);
+      } catch (e) {
+        console.log(`ERROR command wake: ${redactText(e?.message)}`);
+        if (!res.headersSent) res.status(503).json({ status: "error", error: { code: 503, message: "wake failed; the sweeper continues" }, data: null });
+      }
+    });
+  }
   // Recovery of abandoned commands (B5 §7): Cloud Scheduler, with its own ID
   // token, before user authentication (its token isn't a user's). Mounted only
   // with SWEEP_AUDIENCE and SWEEP_CALLERS.
@@ -267,7 +293,7 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
     // D2a: a legacy key on /command is served by the legacy compile path.
     const getData = buildRouteGetData({ taskStorer, compileStorer, dataApi });
     const legacy = ({ auth, authToken, id, connectionId, idempotencyKey }) => getData({ auth, authToken, ids: [id], connectionId, idempotencyKey });
-    app.use("/command", buildCommandRouter({ taskStorer, policy: commandWorker.policy, run: commandWorker.run, worker: commandWorker.worker, legacy, eligible, materialize: commandWorker.materialize }));
+    app.use("/command", buildCommandRouter({ taskStorer, policy: commandWorker.policy, run: commandWorker.run, worker: commandWorker.worker, legacy, eligible, materialize: commandWorker.materialize, enqueueWake }));
   }
   app.use("/config", routes.configHandler);
   app.use("/data", routes.data({ taskStorer, compileStorer, dataApi, signingLimiter }));
