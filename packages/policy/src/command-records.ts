@@ -44,7 +44,7 @@
 //   installation, "items", item] (I2.2).
 
 import { createHash } from "node:crypto";
-import { CommandRefused, MAX_PAYLOAD_BYTES, ownerRefusal } from "./commands.js";
+import { CommandRefused, MAX_PAYLOAD_BYTES, SAVE_ATTEMPT_KEY_RE, ownerRefusal } from "./commands.js";
 import { protectedFunctionsForLang, credentialOf } from "@graffiticode/common/protected-registry";
 import { canonicalDigest } from "@graffiticode/common/canonical";
 import { aggregateStatus, outcomeFromReceipt } from "./command-outcomes.js";
@@ -147,6 +147,10 @@ export const repairGate = (original, selection = []) => {
   if (!original) return "command-not-found";
   if ((original.kind ?? "command") !== "command") return "not-original";
   if (original.status === "pending") return "command-pending";
+  // M1/W6: a save's attempt that a retry claim superseded (save-heads.ts) is
+  // never repaired. The claim and a repair's admission both write the
+  // original, so one of them sees the other.
+  if (original.supersededBy) return "command-superseded";
   const admission = original.admission;
   if (original.phase !== "admitted" || !admission) return "not-admitted";
   const stages = Object.entries(admission.stages ?? {}) as [string, { intents?: unknown[], replay?: number }][];
@@ -854,6 +858,13 @@ export const createCommandRecords = ({ backend, now = () => Date.now() }) => {
         if (st?.current !== "failed") throw new CommandRefused("not-eligible", { stage, occurrenceId });
         claims.push(st);
       }
+      // M1/W6: a save attempt's admitted repair is recorded on the original,
+      // in this transaction, so a save head's retry claim, which reads and
+      // writes the original too, either sees it (and refuses while it runs)
+      // or commits first, marking the original superseded (refused above).
+      // No other command can be superseded, so no other is written here.
+      const admitted = original.admittedRepairs ?? [];
+      if (SAVE_ATTEMPT_KEY_RE.test(original.idempotencyKey ?? "") && !admitted.includes(commandId)) tx.set(cmdPath(original.commandId), { ...original, admittedRepairs: [...admitted, commandId], updatedAt: at() });
       for (const st of claims) {
         const prior = st.entry;
         tx.set(sub(command.repairOf, "ledger", docKey(st.stage, st.occurrenceId)), {

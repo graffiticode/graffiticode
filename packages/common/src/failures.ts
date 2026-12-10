@@ -136,6 +136,9 @@ export const REASON_CATEGORIES: Readonly<Record<string, FailureCategory>> = Obje
     "command-pending", "not-selected", "binding-mismatch", "occurrence-not-claimed",
     // A repair pinning an input other than the stage's canonical one.
     "input-conflict",
+    // M1/W6: an original a save head's retry claim has superseded. Its save
+    // moved on to a later attempt, so repairing it could write twice.
+    "command-superseded",
   ]),
   ...cat("malformed", ["not-original", "kind-mismatch"]),
   // B6 slice 4, the api's repair and materialize routes: repairs off for the

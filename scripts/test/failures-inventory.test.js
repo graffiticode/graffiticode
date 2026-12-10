@@ -25,6 +25,7 @@ const FORMS = [
   /\bartifactNotStored\(\{ error: "([a-z0-9-]+)"/g, // api: artifactNotStored({ error: "code", … })
   /\brefuseChain\([^;]*?, "([a-z0-9-]+)"/g, // api: refuseChain(message, "code", stage?) (chain admission, W4)
   /\bnew CommandRefused\("([a-z0-9-]+)"/g, // policy: command records (B5)
+  /\bnew SaveHeadRefused\("([a-z0-9-]+)"/g, // policy: save heads (M1/W6)
   /\bnew NotWritten\("([a-z0-9-]+)"/g, // broker: a write that wrote nothing, with its reason (C5, gcs.js)
   /\brefused\(res, [^;]*?"([a-z0-9-]+)"(?: : "([a-z0-9-]+)")?\);/g, // api: refused(res, status, "reason") (/command, B5)
   /\bconst [A-Z_]+_REASON = "([a-z0-9-]+)";/g, // api: a named fallback reason (PREFLIGHT_REFUSED_REASON, error handling 1c)
@@ -54,6 +55,8 @@ const NOT_REFUSALS = new Set(["canary-during-maintenance", "system-preview", "pu
   "legacy-key", "takeover",
   // Repairs (B6): a repair admitted, and a verdict recorded in the ledger.
   "repair", "reconciled",
+  // Save heads (M1/W6): an execution reference validated for a save.
+  "validated",
   // GET /model (console plan B): a completed inspection that has no model to show, a 200 with
   // available: false. Nothing was refused; a request that fails is an error envelope.
   "model-inspection-unsupported"]);

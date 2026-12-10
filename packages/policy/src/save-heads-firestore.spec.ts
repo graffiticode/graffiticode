@@ -11,6 +11,8 @@ import {
   createFirestoreSaveHeadStore,
   createFirestoreCommandStore,
   createFirestoreInvocationStore,
+  createFirestoreCommandBackend,
+  createCommandRecords,
   attemptKey,
   commandIdFor,
   commandIdIn,
@@ -29,6 +31,7 @@ run("save heads in Firestore", () => {
   let heads;
   let commands;
   let invocations;
+  let records;
   let uid;
   let identity;
   beforeAll(() => {
@@ -37,6 +40,8 @@ run("save heads in Firestore", () => {
     heads = createFirestoreSaveHeadStore(db, { now: () => T0 });
     commands = createFirestoreCommandStore(db);
     invocations = createFirestoreInvocationStore(db);
+    // Inside the first lease, so a repair's owner may admit it.
+    records = createCommandRecords({ backend: createFirestoreCommandBackend(db), now: () => T0 + 1000 });
   });
   // Each test its own user and save, so tests never see each other's records.
   beforeEach(() => {
@@ -144,5 +149,79 @@ run("save heads in Firestore", () => {
     expect(elsewhere.command.commandId).toBe(commandIdIn("acme", uid, attemptKey(identity, 1)));
     expect(await headDoc(uid, "acme")).toMatchObject({ installation: "acme", attempt: 1 });
     expect((await headDoc()).ref.commandId).toBe(mine.command.commandId);
+  });
+
+  // The P1 exclusion: a retry claim and a repair's admission both write the
+  // predecessor, so a repair of attempt n and attempt n + 1 never both run.
+  describe("retry claims exclude repairs of the predecessor", () => {
+    const ADMISSION = { stages: { s1: { intents: [{ id: "save", fn: "save-to-itembank", op: "learnosity.write-items", occurrences: ["o1"] }], replay: 1 } }, recording: 1 };
+    const failedRepairable = async () => {
+      const first = await submit();
+      await fail(first.command.commandId, { outcomes: [["o1", "failed"]] });
+      await db.collection("commands").doc(first.command.commandId).update({
+        phase: "admitted", admission: ADMISSION, stages: { s1: { state: "ran", expansion: "closed", pinnedInput: digest("pinned") } },
+      });
+      return first.command;
+    };
+    const allocateRepairOf = async originalId => (await commands.allocate({
+      uid,
+      connectionId: "conn-1",
+      taskId: "task-1",
+      inputDigest: digest("input"),
+      idempotencyKey: `repair-${randomUUID()}`,
+      lang: "0176",
+      request: "{}",
+      worker: "api-r",
+      now: T0,
+      repair: { repairOf: originalId, selection: [{ stage: "s1", occurrenceId: "o1" }] },
+    })).command;
+    const admit = repair => records.claimRepair({ commandId: repair.commandId, generation: 1, admission: ADMISSION });
+    const ledgerOf = async id => (await db.collection("commands").doc(id).collection("ledger").get()).docs.map(d => d.data());
+
+    it("claim first: a repair allocated before the claim is refused at admission", async () => {
+      const first = await failedRepairable();
+      const repair = await allocateRepairOf(first.commandId);
+      const second = await claim(1);
+      expect(second).toMatchObject({ kind: "new", attempt: 2 });
+      expect((await commands.get(first.commandId)).supersededBy).toMatchObject({ commandId: second.command.commandId, attempt: 2 });
+      await expect(admit(repair)).rejects.toMatchObject({ reason: "command-superseded" });
+      expect((await commands.get(repair.commandId)).phase).not.toBe("admitted");
+      expect(await ledgerOf(first.commandId)).toEqual([]);
+    });
+
+    it("repair first: an admitted repair blocks the claim until it has finished cleanly failed", async () => {
+      const first = await failedRepairable();
+      const repair = await allocateRepairOf(first.commandId);
+      await admit(repair);
+      expect((await commands.get(first.commandId)).admittedRepairs).toEqual([repair.commandId]);
+      await expect(claim(1)).rejects.toMatchObject({ reason: "attempt-not-retryable", detail: { status: "repair-pending" } });
+      expect((await headDoc()).attempt).toBe(1);
+      expect((await commands.get(first.commandId)).supersededBy).toBeUndefined();
+      await db.collection("commands").doc(repair.commandId).update({ status: "failed" });
+      await db.collection("commands").doc(first.commandId).collection("ledger").doc("s1:o1").update({ status: "failed" });
+      expect(await claim(1)).toMatchObject({ kind: "new", attempt: 2 });
+    });
+
+    it("concurrently: exactly one of the claim and the admission wins", async () => {
+      for (let i = 0; i < 6; i++) {
+        uid = `0xu${randomUUID().replace(/-/g, "")}`;
+        identity = digest(randomUUID());
+        const first = await failedRepairable();
+        const repair = await allocateRepairOf(first.commandId);
+        const [claimed, admitted] = i % 2
+          ? await Promise.allSettled([claim(1), admit(repair)])
+          : (await Promise.allSettled([admit(repair), claim(1)])).reverse();
+        const wins = [claimed.status === "fulfilled", admitted.status === "fulfilled"];
+        expect(wins.filter(Boolean)).toHaveLength(1);
+        const original = await commands.get(first.commandId);
+        if (wins[0]) {
+          expect(original.supersededBy).toBeDefined();
+          expect(await ledgerOf(first.commandId)).toEqual([]);
+        } else {
+          expect(original.admittedRepairs).toEqual([repair.commandId]);
+          expect((await headDoc()).attempt).toBe(1);
+        }
+      }
+    }, 60_000);
   });
 });

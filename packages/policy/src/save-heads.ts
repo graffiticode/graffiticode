@@ -46,7 +46,14 @@
 //     is written.
 //
 // A retry is claimed only from a command whose every occurrence is `failed`
-// now, with no repair holding any of them, and whose own status is `failed`.
+// now, with no repair holding any of them, no admitted repair still running,
+// and whose own status is `failed`. The claim marks it `supersededBy` the
+// next attempt, in the same transaction, and repair admission
+// (command-records.ts claimRepair, repairGate) refuses a superseded original
+// and records itself on the original (`admittedRepairs`). Both write the
+// original, so whichever commits second sees the other: a repair admitted
+// first blocks the claim until it finishes; a claim first refuses every
+// repair of it, including one allocated before the claim.
 // Anything else is `attempt-not-retryable` (its detail names the status): a
 // partial or uncertain attempt goes to repair or reconciliation, a pending
 // one is still running, and a legacy attempt is never advanced past.
@@ -92,6 +99,7 @@ export const sameSave = (a, b) => a.connectionId === b.connectionId && a.taskId 
 export const retryRefusal = (command, states: Map<string, { current: string | null, heldBy: string | null }>) => {
   if (!command) return "missing";
   if (command.kind === "repair") return "repair";
+  if (command.supersededBy) return "superseded";
   if (command.status !== "failed") return command.status;
   for (const st of states.values()) {
     if (st.heldBy) return "repair-pending";
@@ -109,7 +117,9 @@ const refOf = hit => (hit.protocol === "legacy" ? { protocol: "legacy", invocati
 //   getStates(commandId) -> Map (currentOccurrenceStates)
 //   allocate(allocation with idempotencyKey) -> commands.allocate's answer
 //   setHead(head)
-// Every read comes before setHead, the only write besides allocate's own.
+//   supersede(commandId, supersededBy)   the predecessor, marked
+// Every read comes before setHead and supersede, the only writes besides
+// allocate's own.
 const flows = ({ installation, uid, identity, now }) => {
   const head = (attempt, key, hit, binding, at) => ({
     installation,
@@ -184,6 +194,11 @@ const flows = ({ installation, uid, identity, now }) => {
       const command = await ops.getCommand(hit.commandId);
       const refusal = retryRefusal(command, command ? await ops.getStates(hit.commandId) : new Map());
       if (refusal) throw new SaveHeadRefused("attempt-not-retryable", { status: refusal });
+      // An admitted repair still running could still write this attempt's
+      // occurrences: the claim waits for it.
+      for (const repairId of command.admittedRepairs ?? []) {
+        if ((await ops.getCommand(repairId))?.status === "pending") throw new SaveHeadRefused("attempt-not-retryable", { status: "repair-pending" });
+      }
       const next = fromAttempt + 1;
       if (next > MAX_SAVE_ATTEMPT) throw new SaveHeadRefused("attempt-not-retryable", { status: "attempts-exhausted" });
       const key = attemptKey(identity, next);
@@ -191,11 +206,13 @@ const flows = ({ installation, uid, identity, now }) => {
       if (nextHit) {
         const answer = await existing(ops, next, nextHit, binding);
         ops.setHead(head(next, key, nextHit, binding, current.createdAt));
+        ops.supersede(hit.commandId, { ...refOf(nextHit), attempt: next, at: new Date(now).toISOString() });
         return answer;
       }
       const allocated = await ops.allocate({ ...allocation, idempotencyKey: key });
       const answer = created(next, allocated);
       ops.setHead(head(next, key, { protocol: "command", commandId: answer.command.commandId }, binding, current.createdAt));
+      ops.supersede(hit.commandId, { commandId: answer.command.commandId, attempt: next, at: new Date(now).toISOString() });
       return answer;
     },
   };
@@ -205,9 +222,10 @@ const keyHit = hit => (hit
   ? { binding: hit.binding, protocol: hit.protocol ?? "legacy", invocationId: hit.invocationId ?? hit.invocation?.invocationId, seq: hit.seq ?? hit.invocation?.seq, commandId: hit.commandId }
   : null);
 
-// Memory: over the memory invocation and command stores (and, for retry
-// claims, the memory command backend's records). One operation runs at a
-// time, as a transaction would.
+// Memory: over the memory invocation and command stores, and the memory
+// command backend's records. One operation runs at a time, as a
+// transaction would, on the backend's own queue when there is one, so a
+// repair's admission (a backend transaction) never interleaves with it.
 export const createMemorySaveHeadStore = ({ invocationStore, commandStore, backend = null, now = () => Date.now() }) => {
   const heads = new Map();
   let queue: Promise<unknown> = Promise.resolve();
@@ -227,8 +245,14 @@ export const createMemorySaveHeadStore = ({ invocationStore, commandStore, backe
       }),
       allocate: allocation => commandStore.allocate({ ...allocation, uid, installation }),
       setHead: head => heads.set(id, structuredClone(head)),
+      supersede: (commandId, supersededBy) => {
+        const command = commandStore.commands.get(commandId);
+        commandStore.commands.set(commandId, { ...command, supersededBy, updatedAt: new Date(now()).toISOString() });
+      },
     };
-    const result = queue.then(() => fn(flows({ installation, uid, identity, now: now() }), ops));
+    const op = () => fn(flows({ installation, uid, identity, now: now() }), ops);
+    if (backend) return backend.transaction(op);
+    const result = queue.then(op);
     queue = result.catch(() => {});
     return result;
   };
@@ -272,10 +296,11 @@ export const createFirestoreSaveHeadStore = (db, { now = () => Date.now() } = {}
         },
         allocate: allocation => allocateCommandIn(db, tx, { ...allocation, uid, installation }),
         // Written last: every read, the allocation's included, comes first.
-        setHead: head => pending.push(head),
+        setHead: head => pending.push(() => tx.set(headRef(id), head)),
+        supersede: (commandId, supersededBy) => pending.push(() => tx.update(commandRef(commandId), { supersededBy, updatedAt: new Date(now()).toISOString() })),
       };
       const out = await fn(flows({ installation, uid, identity, now: now() }), ops);
-      for (const head of pending) tx.set(headRef(id), head);
+      for (const write of pending) write();
       return out;
     }, readOnly ? { readOnly: true } : undefined);
   };

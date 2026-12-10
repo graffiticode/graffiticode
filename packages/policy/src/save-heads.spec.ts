@@ -15,6 +15,8 @@ import {
   createMemoryCommandStore,
   createMemoryCommandBackend,
   createMemorySaveHeadStore,
+  createCommandRecords,
+  repairGate,
   createAudit,
   createPseudonymizer,
   createProtectedSwitch,
@@ -42,6 +44,7 @@ let commandStore;
 let backend;
 let heads;
 let records;
+let commandRecords;
 let clock;
 
 const build = async ({ enabled = true } = {}) => {
@@ -55,6 +58,7 @@ const build = async ({ enabled = true } = {}) => {
   commandStore = createMemoryCommandStore({ invocationStore });
   backend = createMemoryCommandBackend({ commandStore });
   heads = createMemorySaveHeadStore({ invocationStore, commandStore, backend, now: () => clock });
+  commandRecords = createCommandRecords({ backend, now: () => clock });
   policy = createPolicy({
     protectedSwitch: createProtectedSwitch({ readFlag: async () => ({ enabled: true }) }),
     signer,
@@ -395,5 +399,97 @@ describe("same-save adoption at the store (scope and deadline)", () => {
     expect(new Set(results.map(r => r.command.commandId)).size).toBe(1);
     expect(commandStore.commands.size).toBe(1);
     expect(heads.heads.size).toBe(1);
+  });
+});
+
+// The P1 exclusion: a retry claim and a repair's admission both write the
+// predecessor, so a repair of attempt n and attempt n + 1 can never both run.
+describe("retry claims exclude repairs of the predecessor", () => {
+  const ADMISSION = { stages: { s1: { intents: [{ id: "save", fn: "save-to-itembank", op: "learnosity.write-items", occurrences: ["o1"] }], replay: 1 } }, recording: 1 };
+  // Attempt 1, failed and repairable (B6's gates pass), with one failed occurrence.
+  const failedRepairable = async () => {
+    const first = await submit();
+    settle(first.commandId, "failed", { outcomes: [["o1", "failed"]] });
+    const command = commandStore.commands.get(first.commandId);
+    commandStore.commands.set(first.commandId, { ...command, phase: "admitted", admission: ADMISSION, stages: { s1: { state: "ran", expansion: "closed", pinnedInput: digest("pinned") } } });
+    return first;
+  };
+  // A repair of it, allocated (not yet admitted).
+  const allocateRepairOf = async (originalId, key = "repair-1") => (await commandStore.allocate({
+    uid: OWNER,
+    connectionId: "conn-1",
+    taskId: "task-1",
+    inputDigest: digest("input"),
+    idempotencyKey: key,
+    lang: "0176",
+    request: "{}",
+    worker: "api-r",
+    now: clock,
+    repair: { repairOf: originalId, selection: [{ stage: "s1", occurrenceId: "o1" }] },
+  })).command;
+  const admit = repair => commandRecords.claimRepair({ commandId: repair.commandId, generation: 1, admission: ADMISSION });
+
+  it("claim first: a repair allocated before the claim is refused at admission, and none is allowed after", async () => {
+    const first = await failedRepairable();
+    expect(repairGate(commandStore.commands.get(first.commandId))).toBeNull();
+    const repair = await allocateRepairOf(first.commandId);
+    const second = await claim(1);
+    expect(second).toMatchObject({ headOutcome: "new", attempt: 2 });
+    expect(commandStore.commands.get(first.commandId).supersededBy).toMatchObject({ commandId: second.commandId, attempt: 2 });
+    await expect(admit(repair)).rejects.toMatchObject({ reason: "command-superseded" });
+    expect(commandStore.commands.get(repair.commandId).phase).not.toBe("admitted");
+    expect([...backend.docs.keys()].filter(k => k.startsWith(`commands/${first.commandId}/ledger/`))).toEqual([]);
+    // A repair asked for afterwards is refused by the same gate.
+    expect(repairGate(commandStore.commands.get(first.commandId))).toBe("command-superseded");
+  });
+
+  it("repair first: an admitted repair blocks the claim while it runs; the claim proceeds once it has finished cleanly failed", async () => {
+    const first = await failedRepairable();
+    const repair = await allocateRepairOf(first.commandId);
+    await admit(repair);
+    expect(commandStore.commands.get(first.commandId).admittedRepairs).toEqual([repair.commandId]);
+    await denied(claim(1), "attempt-not-retryable", { status: "repair-pending" });
+    expect((await resolve()).attempt).toBe(1);
+    expect(commandStore.commands.get(first.commandId).supersededBy).toBeUndefined();
+    // The repair finishes and its occurrence stays failed: nothing was written.
+    commandStore.commands.set(repair.commandId, { ...commandStore.commands.get(repair.commandId), status: "failed" });
+    backend.docs.set(`commands/${first.commandId}/ledger/s1:o1`, { ...backend.docs.get(`commands/${first.commandId}/ledger/s1:o1`), status: "failed" });
+    expect(await claim(1)).toMatchObject({ headOutcome: "new", attempt: 2 });
+  });
+
+  it("an admitted repair that has finished but applied something still blocks the claim", async () => {
+    const first = await failedRepairable();
+    const repair = await allocateRepairOf(first.commandId);
+    await admit(repair);
+    commandStore.commands.set(repair.commandId, { ...commandStore.commands.get(repair.commandId), status: "completed" });
+    backend.docs.set(`commands/${first.commandId}/ledger/s1:o1`, { ...backend.docs.get(`commands/${first.commandId}/ledger/s1:o1`), status: "completed" });
+    await denied(claim(1), "attempt-not-retryable", { status: "repaired" });
+  });
+
+  it("records an admitted repair only on a save attempt, so other repairs write the original no more than before", async () => {
+    const other = await policy.allocateCommand({
+      caller: GATEWAY, user: { uid: OWNER }, connectionId: "conn-1", taskId: "task-1", inputDigest: digest("input"), idempotencyKey: "key-1", lang: "0176", request: REQUEST, worker: "api-1",
+    });
+    settle(other.commandId, "failed", { outcomes: [["o1", "failed"]] });
+    commandStore.commands.set(other.commandId, {
+      ...commandStore.commands.get(other.commandId), phase: "admitted", admission: ADMISSION, stages: { s1: { state: "ran", expansion: "closed", pinnedInput: digest("pinned") } },
+    });
+    const before = structuredClone(commandStore.commands.get(other.commandId));
+    await admit(await allocateRepairOf(other.commandId));
+    expect(commandStore.commands.get(other.commandId)).toEqual(before);
+  });
+
+  it("concurrently: exactly one of the claim and the admission wins", async () => {
+    for (let i = 0; i < 6; i++) {
+      await build();
+      const first = await failedRepairable();
+      const repair = await allocateRepairOf(first.commandId);
+      const [claimed, admitted] = await Promise.allSettled(i % 2 ? [claim(1), admit(repair)] : [admit(repair), claim(1)].reverse());
+      const wins = [claimed.status === "fulfilled", admitted.status === "fulfilled"];
+      expect(wins.filter(Boolean)).toHaveLength(1);
+      const original = commandStore.commands.get(first.commandId);
+      if (wins[0]) expect(original.supersededBy).toBeDefined();
+      else expect(original.admittedRepairs).toEqual([repair.commandId]);
+    }
   });
 });

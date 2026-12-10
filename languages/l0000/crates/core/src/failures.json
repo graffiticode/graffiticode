@@ -216,6 +216,10 @@
       "category": "conflict",
       "status": 409
     },
+    "command-superseded": {
+      "category": "conflict",
+      "status": 409
+    },
     "command-version-unsupported": {
       "category": "malformed",
       "status": 400,
