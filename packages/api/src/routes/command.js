@@ -188,8 +188,11 @@ export const commandVersionOf = (raw, versions = COMMAND_VERSIONS) => {
 // `declarations`: the interpreter manifest's, for the capability preflight.
 // `commandEvidence(commandId)`: commands/evidence.js's, over `policy`.
 // `wake`: D-4's wake hint (commands/dispatch-deferred.js buildWake), for a
-// version 2 submission.
-export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${randomUUID()}`, env = process.env, legacy = null, eligible = null, materialize = null, now = Date.now, declarations = INTERPRETER_DECLARATIONS, commandEvidence = buildCommandEvidence({ policy }), wake = buildWake({ policy, run, worker }) }) => {
+// version 2 submission, after its answer: tests, and an API with no wake queue.
+// `enqueueWake`: D-4's delivery through Cloud Tasks (commands/wake-tasks.js
+// buildWakeEnqueuer). When given, the wake is enqueued, and the enqueue call
+// has returned, before the answer is sent; no in-process hint runs.
+export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${randomUUID()}`, env = process.env, legacy = null, eligible = null, materialize = null, now = Date.now, declarations = INTERPRETER_DECLARATIONS, commandEvidence = buildCommandEvidence({ policy }), wake = buildWake({ policy, run, worker }), enqueueWake = null }) => {
   // express's Router is callable; its types reject `new`, which works.
   const router = new (/** @type {any} */ (Router))();
   const postTasks = buildPostTasks({ taskStorer });
@@ -199,6 +202,10 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
   const serviceScopes = parseServiceScopes(env);
   // M1/W6: the save-head routes, read once, so a bad value stops startup.
   const saveHeads = parseSaveHeads(env);
+  // D-4: a deferred command's wake, before its answer through the queue, or
+  // the in-process hint after it.
+  const enqueueFirst = async target => { if (target && enqueueWake) await enqueueWake(target); };
+  const hintAfter = target => { if (target && !enqueueWake) wake(target); };
   // D-4: version 2 (nonblocking submission) is served only with
   // NONBLOCKING_COMMANDS=on, read once; off, it is refused as unsupported.
   const versions = parseNonblocking(env) ? [...COMMAND_VERSIONS, NONBLOCKING_VERSION] : COMMAND_VERSIONS;
@@ -386,10 +393,12 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
       return;
     }
 
-    // D-4: a deferred submission still pending answers 202, then its wake
-    // hint runs; whatever it finds already settled answers 200, as version 1.
+    // D-4: a deferred submission still pending answers 202, its wake enqueued
+    // first (or its in-process hint run after); whatever it finds already
+    // settled answers 200, as version 1.
+    await enqueueFirst(outcome.wake);
     res.status(deferred && outcome.state.status === "pending" ? 202 : 200).json({ status: "success", data: answer(outcome.state), error: null });
-    if (outcome.wake) wake(outcome.wake);
+    hintAfter(outcome.wake);
   }));
 
   // M1/W6: a save head. The user, the flag and the identity first, before
@@ -512,8 +521,9 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
       if (saveHeadRefusal(res, e)) return;
       throw e;
     }
+    await enqueueFirst(outcome.wake);
     res.status(deferred && outcome.state.status === "pending" ? 202 : 200).json({ status: "success", data: { ...answer(outcome.state), ...headFields }, error: null });
-    if (outcome.wake) wake(outcome.wake);
+    hintAfter(outcome.wake);
   });
   router.post("/save-heads/:identity/attempts", saveAttempt("submit"));
   router.post("/save-heads/:identity/retries", saveAttempt("retry"));

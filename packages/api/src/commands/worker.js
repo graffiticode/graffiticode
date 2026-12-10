@@ -109,8 +109,17 @@ export const buildCommandWorker = ({
   policy, taskStorer, language, artifactStorer, worker, renewEveryMs = LEASE_RENEW_MS, faults = null,
   setInterval: every = setInterval, clearInterval: stopEvery = clearInterval,
   log = line => console.log(line),
-}) => async ({ commandId, generation }) => {
+}) => async ({ commandId, generation, turn = null }) => {
   let lost = null;
+  // D-4's bounded wake turn (commands/wake-tasks.js): past its soft stop, the
+  // run starts no new stage, model, preflight or publication, and renews no
+  // lease. It is left pending (ResumeLater), and the sweeper continues it
+  // once the lease Policy recorded has expired. A call already in flight
+  // finishes, and its outcome is recorded under this generation.
+  const turnEnded = () => Boolean(turn?.softStopped?.());
+  const checkTurn = where => {
+    if (turnEnded()) throw new ResumeLater(`the wake turn reached its soft stop before ${where}`);
+  };
   const owned = async step => {
     if (lost) throw new OwnershipLost(lost);
     try {
@@ -157,6 +166,7 @@ export const buildCommandWorker = ({
   const renewal = stopRenewal
     ? null
     : every(() => {
+      if (turnEnded()) return;
       policy.lease({ commandId, worker, generation }).catch(e => {
         lost = lost ?? (e?.reason ?? "renewal-failed");
         log(`WARN command ${commandId}: lease not renewed (${lost})`);
@@ -165,6 +175,7 @@ export const buildCommandWorker = ({
   renewal?.unref?.();
   const ids = { commandId, generation };
   try {
+    checkTurn("the run");
     let state = await owned(() => policy.read({ commandId, what: "state" }));
     if (state.status === "pending") {
       const repair = state.kind === "repair";
@@ -181,6 +192,7 @@ export const buildCommandWorker = ({
       state = await owned(() => policy.read({ commandId, what: "state" }));
     }
     if (state.publication?.state === "due") {
+      checkTurn("publication");
       await publish({ state, ids, owned });
       state = await owned(() => policy.read({ commandId, what: "state" }));
     }
@@ -211,6 +223,7 @@ export const buildCommandWorker = ({
     const manifests = [];
     for (const [index, task] of tasks.entries()) {
       const stage = `s${index}`;
+      checkTurn(`${stage}'s model and preflight`);
       const baseUrl = await language.baseUrlFor(task.lang);
       if (!installed.has(stage)) {
         const out = await language.model({ lang: task.lang, code: task.code, baseUrl });
@@ -417,6 +430,7 @@ export const buildCommandWorker = ({
     };
     for (const [position, stage] of stages.entries()) {
       if (position < resumeAt) continue;
+      checkTurn(stage);
       const admitted = state.admission.stages[stage];
       const model = modelOf.get(stage);
       const notReached = stages.slice(position + 1);

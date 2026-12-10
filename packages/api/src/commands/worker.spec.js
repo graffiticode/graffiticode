@@ -29,6 +29,7 @@ import {
 } from "@graffiticode/policy";
 import { createMemoryReceiptStore, createReceiptReader, argsDigest } from "@graffiticode/broker";
 import { buildCommandWorker, LEASE_RENEW_MS } from "./worker.js";
+import { WAKE_HARD_STOP_MS } from "./wake-tasks.js";
 import { buildCompile as buildLangCompile } from "../lang/compile.js";
 import { PreflightRefused, PreflightUnavailable } from "../admission.js";
 import { parseCommandFaults } from "./faults.js";
@@ -1450,5 +1451,106 @@ describe("a stage's call never sent", () => {
     const state = await workerWith("w1", runtime)({ commandId, generation });
     expect(state).toMatchObject({ commandId, status: "pending", resume: true, pendingReason: { stage: "s0", reason: "compile-not-sent" } });
     expect((await summaryOf(commandId)).status).toBe("pending");
+  });
+});
+
+// D-4's bounded wake turn (commands/wake-tasks.js; design §7, owner decision
+// 10): past the soft stop the run starts nothing new and renews nothing; a
+// call in flight finishes, and the command is left pending for the sweeper.
+describe("a bounded wake turn", () => {
+  const turnAt = () => {
+    const turn = { stopped: false, softStopped: () => turn.stopped };
+    return turn;
+  };
+  const counting = () => {
+    const calls = [];
+    const base = client();
+    return { calls, policy: { ...base, lease: args => { calls.push(args); return base.lease(args); } } };
+  };
+
+  it("starts no stage past the soft stop: the call in flight finishes, and recovery runs the rest once", async () => {
+    const { commandId, generation } = await allocate();
+    const turn = turnAt();
+    const started = [];
+    const stopping = {
+      ...language,
+      interpret: async args => { started.push("interpret"); turn.stopped = true; return language.interpret(args); },
+      start: async args => { started.push("start"); turn.stopped = true; return language.start(args); },
+    };
+    const state = await workerAs("w1", stopping)({ commandId, generation, turn });
+    expect(state).toMatchObject({ status: "pending", resume: true });
+    expect(started).toHaveLength(1);
+    // The sweeper, after the recorded expiry, continues it with no repeated write.
+    const taken = await takeOver(commandId, generation, "w2");
+    const done = await workerAs("w2")({ commandId, generation: taken.generation });
+    expect(done.status).toBe("completed");
+    expect(provider).toHaveLength(1);
+  });
+
+  it("asks for no model or preflight past the soft stop", async () => {
+    const { commandId, generation } = await allocate();
+    const turn = turnAt();
+    const preflights = [];
+    const stopping = { ...language, preflight: async args => { preflights.push(args.stage); turn.stopped = true; return language.preflight(args); } };
+    const state = await workerAs("w1", stopping)({ commandId, generation, turn });
+    expect(state).toMatchObject({ status: "pending", resume: true });
+    expect(preflights).toHaveLength(1);
+    expect(provider).toHaveLength(0);
+  });
+
+  it("runs nothing at all when the turn starts past its soft stop", async () => {
+    const { commandId, generation } = await allocate();
+    const turn = turnAt();
+    turn.stopped = true;
+    const calls = [];
+    const watching = { ...language, model: async args => { calls.push("model"); return language.model(args); } };
+    expect(await workerAs("w1", watching)({ commandId, generation, turn })).toMatchObject({ status: "pending", resume: true });
+    expect(calls).toEqual([]);
+  });
+
+  it("sends no lease renewal past the soft stop", async () => {
+    const { commandId, generation } = await allocate();
+    const turn = turnAt();
+    const { calls, policy: watched } = counting();
+    let renew = () => {};
+    const ticking = {
+      ...language,
+      preflight: async args => {
+        renew();
+        turn.stopped = true;
+        renew();
+        return language.preflight(args);
+      },
+    };
+    /** @type {any} */
+    const capture = fn => { renew = fn; return 1; };
+    const worker = buildCommandWorker({ policy: watched, taskStorer, language: ticking, artifactStorer: artifacts, worker: "w1", setInterval: capture, clearInterval: () => {}, log: () => {} });
+    await worker({ commandId, generation, turn });
+    expect(calls.filter(c => !c.takeOver)).toHaveLength(1);
+  });
+
+  // Owner decision 10: a renewal sent before the soft stop and committed late
+  // can carry the lease past the hard stop, so recovery goes by the expiry
+  // Policy recorded, never by the turn's clock.
+  it("leaves a late-committed renewal's lease to its recorded expiry: a takeover before it is refused, after it succeeds", async () => {
+    const t0 = clock;
+    const { commandId, generation } = await allocate();
+    const renew = () => policy.leaseCommand({ caller: GATEWAY, commandId, worker: "w1", generation, recording: 1 });
+    // Renewed every 20 s up to 180 s into the turn.
+    for (let at = 20_000; at <= 180_000; at += 20_000) {
+      clock = t0 + at;
+      await renew();
+    }
+    // The renewal sent at 200 s, before the soft stop, commits at 235 s.
+    clock = t0 + 235_000;
+    const late = await renew();
+    expect(late.leaseExpiresAt).toBe(t0 + 235_000 + COMMAND_LEASE_MS);
+    expect(late.leaseExpiresAt).toBeGreaterThan(t0 + WAKE_HARD_STOP_MS);
+    // Past the hard stop, but before the recorded expiry: refused.
+    clock = t0 + WAKE_HARD_STOP_MS + 20_000;
+    await expect(policy.leaseCommand({ caller: GATEWAY, commandId, worker: "w2", generation, takeOver: true, recording: 1 })).rejects.toMatchObject({ reason: "lease-live" });
+    clock = late.leaseExpiresAt + 1;
+    const taken = await policy.leaseCommand({ caller: GATEWAY, commandId, worker: "w2", generation, takeOver: true, recording: 1 });
+    expect(taken).toMatchObject({ generation: generation + 1 });
   });
 });
