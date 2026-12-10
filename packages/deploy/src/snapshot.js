@@ -17,6 +17,23 @@ export function included(file, excludes = [], includes = null) {
     !excludes.some(p => under(file, p));
 }
 
+// Entries are owned by root: Cloud Build keeps archive ownership, and npm runs a
+// package's scripts as its directory's owner, which cannot write $HOME.
+//
+// COPYFILE_DISABLE: macOS tar (bsdtar) stores each file's extended attributes as
+// an AppleDouble sidecar entry, `._<name>`, beside it. The snapshot's files are
+// fresh copies, but macOS can still attach attributes to them (com.apple.provenance
+// on files written by a process launched from some apps), and then every source
+// file ships a binary twin. A Next.js build compiles `pages/api/._generate.ts` as a
+// route and fails: "stream did not contain valid UTF-8" (graffiticode-app console
+// releases of 2026-12-02 and 2026-12-10, whose archives held a sidecar for every
+// file). GNU tar ignores the variable.
+export async function archiveSource(source, archive) {
+  await run("tar", ["--owner=0", "--group=0", "--numeric-owner", "-czf", archive, "-C", source, "."], {
+    env: { ...process.env, COPYFILE_DISABLE: "1" },
+  });
+}
+
 // `profileFiles` (a Map of profile-relative path to bytes, from fetchProfile)
 // goes into the snapshot under PROFILE_CONTEXT, every byte of it, outside the
 // workspace's own filters; a profile-aware service released without a profile
@@ -80,10 +97,8 @@ export async function snapshot(root, config, allowDirty = false, profileFiles = 
       }
     }
     // Submit a prebuilt archive so gcloud cannot apply a second implicit ignore policy.
-    // Entries are owned by root: Cloud Build keeps archive ownership, and npm runs
-    // a package's scripts as its directory's owner, which cannot write $HOME.
     const archive = path.join(dir, "source.tar.gz");
-    await run("tar", ["--owner=0", "--group=0", "--numeric-owner", "-czf", archive, "-C", source, "."]);
+    await archiveSource(source, archive);
     return { dir, archive, sourceHash: digest.digest("hex"), commit, dirty: Boolean(changes), changes, files: manifest };
   } catch (error) {
     await rm(dir, { recursive: true, force: true });

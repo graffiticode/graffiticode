@@ -4,9 +4,10 @@ import { mkdtemp, readFile, realpath, writeFile, mkdir, rm, symlink, chmod, stat
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { gunzipSync } from "node:zlib";
 import { pathToFileURL } from "node:url";
 import { parseArgs, loadConfig, SETTINGS } from "../src/config.js";
-import { included, snapshot } from "../src/snapshot.js";
+import { archiveSource, included, snapshot } from "../src/snapshot.js";
 import { run, streamOutput } from "../src/process.js";
 import { release, rollback, flagGenerationProblems, unmanagedFlagProblems, traffic, buildConfig, deployArgs, smokeCheck, verifyCandidate, waitForBuild, staleTags, retireTags, meetsMilestone, belowBaseline, releaseCheck, approveReleased, networkProblems, networkEnv, METADATA_ONLY, NETWORK_ENV, forbiddenEnvProblems, promote, networkHash, pinnedSecretsValue, pinnedSecretsProblems, agreementProblems, mountedReference } from "../src/release.js";
 import { createRevisionClient, decodeFields, encodeFields, reachableProblems, retainedTags } from "../src/revisions.js";
@@ -316,6 +317,40 @@ test("smoke timeoutMs defaults to 30s, is per check, and is bounded", async t =>
 test("traffic merges tagged entries and rejects incomplete allocations", () => {
   assert.deepEqual(traffic({ status: { traffic: [{ revisionName: "a", percent: 20 }, { revisionName: "b", percent: 80 }, { revisionName: "a", tag: "old" }] } }), { a: 20, b: 80 });
   assert.throws(() => traffic({ status: { traffic: [] } }), /100%/);
+});
+
+/** Entry names from a ustar archive's headers, PAX extension records excluded. @param {Buffer} tar */
+function rawTarNames(tar) {
+  const names = [];
+  for (let at = 0; at + 512 <= tar.length;) {
+    const header = tar.subarray(at, at + 512);
+    if (header.every(b => b === 0)) break;
+    const field = (/** @type {number} */ from, /** @type {number} */ len) => header.subarray(from, from + len).toString("latin1").replace(/\0.*$/s, "");
+    const size = parseInt(field(124, 12).trim() || "0", 8);
+    const type = field(156, 1);
+    const prefix = field(345, 155);
+    if (type !== "x" && type !== "g") names.push(prefix ? `${prefix}/${field(0, 100)}` : field(0, 100));
+    at += 512 + Math.ceil(size / 512) * 512;
+  }
+  return names;
+}
+
+test("the source archive carries no macOS AppleDouble sidecars", { skip: process.platform !== "darwin" && "macOS tar only" }, async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "deploy-archive-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const source = path.join(dir, "source");
+  await mkdir(source);
+  await writeFile(path.join(source, "generate.ts"), "export {};\n");
+  // An extended attribute is what makes bsdtar emit `._generate.ts`.
+  // @ts-expect-error TS-MIGRATE: test double or fixture does not match the type checkJs infers for the real dependency
+  await run("xattr", ["-w", "com.example.test", "1", path.join(source, "generate.ts")]);
+  const archive = path.join(dir, "source.tar.gz");
+  await archiveSource(source, archive);
+  // Read the raw headers: macOS `tar -t` folds AppleDouble entries back into their
+  // files and never lists them, so it cannot see the bug this guards against.
+  const entries = rawTarNames(gunzipSync(await readFile(archive)));
+  assert.ok(entries.some(e => e.endsWith("generate.ts")));
+  assert.deepEqual(entries.filter(e => path.basename(e).startsWith("._")), []);
 });
 
 test("snapshot excludes credentials, captures dirty files and executable bits, and rejects symlinks", async t => {
