@@ -20,6 +20,10 @@
 // whatever SERVICE_SCOPES says: off, no scoped record exists. A scoped
 // allocation has its own route (an older Policy answers it 404, allocating
 // nothing: refused `service-scopes-disabled`).
+//
+// Save heads (M1/W6, commands/save-heads.js): resolve, submit and claim
+// retry, each with the user's token, as allocation. An older Policy answers
+// each 404, allocating nothing: refused `save-heads-disabled`.
 
 import { buildPolicyRequest, PolicyRefused } from "@graffiticode/policy/client";
 import { budgetedPolicyRequest } from "../deadline.js";
@@ -69,6 +73,26 @@ export const buildPolicyCommands = ({ policyUrl, idToken, fetch: doFetch = fetch
         missingRoute: service ? "service-scopes-disabled" : null,
       }),
     get: ({ commandId, authToken = null }) => call("GET", at(commandId), { authToken }),
+    resolveSave: ({ authToken, identity }) => call("GET", `/v1/save-heads/${encodeURIComponent(identity)}`, { authToken, missingRoute: "save-heads-disabled" }),
+    // A save attempt: as allocate, with no key (the attempt's is Policy's).
+    // `fromAttempt`, a retry claim's: the failed attempt it claims from.
+    allocateSave: ({ authToken, identity, fromAttempt = null, connectionId, taskId, inputDigest, lang, request: text, worker, service = null, dispatch = null }) =>
+      call("POST", `/v1/save-heads/${encodeURIComponent(identity)}/${fromAttempt === null ? "attempts" : "retries"}`, {
+        authToken,
+        body: {
+          connectionId,
+          taskId,
+          inputDigest,
+          lang,
+          request: text,
+          worker,
+          ...declared,
+          ...(fromAttempt === null ? {} : { fromAttempt }),
+          ...(service ? { serviceScope: service.serviceScope, deadline: service.deadline } : {}),
+          ...(dispatch ? { dispatch } : {}),
+        },
+        missingRoute: "save-heads-disabled",
+      }),
     // A repair of a command (B6 slice 4), with the user's token, as allocation.
     // D-3: `service` names a scoped repair's own deadline, and the narrower
     // scope it may name (the original's when it names none).

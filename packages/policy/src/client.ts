@@ -36,6 +36,9 @@ export const buildPolicyRequest = ({ policyUrl, idToken, fetch: doFetch = fetch 
       ...(signal ? { signal } : {})
     });
     const json: any = await res.json().catch(() => null);
-    if (res.status === 403) throw new PolicyRefused(json?.error?.reason ?? "denied");
+    // With its detail, when Policy names one (B6's occurrence and holder,
+    // M1/W6's attempt status): dropped here before, so no caller saw it.
+    const detail = json?.error?.detail;
+    if (res.status === 403) throw new PolicyRefused(json?.error?.reason ?? "denied", detail && typeof detail === "object" && !Array.isArray(detail) ? detail : null);
     return { status: res.status, ok: res.ok, body: json };
   };
