@@ -22,7 +22,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **Publish**: `npm run publish` (publishes `@graffiticode/l0003` and `@graffiticode/l0003-view` with public access)
 
 ### Testing
-Vitest is installed at the root but no test runner script is wired up yet, and no `*.spec.*` files exist in the packages.
+- **View tests**: `npm -w packages/view test` (Vitest + jsdom). `Form.test.tsx` covers the theme toggle, including through the shared View: a load sends no `/compile`, and each toggle sends exactly one.
+- Core and api have no test runner script yet.
 
 ### Deployment
 - **Release**: `npm run deploy -- l0003` from the graffiticode repository root (deploy CLI; entry in root `deploy.json`, image from `configs/Dockerfile.l0003.yaml`, runtime `l0003-run`). It tests, builds, deploys a no-traffic candidate, checks `/` and `/lexicon.json`, then promotes.

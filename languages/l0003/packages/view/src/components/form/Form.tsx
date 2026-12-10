@@ -58,15 +58,21 @@ function renderData(data: any) {
 export const Form = ({ state }: FormProps) => {
   const errors: CompileError[] = state.errors ?? [];
   const source = state.data;
-  const initialTheme =
+  const programTheme =
     typeof source === "object" && source !== null && !Array.isArray(source)
       ? source.theme
       : undefined;
-  const [theme, setTheme] = useState(initialTheme ?? state.data?.theme);
-
+  // The program picks the starting theme; the learner's toggle wins from then on. Only a toggle
+  // is reported (as `update`, one per toggle): mounting is not an edit, and reporting the theme
+  // on every mount made each load recompile once and the host see an edit no one made.
+  const [theme, setTheme] = useState<string | undefined>(programTheme);
   useEffect(() => {
-    state.apply({ type: "update", args: { theme } });
-  }, [theme]);
+    if (programTheme !== undefined && programTheme !== theme) setTheme(programTheme);
+  }, [programTheme]);
+  const toggleTheme = (next: string) => {
+    setTheme(next);
+    state.apply({ type: "update", args: { theme: next } });
+  };
 
   return (
     <div
@@ -75,7 +81,7 @@ export const Form = ({ state }: FormProps) => {
         "rounded-md font-mono flex flex-col gap-4 p-4",
       )}
     >
-      {theme !== undefined && <ThemeToggle theme={theme} setTheme={setTheme} />}
+      {theme !== undefined && <ThemeToggle theme={theme} setTheme={toggleTheme} />}
       {errors.length > 0 ? renderErrors(errors, theme) : renderData(state.data)}
     </div>
   );
