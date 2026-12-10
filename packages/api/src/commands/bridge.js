@@ -185,6 +185,13 @@ export const runCommand = async ({ policy, run, worker, authToken, connectionId,
   if (service && allocated.protocol === "legacy") throw new PolicyRefused("idempotency-key-reused", null);
   if (allocated.protocol !== "command") return allocated;
   if (service) checkEcho(allocated, expectedEcho(service));
+  return runAllocated({ policy, run, worker, allocated, deferred, now });
+};
+
+// A command this request allocated or found (POST /command, a save head's
+// attempt): with `deferred`, its wake target; else run now when this worker
+// owns it, or taken over when its worker stopped.
+export const runAllocated = async ({ policy, run, worker, allocated, deferred = false, now = Date.now }) => {
   if (deferred) return { protocol: "command", state: allocated, reused: Boolean(allocated.reused), wake: wakeTarget(allocated, now()) };
   let state = allocated;
   if (allocated.owned) {

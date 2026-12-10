@@ -36,6 +36,12 @@ describe("the Policy client", () => {
     const err = await refused("POST", "/v1/x").catch(e => e);
     expect(err).toBeInstanceOf(PolicyRefused);
     expect(err.reason).toBe("not-granted");
+    expect(err.detail).toBeNull();
+    // Its detail, when Policy names one; anything but an object is dropped.
+    const detailed = buildPolicyRequest({ policyUrl: "https://policy", idToken, fetch: asFetch(reply(403, { error: { reason: "attempt-not-retryable", detail: { status: "partial" } } })) });
+    expect(await detailed("POST", "/v1/x").catch(e => e)).toMatchObject({ reason: "attempt-not-retryable", detail: { status: "partial" } });
+    const listed = buildPolicyRequest({ policyUrl: "https://policy", idToken, fetch: asFetch(reply(403, { error: { reason: "x", detail: ["a"] } })) });
+    expect((await listed("POST", "/v1/x").catch(e => e)).detail).toBeNull();
     const unexplained = buildPolicyRequest({ policyUrl: "https://policy", idToken, fetch: asFetch(reply(403, null)) });
     expect((await unexplained("POST", "/v1/x").catch(e => e)).reason).toBe("denied");
     const paused = buildPolicyRequest({ policyUrl: "https://policy", idToken, fetch: asFetch(reply(503, { error: { reason: "maintenance" } })) });

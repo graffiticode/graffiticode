@@ -62,6 +62,21 @@
 //   POST /command/:id/materialize
 //     -> { commandId, outcome, result: "available", published, statusUrl }
 //     the command rebuilt from its records and stored as its artifact
+//
+// Save heads (M1/W6, docs/m1-w6-service-worker-design.md §6; inert until
+// SAVE_HEADS=on here and on Policy, commands/save-heads.js), for the user's
+// own heads:
+//   GET  /command/save-heads/:identity
+//     -> { found: false } | { found: true, attempt, source, ref }
+//   POST /command/save-heads/:identity/attempts { id, connectionId, data?, options?, serviceScope?, deadline? }
+//   POST /command/save-heads/:identity/retries  { fromAttempt, ...the same }
+//     -> { commandId, outcome, result, statusUrl, attempt, headOutcome, adoptable }
+//        or, for a legacy attempt, { protocol: "legacy", invocationId, attempt, headOutcome, adoptable }
+//     As POST /command, without a key: the attempt's key is Policy's. The
+//     same validation, capability preflight (for an attempt that may be
+//     new), caller attestation and D-3 scope and echo checks apply. Only the
+//     request's own attempt runs; an `adoptable` one, or a legacy one, is
+//     answered with its reference and never run.
 
 import { randomUUID } from "node:crypto";
 import { Router } from "express";
@@ -76,10 +91,11 @@ import { PolicyRefused } from "../commands/policy-commands.js";
 import { buildCommandEvidence } from "../commands/evidence.js";
 import { normalizeLang, PreflightRefused, PreflightUnavailable } from "../admission.js";
 import { legacyOutcome } from "../commands/dispatch.js";
-import { commandsEnabled, completeStages, connectionRequired, eligibilityOf, runCommand, scopesEnabled, undeclaredStart, UNDECLARED_OPERATION_REASON } from "../commands/bridge.js";
+import { commandsEnabled, completeStages, connectionRequired, eligibilityOf, runAllocated, runCommand, scopesEnabled, undeclaredStart, UNDECLARED_OPERATION_REASON } from "../commands/bridge.js";
 import { INTERPRETER_DECLARATIONS } from "@graffiticode/common/interpreter-manifest";
 import { NONBLOCKING_VERSION, buildWake, parseNonblocking } from "../commands/dispatch-deferred.js";
 import { checkEcho, expectedEcho, parseServiceScopes, requestedScope, scopeRefusal, ScopeEchoMismatch, storedScopeDigest } from "../commands/service-scope.js";
+import { mayAllocate, parseFromAttempt, parseSaveHeads, publicRef, resolvedAnswer, SAVE_IDENTITY_RE } from "../commands/save-heads.js";
 
 export { commandsEnabled };
 
@@ -181,6 +197,8 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
   const isEligible = eligible ?? (async tasks => tasks.some(t => commandsEnabled(t.lang, env)));
   // D-3: read once, so a bad value stops startup.
   const serviceScopes = parseServiceScopes(env);
+  // M1/W6: the save-head routes, read once, so a bad value stops startup.
+  const saveHeads = parseSaveHeads(env);
   // D-4: version 2 (nonblocking submission) is served only with
   // NONBLOCKING_COMMANDS=on, read once; off, it is refused as unsupported.
   const versions = parseNonblocking(env) ? [...COMMAND_VERSIONS, NONBLOCKING_VERSION] : COMMAND_VERSIONS;
@@ -373,6 +391,132 @@ export const buildCommandRouter = ({ taskStorer, policy, run, worker = `api-${ra
     res.status(deferred && outcome.state.status === "pending" ? 202 : 200).json({ status: "success", data: answer(outcome.state), error: null });
     if (outcome.wake) wake(outcome.wake);
   }));
+
+  // M1/W6: a save head. The user, the flag and the identity first, before
+  // anything is read; then Policy decides, with the user's token.
+  const saveHeadRequest = (req, res) => {
+    setNoStoreCacheHeaders(res);
+    if (!req.auth?.context?.uid) return refused(res, 401, "no-user") && null;
+    if (!saveHeads) return refused(res, 403, "save-heads-disabled") && null;
+    const { identity } = req.params;
+    if (!SAVE_IDENTITY_RE.test(identity)) throw new InvalidArgumentError("a save identity is 64 lowercase hex digits");
+    return { identity, authToken: parseAuthTokenFromRequest(req) };
+  };
+  // Policy's refusal of a save head's call, at its status, with its detail
+  // (attempt-not-retryable names the attempt's status); null for anything
+  // else.
+  const saveHeadRefusal = (res, e) => {
+    if (e instanceof ScopeEchoMismatch) return refused(res, 503, "policy-unavailable");
+    if (!(e instanceof PolicyRefused)) return null;
+    return refused(res, statusFor(e.reason), e.reason, e.detail ?? null);
+  };
+
+  router.get("/save-heads/:identity", buildHttpHandler(async (req, res) => {
+    const head = saveHeadRequest(req, res);
+    if (!head) return;
+    try {
+      const found = await policy.resolveSave(head);
+      res.status(200).json({ status: "success", data: resolvedAnswer(found), error: null });
+    } catch (e) {
+      if (saveHeadRefusal(res, e)) return;
+      throw e;
+    }
+  }));
+
+  // Submit (attempt 1, or the attempt there) and claim retry (n + 1 from a
+  // failed n). Every refusal here comes before Policy allocates anything.
+  const saveAttempt = op => buildHttpHandler(async (req, res) => {
+    const head = saveHeadRequest(req, res);
+    if (!head) return;
+    const body = req.body ?? {};
+    // The attempt's key is Policy's, from the identity and the number.
+    if (req.get("Idempotency-Key") !== undefined || body.idempotencyKey !== undefined) {
+      throw new InvalidArgumentError("a save attempt's key is its head's: send none");
+    }
+    const service = requestedScope(body);
+    const scopeRefused = service ? scopeRefusal({ enabled: serviceScopes }) : null;
+    if (scopeRefused) return refused(res, 403, scopeRefused);
+    const fromAttempt = op === "retry" ? parseFromAttempt(body.fromAttempt) : null;
+    if (op === "retry" && fromAttempt === null) throw new InvalidArgumentError("a retry claim needs fromAttempt, the failed attempt's number");
+    const auth = req.auth.context;
+    const connectionId = parseConnectionId(body.connectionId, { auth });
+    if (!connectionId) throw new InvalidArgumentError("a save needs a connection");
+    if (typeof body.id !== "string" || !body.id) throw new InvalidArgumentError("a save needs the id of the task chain it runs");
+    const { id } = await withData({ auth, id: body.id, data: body.data, req });
+    const tasks = await taskStorer.get({ id, auth });
+    const lang = tasks[0]?.lang;
+    const deferred = res.locals.commandVersion === NONBLOCKING_VERSION;
+    let resolved;
+    try {
+      resolved = resolvedAnswer(await policy.resolveSave(head));
+    } catch (e) {
+      if (saveHeadRefusal(res, e)) return;
+      throw e;
+    }
+    // An attempt that may be new meets the chain's eligibility and the
+    // capability preflight, as POST /command's new work does. One that
+    // exists already follows its binding, whatever the preflight says now.
+    if (mayAllocate({ op, resolved, fromAttempt })) {
+      const preflightFailed = e => {
+        if (e instanceof PreflightRefused) refused(res, statusFor(e.reason, e.category), e.reason, null, e.category);
+        else if (e instanceof PreflightUnavailable) refused(res, 503, "preflight-unavailable");
+        else return false;
+        return true;
+      };
+      let verdict;
+      try {
+        verdict = eligibilityOf(await isEligible(tasks));
+        if (verdict && !verdict.refusal && verdict.rest) verdict = await completeStages(verdict);
+      } catch (e) {
+        if (preflightFailed(e)) return;
+        throw e;
+      }
+      if (verdict?.refusal) return refused(res, statusFor(verdict.refusal), verdict.refusal);
+      if (!verdict) return refused(res, 409, tasks.some(t => commandsEnabled(t.lang, env)) ? "no-effects" : "commands-not-enabled");
+      const undeclared = undeclaredStart(verdict, declarations);
+      if (undeclared) return refused(res, 400, UNDECLARED_OPERATION_REASON, { lang: undeclared.lang, operation: undeclared.operation });
+    }
+    let allocated;
+    try {
+      allocated = await policy.allocateSave({
+        ...head,
+        fromAttempt,
+        connectionId,
+        taskId: id,
+        inputDigest: inputDigest(body.options ?? {}),
+        lang: normalizeLang(lang),
+        request: JSON.stringify({ id, connectionId, options: body.options ?? {} }),
+        worker,
+        service,
+        dispatch: deferred ? "deferred" : null,
+      });
+    } catch (e) {
+      if (saveHeadRefusal(res, e)) return;
+      throw e;
+    }
+    const headFields = { attempt: allocated.attempt, headOutcome: allocated.headOutcome, adoptable: allocated.headOutcome === "adoptable" };
+    // A legacy attempt (attempt 1, from the console's save before the head):
+    // answered with its reference, never run here (D-5).
+    if (allocated.protocol === "legacy") {
+      const ref = publicRef(allocated);
+      return res.status(200).json({ status: "success", data: { ...ref, ...headFields }, error: null });
+    }
+    // Another request's attempt of the same save: its reference, to observe.
+    if (headFields.adoptable) return res.status(200).json({ status: "success", data: { ...answer(allocated), ...headFields }, error: null });
+    let outcome;
+    try {
+      // The request's own attempt: Policy must echo the scope it bound.
+      if (service) checkEcho(allocated, expectedEcho(service));
+      outcome = await runAllocated({ policy, run, worker, allocated, deferred, now });
+    } catch (e) {
+      if (saveHeadRefusal(res, e)) return;
+      throw e;
+    }
+    res.status(deferred && outcome.state.status === "pending" ? 202 : 200).json({ status: "success", data: { ...answer(outcome.state), ...headFields }, error: null });
+    if (outcome.wake) wake(outcome.wake);
+  });
+  router.post("/save-heads/:identity/attempts", saveAttempt("submit"));
+  router.post("/save-heads/:identity/retries", saveAttempt("retry"));
 
   // The command, for its own user (their token reads it), with repairs on for
   // its language; or why not, already answered.
