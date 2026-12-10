@@ -57,6 +57,8 @@ const NOT_REFUSALS = new Set(["canary-during-maintenance", "system-preview", "pu
   "repair", "reconciled",
   // Save heads (M1/W6): an execution reference validated for a save.
   "validated",
+  // The unsettled answer (M1/W6, #596 §4): reasons on an allowed read, a state, never a refusal.
+  "legacy-unsettled", "legacy-no-settlement-record", "command-settled",
   // GET /model (console plan B): a completed inspection that has no model to show, a 200 with
   // available: false. Nothing was refused; a request that fails is an error envelope.
   "model-inspection-unsupported"]);
