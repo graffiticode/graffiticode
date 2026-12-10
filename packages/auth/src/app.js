@@ -5,6 +5,7 @@ import { buildInstallations } from "./installation-config.js";
 import { buildInternalAuth } from "./middleware/internal-auth.js";
 import { createHttpAuthApp } from "./routes/index.js";
 import { createServices } from "./services/index.js";
+import { buildServiceJobConfig } from "./service-job/config.js";
 import { createStorers } from "./storage/index.js";
 
 export const createApp = () => {
@@ -18,6 +19,9 @@ export const createApp = () => {
   const installations = buildInstallations(process.env);
   const internalAuth = buildInternalAuth({ installations });
   const actAs = buildActAsConfig(process.env, { OAuth2Client, installations });
-  const app = createHttpAuthApp({ firebaseAuth, ...storers, ...services, actAs, internalAuth });
+  // M1/W6: auth-issued service-job grants (null, answering 503, until
+  // SERVICE_JOB_GRANT_KEY and the registry are both present).
+  const serviceJob = buildServiceJobConfig(process.env, { OAuth2Client, installations, authService: services.authService });
+  const app = createHttpAuthApp({ firebaseAuth, ...storers, ...services, actAs, serviceJob, internalAuth });
   return { ...storers, ...services, installations, app };
 };

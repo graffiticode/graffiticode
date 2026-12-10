@@ -231,11 +231,51 @@ describe("the registry (I-1)", () => {
     expect(refused(() => parseInstallationRegistry(policyCaller))).toMatch(/unknown field serviceRuntime/);
   });
 
+  // M1/W6 (docs/m1-w6-service-worker-design.md §4): "service-job" is an
+  // act-as role, for the service-job worker, and only an act-as role.
+  it("reads the service-job act-as role, at actAs only", () => {
+    const jobs = SA("jobs-run");
+    const doc = registry(entry("graffiticode", 1, { callers: {
+      api: { [SA("graffiticode-app")]: { role: "frontend" }, [jobs]: { role: "frontend", serviceRuntime: true } },
+      policy: { [SA("graffiticode-console")]: { role: "console" } },
+      actAs: { [SA("graffiticode-console")]: { role: "console" }, [jobs]: { role: "service-job" } },
+    } }));
+    const actAs = registryCallers(parseInstallationRegistry(doc), "actAs");
+    expect(actAs[jobs]).toEqual({ role: "service-job", installation: "graffiticode" });
+    expect(actAs[SA("graffiticode-console")]).toEqual({ role: "console", installation: "graffiticode" });
+    for (const service of ["api", "policy"]) {
+      const bad = registry(entry("graffiticode", 1, { callers: { [service]: { [jobs]: { role: "service-job" } } } }));
+      expect(refused(() => parseInstallationRegistry(bad))).toMatch(/role it may not hold/);
+    }
+    // No field beyond the role, as for the console.
+    const extra = registry(entry("graffiticode", 1, { callers: { actAs: { [jobs]: { role: "service-job", serviceRuntime: true } } } }));
+    expect(refused(() => parseInstallationRegistry(extra))).toMatch(/unknown field serviceRuntime/);
+  });
+
+  // Registry :3 (docs/service-scope-activation.md) has no service-job caller,
+  // and reads exactly as before this parser change.
+  it("reads a :3-shaped registry exactly as before", () => {
+    const jobs = SA("jobs-run");
+    const doc = { revision: 3, installations: [entry("graffiticode", 1, { callers: {
+      api: { [SA("app-run")]: { role: "frontend" }, [jobs]: { role: "frontend", serviceRuntime: true } },
+      policy: { [SA("console-run")]: { role: "console" } },
+      actAs: { [SA("console-run")]: { role: "console" } },
+    } })] };
+    const parsed = parseInstallationRegistry(doc);
+    expect(JSON.parse(JSON.stringify(parsed.installations.graffiticode.callers))).toEqual({
+      api: { [SA("app-run")]: { role: "frontend" }, [jobs]: { role: "frontend", serviceRuntime: true } },
+      policy: { [SA("console-run")]: { role: "console" } },
+      actAs: { [SA("console-run")]: { role: "console" } },
+    });
+    expect(registryCallers(parsed, "actAs")).toEqual({ [SA("console-run")]: { role: "console", installation: "graffiticode" } });
+  });
+
   it("refuses a role an installation may not hold", () => {
     for (const [service, role] of [
       ["policy", "gateway"], ["policy", "compiler"], ["policy", "broker"], ["policy", "policy"],
       ["api", "console"], ["api", "gateway"],
-      ["actAs", ""], ["actAs", "gateway"], ["actAs", "worker"], ["actAs", "frontend"],
+      ["actAs", ""], ["actAs", "gateway"], ["actAs", "worker"], ["actAs", "frontend"], ["actAs", "service_job"], ["actAs", "Service-Job"],
+      ["api", "service-job"], ["policy", "service-job"],
     ]) {
       const doc = registry(entry("graffiticode", 1, { callers: { [service]: { [SA("x")]: { role } } } }));
       expect(refused(() => parseInstallationRegistry(doc))).toMatch(/role it may not hold/);

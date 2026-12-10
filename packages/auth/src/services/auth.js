@@ -53,16 +53,26 @@ const buildRevokeRefreshToken = ({ refreshTokenStorer }) => async ({ refreshToke
   await refreshTokenStorer.deleteRefreshToken(refreshToken);
 };
 
-const buildCreateAccessToken = ({ keysService }) => async ({ uid, additionalClaims }) => {
+// Five minutes, or sooner: `expiresAt` (milliseconds since the epoch) can
+// only shorten it, as a service-job token's grant expiry does.
+const ACCESS_TOKEN_LIFE_SECONDS = 5 * 60;
+/** @param {{ keysService: any }} deps */
+const buildCreateAccessToken = ({ keysService }) => async ({ uid, additionalClaims, expiresAt = undefined }) => {
   const { kid, alg, privateJwk } = await keysService.getCurrentKey();
 
   const privateKey = await importJWK(privateJwk, alg);
+  const issuedAt = Math.floor(Date.now() / 1000);
+  let exp = issuedAt + ACCESS_TOKEN_LIFE_SECONDS;
+  if (expiresAt !== undefined) {
+    if (!Number.isFinite(expiresAt)) throw new Error("expiresAt must be a time");
+    exp = Math.min(exp, Math.floor(expiresAt / 1000));
+  }
   const jwt = await new SignJWT({ ...additionalClaims })
     .setProtectedHeader({ typ: "JWT", alg, kid })
     .setIssuer(ISSUER)
     .setSubject(uid)
-    .setIssuedAt()
-    .setExpirationTime("5m")
+    .setIssuedAt(issuedAt)
+    .setExpirationTime(exp)
     .sign(privateKey);
 
   return jwt;

@@ -24,23 +24,34 @@
 // and names the installation it was issued for (`act.installation`), which
 // the api checks against the request's attested installation (I3).
 // Every request is audited, accepted or refused.
+//
+// The service-job purposes (docs/m1-w6-service-worker-design.md §4) are
+// exchanged here too, but only by a caller whose registry role is
+// "service-job", and only for an svc-grant.v1 grant auth itself issued
+// (../service-job/service.js); never under a shared secret. Each role may
+// exchange only its own purposes (common's ACT_AS_ROLE_PURPOSES): the console
+// generation and effect, the service-job worker its two.
+//
+// POST /internal/service-job-grants[/renew|/reauthorize|/revoke]: the
+// service-job grants themselves (../service-job/service.js).
 
 import { Router } from "express";
 import { buildHttpHandler, sendSuccessResponse } from "@graffiticode/common/http";
 import { InvalidArgumentError, UnauthorizedError, UnavailableError } from "@graffiticode/common/errors";
-import { ACT_AS_PURPOSES } from "@graffiticode/common/act-as";
+import { ACT_AS_PURPOSES, isServiceJobPurpose, roleMayExchange } from "@graffiticode/common/act-as";
+import { Refusal, toHttpError } from "../service-job/service.js";
 import { PresentedGrantError, verifyPresentedActAsGrant } from "@graffiticode/common/installation-auth";
 
 const MAX_FIELD = 512;
 const isField = v => typeof v === "string" && v.length > 0 && v.length <= MAX_FIELD;
 
-const buildActAs = ({ actAs, authService }) => async (req, res) => {
+const buildActAs = ({ actAs, serviceJob, authService }) => async (req, res) => {
   if (!actAs) throw new UnavailableError("act-as is not configured");
   const { identifyCaller, credentials, audit, pseudonymize, now } = actAs;
   const body = req.body ?? {};
   const record = {
     event: "act-as",
-    purpose: ACT_AS_PURPOSES.includes(body.purpose) ? body.purpose : null,
+    purpose: ACT_AS_PURPOSES.includes(body.purpose) || isServiceJobPurpose(body.purpose) ? body.purpose : null,
     uid: isField(body.uid) ? pseudonymize(body.uid) : null,
   };
 
@@ -55,9 +66,32 @@ const buildActAs = ({ actAs, authService }) => async (req, res) => {
   record.installation = caller.installation;
 
   const { purpose, uid, subject, grant } = body;
-  if (!ACT_AS_PURPOSES.includes(purpose) || !isField(uid) || !isField(subject) || !isField(grant)) {
+  const serviceJobPurpose = isServiceJobPurpose(purpose);
+  if ((!ACT_AS_PURPOSES.includes(purpose) && !serviceJobPurpose) || !isField(uid) || !isField(subject) || !isField(grant)) {
     audit({ ...record, outcome: "denied", reason: "bad-request" });
     throw new InvalidArgumentError("act-as needs purpose, uid, subject and grant");
+  }
+  if (!roleMayExchange(caller.role, purpose)) {
+    audit({ ...record, outcome: "denied", reason: "purpose-not-permitted" });
+    throw new UnauthorizedError("act-as refused: purpose-not-permitted");
+  }
+
+  if (serviceJobPurpose) {
+    if (!serviceJob) {
+      audit({ ...record, outcome: "denied", reason: "service-job-unconfigured" });
+      throw new UnavailableError("service-job grants are not configured");
+    }
+    const sub = { ...record };
+    try {
+      const out = await serviceJob.exchange({ caller, purpose, uid, subject, token: grant, record: sub });
+      audit({ ...record, outcome: "allowed", grantVersion: "svc-grant.v1" });
+      sendSuccessResponse(res, out);
+      return;
+    } catch (err) {
+      if (!(err instanceof Refusal)) throw err;
+      audit({ ...record, outcome: "denied", reason: err.reason });
+      throw toHttpError(err);
+    }
   }
 
   let presented;
@@ -77,8 +111,19 @@ const buildActAs = ({ actAs, authService }) => async (req, res) => {
   sendSuccessResponse(res, { accessToken, expiresIn: 300 });
 };
 
-export const buildInternalRouter = ({ actAs = null, authService }) => {
+// The service-job grant routes answer 503 until configured
+// (SERVICE_JOB_GRANT_KEY and the installation registry, ../service-job/config.js).
+const serviceJobRoute = (serviceJob, op) => buildHttpHandler(async (req, res) => {
+  if (!serviceJob) throw new UnavailableError("service-job grants are not configured");
+  sendSuccessResponse(res, await serviceJob[op](req));
+});
+
+export const buildInternalRouter = ({ actAs = null, serviceJob = null, authService }) => {
   const router = Router();
-  router.post("/act-as", buildHttpHandler(buildActAs({ actAs, authService })));
+  router.post("/act-as", buildHttpHandler(buildActAs({ actAs, serviceJob, authService })));
+  router.post("/service-job-grants", serviceJobRoute(serviceJob, "issue"));
+  router.post("/service-job-grants/renew", serviceJobRoute(serviceJob, "renew"));
+  router.post("/service-job-grants/reauthorize", serviceJobRoute(serviceJob, "reauthorize"));
+  router.post("/service-job-grants/revoke", serviceJobRoute(serviceJob, "revoke"));
   return router;
 };

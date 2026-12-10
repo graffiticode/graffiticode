@@ -212,4 +212,18 @@ describe("a delegated access token", () => {
     const verified = await authApp.client.verifyToken(token);
     expect(verified.uid).toBe("alice");
   });
+
+  // A service-job token expires at the earlier of 5 minutes and its grant.
+  it("expires at the earlier of 5 minutes and expiresAt, never later", async () => {
+    const exp = token => JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString()).exp;
+    const now = Math.floor(Date.now() / 1000);
+    const soon = await authApp.authService.createAccessToken({ uid: "alice", additionalClaims: {}, expiresAt: (now + 90) * 1000 });
+    expect(exp(soon)).toBe(now + 90);
+    const late = await authApp.authService.createAccessToken({ uid: "alice", additionalClaims: {}, expiresAt: (now + 3600) * 1000 });
+    expect(exp(late) - now).toBeLessThanOrEqual(301);
+    expect(exp(late) - now).toBeGreaterThanOrEqual(299);
+    const plain = await authApp.authService.createAccessToken({ uid: "alice", additionalClaims: {} });
+    expect(exp(plain) - now).toBeGreaterThanOrEqual(299);
+    expect((await authApp.client.verifyToken(soon)).uid).toBe("alice");
+  });
 });

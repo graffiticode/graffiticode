@@ -129,6 +129,7 @@ export const itemObjectName = (installation: string, item: string): string =>
 //                     "jobs-run@p.iam.gserviceaccount.com": { "role": "frontend", "serviceRuntime": true } },
 //         "policy": { "console-run@p.iam.gserviceaccount.com": { "role": "console" } },
 //         "actAs":  { "console-run@p.iam.gserviceaccount.com": { "role": "console" } }
+//                   (a later revision may add { "role": "service-job" }, e.g. jobs-run@)
 //       },
 //       "itemAuthority": { "url": "https://…", "audience": "https://…" },
 //       "actAsSecret": "act-as-grant-secret:1",     Secret Manager name:version
@@ -150,12 +151,17 @@ export type RegistryService = (typeof REGISTRY_SERVICES)[number];
 // What an installation's caller may be, per service. Policy admits a
 // frontend only as "console": the backend roles (gateway, compiler, broker,
 // policy) are never an installation's, so a frontend can't attest an
-// installation or mint. Act-as roles are a closed list too, though auth
-// doesn't check them yet: "console" is today's caller.
+// installation or mint. Act-as roles are a closed list too: "console" (the
+// generation and effect worker) and "service-job" (the service-job worker,
+// jobs-run@, docs/m1-w6-service-worker-design.md §4). Which purposes each may
+// exchange is act-as.ts's ACT_AS_ROLE_PURPOSES, which auth checks. A
+// service-job caller appears only in a registry revision after every reader
+// has this parser (§8): an older parser refuses the role.
+export const ACT_AS_ROLES = ["console", "service-job"] as const;
 const ROLE_CHECK: Record<RegistryService, (role: unknown) => boolean> = {
   api: role => role === "frontend",
   policy: role => role === "console",
-  actAs: role => role === "console",
+  actAs: role => typeof role === "string" && (ACT_AS_ROLES as readonly string[]).includes(role),
 };
 
 // Internal routes another installation may be granted (I-5). The legacy
