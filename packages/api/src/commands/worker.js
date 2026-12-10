@@ -108,6 +108,7 @@ const lostOrRefused = answer => Boolean(answer?.responseLost || answer?.refused)
 export const buildCommandWorker = ({
   policy, taskStorer, language, artifactStorer, worker, renewEveryMs = LEASE_RENEW_MS, faults = null,
   setInterval: every = setInterval, clearInterval: stopEvery = clearInterval,
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
   log = line => console.log(line),
 }) => async ({ commandId, generation, turn = null }) => {
   let lost = null;
@@ -476,6 +477,14 @@ export const buildCommandWorker = ({
         await step(() => policy.settle({ commandId: id, generation: g }));
         await failWith({ stage, reason: registered(e.reason) ?? SESSION_REFUSED_REASON, phase: "session" });
         return stop();
+      }
+      // M1's repair-probe fault (faults.js), never set in production: a hold
+      // between the session and the start, while the lease is renewed.
+      const pauseMs = faults?.pauseAfterSession?.(id, g, state.uid) ?? 0;
+      if (pauseMs > 0) {
+        log(`WARN command ${id}: fault pause-after-session at ${stage} for ${pauseMs} ms`);
+        await sleep(pauseMs);
+        log(`WARN command ${id}: fault pause-after-session at ${stage} ended`);
       }
       // Checked again after the session's acquisition: the stop may have
       // passed while it was awaited.
