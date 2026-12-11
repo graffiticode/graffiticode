@@ -1,6 +1,6 @@
 # M1/W6 step 3: rollout plan for the service-job parser and grants
 
-Status: **draft for review** (2026-12-10). Nothing in this plan has been done. Every step below that creates, grants, merges or releases needs its own approval.
+Status (2026-12-11): **Stage A complete**, accepted by the owner as operator verification (§3, Completion record). Stage B (this PR) is under review. Stage C and everything in §6 are not started. Every step that creates, grants, merges or releases needs its own approval.
 
 This is the rollout of [#596](m1-w6-service-worker-design.md) §8 step 3: the code merged in #603 (`f9bb76ac`) and #604 (`e15f7880`). It ends with auth able to issue service-job grants and read Policy. It does **not** include registry `:3` or `:4`, the worker (§8 step 4), `SAVE_HEADS`, or any activation.
 
@@ -9,22 +9,23 @@ This is the rollout of [#596](m1-w6-service-worker-design.md) §8 step 3: the co
 | What | Commit |
 |---|---|
 | Source for Stage A's Policy and auth releases | `e15f7880bcef6b3c8d3a7a394153c6dd02ebc00d` (main, #604's merge) |
+| Source for Stage A's API release | `eefb67d0622df1f95b736eae6d6457378f8cbdbf` (main, #595's merge) |
 | #603: Policy's read-only `unsettled` answer and caller role `auth` | `f9bb76ac1c73800fc39b72b0627798015d9df0da` |
 | #604: common's `service-job` parser role and `serviceJobGrants`, auth's grants | `e15f7880bcef6b3c8d3a7a394153c6dd02ebc00d` |
 
-What each release carries beyond what it serves now:
+What each release carried beyond what was serving before Stage A:
 
-| Service | Serving now | Commit | Rollback target | New code it carries |
+| Service | Serving before Stage A | Commit | Rollback target | New code it carries |
 |---|---|---|---|---|
 | Policy | `policy-rmxi3eo5l-ccde50` | `55e1e219` | `policy-rmxi3eo5l-ccde50` | #603, #604 (common parser) |
 | auth | `auth-rmxgggqb9-88508d` | `a76ccc15` | `auth-rmxgggqb9-88508d` | #604; #599 and #594 touch its tests or shared code |
 | API | `api-rmxgig224-a80e75` | `a76ccc15` | `api-rmxgig224-a80e75` | #604 parser, plus everything inert since `a76ccc15`: #589, #590, #591, #592 (D-4 code), #599/#600 (save heads), #602 (D-4 wake) |
 
-Recheck these at approval time: another session may have released since.
+These were rechecked at each release's approval; the results are in §3's completion record.
 
 **Each release's source carries its own `deploy.json`.** The CLI releases with the configuration in the commit it builds from, so checking out `e15f7880` loads `e15f7880`'s `deploy.json`. So:
 
-- **The delayed API release** uses an approved commit that contains #595's configuration (the API's `requires` on Policy's `D-4-code`), merged and adopted, not `e15f7880`.
+- **The API release** used an approved commit that contains #595's configuration (the API's `requires` on Policy's `D-4-code`): `eefb67d0`, not `e15f7880`.
 - **Stage C's configuration releases** (C4) use an approved commit that contains #607's configuration.
 - **Every release** must be a forward release: its commit is a descendant of the serving revision's commit. Confirm that before each one.
 
@@ -66,17 +67,36 @@ Candidate and post-promotion checks:
   - one MCP create and compile;
   - `release-check` for all three.
 
-**Recovery:** `npm run rollback -- <svc> --release <id>` to the target in §1. The parser accepts `:2` either way, and Stage A writes no data, so rollback is clean.
+**Recovery during Stage A (before Stage B merges):** an ordinary `npm run rollback -- <svc> --env production --release <id>` to the target in §1, with no `--below-baseline`: no baseline then names `e15f7880`. Each target meets its service's existing floors, and Policy's (`55e1e219`) contains `D-4-code`, so the API's `requires` doesn't refuse it. The parser accepts `:2` either way, and Stage A writes no data, so rollback is clean. Recovery after Stage B is different: see §4.
 
-**Decision D1, the API and #595.** The API release carries D-4's API code (#592, #602). #595 adds the API's `requires` on Policy's `D-4-code`, and is held so Policy can still roll back to `policy-rmxgfnjcj-6c6357` (pre-D-4) until the repair probe passes. Releasing the API before #595 merges leaves nothing to refuse that Policy rollback while the API runs D-4 code.
+**Decision D1, the API and #595.** The API release carries D-4's API code (#592, #602). #595 adds the API's `requires` on Policy's `D-4-code`. It was held so Policy could still roll back to `policy-rmxgfnjcj-6c6357` (pre-D-4) until the repair probe passed, since releasing the API before #595 would leave nothing to refuse that Policy rollback while the API runs D-4 code.
 
-**Owner decision (2026-12-10):** Policy and then auth are released in Stage A. The API's release is held until the repair probe passes and #595 is merged and adopted. It then needs the API owner's approval, from a commit that contains #595's configuration. #606 and #607 stay unmerged until all three Stage A releases, including the API's, are verified.
+**Owner decision (2026-12-10), now carried out:** Policy and then auth were released first. The API waited for the repair probe to pass and #595 to merge (`eefb67d0`), and was then released from `eefb67d0` on the owner's separate approval. #606 and #607 stayed unmerged until all three releases were verified.
+
+### Completion record (Stage A)
+
+The owner accepted each release on 2026-12-11 as **operator verification by Claude (agent), not independent review**. Evidence is in the operator's local `.gc-deploy/evidence/` (not committed: `.gc-deploy/` is ignored); each directory has a README and `SHA256SUMS`.
+
+| Service | Release (revision) | Source commit | Rollback target | Evidence |
+|---|---|---|---|---|
+| Policy | `policy-rmxj59qp5-bae77c` | `e15f7880` | `policy-rmxi3eo5l-ccde50` (`55e1e219`) | `.gc-deploy/evidence/policy-release-rmxj59qp5-bae77c/` |
+| auth | `auth-rmxj5xszt-cad914` | `e15f7880` | `auth-rmxgggqb9-88508d` (`a76ccc15`) | `.gc-deploy/evidence/auth-release-rmxj5xszt-cad914/` |
+| API | `api-rmxjehe6u-7b7527` | `eefb67d0` | `api-rmxgig224-a80e75` (`a76ccc15`) | `.gc-deploy/evidence/api-release-rmxjehe6u-7b7527/` |
+
+- **Policy:** `verify/policy.js` passed; canary `canary-6skkj` passed 33 checks; `release-check` ok for all three.
+- **auth:** `verify/auth.js` passed; `POST /internal/service-job-grants` answered 503 (not configured); the new API-key access token carries `src`; a signed-in MCP create and an API-key REST create reached ready; `release-check` ok for all three.
+- **API:**
+  - `verify/api.js` passed;
+  - before promotion, with the verification account: the save-head routes answered 403 `save-heads-disabled`, `POST /command` with command version 2 answered 400 `command-version-unsupported`, and `/internal/commands/wake` answered 404;
+  - after promotion: `release-check` ok for all three; canary `canary-j87gt` passed 33 checks; REST item `RWihsso0HcewCsT5AHJ7` reached ready; MCP item `LzgkK0VxHidnPfaBA5zc` reached ready. The MCP poll's first answer, sent as the create returned, was "Item not found" before the item was recorded; a later poll found it ready. Both are kept in the evidence.
+- **State after Stage A:** all three services serve the parser code; registry `installation-registry:2` stays pinned; `SAVE_HEADS`, `NONBLOCKING_COMMANDS`, `WAKE_*`, `SERVICE_JOB_GRANT_KEY` and auth's `POLICY_URL` are all unset, so the new features stay inactive.
 
 ## 4. Stage B: milestones, after Stage A is verified
 
 Merge the first configuration PR (`deploy.json`: `W6-step3` at `e15f7880` as the last baseline of Policy, auth and the API, not a floor). Then run `release-check` for all three.
 
-- **Why after Stage A:** the last baseline is the current milestone. Once it's merged, a rollback below it needs `--below-baseline` with protected execution off. Merging it after Stage A keeps Stage A's rollback ordinary.
+- **Why after Stage A:** the last baseline is the current milestone. Merging it after Stage A kept Stage A's rollback ordinary (§3).
+- **Recovery after Stage B:** every Stage A rollback target (`55e1e219`, `a76ccc15`) is below `W6-step3`. Rolling Policy, auth or the API back to one is then refused unless it's run with `--below-baseline`, and that is accepted only with protected execution switched off. It still can't override the existing checks, which refuse with no override: a target below a floor, a target below a milestone another service `requires` (today the API's `D-4-code` on Policy; after #607, auth's `W6-step3` on Policy), forbidden env, flag or network problems. The usual recovery after Stage B is a forward release; a below-`W6-step3` rollback is a deliberate exception.
 - **What it adds:** from then on, `release-check` names any reachable revision without the parser. That's the gate `:4` needs.
 - **No release needed:** baselines are checked against the serving revisions' provenance.
 
