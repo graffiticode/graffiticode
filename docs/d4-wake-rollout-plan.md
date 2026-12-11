@@ -40,6 +40,7 @@ In `packages/api/src/commands/wake-tasks.js`, `app.js` and `routes/command.js`:
 | api | timeout 300 s, concurrency 80, 1–20 instances, CPU only during requests |
 | Sweeper | Cloud Scheduler `command-sweep`, every minute, as `command-sweeper@`, which holds no roles; audience is the route's URL |
 | `NONBLOCKING_COMMANDS`, `WAKE_*` | unset on every service |
+| `POST /internal/commands/wake` | 404, not mounted (also recorded in Stage A's release evidence) |
 
 ## 3. Infrastructure (each step separately approved)
 
@@ -80,7 +81,7 @@ The draft config PR changes `deploy.json`, `services.api`:
 ```
 
 - The URL and audience are the api's stable URL, as `SWEEP_AUDIENCE` is. The audience is the route's URL, which is what Cloud Tasks would set by default.
-- `api.baselines` gains `{"milestone": "D-4-wake", "commit": "a7a1554e…"}` (#602's merge), **not a floor yet** (§6).
+- `api.baselines` gains `{"milestone": "D-4-wake", "commit": "a7a1554e…"}` (#602's merge), **not a floor yet** (§6). It goes in commit order, right after I-preview-context. If #606 merges first, it goes before `W6-step3` (e15f7880, which descends from a7a1554e), so the api's current milestone stays W6-step3.
 - `NONBLOCKING_COMMANDS` stays unset everywhere, and the deploy tests keep asserting that.
 - **It merges only after I-1 to I-6 are verified.** It is then released as an ordinary api release (separate approval), pinned to the merge commit.
 
@@ -103,6 +104,7 @@ Each case gets its expected status, and the api's log line (`command-wake`) or i
 
 - **How the test tasks are made:** they're created in `command-wake` with `gcloud tasks create-http-task`, by the operator, who already holds `actAs` on project accounts as owner. No grant is added for this.
 - **The sweeper's token:** `command-sweeper@`'s case is covered by the unit tests and by the authorizer's single-caller configuration, read back from the serving revision. Minting that token for a manual request would need a new grant, so it isn't done.
+- **Before and after:** the route answers 404 before stage 1 and 401 to an unauthenticated request after it, which shows it is mounted.
 - **Also checked:** the live `release-check api`, and the sweep route still answering 200 to the scheduler. The canary runs as scheduled.
 
 ### 5b. Enqueue, duplicate delivery and the sweep fallback (at activation, §6)
