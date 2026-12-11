@@ -1284,6 +1284,56 @@ test("the api isn't promoted while a reachable Policy is below D-4-code", async 
   assert.equal((await release(requiring, source, { ...h.deps, cloud, ...d4History })).status, "released");
 });
 
+// D-4's wake, stage 1 (docs/d4-wake-rollout-plan.md §4): the api's WAKE_*
+// settings mount POST /internal/commands/wake with version 2 still off, so
+// nothing is enqueued yet. They are what the api's startup parse
+// (packages/api/src/commands/wake-tasks.js parseWakeConfig) accepts: all four,
+// an https URL of the route, a dedicated invoker (never api-run@), an https
+// audience. The invoker is its own account, not the sweep's caller, so each
+// route accepts only its own. D-4-wake is #602's merge, no floor until
+// activation (§6).
+const D4_WAKE = "a7a1554eca9ebf13cd2ec0acb0dea1bb54c47827";
+const WAKE_URL = "https://api-sja7fatcta-uc.a.run.app/internal/commands/wake";
+test("D-4's wake: the api's WAKE_* settings, a dedicated invoker, the D-4-wake milestone (no floor, in commit order), and version 2 still off", async () => {
+  const raw = JSON.parse(await readFile(new URL("../../../deploy.json", import.meta.url), "utf8"));
+  const api = raw.services.api;
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(api.env).filter(([k]) => k.startsWith("WAKE_"))),
+    {
+      WAKE_QUEUE: "projects/graffiticode/locations/us-central1/queues/command-wake",
+      WAKE_URL,
+      WAKE_INVOKER: "command-waker@graffiticode.iam.gserviceaccount.com",
+      WAKE_AUDIENCE: WAKE_URL,
+    },
+  );
+  const url = new URL(api.env.WAKE_URL);
+  assert.equal(url.protocol, "https:");
+  assert.equal(url.pathname, "/internal/commands/wake");
+  assert.equal(url.search + url.hash, "");
+  // The same host the scheduler's sweep reaches.
+  assert.equal(url.host, new URL(api.env.SWEEP_AUDIENCE).host);
+  assert.notEqual(api.env.WAKE_INVOKER, api.runtimeServiceAccount);
+  assert.doesNotMatch(api.env.WAKE_INVOKER, /^api-run@/);
+  assert.ok(!api.env.SWEEP_CALLERS.split(",").map(c => c.trim()).includes(api.env.WAKE_INVOKER));
+  // Only the api has them, and nothing has version 2 on.
+  for (const [name, service] of Object.entries(raw.services)) {
+    if (name !== "api") assert.deepEqual(Object.keys(service.env ?? {}).filter(k => k.startsWith("WAKE_")), [], name);
+    assert.equal(service.env?.NONBLOCKING_COMMANDS, undefined, name);
+  }
+  // Found by name, in commit order (oldest first): right after
+  // I-preview-context, which a7a1554e descends from. A later milestone
+  // (W6-step3, e15f7880, descends from a7a1554e) stays after it, so the api's
+  // current milestone never falls back to D-4-wake.
+  const at = api.baselines.findIndex(b => b.milestone === "D-4-wake");
+  assert.deepEqual(api.baselines[at], { milestone: "D-4-wake", commit: D4_WAKE });
+  assert.equal(api.baselines[at - 1].milestone, "I-preview-context");
+  assert.deepEqual(api.baselines.slice(at + 1).map(b => b.milestone).filter(m => m !== "W6-step3"), []);
+  const root = new URL("../../../", import.meta.url).pathname;
+  const loaded = await loadConfig({ ...parseArgs(["--plan"]), service: "api" }, root, {});
+  assert.ok(!loaded.config.baselines.some(b => b.milestone === "D-4-wake" && b.floor === true));
+  assert.equal(loaded.config.env.WAKE_INVOKER, "command-waker@graffiticode.iam.gserviceaccount.com");
+});
+
 test("Policy requires Broker's C5d-refusal and I-installations, resolved both ways from the repository's deploy.json", async () => {
   const root = new URL("../../../", import.meta.url).pathname;
   const policy = await loadConfig({ ...parseArgs(["--plan"]), service: "policy" }, root, {});
