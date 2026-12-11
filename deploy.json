@@ -112,6 +112,10 @@
         "AUTH_URL": "https://auth-sja7fatcta-uc.a.run.app",
         "SWEEP_AUDIENCE": "https://api-sja7fatcta-uc.a.run.app/internal/commands/sweep",
         "SWEEP_CALLERS": "command-sweeper@graffiticode.iam.gserviceaccount.com",
+        "WAKE_QUEUE": "projects/graffiticode/locations/us-central1/queues/command-wake",
+        "WAKE_URL": "https://api-sja7fatcta-uc.a.run.app/internal/commands/wake",
+        "WAKE_INVOKER": "command-waker@graffiticode.iam.gserviceaccount.com",
+        "WAKE_AUDIENCE": "https://api-sja7fatcta-uc.a.run.app/internal/commands/wake",
         "POLICY_URL": "https://policy-sja7fatcta-uc.a.run.app",
         "INSTALLATION_IDENTITY_LENIENT": "1",
         "CHAIN_ADMISSION": "all",
@@ -252,6 +256,10 @@
           "milestone": "I-preview-context",
           "commit": "3d2f2851b0509e71fa8fa0677fb498e7c15864a3",
           "floor": true
+        },
+        {
+          "milestone": "D-4-wake",
+          "commit": "a7a1554eca9ebf13cd2ec0acb0dea1bb54c47827"
         },
         {
           "milestone": "W6-step3",
