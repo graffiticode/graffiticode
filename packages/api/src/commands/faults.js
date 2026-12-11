@@ -23,13 +23,29 @@
 //                                 next Policy write is refused (stale or expired),
 //                                 so it finishes nothing. A takeover is generation
 //                                 2 or later, and is never affected.
+//     pause-after-session         M1's repair probe (docs/m1-repair-probe-plan.md):
+//                                 for that command at fencing generation 1
+//                                 only, the worker holds for
+//                                 API_COMMAND_FAULT_PAUSE_MS (default 90000,
+//                                 at most 240000) after each stage's session
+//                                 is issued and before the stage starts. The
+//                                 lease is renewed meanwhile. A permission
+//                                 narrowed during the hold is refused at the
+//                                 stage's mint, after its occurrence is
+//                                 bound, so the occurrence is settled failed
+//                                 with nothing written. It also needs the
+//                                 command's uid in API_COMMAND_FAULT_PRINCIPALS
+//                                 (the canary's): the target names the one
+//                                 command, the principal its only owner.
 //
 // The production service (K_SERVICE=api) refuses to start with any fault set:
 // the drive's api is its own service, `api-drive`.
 
 export const PRODUCTION_SERVICE = "api";
 export const KINDS = Object.freeze(["exit-after-write", "lose-head-answer", "exit-after-output"]);
-export const TARGET_KINDS = Object.freeze(["stop-renewal"]);
+export const TARGET_KINDS = Object.freeze(["stop-renewal", "pause-after-session"]);
+export const PAUSE_DEFAULT_MS = 90_000;
+export const PAUSE_MAX_MS = 240_000;
 const COMMAND_ID_RE = /^c:[0-9a-f]{64}$/;
 
 // API_COMMAND_FAULT_TARGETS: null when unset; refused when malformed, or on
@@ -50,15 +66,23 @@ export const parseFaultTargets = (env = process.env) => {
     if (!TARGET_KINDS.includes(kind)) throw new Error(`API_COMMAND_FAULT_TARGETS: unknown fault ${kind} for ${id}`);
   }
   const targets = new Map(Object.entries(map));
+  const rawPause = (env.API_COMMAND_FAULT_PAUSE_MS ?? "").trim();
+  const pauseMs = rawPause ? Number(rawPause) : PAUSE_DEFAULT_MS;
+  if (!Number.isInteger(pauseMs) || pauseMs < 1 || pauseMs > PAUSE_MAX_MS) throw new Error(`API_COMMAND_FAULT_PAUSE_MS must be an integer from 1 to ${PAUSE_MAX_MS}`);
+  const principals = new Set((env.API_COMMAND_FAULT_PRINCIPALS ?? "").split(",").map(s => s.trim()).filter(Boolean));
+  if ([...targets.values()].includes("pause-after-session") && !principals.size) throw new Error("pause-after-session needs API_COMMAND_FAULT_PRINCIPALS");
   // Only generation 1 of a named command: a takeover recovers unaffected.
-  return { stopRenewal: (commandId, generation) => generation === 1 && targets.get(commandId) === "stop-renewal" };
+  return {
+    stopRenewal: (commandId, generation) => generation === 1 && targets.get(commandId) === "stop-renewal",
+    pauseAfterSession: (commandId, generation, uid) => (generation === 1 && targets.get(commandId) === "pause-after-session" && principals.has(uid) ? pauseMs : 0),
+  };
 };
 
 export const parseCommandFaults = (env = process.env, { exit = () => process.exit(1) } = {}) => {
   const targets = parseFaultTargets(env);
   const kinds = (env.API_COMMAND_FAULTS ?? "").split(",").map(s => s.trim()).filter(Boolean);
   if (!kinds.length) {
-    return targets ? { exitAfterWrite: false, loseHeadAnswer: false, exitAfterOutput: false, appliesTo: () => false, exit, stopRenewal: targets.stopRenewal } : null;
+    return targets ? { exitAfterWrite: false, loseHeadAnswer: false, exitAfterOutput: false, appliesTo: () => false, exit, stopRenewal: targets.stopRenewal, pauseAfterSession: targets.pauseAfterSession } : null;
   }
   const unknown = kinds.filter(k => !KINDS.includes(k));
   if (unknown.length) throw new Error(`API_COMMAND_FAULTS: unknown ${unknown.join(", ")}`);
@@ -72,5 +96,6 @@ export const parseCommandFaults = (env = process.env, { exit = () => process.exi
     appliesTo: uid => principals.has(uid),
     exit,
     stopRenewal: targets ? targets.stopRenewal : () => false,
+    pauseAfterSession: targets ? targets.pauseAfterSession : () => 0,
   };
 };

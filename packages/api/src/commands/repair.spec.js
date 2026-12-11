@@ -23,10 +23,12 @@ import {
   createMemoryCommandBackend,
   createCommandRecords,
   createProtectedSwitch,
+  createConnectionManager,
   COMMAND_LEASE_MS,
 } from "@graffiticode/policy";
 import { createMemoryReceiptStore, createReceiptReader, argsDigest } from "@graffiticode/broker";
 import { buildCommandWorker } from "./worker.js";
+import { parseCommandFaults } from "./faults.js";
 import { materializeCommand } from "./records.js";
 import { PolicyRefused } from "./policy-commands.js";
 import { buildCommandRouter } from "../routes/command.js";
@@ -69,6 +71,7 @@ let jwks;
 let faults;
 let calls;
 let reconciled;
+let connectionStore;
 
 const client = () => {
   const as = fn => async (...args) => {
@@ -177,7 +180,15 @@ const language = {
         throw e;
       }
       performed.push(occ);
-      const { executionToken } = await policy.mint({ caller: L0176, sessionToken: commandSession, fn: "save-to-itembank", op: WRITE, occurrenceId: occ, argsDigest: argd });
+      // A refused mint (a permission narrowed since the session) stops the
+      // stage with its reason, as the kernel answers it.
+      let executionToken;
+      try {
+        ({ executionToken } = await policy.mint({ caller: L0176, sessionToken: commandSession, fn: "save-to-itembank", op: WRITE, occurrenceId: occ, argsDigest: argd }));
+      } catch (e) {
+        if (e instanceof PolicyDenied) return stop(e.reason);
+        throw e;
+      }
       const outcome = await execute({ executionToken, payload, ref: `${model.program.root}-${occ}` });
       if (faults.crashAfterWrite) {
         faults.crashAfterWrite = false;
@@ -220,7 +231,7 @@ beforeEach(async () => {
   policy = createPolicy({
     signer,
     jwks,
-    connections: createMemoryConnectionStore([{ connectionId: "conn-1", ownerUid: OWNER, backend: "learnosity", status: "active" }]),
+    connections: (connectionStore = createMemoryConnectionStore([{ connectionId: "conn-1", ownerUid: OWNER, backend: "learnosity", status: "active" }])),
     invocations,
     commands,
     commandRecords: createCommandRecords({ backend: createMemoryCommandBackend({ commandStore: commands }), now: () => clock }),
@@ -579,5 +590,131 @@ describe("call evidence", () => {
     const worker = buildCommandWorker({ policy: client(), taskStorer: tasksOf, language, artifactStorer: artifacts, worker: "w-repair", setInterval: () => null, clearInterval: () => {}, log: line => lines.push(line) });
     await worker({ commandId: repair.commandId, generation: 1 });
     expect(lines.filter(l => l.includes(": call "))).toEqual([`command ${repair.commandId}: call start s0 L0176 at ${TAG("0176")} (repair, with its recorded occurrences)`]);
+  });
+});
+
+// M1's repair probe (docs/m1-repair-probe-plan.md): a real failed occurrence
+// from a permission narrowed after the stage's session and before its mint,
+// held there by the drive api's `pause-after-session` fault; the permission
+// restored exactly; then a repair whose admission is recorded on the
+// original, and which writes once.
+describe("the M1 repair probe's sequence", () => {
+  const SAVE_KEY = `save:${"5".repeat(64)}`;
+  const manager = () => createConnectionManager({ connections: connectionStore, brokerAdmin: null, audit: async () => {} });
+  const ownerPermissions = async () => (await connectionStore.get("conn-1")).ownerPermissions ?? null;
+  const setOwnerPermissions = permissions => manager().setOwnerPermissions({ caller: CONSOLE, user: { uid: OWNER }, connectionId: "conn-1", permissions });
+  /** @type {(name: string, env: any, sleep: (ms: number) => Promise<void>, lines?: string[]) => any} */
+  const pausingWorker = (name, env, sleep, lines = []) => buildCommandWorker({
+    policy: client(),
+    taskStorer: tasksOf,
+    language,
+    artifactStorer: artifacts,
+    worker: name,
+    faults: parseCommandFaults({ K_SERVICE: "api-m1-probe", ...env }),
+    setInterval: () => null,
+    clearInterval: () => {},
+    sleep,
+    log: line => lines.push(line),
+  });
+  const allocate = key => policy.allocateCommand({
+    caller: GATEWAY,
+    user: { uid: OWNER },
+    connectionId: "conn-1",
+    taskId: ONE,
+    inputDigest: hex("9"),
+    idempotencyKey: key,
+    lang: "0176",
+    request: JSON.stringify({ id: ONE, connectionId: "conn-1", options: {} }),
+    worker: "w1",
+  });
+
+  it("holds after the session and before the start; a narrowing then fails the occurrence with nothing written; restored, the repair writes once and is recorded on the original", async () => {
+    const command = await allocate(SAVE_KEY);
+    const saved = await ownerPermissions();
+    const order = [];
+    const lines = [];
+    const sleep = async ms => {
+      // At the hold: the session is issued, nothing started, nothing minted.
+      order.push(`pause ${ms}`);
+      expect(calls.filter(c => c.op === "start")).toHaveLength(0);
+      expect(provider).toHaveLength(0);
+      await setOwnerPermissions([{ lang: "0176", fn: "init" }]);
+      expect(await ownerPermissions()).toEqual([{ lang: "0176", fn: "init" }]);
+    };
+    let done;
+    try {
+      done = await pausingWorker("w1", { API_COMMAND_FAULT_TARGETS: JSON.stringify({ [command.commandId]: "pause-after-session" }), API_COMMAND_FAULT_PRINCIPALS: OWNER, API_COMMAND_FAULT_PAUSE_MS: "60000" }, sleep, lines)({ commandId: command.commandId, generation: 1 });
+    } finally {
+      await setOwnerPermissions(saved);
+    }
+    expect(await ownerPermissions()).toEqual(saved);
+    expect(order).toEqual(["pause 60000"]);
+    expect(lines.filter(l => l.includes("pause-after-session"))).toEqual([
+      `WARN command ${command.commandId}: fault pause-after-session at s0 for 60000 ms`,
+      `WARN command ${command.commandId}: fault pause-after-session at s0 ended`,
+    ]);
+    // A final failed occurrence: refused at its mint (not-granted), with no claim, no outcome and no write.
+    expect(done).toMatchObject({ status: "failed" });
+    const { outcomes } = await policy.commandRead({ caller: GATEWAY, commandId: command.commandId, what: "outcomes" });
+    expect(outcomes).toEqual([expect.objectContaining({ stage: "s0", occurrenceId: "n1.0", outcome: "failed" })]);
+    expect(provider).toHaveLength(0);
+    expect(await receipts.getOutcome(`${command.invocationId}/s0/n1.0`)).toBeNull();
+    // The repair: admitted on the original (its key is a save attempt's), one write, published as the original's.
+    const repair = await client().allocateRepair({ commandId: command.commandId, idempotencyKey: "m1-probe-repair-1", worker: "w-repair" });
+    // Allocated, not yet admitted: nothing is recorded on the original.
+    expect((await commands.get(command.commandId)).admittedRepairs).toBeUndefined();
+    const repaired = await workerAs("w-repair")({ commandId: repair.commandId, generation: repair.generation });
+    // Its admission recorded it on the original.
+    expect((await commands.get(command.commandId)).admittedRepairs).toEqual([repair.commandId]);
+    expect(repaired).toMatchObject({ kind: "repair", status: "completed", publication: { state: "published" } });
+    expect(provider).toHaveLength(1);
+    expect(await ledgerOf(command.commandId)).toEqual([expect.objectContaining({ occurrenceId: "n1.0", status: "completed", repairId: repair.commandId })]);
+    // The repair's key again: the same repair, and no second write.
+    const again = await client().allocateRepair({ commandId: command.commandId, idempotencyKey: "m1-probe-repair-1", worker: "w-repair-2" });
+    expect(again.commandId).toBe(repair.commandId);
+    expect(provider).toHaveLength(1);
+    expect((await commands.get(command.commandId)).admittedRepairs).toEqual([repair.commandId]);
+  });
+
+  it("a narrowing before the session isn't the probe: the stage's mint is fn-not-in-session and no occurrence is settled failed", async () => {
+    const command = await allocate(`save:${"6".repeat(64)}`);
+    await setOwnerPermissions([{ lang: "0176", fn: "init" }]);
+    let done;
+    try {
+      done = await pausingWorker("w1", {}, async () => {})({ commandId: command.commandId, generation: 1 });
+    } finally {
+      await setOwnerPermissions(null);
+    }
+    expect(done.status).not.toBe("completed");
+    const { outcomes } = await policy.commandRead({ caller: GATEWAY, commandId: command.commandId, what: "outcomes" });
+    expect(outcomes.filter(o => o.outcome === "failed")).toEqual([]);
+    expect(provider).toHaveLength(0);
+  });
+
+  it("holds only its target, at generation 1; any other command, or a takeover, runs through", async () => {
+    const target = await allocate(`save:${"7".repeat(64)}`);
+    const other = await allocate(`save:${"8".repeat(64)}`);
+    const env = { API_COMMAND_FAULT_TARGETS: JSON.stringify({ [target.commandId]: "pause-after-session" }), API_COMMAND_FAULT_PRINCIPALS: OWNER };
+    const held = [];
+    expect(await pausingWorker("w1", env, async ms => { held.push(ms); })({ commandId: other.commandId, generation: 1 })).toMatchObject({ status: "completed" });
+    expect(held).toEqual([]);
+    const faults = parseCommandFaults({ K_SERVICE: "api-m1-probe", ...env });
+    expect([
+      faults.pauseAfterSession(target.commandId, 1, OWNER),
+      faults.pauseAfterSession(target.commandId, 2, OWNER),
+      faults.pauseAfterSession(other.commandId, 1, OWNER),
+      faults.pauseAfterSession(target.commandId, 1, "0xsomeone-else"),
+    ]).toEqual([90_000, 0, 0, 0]);
+  });
+
+  it("is refused on the production service, and its hold is bounded", () => {
+    const id = `c:${"a".repeat(64)}`;
+    const targets = JSON.stringify({ [id]: "pause-after-session" });
+    expect(() => parseCommandFaults({ K_SERVICE: "api", API_COMMAND_FAULT_TARGETS: targets, API_COMMAND_FAULT_PRINCIPALS: OWNER })).toThrow("production");
+    expect(() => parseCommandFaults({ K_SERVICE: "api-m1-probe", API_COMMAND_FAULT_TARGETS: targets })).toThrow("needs API_COMMAND_FAULT_PRINCIPALS");
+    for (const bad of ["0", "240001", "1.5", "soon"]) {
+      expect(() => parseCommandFaults({ K_SERVICE: "api-m1-probe", API_COMMAND_FAULT_TARGETS: targets, API_COMMAND_FAULT_PRINCIPALS: OWNER, API_COMMAND_FAULT_PAUSE_MS: bad })).toThrow("API_COMMAND_FAULT_PAUSE_MS");
+    }
+    expect(parseCommandFaults({ K_SERVICE: "api-m1-probe", API_COMMAND_FAULT_TARGETS: targets, API_COMMAND_FAULT_PRINCIPALS: OWNER, API_COMMAND_FAULT_PAUSE_MS: "240000" }).pauseAfterSession(id, 1, OWNER)).toBe(240_000);
   });
 });
