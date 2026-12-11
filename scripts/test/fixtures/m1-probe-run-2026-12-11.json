@@ -1,0 +1,97 @@
+{
+ "about": "Recorded from the production M1 repair probe run of 2026-12-11 (helper 2ffca059, drive built from 4f32d7c8). The helper exited 1 on it; that verdict was a false negative (its check read `refusals`, where a mint refusal is never recorded).",
+ "helperVerdictAtRun": {
+  "exit": 1,
+  "failed": "the original: one final failed occurrence after admission, refused at its mint, nothing written",
+  "problems": [
+   "no not-granted refusal ([])"
+  ]
+ },
+ "original": {
+  "commandId": "c:cc247b20962f847e042cfade04580b8c8d83f38a6f353d8944117e464a8f5ca6",
+  "opid": "inv-ea5949f4-7749-4033-b17d-c57b7c2350e2/s0/x:210cc8a900d9a570b691278a0d837e69c532a3af44b1710e7d6e468f62785ffb",
+  "state": {
+   "status": "failed"
+  },
+  "outcomes": [
+   {
+    "stage": "s0",
+    "occurrenceId": "x:210cc8a900d9a570b691278a0d837e69c532a3af44b1710e7d6e468f62785ffb",
+    "outcome": "failed",
+    "source": "policy-refusal",
+    "receipt": null,
+    "final": true,
+    "reason": "not-granted",
+    "at": "2026-12-11T18:53:06.239Z",
+    "generation": 1
+   }
+  ],
+  "refusals": [],
+  "ledgerBeforeRepair": [],
+  "admittedRepairs": [
+   "c:e26bf2f34771ff9aa251d2f530d6a2ec7085a02b4fb2e1e91b8d4b43a8a57c74"
+  ],
+  "ledgerAfterRepair": [
+   {
+    "stage": "s0",
+    "occurrenceId": "x:210cc8a900d9a570b691278a0d837e69c532a3af44b1710e7d6e468f62785ffb",
+    "commandId": "c:cc247b20962f847e042cfade04580b8c8d83f38a6f353d8944117e464a8f5ca6",
+    "status": "completed",
+    "prior": "failed",
+    "repairId": "c:e26bf2f34771ff9aa251d2f530d6a2ec7085a02b4fb2e1e91b8d4b43a8a57c74",
+    "claim": "admission",
+    "claimedAt": "2026-12-11T18:53:11.634Z",
+    "generation": 1,
+    "argsDigest": "eb9f3a927ef5e197ad5f33285d0e3675436a47ffc4e99662a1212e6dc56000fd",
+    "argd": "5c1dc92d30cf2a000484ad0c6abbbda62d7c3f076440610f1b4daaadee804eff",
+    "counted": true,
+    "attempts": [],
+    "source": "receipt",
+    "receipt": "inv-b0d3b848-514a-491a-a411-2e0d343d4c37/s0/x:210cc8a900d9a570b691278a0d837e69c532a3af44b1710e7d6e468f62785ffb",
+    "settledAt": "2026-12-11T18:53:17.089Z"
+   }
+  ]
+ },
+ "repair": {
+  "commandId": "c:e26bf2f34771ff9aa251d2f530d6a2ec7085a02b4fb2e1e91b8d4b43a8a57c74",
+  "opid": "inv-b0d3b848-514a-491a-a411-2e0d343d4c37/s0/x:210cc8a900d9a570b691278a0d837e69c532a3af44b1710e7d6e468f62785ffb",
+  "state": {
+   "status": "completed"
+  },
+  "retryCommandId": "c:e26bf2f34771ff9aa251d2f530d6a2ec7085a02b4fb2e1e91b8d4b43a8a57c74"
+ },
+ "brokerSecurityAudit": [
+  {
+   "timestamp": "2026-12-11T18:53:14.242325Z",
+   "jsonPayload": {
+    "logName": "security_audit",
+    "opid": "inv-b0d3b848-514a-491a-a411-2e0d343d4c37/s0/x:210cc8a900d9a570b691278a0d837e69c532a3af44b1710e7d6e468f62785ffb",
+    "event": "execute-step",
+    "purpose": "dispatch",
+    "step": "questions",
+    "outcome": "allowed"
+   }
+  },
+  {
+   "timestamp": "2026-12-11T18:53:15.282052Z",
+   "jsonPayload": {
+    "logName": "security_audit",
+    "opid": "inv-b0d3b848-514a-491a-a411-2e0d343d4c37/s0/x:210cc8a900d9a570b691278a0d837e69c532a3af44b1710e7d6e468f62785ffb",
+    "event": "execute-step",
+    "purpose": "dispatch",
+    "step": "items",
+    "outcome": "allowed"
+   }
+  },
+  {
+   "timestamp": "2026-12-11T18:53:16.211265Z",
+   "jsonPayload": {
+    "logName": "security_audit",
+    "opid": "inv-b0d3b848-514a-491a-a411-2e0d343d4c37/s0/x:210cc8a900d9a570b691278a0d837e69c532a3af44b1710e7d6e468f62785ffb",
+    "event": "execute",
+    "outcome": "allowed"
+   }
+  }
+ ],
+ "brokerSecurityAuditUnderOriginalInvocation": 0
+}

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fsp from "node:fs/promises";
 import { readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -10,6 +11,7 @@ import {
   readerIamProblems, readerReads, runSteps, roleDescribeArgs, policyVersionProblems, POLICY_COMMIT, writeStateAtomically, readState, probeEnvOptions, originalTask, originalSource, SAVE_STEPS,
 } from "../lib/m1-repair-probe.js";
 import { createCanaryEnv } from "../lib/canary-env.js";
+import { auditByOperation } from "../lib/b6-drive-checks.js";
 
 const PROD = {
   POLICY_URL: "https://policy-x.a.run.app",
@@ -449,13 +451,68 @@ const REPAIR_OPID = "inv-2/s0/n1.0";
 const audit = entries => new Map(Object.entries(entries));
 const NONE = { claims: 0, replays: 0, dispatches: {} };
 
-test("the original must be one final failed occurrence, refused at its mint, with nothing at Broker", () => {
-  const good = { state: { status: "failed" }, outcomes: [{ occurrenceId: "n1.0", outcome: "failed" }], refusals: [{ reason: "not-granted" }], ledger: [], audit: audit({ [OPID]: NONE }), opid: OPID };
-  assert.deepEqual(originalProblems(good), []);
-  assert.ok(originalProblems({ ...good, state: { status: "completed" } }).some(p => p.includes("status completed")));
-  assert.ok(originalProblems({ ...good, refusals: [{ reason: "fn-not-in-session" }] }).some(p => p.includes("no not-granted")));
-  assert.ok(originalProblems({ ...good, audit: audit({ [OPID]: { claims: 1, replays: 0, dispatches: { questions: 1 } } }) }).some(p => p.includes("Broker shows 1 claims")));
-  assert.ok(originalProblems({ ...good, outcomes: [] }).some(p => p.includes("not one failed")));
+// The production run of 2026-12-11, as recorded (fixtures/): the evidence
+// the check must accept. The helper's earlier check read `refusals`, where
+// Policy never records a mint refusal (settleRefusal writes the outcome), and
+// rejected this run: a false negative.
+const RUN = JSON.parse(readFileSync(new URL("./fixtures/m1-probe-run-2026-12-11.json", import.meta.url), "utf8"));
+const runOriginal = () => ({
+  state: RUN.original.state,
+  outcomes: structuredClone(RUN.original.outcomes),
+  refusals: structuredClone(RUN.original.refusals),
+  ledger: RUN.original.ledgerBeforeRepair,
+  audit: auditByOperation(RUN.brokerSecurityAudit, [RUN.original.opid, RUN.repair.opid]),
+  opid: RUN.original.opid,
+});
+
+test("the recorded production run: the original's refusal is its final policy-refusal outcome, and the check accepts it", () => {
+  // What the run recorded: refused at its mint, final, generation 1, with no bind refusal and nothing at Broker.
+  assert.deepEqual(RUN.original.refusals, []);
+  assert.deepEqual(RUN.original.outcomes.map(o => [o.outcome, o.source, o.reason, o.final, o.receipt, o.generation]), [["failed", "policy-refusal", "not-granted", true, null, 1]]);
+  assert.equal(RUN.brokerSecurityAuditUnderOriginalInvocation, 0);
+  assert.deepEqual(RUN.helperVerdictAtRun.problems, ["no not-granted refusal ([])"], "the false negative, as the run reported it");
+  assert.deepEqual(originalProblems(runOriginal()), []);
+});
+
+test("the recorded production run: the repair is admitted on the original, writes once, and its key again adds nothing", () => {
+  const audit = auditByOperation(RUN.brokerSecurityAudit, [RUN.original.opid, RUN.repair.opid]);
+  assert.deepEqual(audit.get(RUN.repair.opid), { claims: 1, replays: 0, dispatches: { questions: 1, items: 1 } });
+  assert.deepEqual(audit.get(RUN.original.opid), NONE);
+  assert.deepEqual(repairProblems({
+    original: { admittedRepairs: RUN.original.admittedRepairs },
+    repairId: RUN.repair.commandId,
+    repairState: RUN.repair.state,
+    ledger: RUN.original.ledgerAfterRepair,
+    audit,
+    originalOpid: RUN.original.opid,
+    repairOpid: RUN.repair.opid,
+    retry: { commandId: RUN.repair.retryCommandId, audit },
+  }), []);
+});
+
+test("the original's check refuses every other way the recorded failure could have gone", () => {
+  const bad = (change, match) => {
+    const q = runOriginal();
+    change(q);
+    assert.ok(originalProblems(q).some(p => p.includes(match)), `${match}: ${JSON.stringify(originalProblems(q))}`);
+  };
+  bad(q => { q.state = { status: "completed" }; }, "status completed");
+  bad(q => { q.outcomes[0].source = "receipt"; q.outcomes[0].receipt = "inv/s0/x"; }, "source is receipt");
+  bad(q => { q.outcomes[0].receipt = "inv/s0/x"; }, "has a receipt");
+  // The narrowing before the session: the mint refuses fn-not-in-session.
+  bad(q => { q.outcomes[0].reason = "fn-not-in-session"; }, "reason is fn-not-in-session");
+  bad(q => { q.outcomes[0].final = false; }, "isn't final");
+  bad(q => { q.outcomes[0].outcome = "completed"; }, "is completed, not failed");
+  // A takeover's settlement isn't the probe's.
+  bad(q => { q.outcomes[0].generation = 2; }, "generation 2");
+  // Refused at bind: never reached its mint.
+  bad(q => { q.refusals = [{ reason: "intent-not-admitted" }]; }, "refused at bind");
+  bad(q => { q.outcomes = []; }, "0 outcomes");
+  bad(q => { q.outcomes.push({ ...q.outcomes[0], occurrenceId: "x:other" }); }, "2 outcomes");
+  bad(q => { q.ledger = [{ status: "failed" }]; }, "ledger entries");
+  bad(q => { q.audit = auditByOperation([{ jsonPayload: { opid: RUN.original.opid, event: "execute-step", purpose: "dispatch", step: "questions" } }], [RUN.original.opid]); }, "Broker shows");
+  bad(q => { q.audit = auditByOperation([{ jsonPayload: { opid: RUN.original.opid, event: "execute", outcome: "replayed" } }], [RUN.original.opid]); }, "1 replays");
+  bad(q => { q.audit = new Map(); }, "no audit read");
 });
 
 test("the repair must be admitted on the original, complete, write once, and its key again write nothing", () => {
