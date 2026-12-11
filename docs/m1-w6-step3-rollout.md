@@ -1,6 +1,6 @@
 # M1/W6 step 3: rollout plan for the service-job parser and grants
 
-Status (2026-12-11): **Stage A complete**, accepted by the owner as operator verification (§3, Completion record). Stage B (this PR) is under review. Stage C and everything in §6 are not started. Every step that creates, grants, merges or releases needs its own approval.
+Status (2026-12-11): **Stages A and B complete** (§3, Completion record; Stage B merged as `e8801af1`). **Stage C: C1–C3 applied and accepted**, C4 pending (§5, C1–C3 completion). Everything in §6 is not started. Every step that creates, grants, merges or releases needs its own approval.
 
 This is the rollout of [#596](m1-w6-service-worker-design.md) §8 step 3: the code merged in #603 (`f9bb76ac`) and #604 (`e15f7880`). It ends with auth able to issue service-job grants and read Policy. It does **not** include registry `:3` or `:4`, the worker (§8 step 4), `SAVE_HEADS`, or any activation.
 
@@ -102,6 +102,30 @@ Merge the first configuration PR (`deploy.json`: `W6-step3` at `e15f7880` as the
 
 ## 5. Stage C: access (each item separately approved, in this order)
 
+### C1–C3 completion (2026-12-11)
+
+The owner approved C1, C2 and C3 in order and accepted them as **operator verification by Claude (agent), not independent review**. Each was re-read immediately before its change and verified before the next. Evidence: operator-local `.gc-deploy/evidence/stage-c1-c3-2026-12-11/` (README, `SHA256SUMS`).
+
+**Applied:**
+
+- **C1, key creation and secret access.** `service-job-grant-key:1` exists (64 base64url characters, never printed or written to disk). Its only binding is `roles/secretmanager.secretAccessor` for `auth-run@`. Effective access (`secretmanager.versions.access`, Policy Troubleshooter):
+  - all 90 service accounts in `graffiticode` and `graffiticode-app` were checked; 89 are `CANNOT_ACCESS`, as is the `cloudservices` agent (project Editor);
+  - `auth-run@`: the allow result is `ALLOW_ACCESS_STATE_GRANTED`; the overall result is `UNKNOWN_INFO`, because the deny check answers `DENY_ACCESS_STATE_UNKNOWN_INFO` for every principal;
+  - the organization grants no secret-reading role, and there is no folder;
+  - **existing operator exception:** the three human project Owners inherit access. "Auth-only" means `auth-run@` is the only application runtime reader.
+- **C2, caller-list version `:8`.** `policy-callers:8` is `:7` plus `auth-run@` → `{ "role": "auth" }`. Parsed, `:8` minus that entry equals `:7` exactly, including the compiler `lang` fields. Policy's `parseCallers` with `{ auth: true }` accepts it (9 callers).
+- **C3, the invoker grant.** `auth-run@` was added to the existing unconditioned `roles/run.invoker` binding on `policy`, with an etag-protected update. The read-back shows one member added and nothing removed.
+
+After C3, `release-check` passed for Policy, auth and the API.
+
+**Pending (C4, each separately approved):**
+
+- Policy's pin of `policy-callers:8`: Policy still mounts `:7`;
+- auth's `SERVICE_JOB_GRANT_KEY` mount and `POLICY_URL`: auth has neither, so it still answers 503 on the grant routes and never calls Policy;
+- merging #607, then the configuration releases of Policy and then auth.
+
+Until C4, none of what was applied is used.
+
 ### C1. The auth-only key
 
 - **Create the secret.** `service-job-grant-key` with version `:1`, a random value of at least 32 characters (48 random bytes, base64url). It's generated and piped straight in, never printed or written to disk:
@@ -178,4 +202,4 @@ Auth's Policy read can't be exercised end to end here: it needs a bound executio
 - **Open from #604:**
   - whether MCP's OAuth credentials carry `src`. Credentials without it are refused issuance; check before step 4;
   - who may write installation-wide revocations (`service-job-revocations/<installation>`), and how.
-- `docs/capability-policy-iam-review.md` gets the new key, caller and invoker rows when C1 to C3 are applied.
+- `docs/capability-policy-iam-review.md` has the new key, caller and invoker rows (added with #607).

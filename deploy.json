@@ -341,7 +341,9 @@
           ]
         }
       ],
-      "env": {},
+      "env": {
+        "POLICY_URL": "https://policy-sja7fatcta-uc.a.run.app"
+      },
       "smoke": [
         {
           "path": "/",
@@ -376,10 +378,17 @@
         "ACT_AS_GRANT_SECRET": "act-as-grant-secret:1",
         "AUDIT_PSEUDONYM_SECRET": "audit-pseudonym-secret:1",
         "OAUTH_MIGRATION_OPERATOR_KEY": "auth-migration-operator-key:1",
-        "INSTALLATION_REGISTRY": "installation-registry:2"
+        "INSTALLATION_REGISTRY": "installation-registry:2",
+        "SERVICE_JOB_GRANT_KEY": "service-job-grant-key:1"
       },
       "removeSecrets": [
         "INTERNAL_API_KEY_PREVIOUS"
+      ],
+      "requires": [
+        {
+          "service": "policy",
+          "milestone": "W6-step3"
+        }
       ]
     },
     "broker": {
@@ -617,7 +626,7 @@
         "module": "verify/policy.js"
       },
       "secrets": {
-        "POLICY_CALLERS": "policy-callers:7",
+        "POLICY_CALLERS": "policy-callers:8",
         "AUDIT_PSEUDONYM_SECRET": "audit-pseudonym-secret:1",
         "INSTALLATION_REGISTRY": "installation-registry:2"
       },

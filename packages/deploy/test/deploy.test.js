@@ -2899,6 +2899,25 @@ test("the repository's Policy, auth and API are at W6-step3 (e15f7880), not yet 
   }
 });
 
+// #596 §4: SERVICE_JOB_GRANT_KEY is auth's alone. Auth reads Policy's two
+// save-execution reads (#603) as caller role "auth", so it requires W6-step3,
+// and Policy's caller list is the version that names auth-run@.
+test("the repository mounts the service-job grant key on auth only, and auth requires Policy's W6-step3", async () => {
+  const root = new URL("../../../", import.meta.url).pathname;
+  const raw = JSON.parse(await readFile(path.join(root, "deploy.json"), "utf8"));
+  const holders = Object.entries(raw.services).filter(([, s]) =>
+    Object.keys(s.secrets ?? {}).includes("SERVICE_JOB_GRANT_KEY") ||
+    Object.values(s.secrets ?? {}).some(ref => String(ref).startsWith("service-job-grant-key:")) ||
+    Object.keys(s.env ?? {}).includes("SERVICE_JOB_GRANT_KEY")).map(([name]) => name);
+  assert.deepEqual(holders, ["auth"]);
+  const auth = await loadConfig({ ...parseArgs(["--plan"]), service: "auth" }, root, {});
+  assert.equal(auth.config.secrets.SERVICE_JOB_GRANT_KEY, "service-job-grant-key:1");
+  assert.deepEqual(auth.config.requires, [{ service: "policy", milestone: "W6-step3" }]);
+  assert.equal(auth.config.env.POLICY_URL, raw.services.api.env.POLICY_URL);
+  const policy = await loadConfig({ ...parseArgs(["--plan"]), service: "policy" }, root, {});
+  assert.equal(policy.config.secrets.POLICY_CALLERS, "policy-callers:8");
+});
+
 const agreementConfig = async (t, services, agreements = [{ ...REGISTRY, services: Object.keys(services) }]) => {
   const root = await mkdtemp(path.join(tmpdir(), "deploy-agreement-"));
   t.after(() => rm(root, { recursive: true, force: true }));
