@@ -136,7 +136,9 @@ A case the sweep won is **inconclusive** for wake delivery. It's repeated with a
    - The route logs `command-wake`, `outcome: ran`, at generation 2.
    - Policy's record shows `dispatch: claimed` at generation 2, and the command completes.
    - The status read without the version header matches.
-   - **The 10 s limit** covers the enqueue only, not the whole `POST`, which also runs admission and preflight. Its bound is the time from Policy's recorded intent (`dispatch.at`) to the `command-wake-enqueue` line, and it must be ≤ 10 s. On the deferred path nothing runs between them except Policy's answer reaching the api, so this is an upper bound on the enqueue. Both timestamps come from Google-synchronized clocks. The whole `POST`'s latency is recorded too, but isn't held to 10 s.
+   - **Intent-to-enqueue latency, recorded with no gate:** the time from Policy's recorded intent (`dispatch.at`) to the api's `command-wake-enqueue` line, and the whole `POST`'s latency, are both recorded.
+     - This interval isn't a measure of the enqueue. It also includes Policy's answer reaching the api, and any clock difference between the two services. So it can exceed 10 s even when the enqueue met its 10 s budget.
+     - The api logs no duration around the enqueue itself. The 10 s limit is therefore proven by the unit tests in `commands/dispatch-deferred.spec.js`, not in production. They abandon a token that never comes, a call that never answers, and an answer whose body never ends, and they hold the token and the call to one deadline, not one each.
 2. **Duplicate enqueue:**
    - A task created by hand with the same name (derived from `(commandId, generation)`) is refused (`ALREADY_EXISTS`).
    - The same key submitted again finds the command settled, or pending under a live owner, and enqueues nothing.
