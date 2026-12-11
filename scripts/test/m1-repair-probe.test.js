@@ -7,7 +7,7 @@ import path from "node:path";
 import {
   NARROWED, DRIVE_DROPPED, freshSaveKey, isSaveKey, commandIdFor, driveEnv, driveProblems,
   pauseProblems, narrowedFor, restoreAndConfirm, requestEnded, Interrupted, originalProblems, repairProblems, recoveryPlan, PAUSE_MS,
-  readerIamProblems, readerReads, runSteps, writeStateAtomically, readState, probeEnvOptions, originalTask, originalSource, SAVE_STEPS,
+  readerIamProblems, readerReads, runSteps, policyVersionProblems, POLICY_COMMIT, writeStateAtomically, readState, probeEnvOptions, originalTask, originalSource, SAVE_STEPS,
 } from "../lib/m1-repair-probe.js";
 import { createCanaryEnv } from "../lib/canary-env.js";
 
@@ -173,7 +173,8 @@ test("narrows, runs, and restores exactly; the saved permissions are persisted b
   assert.equal(outcome, "ran");
   assert.deepEqual(seen, [NARROWED]);
   assert.deepEqual(server.events, ["narrow:sent", "narrow:committed", "restore:sent", "restore:committed"]);
-  assert.deepEqual(p.phases.map(x => x.phase), ["narrowing", "restored"]);
+  // Before the send (the write entered), after its answer (cleared), then the restore.
+  assert.deepEqual(p.phases.map(x => x.phase), ["narrowing", "narrowing", "narrowing", "restored"]);
   assert.equal(p.phases[0].saved, null);
   assert.equal(await server.read(), null);
 });
@@ -184,7 +185,8 @@ test("restores when the probe fails, and rethrows the probe's failure", async ()
   const p = persisted();
   await assert.rejects(narrowedFor({ read: server.read, write: server.put(), persist: p.persist, settle: server.settle, ...FAST, during: async () => { throw new Error("the drive answered 500"); } }), /the drive answered 500/);
   assert.deepEqual(await server.read(), saved);
-  assert.deepEqual(p.phases.map(x => x.phase), ["narrowing", "restored"]);
+  // Before the send (the write entered), after its answer (cleared), then the restore.
+  assert.deepEqual(p.phases.map(x => x.phase), ["narrowing", "narrowing", "narrowing", "restored"]);
 });
 
 test("a narrowing Policy refuses (4xx) is definite: nothing open, restored at once, and the probe never runs", async () => {
@@ -193,7 +195,7 @@ test("a narrowing Policy refuses (4xx) is definite: nothing open, restored at on
   let ran = false;
   await assert.rejects(narrowedFor({ read: server.read, write: route(server, server.put({ status: 403 })), persist: p.persist, settle: server.settle, ...FAST, during: async () => { ran = true; } }), /refused: 403/);
   assert.equal(ran, false);
-  assert.deepEqual(p.phases.map(x => [x.phase, x.ambiguous.length]), [["narrowing", 0], ["restored", 0]]);
+  assert.deepEqual(p.phases.map(x => [x.phase, x.ambiguous.length]), [["narrowing", 0], ["narrowing", 1], ["narrowing", 0], ["restored", 0]]);
 });
 
 test("restores when the narrowing doesn't read back, and never runs the probe", async () => {
@@ -223,7 +225,7 @@ test("retries the restore, and says so loudly when it can't, leaving recover's s
   const p = persisted();
   const broken = async (v, o) => (v === null ? { status: 500 } : t.put()(v, o));
   await assert.rejects(narrowedFor({ read: t.read, write: broken, persist: p.persist, settle: t.settle, ...FAST, during: async () => "ok" }), /NOT restored.*recover/);
-  assert.deepEqual(p.phases.map(x => x.phase), ["narrowing", "restore-failed"]);
+  assert.deepEqual(p.phases.map(x => x.phase), ["narrowing", "narrowing", "narrowing", "restore-failed"]);
   assert.deepEqual(recoveryPlan({ permissions: p.phases.at(-1) }), [{ act: "restore-permissions", to: null, open: [] }]);
 });
 
@@ -245,7 +247,8 @@ test("interrupted while the narrowing is in flight: it settles first, then the o
   assert.deepEqual(await server.read(), saved);
   await tick(80);
   assert.deepEqual(await server.read(), saved, "nothing narrows after the restore");
-  assert.deepEqual(p.phases.map(x => x.phase), ["narrowing", "restored"]);
+  // Before the send (the write entered), after its answer (cleared), then the restore.
+  assert.deepEqual(p.phases.map(x => x.phase), ["narrowing", "narrowing", "narrowing", "restored"]);
 });
 
 // The review's reproduction: a narrowing whose answer is lost commits well
@@ -310,6 +313,70 @@ test("still open when the watch ends: 'restore-unconfirmed', and recover confirm
   assert.equal(await server.read(), null);
 });
 
+// The second review's reproduction: the helper dies after sending the
+// narrowing and before any answer. Whatever it persisted last is all recover
+// has; the narrowing commits later.
+test("a crash before the narrowing's answer: the write is in the state before it is sent, and recover confirms only after it ended", async () => {
+  const server = policyServer(null);
+  const snapshots = [];
+  let sentWith = null;
+  // The narrowing's request reaches Policy, which commits 150 ms later; the
+  // helper never sees an answer (it has crashed: this promise never settles).
+  const crashing = async (v, o) => {
+    sentWith = structuredClone(snapshots.at(-1));
+    server.put({ delay: 150, lose: true })(v, o).catch(() => {});
+    return new Promise(() => {});
+  };
+  narrowedFor({ read: server.read, write: route(server, crashing), persist: async p => snapshots.push(structuredClone(p)), settle: server.settle, ...FAST, during: async () => "never" });
+  await tick(20);
+  // What the state file held when the write was sent: its trace and intent.
+  assert.equal(sentWith.phase, "narrowing");
+  assert.equal(sentWith.ambiguous.length, 1);
+  assert.deepEqual(sentWith.ambiguous[0].permissions, NARROWED);
+  assert.match(sentWith.ambiguous[0].trace, /^[0-9a-f]{32}$/);
+  const crashed = snapshots.at(-1);
+  assert.deepEqual(crashed, sentWith, "nothing was persisted after the send: the crash state");
+  // Recover from the crash state, before the narrowing has landed.
+  const [step] = recoveryPlan({ permissions: crashed });
+  assert.deepEqual(step.open.map(w => w.trace), [crashed.ambiguous[0].trace]);
+  const logs = [];
+  const result = await restoreAndConfirm({ read: server.read, write: server.put(), saved: step.to, pending: step.open, settle: server.settle, pollMs: 10, watchMs: 2000, log: l => logs.push(l) });
+  // It didn't confirm on the first read-back: it waited for the request to
+  // end, saw the narrowing land, and restored again.
+  assert.deepEqual(result, { restored: true, confirmed: true, open: [] });
+  assert.ok(server.events.indexOf("narrow:committed") > server.events.indexOf("restore:committed"), JSON.stringify(server.events));
+  assert.equal(server.events.at(-1), "restore:committed");
+  assert.ok(logs.some(l => l.includes("a late write landed")), JSON.stringify(logs));
+  assert.equal(await server.read(), null);
+  await tick(50);
+  assert.equal(await server.read(), null);
+});
+
+test("a crash state whose write never ends stays unconfirmed, and an answered write leaves nothing open", async () => {
+  const server = policyServer(null);
+  // Recorded, never sent (or never ended): nothing can prove it won't land.
+  const neverSent = { trace: "f".repeat(32), sentAt: "2026-12-11T00:00:00Z", permissions: NARROWED, why: "sent; no answer yet" };
+  const result = await restoreAndConfirm({ read: server.read, write: server.put(), saved: null, pending: [neverSent], settle: server.settle, pollMs: 5, watchMs: 40 });
+  assert.equal(result.confirmed, false);
+  assert.equal(result.restored, true);
+  assert.deepEqual(result.open, [neverSent]);
+  // A definite answer clears the entry it was persisted under.
+  const p = persisted();
+  await narrowedFor({ read: server.read, write: server.put(), persist: p.persist, settle: server.settle, ...FAST, during: async () => "ok" });
+  assert.deepEqual(p.phases.map(x => [x.phase, x.ambiguous.length]), [["narrowing", 0], ["narrowing", 1], ["narrowing", 0], ["restored", 0]]);
+});
+
+test("Policy's version: every serving revision must contain #599's merge, whatever release-check requires", () => {
+  assert.equal(POLICY_COMMIT, "3679c47f");
+  const contains = c => ({ e15f7880: true, "55e1e219": true, "4be1e8e1": false }[c] ?? null);
+  assert.deepEqual(policyVersionProblems({ serving: [{ revision: "policy-rmxj59qp5-bae77c", percent: 100, commit: "e15f7880" }], contains }), []);
+  assert.deepEqual(policyVersionProblems({ serving: [{ revision: "a", percent: 90, commit: "e15f7880" }, { revision: "b", percent: 0, commit: "4be1e8e1" }], contains }), [], "a revision with no traffic isn't serving");
+  assert.match(policyVersionProblems({ serving: [{ revision: "a", percent: 90, commit: "e15f7880" }, { revision: "b", percent: 10, commit: "4be1e8e1" }], contains })[0], /b \(10%\) at 4be1e8e1 doesn't contain 3679c47f/);
+  assert.match(policyVersionProblems({ serving: [{ revision: "a", percent: 100, commit: null }], contains })[0], /no commit-sha label/);
+  assert.match(policyVersionProblems({ serving: [{ revision: "a", percent: 100, commit: "0000000" }], contains })[0], /can't tell/);
+  assert.deepEqual(policyVersionProblems({ serving: [], contains }), ["Policy serves no revision"]);
+});
+
 test("a request's end is proven only by a status the handler answered", () => {
   for (const status of [200, 400, 403, 404, 409, 500]) assert.equal(requestEnded([{ httpRequest: { status } }]), true, String(status));
   for (const entries of [[], null, [{ httpRequest: { status: 504 } }], [{ httpRequest: { status: 503 } }], [{ httpRequest: { status: 502 } }], [{ httpRequest: {} }], [{}]]) {
@@ -327,7 +394,8 @@ test("interrupted while waiting on the drive: stops waiting, restores, and repor
   ac.abort("SIGTERM");
   await assert.rejects(run, Interrupted);
   assert.equal(await server.read(), null);
-  assert.deepEqual(p.phases.map(x => x.phase), ["narrowing", "restored"]);
+  // Before the send (the write entered), after its answer (cleared), then the restore.
+  assert.deepEqual(p.phases.map(x => x.phase), ["narrowing", "narrowing", "narrowing", "restored"]);
 });
 
 test("interrupted before narrowing: nothing is read or written", async () => {

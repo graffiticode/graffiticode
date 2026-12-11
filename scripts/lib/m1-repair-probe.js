@@ -132,20 +132,35 @@ const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 //        the connection and puts it back whole), so nothing orders it after
 //        a later restore. It stays open until Policy's request log shows its
 //        request ended (`settled`).
+//
+// Write-ahead: the write is entered in `pending` and `persist`ed (its trace
+// and intent) BEFORE it is sent, so a crash at any point after leaves it in
+// the state file as open. It leaves `pending` only on definite evidence: a
+// 200 or a 4xx answer (persisted again then). With no answer, or an
+// ambiguous one, it stays, for restoreAndConfirm to settle from Policy's
+// request log. A write recorded but never sent stays open too: nothing can
+// show it ended, so it is never assumed away.
 export const newTrace = (bytes = randomBytes(16)) => bytes.toString("hex");
-export const sendWrite = async ({ write, list, newTraceId = newTrace, ambiguous }) => {
-  const trace = newTraceId();
-  const sentAt = new Date().toISOString();
+export const sendWrite = async ({ write, list, newTraceId = newTrace, pending, persist = async () => {} }) => {
+  const entry = { trace: newTraceId(), sentAt: new Date().toISOString(), permissions: list, why: "sent; no answer yet" };
+  pending.push(entry);
+  await persist();
   let status;
   try {
-    status = (await write(list, { trace }))?.status ?? null;
+    status = (await write(list, { trace: entry.trace }))?.status ?? null;
   } catch (e) {
-    ambiguous.push({ trace, sentAt, permissions: list, why: `no answer: ${e?.message ?? e}` });
+    entry.why = `no answer: ${e?.message ?? e}`;
+    await persist();
     throw e;
   }
-  if (status === 200) return { trace, status };
-  if (status >= 400 && status < 500) throw new Error(`the permission write was refused: ${status}`);
-  ambiguous.push({ trace, sentAt, permissions: list, why: `answered ${status}` });
+  if (status === 200 || (status >= 400 && status < 500)) {
+    pending.splice(pending.indexOf(entry), 1);
+    await persist();
+    if (status === 200) return { trace: entry.trace, status };
+    throw new Error(`the permission write was refused: ${status}`);
+  }
+  entry.why = `answered ${status}`;
+  await persist();
   throw new Error(`the permission write's outcome is unknown: ${status}`);
 };
 
@@ -225,7 +240,8 @@ export class Interrupted extends Error {
 
 // Narrow, run `during`, and restore exactly what was read, always, through
 // one cleanup path. `persist` records the saved permissions before anything
-// changes, and every ambiguous write as it happens, so an interrupted run can
+// changes, and each narrowing write before it is sent (sendWrite), so an
+// interrupted or crashed run can
 // be restored and confirmed from its state file (`recover`).
 //
 // `signal` (an AbortSignal) is how an interruption reaches it: the signal
@@ -248,11 +264,7 @@ export const narrowedFor = async ({ read, write, persist, narrowed = NARROWED, d
   try {
     if (interrupted()) throw interrupted();
     // Awaited to settlement whatever happens, even when aborted meanwhile.
-    try {
-      await sendWrite({ write, list: narrowed, newTraceId, ambiguous });
-    } finally {
-      if (ambiguous.length) await record("narrowing");
-    }
+    await sendWrite({ write, list: narrowed, newTraceId, pending: ambiguous, persist: () => record("narrowing") });
     if (interrupted()) throw interrupted();
     const now2 = await read();
     if (!same(now2, narrowed)) throw new Error(`the narrowing reads back as ${JSON.stringify(now2)}`);
@@ -492,6 +504,30 @@ export const originalTask = async ({ parse, key }) => {
   const root = code?.[code?.root];
   if (!root || root.tag === "ERROR") throw new Error(`the original's program didn't parse: ${JSON.stringify(code).slice(0, 300)}`);
   return { lang: "0176", code };
+};
+
+// The Policy the probe needs: #599's merge (3679c47f), which introduced the
+// repair admission's recording on the original (admittedRepairs). Not a
+// rollback requirement (deploy.json is unchanged: #595, held, is what would
+// require D-4-code), only the helper's own read-only check that every
+// revision Policy serves contains it. `serving`: [{ revision, percent,
+// commit }] for each traffic target with percent > 0; `contains(commit)`
+// answers whether that commit has POLICY_COMMIT as an ancestor (git
+// merge-base --is-ancestor), or null when it can't tell.
+export const POLICY_COMMIT = "3679c47f";
+export const policyVersionProblems = ({ serving, contains }) => {
+  const live = (serving ?? []).filter(t => t.percent > 0);
+  if (!live.length) return ["Policy serves no revision"];
+  const problems = [];
+  for (const t of live) {
+    if (!t.commit) problems.push(`${t.revision} (${t.percent}%) has no commit-sha label`);
+    else {
+      const has = contains(t.commit);
+      if (has === null) problems.push(`can't tell whether ${t.revision}'s commit ${t.commit} contains ${POLICY_COMMIT} (fetch origin)`);
+      else if (!has) problems.push(`${t.revision} (${t.percent}%) at ${t.commit} doesn't contain ${POLICY_COMMIT} (#599)`);
+    }
+  }
+  return problems;
 };
 
 // What an interrupted run left, from its state file: whether the

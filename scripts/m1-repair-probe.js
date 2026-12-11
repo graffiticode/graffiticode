@@ -31,7 +31,7 @@ import {
   CANARY_UID, CANARY_CONNECTION, DRIVE_SERVICE, SMOKE_ACCOUNT, PAUSE_MS, MARGIN_MS, NARROWED,
   freshSaveKey, isSaveKey, commandIdFor, repairKeyFor, driveEnv, driveProblems, pauseProblems,
   narrowedFor, restoreAndConfirm, requestEnded, Interrupted, originalProblems, repairProblems, recoveryPlan, canaryWindowProblems,
-  readerIamProblems, readerBindings, readerReads, runSteps, writeStateAtomically, readState, probeEnvOptions, originalTask,
+  readerIamProblems, readerBindings, readerReads, policyVersionProblems, POLICY_COMMIT, runSteps, writeStateAtomically, readState, probeEnvOptions, originalTask,
 } from "./lib/m1-repair-probe.js";
 
 const args = process.argv.slice(2);
@@ -256,6 +256,28 @@ const preflightSteps = () => [
     check: async () => {
       const check = JSON.parse((await gcloudFree(["node", "packages/deploy/src/cli.js", "release-check", "api", "--env", "production", "--json"])).trim().split("\n").at(-1));
       return check.ok ? [] : [JSON.stringify({ belowBaseline: check.belowBaseline, requires: check.requires })];
+    },
+  },
+  // The api's release check still requires only D-3-code of Policy while
+  // #595 is held: the version the probe tests is checked here directly.
+  {
+    name: `every revision Policy serves contains ${POLICY_COMMIT} (#599: the repair admission's recording)`,
+    check: async () => {
+      const policy = JSON.parse(await gcloud(["run", "services", "describe", "policy", `--region=${region}`, "--format=json"]));
+      const serving = [];
+      for (const t of policy.status?.traffic ?? []) {
+        if (!(t.percent > 0)) continue;
+        const revision = t.revisionName;
+        const described = JSON.parse(await gcloud(["run", "revisions", "describe", revision, `--region=${region}`, "--format=json"]));
+        serving.push({ revision, percent: t.percent, commit: described.metadata?.labels?.["commit-sha"] ?? null });
+      }
+      const ancestry = new Map();
+      for (const { commit } of serving) {
+        if (!commit || ancestry.has(commit)) continue;
+        ancestry.set(commit, await gcloudFree(["git", "merge-base", "--is-ancestor", POLICY_COMMIT, commit]).then(() => true, e => (e.code === 1 ? false : null)));
+      }
+      console.log(`  serving: ${JSON.stringify(serving)}`);
+      return policyVersionProblems({ serving, contains: c => ancestry.get(c) ?? null });
     },
   },
   {
