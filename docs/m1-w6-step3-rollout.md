@@ -200,6 +200,6 @@ Auth's Policy read can't be exercised end to end here: it needs a bound executio
 - The worker (§8 step 4).
 - Policy's `SAVE_HEADS`, `SERVICE_WRITES_L0176`, and activation.
 - **Open from #604:**
-  - whether MCP's OAuth credentials carry `src`. Credentials without it are refused issuance; check before step 4;
-  - who may write installation-wide revocations (`service-job-revocations/<installation>`), and how.
+  - whether MCP's OAuth credentials carry `src`. This is a compatibility fact, to be verified through the actual MCP OAuth flow before the worker is approved. Credentials without it are refused issuance.
+- **Decided 2026-12-11:** installation-wide revocation is an operator's act, through the audited `scripts/service-job-revoke.js` ([design §4, "Revocation"](m1-w6-service-worker-design.md)). No production revocation is approved by that decision.
 - `docs/capability-policy-iam-review.md` has the new key, caller and invoker rows (added with #607).
