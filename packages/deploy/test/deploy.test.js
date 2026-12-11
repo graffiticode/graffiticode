@@ -1294,7 +1294,7 @@ test("the api isn't promoted while a reachable Policy is below D-4-code", async 
 // activation (§6).
 const D4_WAKE = "a7a1554eca9ebf13cd2ec0acb0dea1bb54c47827";
 const WAKE_URL = "https://api-sja7fatcta-uc.a.run.app/internal/commands/wake";
-test("D-4's wake: the api's WAKE_* settings, a dedicated invoker, the D-4-wake milestone (no floor), and version 2 still off", async () => {
+test("D-4's wake: the api's WAKE_* settings, a dedicated invoker, the D-4-wake milestone (no floor, in commit order), and version 2 still off", async () => {
   const raw = JSON.parse(await readFile(new URL("../../../deploy.json", import.meta.url), "utf8"));
   const api = raw.services.api;
   assert.deepEqual(
@@ -1320,7 +1320,14 @@ test("D-4's wake: the api's WAKE_* settings, a dedicated invoker, the D-4-wake m
     if (name !== "api") assert.deepEqual(Object.keys(service.env ?? {}).filter(k => k.startsWith("WAKE_")), [], name);
     assert.equal(service.env?.NONBLOCKING_COMMANDS, undefined, name);
   }
-  assert.deepEqual(api.baselines.at(-1), { milestone: "D-4-wake", commit: D4_WAKE });
+  // Found by name, in commit order (oldest first): right after
+  // I-preview-context, which a7a1554e descends from. A later milestone
+  // (W6-step3, e15f7880, descends from a7a1554e) stays after it, so the api's
+  // current milestone never falls back to D-4-wake.
+  const at = api.baselines.findIndex(b => b.milestone === "D-4-wake");
+  assert.deepEqual(api.baselines[at], { milestone: "D-4-wake", commit: D4_WAKE });
+  assert.equal(api.baselines[at - 1].milestone, "I-preview-context");
+  assert.deepEqual(api.baselines.slice(at + 1).map(b => b.milestone).filter(m => m !== "W6-step3"), []);
   const root = new URL("../../../", import.meta.url).pathname;
   const loaded = await loadConfig({ ...parseArgs(["--plan"]), service: "api" }, root, {});
   assert.ok(!loaded.config.baselines.some(b => b.milestone === "D-4-wake" && b.floor === true));
