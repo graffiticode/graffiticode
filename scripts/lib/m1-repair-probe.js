@@ -49,17 +49,49 @@ export const driveEnv = ({ productionEnv, commandId, pauseMs = PAUSE_MS, uid = C
   };
 };
 
+// The values the deploy CLI writes on every release (release.js
+// deployArgs), which deploy.json can't carry: they aren't the plan's, so
+// they are checked against the release itself rather than refused.
+export const MANAGED_ENV = Object.freeze(["GC_RELEASE", "GC_IMAGE_DIGEST", "PINNED_SECRETS"]);
+const sortedJson = map => JSON.stringify(Object.fromEntries(Object.entries(map ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))));
+
+// The managed values, against what the revision is: GC_RELEASE its
+// `gc-release` label, GC_IMAGE_DIGEST the digest it runs (from the drive's
+// own image repository), PINNED_SECRETS deploy.json's `secrets` for the drive
+// exactly (release.js pinnedSecretsValue), and each pinned variable mounted
+// from the very reference it pins, with no other secret mounted.
+export const managedEnvProblems = ({ env, release, image, imageRepo, secretMounts, secrets }) => {
+  const problems = [];
+  if (!release) problems.push("the revision has no gc-release label");
+  else if (env.GC_RELEASE !== release) problems.push(`GC_RELEASE is ${JSON.stringify(env.GC_RELEASE ?? null)}, not the revision's release ${release}`);
+  const [repo, digest] = String(image ?? "").split("@");
+  if (repo !== imageRepo) problems.push(`runs image ${image ?? "(none)"}, not from ${imageRepo}`);
+  if (!/^sha256:[0-9a-f]{64}$/.test(digest ?? "")) problems.push(`runs ${image ?? "(no image)"}, not by digest`);
+  else if (env.GC_IMAGE_DIGEST !== digest) problems.push(`GC_IMAGE_DIGEST is ${JSON.stringify(env.GC_IMAGE_DIGEST ?? null)}, not the digest it runs ${digest}`);
+  const expected = sortedJson(secrets);
+  if (env.PINNED_SECRETS !== expected) problems.push(`PINNED_SECRETS is ${JSON.stringify(env.PINNED_SECRETS ?? null)}, not deploy.json's ${expected}`);
+  for (const [variable, ref] of Object.entries(secrets ?? {})) {
+    const actual = secretMounts?.[variable] ?? null;
+    if (actual !== ref) problems.push(`mounts ${variable} from ${actual ?? "no secret"}, not the pinned ${ref}`);
+  }
+  for (const variable of Object.keys(secretMounts ?? {})) if (!(variable in (secrets ?? {}))) problems.push(`mounts ${variable}, which deploy.json doesn't pin`);
+  return problems;
+};
+
 // What the drive service must be before a run: read from `gcloud run
-// services describe` (env, service account, ingress, invokers) and compared
-// with the plan. Returns the problems, empty when it may run.
-export const driveProblems = ({ described, invokers, productionEnv, commandId, sourceCommit, runtimeAccount, operator }) => {
+// services describe` (env, secret mounts, labels, image, service account,
+// invokers) and compared with the plan and with deploy.json's drive entry
+// (`config`: its image repository and secrets). Returns the problems, empty
+// when it may run.
+export const driveProblems = ({ described, invokers, productionEnv, config, commandId, sourceCommit, runtimeAccount, operator }) => {
   const problems = [];
   if (!described) return [`${DRIVE_SERVICE} doesn't exist`];
   const env = described.env ?? {};
   const want = driveEnv({ productionEnv, commandId, pauseMs: Number(env.API_COMMAND_FAULT_PAUSE_MS ?? PAUSE_MS) });
   for (const k of DRIVE_DROPPED) if (k in env) problems.push(`${k} is set; the drive must not carry it`);
   for (const [k, v] of Object.entries(want)) if (env[k] !== v) problems.push(`${k} is ${JSON.stringify(env[k] ?? null)}, not ${JSON.stringify(v)}`);
-  for (const k of Object.keys(env)) if (!(k in want)) problems.push(`${k} is set but isn't in the plan`);
+  for (const k of Object.keys(env)) if (!(k in want) && !MANAGED_ENV.includes(k)) problems.push(`${k} is set but isn't in the plan`);
+  problems.push(...managedEnvProblems({ env, release: described.release, image: described.image, imageRepo: config?.image, secretMounts: described.secretMounts, secrets: config?.secrets }));
   const pause = Number(env.API_COMMAND_FAULT_PAUSE_MS);
   if (!(pause >= MARGIN_MS * 3 && pause <= 240_000)) problems.push(`API_COMMAND_FAULT_PAUSE_MS ${env.API_COMMAND_FAULT_PAUSE_MS} isn't in [${MARGIN_MS * 3}, 240000]`);
   if (described.serviceAccount !== runtimeAccount) problems.push(`runs as ${described.serviceAccount}, not ${runtimeAccount}`);
@@ -87,33 +119,78 @@ export const pauseProblems = ({ pausedAt, narrowVerifiedAt, pauseMs, marginMs = 
 
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
-// Narrow, run `during`, and restore exactly what was read, always: `finally`
-// restores and then reads back, retrying the write up to `attempts` times.
-// `persist` records the saved permissions before anything changes, so an
-// interrupted run can be restored from its state file (`recover`).
-export const narrowedFor = async ({ read, write, persist, narrowed = NARROWED, during, attempts = 3, log = () => {} }) => {
+// Restore `saved` and read it back, retrying the write up to `attempts`
+// times. After a read-back matches, wait `settleMs` and read again: a
+// narrowing whose response was lost (the request failed here but committed
+// at Policy later) shows up then, and the restore is written again. The one
+// way permissions are restored: narrowedFor's cleanup and `recover` both use
+// it.
+export const restoreExactly = async ({ read, write, saved, attempts = 3, settleMs = 0, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), log = () => {} }) => {
+  for (let i = 0; i < attempts; i++) {
+    try {
+      await write(saved);
+      if (!same(await read(), saved)) continue;
+      if (settleMs > 0) await sleep(settleMs);
+      const later = await read();
+      if (same(later, saved)) return true;
+      log(`restore attempt ${i + 1}: read back ${JSON.stringify(later)} after ${settleMs} ms; restoring again`);
+    } catch (e) {
+      log(`restore attempt ${i + 1} failed: ${e?.message ?? e}`);
+    }
+  }
+  return false;
+};
+
+export class Interrupted extends Error {
+  constructor(reason) {
+    super(`interrupted (${reason ?? "signal"}): the permissions were restored before exiting`);
+    this.name = "Interrupted";
+  }
+}
+
+// Narrow, run `during`, and restore exactly what was read, always, through
+// one cleanup path. `persist` records the saved permissions before anything
+// changes, so an interrupted run can be restored from its state file
+// (`recover`).
+//
+// `signal` (an AbortSignal) is how an interruption reaches it: the signal
+// handler only aborts, and never writes the permissions itself. Once
+// aborted, nothing new is started; a permission write already in flight is
+// awaited until it settles (it can't be withdrawn from Policy), and only then
+// is the restore written, so no narrowing can commit after the restore.
+// `during` is raced against the signal, since it only waits on the drive.
+export const narrowedFor = async ({ read, write, persist, narrowed = NARROWED, during, signal, attempts = 3, settleMs = 0, sleep, log = () => {} }) => {
+  const interrupted = () => (signal?.aborted ? new Interrupted(signal.reason) : null);
+  if (interrupted()) throw interrupted();
   const saved = await read();
   await persist({ saved, at: new Date().toISOString(), phase: "narrowing" });
   let outcome;
   let failure = null;
   try {
+    if (interrupted()) throw interrupted();
+    // Awaited to settlement whatever happens, even when aborted meanwhile.
     await write(narrowed);
+    if (interrupted()) throw interrupted();
     const now = await read();
     if (!same(now, narrowed)) throw new Error(`the narrowing reads back as ${JSON.stringify(now)}`);
-    outcome = await during({ narrowVerifiedAt: new Date().toISOString() });
+    if (interrupted()) throw interrupted();
+    let onAbort;
+    const aborted = new Promise((_resolve, reject) => {
+      onAbort = () => reject(interrupted());
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+    aborted.catch(() => {});
+    try {
+      outcome = await Promise.race([during({ narrowVerifiedAt: new Date().toISOString() }), aborted]);
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+    }
   } catch (e) {
     failure = e;
   }
-  // Always, whatever happened above: restore, then read back.
-  let restored = false;
-  for (let i = 0; i < attempts && !restored; i++) {
-    try {
-      await write(saved);
-      restored = same(await read(), saved);
-    } catch (e) {
-      log(`restore attempt ${i + 1} failed: ${e?.message ?? e}`);
-    }
-  }
+  // Always, whatever happened above, and only once every write above has
+  // settled: restore, then read back.
+  const restored = await restoreExactly({ read, write, saved, attempts, settleMs, sleep, log });
   await persist({ saved, at: new Date().toISOString(), phase: restored ? "restored" : "restore-failed" });
   if (!restored) {
     const e = new Error(`the canary connection's permissions were NOT restored to ${JSON.stringify(saved)}: run \`node scripts/m1-repair-probe.js recover\``);
@@ -140,24 +217,92 @@ export const originalProblems = ({ state, outcomes, refusals, ledger, audit, opi
   return problems;
 };
 
+// A save's dispatch steps at Broker (learnosity.write-items: questions,
+// then items), each once for one write.
+export const SAVE_STEPS = Object.freeze(["questions", "items"]);
+const exactlyOnce = (dispatches, steps = SAVE_STEPS) => {
+  const got = dispatches ?? {};
+  return Object.keys(got).length === steps.length && steps.every(s => got[s] === 1);
+};
+const sameAudit = (a, b) => (a?.claims ?? 0) === (b?.claims ?? 0) && (a?.replays ?? 0) <= (b?.replays ?? 0) && sortedJson(a?.dispatches) === sortedJson(b?.dispatches);
+
 // The repair: admitted on the original (admittedRepairs, written by its
 // admission because the original's key is a save attempt's), completed, and
-// one write: the ledger's entry completed by it, one claim and its dispatch
-// at Broker under the repair's operation only, none under the original's,
-// and the same key again answers the same repair with nothing new.
-export const repairProblems = ({ original, repairId, repairState, ledger, audit, originalOpid, repairOpid, retry }) => {
+// one write: the ledger's entry completed by it, one claim at Broker under
+// the repair's operation with each of the save's steps dispatched exactly
+// once and no other step, none under the original's; and the same key again
+// answers the same repair and adds nothing at Broker: `audit` is read after
+// the repair settles and before the retry, `retry.audit` after the retry,
+// and they must hold the same claims and dispatches.
+export const repairProblems = ({ original, repairId, repairState, ledger, audit, originalOpid, repairOpid, retry, steps = SAVE_STEPS }) => {
   const problems = [];
   if (!same(original?.admittedRepairs, [repairId])) problems.push(`the original's admittedRepairs is ${JSON.stringify(original?.admittedRepairs ?? null)}, not [${repairId}]`);
   if (repairState?.status !== "completed") problems.push(`the repair is ${repairState?.status}, not completed`);
   if ((ledger ?? []).length !== 1 || ledger[0].status !== "completed" || ledger[0].repairId !== repairId) problems.push(`ledger ${JSON.stringify(ledger)}`);
   const mine = audit?.get(repairOpid);
   if (!mine || mine.claims !== 1) problems.push(`Broker shows ${mine?.claims ?? 0} claims for the repair's write, not 1`);
-  else if (!Object.keys(mine.dispatches).length) problems.push("Broker shows no dispatch for the repair's write");
+  if (!exactlyOnce(mine?.dispatches, steps)) problems.push(`Broker shows dispatches ${JSON.stringify(mine?.dispatches ?? {})} for the repair's write, not ${JSON.stringify(Object.fromEntries(steps.map(s => [s, 1])))}`);
   const theirs = audit?.get(originalOpid);
   if (theirs && (theirs.claims || Object.keys(theirs.dispatches).length)) problems.push("Broker shows a claim or dispatch under the original's operation");
-  if (retry && retry.commandId !== repairId) problems.push(`the repair's key again answered ${retry.commandId}, not ${repairId}`);
-  if (retry?.audit && retry.audit.claims !== 1) problems.push(`after the retry, ${retry.audit.claims} claims for the repair's write`);
+  if (!retry) problems.push("the repair's key wasn't sent again");
+  else {
+    if (retry.commandId !== repairId) problems.push(`the repair's key again answered ${retry.commandId}, not ${repairId}`);
+    for (const [opid, label] of [[repairOpid, "the repair's"], [originalOpid, "the original's"]]) {
+      const before = audit?.get(opid);
+      const after = retry.audit?.get(opid);
+      if (!after) problems.push(`no audit read after the retry for ${label} operation`);
+      else if (!sameAudit(before, after)) problems.push(`the retry added to ${label} operation at Broker: ${JSON.stringify(before ?? null)} then ${JSON.stringify(after)}`);
+    }
+  }
   return problems;
+};
+
+// The reader's effective permissions on Policy's database, by request: each
+// mutation is one whose IAM permission Firestore checks by the mutation
+// requested (an update with exists=false needs datastore.entities.create,
+// with exists=true .update; a delete .delete), sent with a precondition
+// that can't hold, so even a reader that held the permission writes nothing
+// (the create aims at a document that exists, the update and delete at one
+// that doesn't). Each must be refused 403. A Broker read must be refused
+// 403, and a Policy read answered.
+export const readerMutations = ({ database, existing, absent }) => [
+  { permission: "datastore.entities.create", body: { writes: [{ update: { name: `${database}/documents/${existing}`, fields: { m1ProbeCheck: { nullValue: "NULL_VALUE" } } }, updateMask: { fieldPaths: ["m1ProbeCheck"] }, currentDocument: { exists: false } }] } },
+  { permission: "datastore.entities.update", body: { writes: [{ update: { name: `${database}/documents/${absent}`, fields: { m1ProbeCheck: { nullValue: "NULL_VALUE" } } }, updateMask: { fieldPaths: ["m1ProbeCheck"] }, currentDocument: { exists: true } }] } },
+  { permission: "datastore.entities.delete", body: { writes: [{ delete: `${database}/documents/${absent}`, currentDocument: { exists: true } }] } },
+];
+export const readerProblems = ({ policyGet, brokerGet, existing, mutations }) => [
+  ...(policyGet === 404 ? [] : [`policy GET of an absent command answered ${policyGet}, not 404`]),
+  ...(brokerGet === 403 ? [] : [`broker GET answered ${brokerGet}, not 403`]),
+  ...(existing ? [] : ["no existing Policy command to aim the create check at"]),
+  ...(mutations ?? []).filter(m => m.status !== 403).map(m => `${m.permission}: answered ${m.status}, not 403 (it holds the permission, or the check is void)`),
+  ...((mutations ?? []).length === 3 ? [] : [`${(mutations ?? []).length} of 3 mutation checks ran`]),
+];
+
+// The original's program: one save of a disposable item, tagged by the key,
+// and the options for the canary env that parses it. The lexicon comes from
+// the drive itself (the code it will compile), invoked as the operator: the
+// drive is private, so `apiHeaders` carries the operator's invoker token.
+export const ORIGINAL_ITEM = "item [questions [mcq []] {}]";
+export const originalTag = key => `m1probe-${key.slice(5, 17)}`;
+export const originalSource = key => `set-var "lrn-id" "${originalTag(key)}" save-to-itembank items [${ORIGINAL_ITEM}] {}..`;
+export const probeEnvOptions = ({ authUrl, project, region, driveUrl, invokerHeaders }) => ({
+  uid: CANARY_UID,
+  project,
+  region,
+  authUrl,
+  apiUrl: async () => {
+    const url = await driveUrl();
+    if (!url) throw new Error(`${DRIVE_SERVICE} has no URL: it must exist before the program is parsed`);
+    return url;
+  },
+  apiHeaders: invokerHeaders,
+});
+// The parse refuses an ERROR tree rather than posting it.
+export const originalTask = async ({ parse, key }) => {
+  const code = await parse(originalSource(key));
+  const root = code?.[code?.root];
+  if (!root || root.tag === "ERROR") throw new Error(`the original's program didn't parse: ${JSON.stringify(code).slice(0, 300)}`);
+  return { lang: "0176", code };
 };
 
 // What an interrupted run left, from its state file: whether the

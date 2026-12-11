@@ -9,7 +9,7 @@ The probe produces **one real failed occurrence after admission** in production,
 1. **The original command.** It is created with a fresh console-format key, `save:<64 hex>`, which is attempt 1 of a save (`SAVE_ATTEMPT_KEY_RE`). It saves one disposable item and is admitted normally.
 2. **The failure.** Its save's occurrence is bound and then refused at its mint with `not-granted`. The canary connection's own permission was narrowed after the stage's session was issued and before its mint. `settleRefusal` records the occurrence as **failed**. Broker shows no claim and no dispatch for it, so nothing was written.
 3. **The restore.** The connection's exact original permissions are restored in a `finally` step and read back before anything else happens.
-4. **The repair.** A repair through the **production** api is admitted. Its admission writes `admittedRepairs: [<repair>]` on the original. It completes with **exactly one write**: one Broker claim and dispatch under the repair's operation, and none under the original's. Its key used again answers the same repair and writes nothing.
+4. **The repair.** A repair through the **production** api is admitted. Its admission writes `admittedRepairs: [<repair>]` on the original. It completes with **exactly one write**: one Broker claim under the repair's operation, with its `questions` and `items` steps each dispatched once, and nothing under the original's. Its key used again answers the same repair and writes nothing.
 
 A refused repair of a completed command would leave the admission change untested, so this probe exercises the real failure path instead.
 
@@ -56,6 +56,7 @@ The service is released with the deploy CLI (`npm run deploy -- api-m1-probe`), 
 | Flags | `NONBLOCKING_COMMANDS`, `WAKE_QUEUE`, `WAKE_URL`, `WAKE_INVOKER`, `WAKE_AUDIENCE` and `SAVE_HEADS` are absent here, as in production. The preflight refuses them. |
 | Faults | `API_COMMAND_FAULT_TARGETS` = `{"c:cc247b20…5ca6": "pause-after-session"}`, the one command of the key below. `API_COMMAND_FAULT_PRINCIPALS` = the canary uid **only**. `API_COMMAND_FAULT_PAUSE_MS` = 90000. `API_COMMAND_FAULTS` is **unset**, so no exit fault is active. |
 | Secrets | Production api's (`edge-auth-secret:1`, `installation-registry:2`) |
+| Values the deploy CLI writes | `GC_RELEASE`, `GC_IMAGE_DIGEST` and `PINNED_SECRETS` are written on every release (`release.js` `deployArgs`) and can't be in `deploy.json`. The preflight checks each against the release, not against the plan: `GC_RELEASE` equals the revision's `gc-release` label; the revision runs by digest from the drive's own image repository and `GC_IMAGE_DIGEST` is that digest; `PINNED_SECRETS` equals the drive entry's `secrets` map, each variable it names is mounted from exactly the reference it pins, and no other secret is mounted. |
 | `requires` | None. Policy's rollback rules don't list the drive. Instead, the helper's preflight requires `release-check api --env production` to pass, because the drive runs the api's code. |
 
 The fault limits **what happens** to one command of one principal. It does not limit **who can call** the service. Private access and the two named invokers do that.
@@ -77,16 +78,23 @@ The command id is fixed by the planned key (`save:07d64ab2…44bb`, from `plan`)
 |---|---|---|---|
 | G1 | `roles/iam.serviceAccountOpenIdTokenCreator` for the operator | on `console-run@graffiticode-app.iam.gserviceaccount.com` only | Console access by **ID-token creation only**: Policy's console routes `GET /v1/connections` and `PUT /v1/connections/conn-686c62bc…/owner-permissions`, as the canary user, on its own connection |
 | G2 | `roles/iam.serviceAccountOpenIdTokenCreator` for the operator | on `api-run@graffiticode.iam.gserviceaccount.com` only | Policy's gateway reads of the probe's commands: `state`, `outcomes`, `refusals`, `ledger` |
-| G3 | New account `m1-probe-reader@graffiticode.iam.gserviceaccount.com`, granted `roles/datastore.viewer` with the condition `resource.name == "projects/graffiticode/databases/policy" && request.time < <window end>` | Policy's Firestore database, read-only. Database level is the narrowest scope Firestore IAM supports. | The one read the gateway doesn't serve: the original's `admittedRepairs` (`commands/<original>`). The helper's only Firestore call is a `GET` of that document. |
+| G3 | New account `m1-probe-reader@graffiticode.iam.gserviceaccount.com`, granted `roles/datastore.viewer` with the condition `resource.name == "projects/graffiticode/databases/policy" && request.time < <window end>` | Policy's Firestore database, read-only. Database level is the narrowest scope Firestore IAM supports. | The one read the gateway doesn't serve: the original's `admittedRepairs` (`commands/<original>`). In the run, the helper's only Firestore call is a `GET` of that document. The preflight's checks below also list one command and send three refused mutations. |
 | G4 | `roles/iam.serviceAccountTokenCreator` for the operator | on `m1-probe-reader` only | Lets the operator mint the reader's access token, and nothing else |
 | G5 | `roles/run.invoker` for the operator and `deploy-smoke` | on service `api-m1-probe` only, so it goes away with the service | Invoking the private drive |
 
-The preflight checks the reader before the run:
-- a `GET` on Policy's database answers 404, which means it was read and found nothing;
-- a `GET` on Broker's database answers **403**;
-- an empty `commit` on Policy's database answers **403**.
+The preflight checks the reader's **effective** permissions before the run. An empty `commit` proves nothing: Firestore checks a write's permission by the mutation it requests ([Firestore IAM](https://firebase.google.com/docs/firestore/security/iam)), and an empty commit requests none. So each of the three write permissions is checked by a request that asks for exactly that mutation (`readerMutations`):
 
-The probe does no write as the reader.
+| Permission | Request (`:commit`, Policy's database) | If the reader held it |
+|---|---|---|
+| `datastore.entities.create` | `update` with `currentDocument.exists = false`, aimed at a command that **exists** (the first one a `list` returns) | The precondition fails: nothing is written |
+| `datastore.entities.update` | `update` with `currentDocument.exists = true`, aimed at `commands/c:m1-probe-absent`, which **doesn't exist** | The precondition fails: nothing is written |
+| `datastore.entities.delete` | `delete` with `currentDocument.exists = true`, aimed at the same absent document | The precondition fails: nothing is written |
+
+Each must answer **403**. Any other answer fails the preflight, whether it means the reader holds the permission or that the check didn't test it. The preconditions mean none of these requests can write, even if the grant were wrong. The preflight also checks:
+- a `GET` of an absent command on Policy's database answers 404, which means it was read and found nothing;
+- a `GET` on Broker's database answers **403**.
+
+The probe writes nothing as the reader.
 
 Broker evidence comes from Cloud Logging (`security_audit`, read with the operator's existing access), not from Broker's database.
 
@@ -104,19 +112,20 @@ Each step names its approval:
    - the drive matches the plan;
    - `release-check api` passes;
    - the key is fresh (Policy has no command for it);
-   - the reader is scoped as planned;
+   - the drive's deploy-managed values match its release, image digest and secret mounts;
+   - the reader is scoped as planned: it reads Policy's database, is refused Broker's, and is refused create, update and delete;
    - the canary's current permissions can be read;
    - the operator can reach the drive.
 6. **The run:** `node scripts/m1-repair-probe.js run --operator <email> --source-commit <merge>`. It refuses to start within 15 minutes of a scheduled canary run (`23 */6 * * *` UTC), which uses the same connection. Then it:
-   1. posts the one-save task and starts the original through the drive;
+   1. parses the one-save program with the lexicon fetched from the drive's own URL as the operator (the drive is private), posts the task and starts the original through the drive;
    2. waits for the drive's `fault pause-after-session at s0` line;
    3. saves the current permissions to the state file;
    4. narrows the connection to `[{lang: "0176", fn: "init"}]` and reads the change back. This must be done with **at least 20 s of the 90 s pause left**. Otherwise the run is void: permissions are restored at once and the save runs granted;
    5. waits for the original's answer;
    6. **restores** the permissions and reads them back;
    7. checks the original (§1.2);
-   8. repairs it through production's api, then sends the repair's key again;
-   9. checks the repair (§1.4).
+   8. repairs it through production's api and reads Broker's audit; then sends the repair's key again and reads the audit a second time;
+   9. checks the repair (§1.4): one claim under the repair's operation, with `questions` and `items` each dispatched **exactly once** and no other step; nothing under the original's; and the second audit read identical to the first in claims and dispatches.
 7. **Cleanup** (§7) and the evidence write-up. Then report to the owner, who decides on #595.
 
 ## 6. Tests and dry run
@@ -131,7 +140,12 @@ Each step names its approval:
   - It is refused on production and when its principal is missing. Its hold is bounded.
 - **`scripts/test/m1-repair-probe.test.js`** (in `npm run test:scripts`):
   - Restoration happens when the probe fails, when the narrowing doesn't read back (the probe never runs), and after transient write failures (retried). It reports `NOT restored` loudly, with the `recover` step left in the state file.
-  - The pause margin, the drive settings and `driveProblems` (every way the live service could differ), the original and repair judgments, the recovery plan, and the canary window.
+  - **Interruption with a delayed write:** a signal while the narrowing's request is still in flight. The narrowing settles first, the one restore is sent after it, and the permissions stay restored afterwards. Also: a narrowing whose answer is lost but which commits late is caught by the settle read and restored again; a signal while waiting on the drive stops the wait and restores; a signal before narrowing writes nothing.
+  - **Managed values:** a drive as the deploy CLI releases it passes; a wrong `GC_RELEASE`, image digest, image repository, `PINNED_SECRETS`, secret mount or extra mount each fails.
+  - **The task path:** `createCanaryEnv` with the probe's options fetches `<drive URL>/L0176/lexicon.json` with the operator's invoker header and parses the program to a save (checked with L0000's lexicon and L0176's additions). With no drive URL, or with a program that parses to an error, no task is built.
+  - **One write:** a claim with a step dispatched twice, a step missing or an extra step fails. So does a retry that adds a claim or a dispatch under either operation.
+  - **The reader:** each mutation check requests its own permission with a precondition that can't hold, and anything but 403 fails.
+  - The pause margin, the drive settings and `driveProblems` (every way the live service could differ), the original judgment, the recovery plan, and the canary window.
 - **The dry run** (`plan`, offline, reading `deploy.json` only):
 
 ```json
@@ -181,8 +195,9 @@ The helper writes `.gc-deploy/m1-repair-probe/state.json` **before** it narrows 
 
 | What happened | Recovery |
 |---|---|
-| Ctrl-C or `SIGTERM` while narrowed | The helper's signal handler restores, reads back and records the result before it exits. |
-| The helper crashed, or the restore failed | `node scripts/m1-repair-probe.js recover` restores from the state file and reads back. It then lists the owner's remaining steps: delete the service, remove the grants. |
+| Ctrl-C or `SIGTERM` while narrowed | The signal handler only stops the run; it never writes the permissions itself. The run's single cleanup path then waits for any permission write already in flight to settle (it can't be withdrawn from Policy), restores, reads back, reads again 10 s later to catch a late-landing narrowing, records the result, and exits 130. A second signal during the restore is ignored, with a message. |
+| Ctrl-C or `SIGTERM` before narrowing or after the restore | Nothing is narrowed, so the helper exits at once. |
+| The helper crashed, or the restore failed | `node scripts/m1-repair-probe.js recover` restores from the state file through the same restore function (write, read back, settle, read again). It then lists the owner's remaining steps: delete the service, remove the grants. |
 | The helper can't run at all | The owner restores the permissions through the console with the saved value (`ownerPermissions` before the run; `null` means unrestricted). The canary's next run, or a manual `gcloud run jobs execute canary`, confirms the connection. |
 | The drive died during the pause | The original's lease (60 s) expires, and production's sweeper takes over at generation 2, which never pauses. If the permissions are already restored, the save completes normally, writing the disposable item once. If they're still narrowed, the takeover's session leaves out the save and the mint refuses `fn-not-in-session`. Either way, that run is **void** for the probe and is recorded as such. A rerun needs a new key, so a reviewed config change and a new drive release. |
 | The narrowing landed too late (under 20 s of the pause left) | The run is void. The helper restores at once and the save runs granted. It reports the margin it got. |
