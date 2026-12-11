@@ -90,6 +90,8 @@ describe("operator revocations (service-job-revocations)", () => {
     expect(await auditDocs()).toHaveLength(1);
   });
 
+  // The emulator resolves the contention with transaction retries and backoff,
+  // which takes a few seconds: more than jest's 5 s default allows for safely.
   it("two concurrent acts from the same preview: exactly one lands", async () => {
     const results = await Promise.allSettled([
       acts.revoke(act({ cutoff: T0 })),
@@ -100,7 +102,7 @@ describe("operator revocations (service-job-revocations)", () => {
     const audits = await auditDocs();
     expect(audits).toHaveLength(1);
     expect(await reader.get("graffiticode")).toBe(audits[0].newCutoff);
-  });
+  }, 20_000);
 
   it("a retry of a committed act replays; the same id for another act is refused", async () => {
     const a = act();
@@ -110,6 +112,25 @@ describe("operator revocations (service-job-revocations)", () => {
     expect(await auditDocs()).toHaveLength(1);
     await expect(acts.revoke({ ...a, cutoff: T0 - 5 })).rejects.toMatchObject({ reason: "act-conflict" });
     expect(await reader.get("graffiticode")).toBe(T0);
+  });
+
+  it("a retry with any other chosen field is act-conflict, and writes nothing", async () => {
+    const a = act();
+    await acts.revoke(a);
+    const mark = async () => (await getFirestore().collection(SERVICE_JOB_REVOCATIONS).doc("graffiticode").get()).data();
+    const before = { mark: await mark(), audits: await auditDocs() };
+    for (const changed of [
+      { reason: "a different reason" },
+      { expectPrevious: T0 - HOUR },
+      { operator: { ...OPERATOR, email: "other@example.com" } },
+    ]) {
+      await expect(acts.revoke({ ...a, ...changed, at: a.at + 5000 })).rejects.toMatchObject({ reason: "act-conflict" });
+    }
+    expect(await mark()).toEqual(before.mark);
+    expect(await auditDocs()).toEqual(before.audits);
+    expect(before.audits[0].reason).toBe("key compromise drill");
+    // The same act at a later attempt time is still a replay.
+    expect((await acts.revoke({ ...a, at: a.at + 5000 })).replayed).toBe(true);
   });
 
   it("refuses a cutoff after the act, a service account, an unverified operator, or no reason", async () => {

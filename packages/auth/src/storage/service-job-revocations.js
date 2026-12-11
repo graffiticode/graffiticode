@@ -38,6 +38,10 @@ export const REVOCATION_AUDIT_SCHEMA = 1;
 export const REVOCATION_EVENT = "service-job-installation-revocation";
 export const REASON_MAX = 500;
 
+// What a retry under the same act id must repeat exactly (with the operator's
+// email); anything else is act-conflict.
+const IMMUTABLE_ACT_FIELDS = Object.freeze(["schema", "event", "installation", "previousCutoff", "newCutoff", "reason"]);
+
 const ACT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const EMAIL = /^[^\s@]{1,200}@[^\s@]{1,120}$/;
 
@@ -129,7 +133,9 @@ export const createOperatorRevocations = ({ db }) => {
       const [mark, prior] = await Promise.all([tx.get(watermarkRef(installation)), tx.get(auditRef(actId))]);
       if (prior.exists) {
         const p = prior.data();
-        if (p.installation === installation && p.newCutoff === cutoff && p.previousCutoff === expectPrevious && p.operator?.email === by.email) {
+        // A replay is the same act: every field the operator chose, and the
+        // operator. Only the attempt's own time (`at`) may differ.
+        if (IMMUTABLE_ACT_FIELDS.every(k => p[k] === audit[k]) && p.operator?.email === by.email) {
           return { replayed: true, audit: p, revokedBefore: watermarkOf(mark) };
         }
         refuse("act-conflict", `act ${actId} was recorded for a different act`);
