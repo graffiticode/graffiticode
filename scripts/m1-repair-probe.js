@@ -31,7 +31,7 @@ import {
   CANARY_UID, CANARY_CONNECTION, DRIVE_SERVICE, SMOKE_ACCOUNT, PAUSE_MS, MARGIN_MS, NARROWED,
   freshSaveKey, isSaveKey, commandIdFor, repairKeyFor, driveEnv, driveProblems, pauseProblems,
   narrowedFor, restoreAndConfirm, requestEnded, Interrupted, originalProblems, repairProblems, recoveryPlan, canaryWindowProblems,
-  readerIamProblems, readerBindings, readerReads, policyVersionProblems, POLICY_COMMIT, runSteps, writeStateAtomically, readState, probeEnvOptions, originalTask,
+  readerIamProblems, readerBindings, readerReads, roleDescribeArgs, policyVersionProblems, POLICY_COMMIT, runSteps, writeStateAtomically, readState, probeEnvOptions, originalTask,
 } from "./lib/m1-repair-probe.js";
 
 const args = process.argv.slice(2);
@@ -298,9 +298,9 @@ const preflightSteps = () => [
       const roles = [...new Set(readerBindings(policies, READER).map(b => b.role))];
       const rolePermissions = {};
       for (const role of roles) {
-        const described = JSON.parse(await gcloud(role.startsWith("projects/") || role.startsWith("organizations/")
-          ? ["iam", "roles", "describe", role.split("/").at(-1), `--${role.split("/")[0].slice(0, -1)}=${role.split("/")[1]}`, "--format=json"]
-          : ["iam", "roles", "describe", role, "--format=json"]));
+        // Not through `gcloud` (it appends --project, which gcloud refuses
+        // for a predefined role): the role's own scope, and nothing else.
+        const described = JSON.parse(await gcloudFree(roleDescribeArgs(role)));
         rolePermissions[role] = described.includedPermissions ?? [];
       }
       return readerIamProblems({ policies, rolePermissions, reader: READER, project });

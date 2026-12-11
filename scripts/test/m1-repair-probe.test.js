@@ -7,7 +7,7 @@ import path from "node:path";
 import {
   NARROWED, DRIVE_DROPPED, freshSaveKey, isSaveKey, commandIdFor, driveEnv, driveProblems,
   pauseProblems, narrowedFor, restoreAndConfirm, requestEnded, Interrupted, originalProblems, repairProblems, recoveryPlan, PAUSE_MS,
-  readerIamProblems, readerReads, runSteps, policyVersionProblems, POLICY_COMMIT, writeStateAtomically, readState, probeEnvOptions, originalTask, originalSource, SAVE_STEPS,
+  readerIamProblems, readerReads, runSteps, roleDescribeArgs, policyVersionProblems, POLICY_COMMIT, writeStateAtomically, readState, probeEnvOptions, originalTask, originalSource, SAVE_STEPS,
 } from "../lib/m1-repair-probe.js";
 import { createCanaryEnv } from "../lib/canary-env.js";
 
@@ -570,6 +570,16 @@ test("the reader's permissions are evaluated from IAM alone: one read-only bindi
   bad(replace(SCOPED, "roles/datastore.user"), "not only roles/datastore.viewer");
   // A domain member is never a service account; a user's owner role isn't the reader's.
   assert.deepEqual(readerIamProblems(iam([{ role: "roles/owner", members: ["domain:example.com", "user:someone@example.com"] }])), []);
+});
+
+test("a role's permissions are read in its own scope: a predefined role with no --project (gcloud refuses one)", () => {
+  assert.deepEqual(roleDescribeArgs("roles/datastore.viewer"), ["gcloud", "iam", "roles", "describe", "roles/datastore.viewer", "--format=json"]);
+  assert.deepEqual(roleDescribeArgs("projects/graffiticode/roles/probeReader"), ["gcloud", "iam", "roles", "describe", "probeReader", "--project=graffiticode", "--format=json"]);
+  assert.deepEqual(roleDescribeArgs("organizations/496958484376/roles/custom.x"), ["gcloud", "iam", "roles", "describe", "custom.x", "--organization=496958484376", "--format=json"]);
+  for (const args of [roleDescribeArgs("roles/owner"), roleDescribeArgs("projects/p/roles/r")]) assert.equal(args.filter(a => a.startsWith("--project=") || a.startsWith("--organization=")).length <= 1, true);
+  assert.ok(!roleDescribeArgs("roles/datastore.viewer").some(a => a.startsWith("--project")));
+  assert.throws(() => roleDescribeArgs("roles/x --project=y"), /not a role name/);
+  assert.throws(() => roleDescribeArgs("projects/p/roles"), /not a role name/);
 });
 
 test("the reader's reads stop at the first unexpected answer: an absent command that reads 200 sends nothing more", async () => {

@@ -402,6 +402,16 @@ export const readerIamProblems = ({ policies, rolePermissions, reader, project, 
   return problems;
 };
 
+// The command that reads a role's permissions, scoped as the role is: a
+// predefined role (roles/...) takes no --project or --organization (gcloud
+// refuses one), a custom role takes its own project or organization only.
+export const roleDescribeArgs = role => {
+  const custom = /^(projects|organizations)\/([^/]+)\/roles\/([^/]+)$/.exec(role);
+  if (custom) return ["gcloud", "iam", "roles", "describe", custom[3], `--${custom[1] === "projects" ? "project" : "organization"}=${custom[2]}`, "--format=json"];
+  if (!/^roles\/[A-Za-z0-9_.]+$/.test(role)) throw new Error(`not a role name: ${role}`);
+  return ["gcloud", "iam", "roles", "describe", role, "--format=json"];
+};
+
 // The reader's reads, which change nothing: an absent Policy command reads
 // as 404 (read, and nothing there), Broker's database is refused 403.
 export const readerReadProblems = ({ policyGet, brokerGet }) => [
