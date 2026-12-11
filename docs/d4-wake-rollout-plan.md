@@ -57,7 +57,9 @@ All of it is in project `graffiticode`, region `us-central1`. The names follow t
 
 **Queue `command-wake`:**
 - **Rates:** `maxDispatchesPerSecond` 5 and `maxConcurrentDispatches` 20. A turn can hold a request for up to 270 s. The api has 1,600 request slots (20 instances × 80), and this keeps wakes to a small share of them. Anything delayed is still picked up by the sweeper within about a minute.
-- **Retries:** `maxAttempts` 5, `minBackoff` 10 s, `maxBackoff` 60 s, `maxDoublings` 3, `maxRetryDuration` 600 s. After about ten minutes the sweeper has long since taken any due command over, so further retries would only be refused.
+- **Retries:** `maxAttempts` 5, `maxRetryDuration` **0 s** (no time limit), `minBackoff` 10 s, `maxBackoff` 60 s, `maxDoublings` 3.
+  - When both limits are set, Cloud Tasks stops only after **both** are met ([configure retries](https://docs.cloud.google.com/tasks/docs/configure-retry-task)), so they aren't two separate caps. With the duration at 0 s, the five attempts are the one limit.
+  - A task's attempts are spread over a few minutes. The plan promises no time by which a retry stops; the sweeper continues any due command whatever the queue does, and a retry after a takeover is refused (`skipped`).
 - **Logging:** `samplingRatio` 1.0, so every dispatch and its status is in Cloud Logging for verification. This can be lowered after activation.
 
 **Read-back after I-1 to I-6, read only:**
@@ -95,43 +97,59 @@ Each case gets its expected status, and the api's log line (`command-wake`) or i
 
 | Request to `POST /internal/commands/wake` | Expected |
 |---|---|
-| no `Authorization` | 401 |
-| the operator's own Google ID token | 401 (not the invoker) |
-| `command-sweeper@`'s token | 401 (only `command-waker@` is accepted) |
-| a task with `command-waker@`'s token and the **wrong audience** | 401 on every attempt; the task is then deleted |
+| no `Authorization` header (`curl`) | 401 |
+| a task carrying **`command-sweeper@`**'s token with the **right audience** (the wake route's URL) | 401: **caller refused**, since the audience is correct and only the caller differs |
+| a task carrying **`command-waker@`**'s token with the **wrong audience** (the sweep route's URL) | 401: **audience refused**, since the caller is correct and only the audience differs |
 | a task with `command-waker@`'s token, right audience, **malformed body** | 400 |
 | a task with `command-waker@`'s token, right audience, `{commandId: c:<64 hex, unknown>, generation: 1}` | 200 `skipped` (Policy refuses the lease), with nothing written |
 
-- **How the test tasks are made:** they're created in `command-wake` with `gcloud tasks create-http-task`, by the operator, who already holds `actAs` on project accounts as owner. No grant is added for this.
-- **The sweeper's token:** `command-sweeper@`'s case is covered by the unit tests and by the authorizer's single-caller configuration, read back from the serving revision. Minting that token for a manual request would need a new grant, so it isn't done.
+- **How the test tasks are made:**
+  - The operator creates them in `command-wake` with `gcloud tasks create-http-task`, holding `actAs` on project accounts as owner. Cloud Tasks' service agent mints each token.
+  - No grant is added for this, and no token is minted by hand.
+  - Each refused task is deleted after its first 401, so it doesn't use its retries.
+- **The reviewed non-waker identity** is `command-sweeper@`. It exists, holds no roles, and is the sweep route's only caller. Each of the two 401 rows changes exactly one thing from a valid request, which is what separates caller rejection from audience rejection. The authorizer doesn't log why it refused.
+- **What the unit tests prove, not production:** the authorizer's other branches are in `commands/sweep.spec.js` ("is the scheduler's account, verified, for this audience"): another account, an unverified email, a token that doesn't verify, and no token. The audience itself is checked by Google's verifier (`verifyIdToken` with the configured audience), which is what production's audience row exercises. A token minted for a user (the operator's own) isn't used: its audience is gcloud's client, so its 401 wouldn't say which check refused it.
 - **Before and after:** the route answers 404 before stage 1 and 401 to an unauthenticated request after it, which shows it is mounted.
 - **Also checked:** the live `release-check api`, and the sweep route still answering 200 to the scheduler. The canary runs as scheduled.
 
 ### 5b. Enqueue, duplicate delivery and the sweep fallback (at activation, §6)
 
-Everything is done with the verification account, on L0176, through its canary connection pattern. Each is one command.
+Everything is done with the verification account, on L0176, through its canary connection pattern, one command per case.
 
-1. **Enqueue and delivery:**
-   - A version-2 submission answers **202** with the handle, well under the 10 s enqueue limit.
+**Who owned it.** The sweeper keeps running every minute, and pausing the queue doesn't pause it. So every case first identifies the command's actual owner from evidence, never from timing:
+- Policy's record gives the final generation, and `dispatch.claimedAt`.
+- The api's logs give the line naming that generation: `command-wake` `outcome: ran` for the wake, or `command <id>: recovered at generation <n>` for the sweep.
+- Both wakes answering `skipped` is correct when the sweep won.
+
+A case the sweep won is **inconclusive** for wake delivery. It's repeated with a **fresh idempotency key**, at most 3 times per case. If none of the 3 is won by the wake, the case is recorded as unverified and activation goes no further.
+
+**In every attempt, whoever won** (the one-write checks):
+- one owner per generation;
+- Broker shows one claim for the command's operation, and each step is dispatched once;
+- the command completes;
+- no second write.
+
+1. **Enqueue and delivery** (the wake must win):
+   - A version-2 submission answers **202** with the handle.
    - The api logs `command-wake-enqueue`, `outcome: enqueued`.
    - Cloud Tasks logs one dispatch, answered 200.
-   - The route logs `command-wake`, `outcome: ran`.
+   - The route logs `command-wake`, `outcome: ran`, at generation 2.
    - Policy's record shows `dispatch: claimed` at generation 2, and the command completes.
    - The status read without the version header matches.
+   - **The 10 s limit** covers the enqueue only, not the whole `POST`, which also runs admission and preflight. Its bound is the time from Policy's recorded intent (`dispatch.at`) to the `command-wake-enqueue` line, and it must be ≤ 10 s. On the deferred path nothing runs between them except Policy's answer reaching the api, so this is an upper bound on the enqueue. Both timestamps come from Google-synchronized clocks. The whole `POST`'s latency is recorded too, but isn't held to 10 s.
 2. **Duplicate enqueue:**
-   - Creating a task with the same name, derived from `(commandId, generation)`, is refused (`ALREADY_EXISTS`).
+   - A task created by hand with the same name (derived from `(commandId, generation)`) is refused (`ALREADY_EXISTS`).
    - The same key submitted again finds the command settled, or pending under a live owner, and enqueues nothing.
-3. **Duplicate delivery:**
-   - The queue is paused, and a version-2 submission enqueues its task, which names generation 1.
-   - The operator adds a second task, with a different name but the same `{commandId, generation: 1}`, then resumes the queue.
-   - Exactly one `command-wake` is `ran`, taking the command over at generation 2. The other is `skipped`, because its lease is refused.
-   - Pausing the queue holds every wake. During verification, the verification account is the only version-2 caller.
-   - Broker shows one claim, and each step is dispatched once.
-4. **Sweep fallback:**
-   - With `command-wake` paused, a version-2 submission still answers 202, and its task waits in the queue.
-   - The next sweep, within about a minute, takes the command over and completes it.
-   - On resume, the waiting task is delivered and answered 200 `skipped`. It names generation 1, which the sweep's takeover has already passed, so it does nothing.
-   - The queue is resumed before the step ends.
+3. **Duplicate delivery** (conclusive only when a wake wins):
+   - The queue is paused, and a version-2 submission enqueues its task, naming generation 1.
+   - The operator adds a second task, with a different name and the same `{commandId, generation: 1}`, then resumes the queue at once, to keep the window for a sweep short.
+   - **Conclusive:** exactly one `command-wake` is `ran` at generation 2, and the other is `skipped` (lease refused).
+   - **Inconclusive:** the sweep recovered it, and both wakes are `skipped`. Then the case is retried with a fresh key, as above.
+4. **Sweep fallback** (the sweep must win):
+   - With `command-wake` paused, a version-2 submission still answers 202, and its task waits.
+   - **Conclusive:** the sweep's `recovered at generation 2` line names the final generation, and the command completes.
+   - On resume, the waiting task is delivered and answered 200 `skipped`: it names generation 1, which the takeover has passed.
+   - The queue is resumed before the step ends, whatever the outcome.
 5. **Synchronous callers unchanged:** a version-1 submission still runs inline and answers 200 as before. Then one MCP create and one REST create reach ready.
 
 The bounded turn (soft stop and hard stop), enqueue failure and the enqueue deadline are covered by the unit tests in `commands/dispatch-deferred.spec.js` and `commands/worker.spec.js`. They aren't forced in production.
@@ -153,7 +171,11 @@ Each step is checked with the boundary session and approved before it runs, as f
   - The sweeper runs every due command within about a minute.
   - It's slower, but correct, and fully reversible by resuming.
   - It changes no code, no config and no IAM.
-- **Turn version 2 off:** an api release with `NONBLOCKING_COMMANDS` unset and `WAKE_*` kept, which is stage 1's configuration. It's also the rollback target from §6, so the normal api rollback does exactly this.
+- **Settings aren't removed by leaving them out.** The deploy tool applies `env` with `--update-env-vars`, which keeps every variable it isn't given (`packages/deploy/src/config.js`). So a forward release removes a setting only by naming it: the setting's value, or the name in `removeEnv`. After every recovery release, the **serving revision's** environment is read back and recorded.
+- **Turn version 2 off, two valid paths:**
+  - **Roll traffic back to the retained stage-1 revision,** the rollback target from §6. It never had the flag, and it has `WAKE_*`.
+  - **A forward release with `NONBLOCKING_COMMANDS: "off"`** in `env`, keeping `WAKE_*`. Deleting the key from `env` wouldn't do it: the revision would keep `on`. `"off"` is used rather than `removeEnv` because `parseNonblocking` reads it as off and the change is explicit in the diff.
+  - Either way, the serving revision must show the flag `off` or absent, and all four `WAKE_*` present.
   - New version-2 submissions are refused (400 `command-version-unsupported`).
   - Commands already deferred keep running. Queued tasks are still delivered to the route, and the sweeper takes any that are due.
   - Their status is read without the version header, since a version-2 read is refused once the flag is off.
@@ -162,7 +184,7 @@ Each step is checked with the boundary session and approved before it runs, as f
   1. The flag is off.
   2. The queue is empty (`gcloud tasks list`).
   3. No command has `dispatch: intended` (a read-only query of Policy's command records).
-  4. Then an api release without `WAKE_*`. While the flag is on, a revision without them fails to start and is never promoted.
+  4. Then an api release that lists all four `WAKE_*` names in `removeEnv`, with them taken out of `env`, and `NONBLOCKING_COMMANDS` off or in `removeEnv` too. The serving revision is read back: it has none of the four, and the wake route answers 404 again. A revision with the flag on and `WAKE_*` removed fails to start and is never promoted.
   5. Then remove I-6, I-5 and I-4, and delete `command-waker@`.
   6. Then delete the queue. Its name can't be reused for a while after deletion, so a later rollout picks a new name or waits.
 - **Enqueue failures:**
