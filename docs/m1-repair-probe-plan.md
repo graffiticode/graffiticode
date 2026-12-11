@@ -4,7 +4,7 @@ Status: **draft for the owner's review**. This document approves nothing. It cov
 
 ## 1. What the probe proves
 
-The probe produces **one real failed occurrence after admission** in production, using the canary account (`995cc0bc…`) and its Learnosity sandbox connection (`conn-686c62bc…`) only, and then repairs it. Policy's live revision is `policy-rmxi3eo5l-ccde50`, at D-4-code.
+The probe produces **one real failed occurrence after admission** in production, using the canary account (`995cc0bc…`) and its Learnosity sandbox connection (`conn-686c62bc…`) only, and then repairs it. Policy's live revision is `policy-rmxj59qp5-bae77c` (`e15f7880`, at or above D-4-code; released 2026-12-11), and `policy-rmxi3eo5l-ccde50` (D-4-code) is its rollback. The probe depends on Policy being at or above D-4-code, not on a particular revision: the preflight's `release-check api` verifies that at run time.
 
 1. **The original command.** It is created with a fresh console-format key, `save:<64 hex>`, which is attempt 1 of a save (`SAVE_ATTEMPT_KEY_RE`). It saves one disposable item and is admitted normally.
 2. **The failure.** Its save's occurrence is bound and then refused at its mint with `not-granted`. The canary connection's own permission was narrowed after the stage's session was issued and before its mint. `settleRefusal` records the occurrence as **failed**. Broker shows no claim and no dispatch for it, so nothing was written.
