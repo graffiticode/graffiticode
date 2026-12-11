@@ -8,7 +8,7 @@ This is the rollout of [#596](m1-w6-service-worker-design.md) §8 step 3: the co
 
 | What | Commit |
 |---|---|
-| Source for every release in this plan | `e15f7880bcef6b3c8d3a7a394153c6dd02ebc00d` (main, #604's merge), or a descendant named at approval |
+| Source for Stage A's Policy and auth releases | `e15f7880bcef6b3c8d3a7a394153c6dd02ebc00d` (main, #604's merge) |
 | #603: Policy's read-only `unsettled` answer and caller role `auth` | `f9bb76ac1c73800fc39b72b0627798015d9df0da` |
 | #604: common's `service-job` parser role and `serviceJobGrants`, auth's grants | `e15f7880bcef6b3c8d3a7a394153c6dd02ebc00d` |
 
@@ -21,6 +21,12 @@ What each release carries beyond what it serves now:
 | API | `api-rmxgig224-a80e75` | `a76ccc15` | `api-rmxgig224-a80e75` | #604 parser, plus everything inert since `a76ccc15`: #589, #590, #591, #592 (D-4 code), #599/#600 (save heads), #602 (D-4 wake) |
 
 Recheck these at approval time: another session may have released since.
+
+**Each release's source carries its own `deploy.json`.** The CLI releases with the configuration in the commit it builds from, so checking out `e15f7880` loads `e15f7880`'s `deploy.json`. So:
+
+- **The delayed API release** uses an approved commit that contains #595's configuration (the API's `requires` on Policy's `D-4-code`), merged and adopted, not `e15f7880`.
+- **Stage C's configuration releases** (C4) use an approved commit that contains #607's configuration.
+- **Every release** must be a forward release: its commit is a descendant of the serving revision's commit. Confirm that before each one.
 
 ## 2. Inert at each stage
 
@@ -64,7 +70,7 @@ Candidate and post-promotion checks:
 
 **Decision D1, the API and #595.** The API release carries D-4's API code (#592, #602). #595 adds the API's `requires` on Policy's `D-4-code`, and is held so Policy can still roll back to `policy-rmxgfnjcj-6c6357` (pre-D-4) until the repair probe passes. Releasing the API before #595 merges leaves nothing to refuse that Policy rollback while the API runs D-4 code.
 
-Recommendation: release Policy and auth in Stage A, and hold the API's release until #595 merges. Registry `:4` is the only thing that needs the API's parser, and it is further off than the probe.
+**Owner decision (2026-12-10):** Policy and then auth are released in Stage A. The API's release is held until the repair probe passes and #595 is merged and adopted. It then needs the API owner's approval, from a commit that contains #595's configuration. #606 and #607 stay unmerged until all three Stage A releases, including the API's, are verified.
 
 ## 4. Stage B: milestones, after Stage A is verified
 
@@ -87,7 +93,12 @@ Merge the first configuration PR (`deploy.json`: `W6-step3` at `e15f7880` as the
 - **Grant access.** `roles/secretmanager.secretAccessor` on that secret for `auth-run@graffiticode.iam.gserviceaccount.com` only.
 - **Verify:**
   - `gcloud secrets get-iam-policy service-job-grant-key` lists only `auth-run@`;
-  - a project-level read shows no broader role grants other runtime accounts access (`secretmanager.admin`, `owner`), as in the act-as cleanup's check.
+  - **effective access**, to the same standard as the act-as cleanup (#596 §8 step 5). No identity other than `auth-run@` has `secretmanager.versions.access` on the secret. That means checking:
+    - the secret, the project, the folder (if any) and the organization;
+    - inherited grants and group or domain members;
+    - broader roles that carry the permission (`roles/secretmanager.admin`, `roles/editor`, `roles/owner`, custom roles);
+  - the Policy Troubleshooter (secret named by project number) for each runtime account that could matter: `api-run@`, `policy-run@`, `broker-run@`, the language runtimes, and the graffiticode-app runtimes (`console-run@`, `mcp-run@`, `openapi-run@`, `app-run@`). Each must be `CANNOT_ACCESS` (or allow `NOT_GRANTED`, with deny `UNKNOWN_INFO` recorded as such), and `auth-run@` must be `GRANTED`.
+  - Human and operator principals with project-wide roles are listed and recorded, not removed.
 - **Recovery:** disable the version (don't destroy it) once no revision mounts it; remove the binding.
 
 ### C2. Policy's caller list `:8`
@@ -114,7 +125,9 @@ The PR changes:
 
 The test checks that no other service in `deploy.json` mounts the key.
 
-**1. Policy, a configuration release from the Stage A source.**
+Both releases below build from an approved commit that contains #607's configuration. Building from `e15f7880` would release without it.
+
+**1. Policy, a configuration release.**
 - Candidate checks:
   - it starts with `:8`, so it parsed role `auth`;
   - smoke, `verify` and the canary pass;
