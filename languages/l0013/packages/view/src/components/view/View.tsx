@@ -6,8 +6,35 @@
 // there's no recompile-on-edit path. On mount we post `onload` to the host so it reveals the iframe
 // (instead of holding its own spinner over us) and our loader owns the wait; we post `data-updated`
 // once the snap image is ready.
+//
+// Host protocol v2 (the shared View's contract, @graffiticode/l0000-view 0.6.0, "Host protocol
+// v2" in its view.tsx). This View reports its existing lifecycle in that vocabulary, so the
+// console's State says what the data is, and nothing more:
+//
+//   `view-status` `loading`           on mount, when there is an item to load.
+//   `view-status` `loaded`            the load was accepted: `editSeq: 0`, the loaded `data` and
+//                                     any non-blocking `errors`. Posted once, also for `{}`/`null`.
+//   `view-status` `load-diagnostics`  the load carried a blocking diagnostic: `errors`, no data.
+//   `view-status` `load-failed`       the request failed (thrown, or an error envelope): `reason`.
+//   `data-updated`                    as before, plus `v: 2`, `phase`, `version: 1`, `editSeq: 0`
+//                                     and `source: "load"`. It is posted only for a load that
+//                                     returned (never before it: L0013 has no empty model to
+//                                     report while it scrapes).
+//
+// L0013 is read-only: there are no edits, so no `update-result`. Deliberately not adopted from
+// the shared View: Retry and the expiry refresh. Each would GET /data again, and for L0013 a load
+// can start another scrape; whether to add them is a separate decision.
 import { useEffect, useState } from "react";
 import type { FormComponent, CompileError } from "@graffiticode/l0000-view";
+
+// The shared View's blocking rule: only `warning` and `info` don't block, and a diagnostic with no
+// severity does. The source of truth is `isBlocking` in graffiticode-app's
+// packages/core/src/lib/compile-problems.ts (mirrored as `hasBlocking` in l0000-view).
+const NON_BLOCKING_SEVERITIES = ["warning", "info"];
+const hasBlocking = (errors: readonly unknown[]): boolean =>
+  errors.some((e: any) => !(e && typeof e === "object" && NON_BLOCKING_SEVERITIES.includes(e.severity)));
+
+const reasonOf = (err: unknown) => String((err as { message?: string })?.message ?? err);
 
 function apiUrl(): string {
   const host = window.document.location.host;
@@ -29,12 +56,17 @@ export const View = ({ Form }: { Form: FormComponent }) => {
   // which shows its "Scraping…" counter until the snap image arrives. No language-specific code is
   // needed on the host — this is the generic "form shell ready" signal.
   useEffect(() => {
-    if (origin) window.parent.postMessage({ type: "onload" }, origin);
+    if (!origin) return;
+    window.parent.postMessage({ type: "onload" }, origin);
+    if (id) window.parent.postMessage({ type: "view-status", v: 2, phase: "loading" }, origin);
   }, [origin]);
 
   useEffect(() => {
     if (!id) return;
     let cancelled = false;
+    const post = (message: unknown) => {
+      if (origin) window.parent.postMessage(message, origin);
+    };
     (async () => {
       try {
         const resp = await fetch(`${apiUrl()}/data?id=${encodeURIComponent(id)}`, {
@@ -43,7 +75,9 @@ export const View = ({ Form }: { Form: FormComponent }) => {
         const env = await resp.json();
         if (cancelled) return;
         if (env.status !== "success") {
-          setErrors([{ message: env.error?.message || `Failed to load ${id}.` } as CompileError]);
+          const message = env.error?.message || `Failed to load ${id}.`;
+          setErrors([{ message } as CompileError]);
+          post({ type: "view-status", v: 2, phase: "load-failed", reason: message });
           return;
         }
         // env.data is the compiled snap output { url, item } (or a nested { data, errors }).
@@ -53,9 +87,21 @@ export const View = ({ Form }: { Form: FormComponent }) => {
             : { data: env.data, errors: [] as CompileError[] };
         setData(out.data);
         setErrors(out.errors);
-        if (origin) window.parent.postMessage({ type: "data-updated", data: out.data }, origin);
+        // What is reported: the load's data (null when it carried none), labelled as a load. A
+        // blocking diagnostic means nothing was accepted; the Form still shows what came back.
+        const reported = out.data ?? null;
+        const blocked = hasBlocking(out.errors);
+        const phase = blocked ? "load-diagnostics" : "loaded";
+        post({ type: "data-updated", data: reported, v: 2, phase, version: 1, editSeq: 0, source: "load" });
+        post(
+          blocked
+            ? { type: "view-status", v: 2, phase, errors: out.errors }
+            : { type: "view-status", v: 2, phase, editSeq: 0, data: reported, errors: out.errors },
+        );
       } catch (e: any) {
-        if (!cancelled) setErrors([{ message: String(e?.message || e) } as CompileError]);
+        if (cancelled) return;
+        setErrors([{ message: String(e?.message || e) } as CompileError]);
+        post({ type: "view-status", v: 2, phase: "load-failed", reason: reasonOf(e) });
       }
     })();
     return () => {
