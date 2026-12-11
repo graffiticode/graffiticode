@@ -1,10 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as fsp from "node:fs/promises";
 import { readFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import {
   NARROWED, DRIVE_DROPPED, freshSaveKey, isSaveKey, commandIdFor, driveEnv, driveProblems,
-  pauseProblems, narrowedFor, restoreExactly, Interrupted, originalProblems, repairProblems, recoveryPlan, PAUSE_MS,
-  readerMutations, readerProblems, probeEnvOptions, originalTask, originalSource, SAVE_STEPS,
+  pauseProblems, narrowedFor, restoreAndConfirm, requestEnded, Interrupted, originalProblems, repairProblems, recoveryPlan, PAUSE_MS,
+  readerIamProblems, readerReads, runSteps, writeStateAtomically, readState, probeEnvOptions, originalTask, originalSource, SAVE_STEPS,
 } from "../lib/m1-repair-probe.js";
 import { createCanaryEnv } from "../lib/canary-env.js";
 
@@ -119,114 +122,118 @@ test("the narrowing counts only when verified with the margin left in the pause"
   assert.deepEqual(pauseProblems({ pausedAt: null, narrowVerifiedAt: "x", pauseMs: 90_000 }), ["the drive never logged its pause"]);
 });
 
-const store = initial => {
+// Policy's owner-permissions, as a server. A PUT commits `delay` ms after it
+// is sent and its request ends then (`ended`, what Policy's request log
+// shows); the answer is `status`, sent then. `lose` makes the client see no
+// answer at once while the commit still lands later; `answer` overrides the
+// status the client sees (a front-end 504 while the handler runs on).
+const policyServer = initial => {
   let value = initial;
-  const writes = [];
-  const persisted = [];
-  return {
-    writes,
-    persisted,
-    read: async () => structuredClone(value),
-    write: async v => {
-      writes.push(v);
-      value = structuredClone(v);
-    },
-    persist: async p => {
-      persisted.push(p.phase);
-    },
-    set: v => {
-      value = v;
-    },
+  const events = [];
+  const ended = new Set();
+  const label = v => (JSON.stringify(v) === JSON.stringify(NARROWED) ? "narrow" : "restore");
+  const put = ({ delay = 0, lose = false, answer = null, status = 200 } = {}) => async (v, { trace } = {}) => {
+    events.push(`${label(v)}:sent`);
+    const commit = new Promise(resolve => setTimeout(() => {
+      if (status === 200) {
+        value = structuredClone(v);
+        events.push(`${label(v)}:committed`);
+      }
+      ended.add(trace);
+      resolve();
+    }, delay));
+    if (lose) throw new Error("socket hang up");
+    if (answer !== null) return { status: answer };
+    await commit;
+    return { status };
   };
+  return {
+    events,
+    ended,
+    read: async () => structuredClone(value),
+    put,
+    // What restoreAndConfirm's `settle` reads: the writes whose request hasn't ended.
+    settle: async open => open.filter(w => !ended.has(w.trace)),
+  };
+};
+const tick = ms => new Promise(resolve => setTimeout(resolve, ms));
+const FAST = { pollMs: 5, watchMs: 2000 };
+const route = (server, narrow, restore = server.put()) => (v, o) => (JSON.stringify(v) === JSON.stringify(NARROWED) ? narrow(v, o) : restore(v, o));
+const persisted = () => {
+  const phases = [];
+  return { phases, persist: async p => phases.push(structuredClone(p)) };
 };
 
 test("narrows, runs, and restores exactly; the saved permissions are persisted before anything changes", async () => {
-  const s = store(null);
+  const server = policyServer(null);
+  const p = persisted();
   const seen = [];
-  const { saved, outcome } = await narrowedFor({ ...s, during: async () => { seen.push(await s.read()); return "ran"; } });
+  const { saved, outcome } = await narrowedFor({ read: server.read, write: server.put(), persist: p.persist, settle: server.settle, ...FAST, during: async () => { seen.push(await server.read()); return "ran"; } });
   assert.equal(saved, null);
   assert.equal(outcome, "ran");
   assert.deepEqual(seen, [NARROWED]);
-  assert.deepEqual(s.writes, [NARROWED, null]);
-  assert.deepEqual(s.persisted, ["narrowing", "restored"]);
-  assert.equal(await s.read(), null);
+  assert.deepEqual(server.events, ["narrow:sent", "narrow:committed", "restore:sent", "restore:committed"]);
+  assert.deepEqual(p.phases.map(x => x.phase), ["narrowing", "restored"]);
+  assert.equal(p.phases[0].saved, null);
+  assert.equal(await server.read(), null);
 });
 
 test("restores when the probe fails, and rethrows the probe's failure", async () => {
   const saved = [{ lang: "0176", fn: "init" }, { lang: "0176", fn: "save-to-itembank" }];
-  const s = store(saved);
-  await assert.rejects(narrowedFor({ ...s, during: async () => { throw new Error("the drive answered 500"); } }), /the drive answered 500/);
-  assert.deepEqual(await s.read(), saved);
-  assert.deepEqual(s.persisted, ["narrowing", "restored"]);
+  const server = policyServer(saved);
+  const p = persisted();
+  await assert.rejects(narrowedFor({ read: server.read, write: server.put(), persist: p.persist, settle: server.settle, ...FAST, during: async () => { throw new Error("the drive answered 500"); } }), /the drive answered 500/);
+  assert.deepEqual(await server.read(), saved);
+  assert.deepEqual(p.phases.map(x => x.phase), ["narrowing", "restored"]);
+});
+
+test("a narrowing Policy refuses (4xx) is definite: nothing open, restored at once, and the probe never runs", async () => {
+  const server = policyServer(null);
+  const p = persisted();
+  let ran = false;
+  await assert.rejects(narrowedFor({ read: server.read, write: route(server, server.put({ status: 403 })), persist: p.persist, settle: server.settle, ...FAST, during: async () => { ran = true; } }), /refused: 403/);
+  assert.equal(ran, false);
+  assert.deepEqual(p.phases.map(x => [x.phase, x.ambiguous.length]), [["narrowing", 0], ["restored", 0]]);
 });
 
 test("restores when the narrowing doesn't read back, and never runs the probe", async () => {
-  const s = store(null);
+  let value = null;
   let ran = false;
   const write = async v => {
-    s.writes.push(v);
-    if (v !== null) s.set([{ lang: "0176", fn: "save-to-itembank" }]);
-    else s.set(null);
+    value = v === null ? null : [{ lang: "0176", fn: "save-to-itembank" }];
+    return { status: 200 };
   };
-  await assert.rejects(narrowedFor({ ...s, write, during: async () => { ran = true; } }), /reads back/);
+  await assert.rejects(narrowedFor({ read: async () => value, write, persist: async () => {}, ...FAST, during: async () => { ran = true; } }), /reads back/);
   assert.equal(ran, false);
-  assert.equal(await s.read(), null);
+  assert.equal(value, null);
 });
 
 test("retries the restore, and says so loudly when it can't, leaving recover's step in the state", async () => {
-  const s = store(null);
+  const server = policyServer(null);
   let failures = 2;
-  const flaky = async v => {
+  const flaky = server.put();
+  const write = async (v, o) => {
     if (v === null && failures-- > 0) throw new Error("503");
-    await s.write(v);
+    return flaky(v, o);
   };
-  await narrowedFor({ ...s, write: flaky, during: async () => "ok" });
-  assert.equal(await s.read(), null);
+  await narrowedFor({ read: server.read, write, persist: async () => {}, settle: server.settle, ...FAST, during: async () => "ok" });
+  assert.equal(await server.read(), null);
 
-  const t = store(null);
-  const broken = async v => {
-    if (v === null) throw new Error("503");
-    await t.write(v);
-  };
-  await assert.rejects(narrowedFor({ ...t, write: broken, during: async () => "ok" }), /NOT restored.*recover/);
-  assert.deepEqual(t.persisted, ["narrowing", "restore-failed"]);
-  assert.deepEqual(recoveryPlan({ permissions: { saved: null, phase: "restore-failed" } }), [{ act: "restore-permissions", to: null }]);
+  const t = policyServer(null);
+  const p = persisted();
+  const broken = async (v, o) => (v === null ? { status: 500 } : t.put()(v, o));
+  await assert.rejects(narrowedFor({ read: t.read, write: broken, persist: p.persist, settle: t.settle, ...FAST, during: async () => "ok" }), /NOT restored.*recover/);
+  assert.deepEqual(p.phases.map(x => x.phase), ["narrowing", "restore-failed"]);
+  assert.deepEqual(recoveryPlan({ permissions: p.phases.at(-1) }), [{ act: "restore-permissions", to: null, open: [] }]);
 });
-
-// Policy's owner-permissions, as a server: a PUT commits `delay` ms after it
-// is sent, and its answer comes then; `lose` makes the answer fail at once
-// while the commit still lands later (a lost response).
-const policyServer = initial => {
-  let value = initial;
-  const events = [];
-  return {
-    events,
-    read: async () => structuredClone(value),
-    put: ({ delay = 0, lose = false } = {}) => async v => {
-      const label = v === null ? "restore" : JSON.stringify(v) === JSON.stringify(NARROWED) ? "narrow" : "restore";
-      events.push(`${label}:sent`);
-      const commit = new Promise(resolve => setTimeout(() => {
-        value = structuredClone(v);
-        events.push(`${label}:committed`);
-        resolve();
-      }, delay));
-      if (lose) throw new Error("socket hang up");
-      await commit;
-    },
-  };
-};
-const tick = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 test("interrupted while the narrowing is in flight: it settles first, then the one restore, and nothing narrows after it", async () => {
   const saved = [{ lang: "0176", fn: "init" }, { lang: "0176", fn: "save-to-itembank" }];
   const server = policyServer(saved);
   const ac = new AbortController();
-  const persisted = [];
+  const p = persisted();
   let ran = false;
-  const slowNarrow = server.put({ delay: 50 });
-  const fastRestore = server.put();
-  const write = v => (JSON.stringify(v) === JSON.stringify(NARROWED) ? slowNarrow(v) : fastRestore(v));
-  const run = narrowedFor({ read: server.read, write, persist: async p => persisted.push(p.phase), signal: ac.signal, during: async () => { ran = true; } });
+  const run = narrowedFor({ read: server.read, write: route(server, server.put({ delay: 50 })), persist: p.persist, signal: ac.signal, settle: server.settle, ...FAST, during: async () => { ran = true; } });
   await tick(10);
   // The signal arrives while the narrowing's request is in flight.
   assert.deepEqual(server.events, ["narrow:sent"]);
@@ -238,35 +245,89 @@ test("interrupted while the narrowing is in flight: it settles first, then the o
   assert.deepEqual(await server.read(), saved);
   await tick(80);
   assert.deepEqual(await server.read(), saved, "nothing narrows after the restore");
-  assert.deepEqual(persisted, ["narrowing", "restored"]);
+  assert.deepEqual(p.phases.map(x => x.phase), ["narrowing", "restored"]);
 });
 
-test("a narrowing whose answer is lost but commits late is caught by the settle read, and restored again", async () => {
-  const saved = null;
-  const server = policyServer(saved);
-  const lostNarrow = server.put({ delay: 30, lose: true });
-  const restore = server.put();
-  const write = v => (v === null ? restore(v) : lostNarrow(v));
+// The review's reproduction: a narrowing whose answer is lost commits well
+// after any fixed recheck. Restoration must stay unconfirmed until its
+// request ended, and "restored" must never be recorded before that.
+test("a lost narrowing that lands long after the restore: never 'restored' before it can no longer land, and restored after it", async () => {
+  const server = policyServer(null);
+  const recorded = [];
+  const persist = async p => recorded.push({ phase: p.phase, value: await server.read(), events: [...server.events], open: p.ambiguous.map(w => w.trace) });
   const logs = [];
-  await assert.rejects(narrowedFor({ read: server.read, write, persist: async () => {}, settleMs: 60, during: async () => "never", log: l => logs.push(l) }), /socket hang up/);
-  // The first restore read back, then the late narrowing landed within the
-  // settle wait; the second restore holds.
-  assert.deepEqual(server.events, ["narrow:sent", "restore:sent", "restore:committed", "narrow:committed", "restore:sent", "restore:committed"]);
+  await assert.rejects(
+    narrowedFor({ read: server.read, write: route(server, server.put({ delay: 300, lose: true })), persist, settle: server.settle, pollMs: 10, watchMs: 2000, during: async () => "never", log: l => logs.push(l) }),
+    /socket hang up/,
+  );
+  // The first restore was read back long before the narrowing landed (30
+  // polls of 10 ms, far past any one recheck), then it landed, then the
+  // watch restored again; only after the request ended is it confirmed.
+  const landed = server.events.indexOf("narrow:committed");
+  assert.ok(landed > server.events.indexOf("restore:committed"), JSON.stringify(server.events));
+  assert.equal(server.events.at(-1), "restore:committed");
+  assert.ok(server.events.lastIndexOf("restore:sent") > landed);
   assert.equal(await server.read(), null);
-  assert.ok(logs.some(l => l.includes("restoring again")), JSON.stringify(logs));
+  const restoredAt = recorded.findIndex(r => r.phase === "restored");
+  assert.ok(restoredAt > 0);
+  assert.ok(recorded[restoredAt].events.includes("narrow:committed"), "'restored' is recorded only after the narrowing landed");
+  assert.deepEqual(recorded[restoredAt].open, []);
+  assert.ok(recorded.slice(0, restoredAt).every(r => r.phase === "narrowing"));
+  assert.equal(recorded[1].open.length, 1, "the ambiguous write is in the state as soon as it happens");
+  assert.ok(logs.some(l => l.includes("a late write landed; restoring again")), JSON.stringify(logs));
+  await tick(50);
+  assert.equal(await server.read(), null);
+});
+
+test("a narrowing answered by the front end (504) while its handler runs on is ambiguous too", async () => {
+  const server = policyServer(null);
+  const p = persisted();
+  await assert.rejects(narrowedFor({ read: server.read, write: route(server, server.put({ delay: 100, answer: 504 })), persist: p.persist, settle: server.settle, pollMs: 10, watchMs: 2000, during: async () => "x" }), /unknown: 504/);
+  assert.ok(server.events.indexOf("narrow:committed") > server.events.indexOf("restore:committed"));
+  assert.equal(await server.read(), null);
+  assert.equal(p.phases.at(-1).phase, "restored");
+});
+
+test("still open when the watch ends: 'restore-unconfirmed', and recover confirms only once the request ended", async () => {
+  const server = policyServer(null);
+  const p = persisted();
+  await assert.rejects(
+    narrowedFor({ read: server.read, write: route(server, server.put({ delay: 200, lose: true })), persist: p.persist, settle: server.settle, pollMs: 10, watchMs: 60, during: async () => "x" }),
+    e => /NOT confirmed/.test(e.message) && /socket hang up/.test(e.cause?.message),
+  );
+  const last = p.phases.at(-1);
+  assert.equal(last.phase, "restore-unconfirmed");
+  assert.equal(last.ambiguous.length, 1);
+  const [step] = recoveryPlan({ permissions: last });
+  assert.equal(step.act, "restore-permissions");
+  assert.deepEqual(step.open.map(w => w.trace), last.ambiguous.map(w => w.trace));
+  // The narrowing lands after the run gave up; recover, later, restores and
+  // confirms because the request has now ended.
+  await tick(250);
+  assert.deepEqual(await server.read(), NARROWED);
+  const result = await restoreAndConfirm({ read: server.read, write: server.put(), saved: step.to, pending: step.open, settle: server.settle, pollMs: 5, watchMs: 1000 });
+  assert.deepEqual(result, { restored: true, confirmed: true, open: [] });
+  assert.equal(await server.read(), null);
+});
+
+test("a request's end is proven only by a status the handler answered", () => {
+  for (const status of [200, 400, 403, 404, 409, 500]) assert.equal(requestEnded([{ httpRequest: { status } }]), true, String(status));
+  for (const entries of [[], null, [{ httpRequest: { status: 504 } }], [{ httpRequest: { status: 503 } }], [{ httpRequest: { status: 502 } }], [{ httpRequest: {} }], [{}]]) {
+    assert.equal(requestEnded(entries), false, JSON.stringify(entries));
+  }
 });
 
 test("interrupted while waiting on the drive: stops waiting, restores, and reports the interruption", async () => {
   const server = policyServer(null);
   const ac = new AbortController();
-  const persisted = [];
-  const run = narrowedFor({ read: server.read, write: server.put(), persist: async p => persisted.push(p.phase), signal: ac.signal, during: () => new Promise(() => {}) });
+  const p = persisted();
+  const run = narrowedFor({ read: server.read, write: server.put(), persist: p.persist, signal: ac.signal, settle: server.settle, ...FAST, during: () => new Promise(() => {}) });
   await tick(10);
   assert.deepEqual(await server.read(), NARROWED);
   ac.abort("SIGTERM");
   await assert.rejects(run, Interrupted);
   assert.equal(await server.read(), null);
-  assert.deepEqual(persisted, ["narrowing", "restored"]);
+  assert.deepEqual(p.phases.map(x => x.phase), ["narrowing", "restored"]);
 });
 
 test("interrupted before narrowing: nothing is read or written", async () => {
@@ -277,16 +338,38 @@ test("interrupted before narrowing: nothing is read or written", async () => {
   assert.deepEqual(server.events, []);
 });
 
-test("restoreExactly: true once a read-back holds through the settle wait, false when it never does", async () => {
-  const server = policyServer(NARROWED);
-  assert.equal(await restoreExactly({ read: server.read, write: server.put(), saved: null, settleMs: 5 }), true);
-  const stuck = { read: async () => NARROWED, write: async () => {} };
-  assert.equal(await restoreExactly({ ...stuck, saved: null, attempts: 2 }), false);
+test("the state file is replaced atomically: a crash mid-write leaves the last complete record", async () => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "m1-probe-state-"));
+  const file = path.join(dir, "sub", "state.json");
+  assert.deepEqual(await readState(file, fsp), {});
+  const narrowing = { key: KEY, permissions: { saved: null, phase: "narrowing", ambiguous: [] } };
+  await writeStateAtomically(file, narrowing, fsp, path.dirname);
+  assert.deepEqual(await readState(file, fsp), narrowing);
+  // A crash during the next write: half the text reaches the temporary file.
+  const torn = {
+    ...fsp,
+    open: async (f, flags, mode) => {
+      const h = await fsp.open(f, flags, mode);
+      if (flags !== "w") return h;
+      return { writeFile: async text => { await h.writeFile(text.slice(0, 20)); throw new Error("killed"); }, sync: () => h.sync(), close: () => h.close() };
+    },
+  };
+  await assert.rejects(writeStateAtomically(file, { ...narrowing, permissions: { ...narrowing.permissions, phase: "restored" } }, torn, path.dirname), /killed/);
+  assert.deepEqual(await readState(file, fsp), narrowing, "the last complete record survives");
+  // Or the rename never happens.
+  const noRename = { ...fsp, rename: async () => { throw new Error("killed before rename"); } };
+  await assert.rejects(writeStateAtomically(file, { other: 1 }, noRename, path.dirname), /before rename/);
+  assert.deepEqual(await readState(file, fsp), narrowing);
+  assert.deepEqual((await fsp.readdir(path.dirname(file))).sort(), ["state.json"], "no temporary file is left");
+  // A torn file is never taken for a fresh state.
+  await fsp.writeFile(file, "{\"key\": \"save:");
+  await assert.rejects(readState(file, fsp), /doesn't parse.*recovery record/);
+  await fsp.rm(dir, { recursive: true });
 });
 
 test("recovery lists what an interrupted run left, and nothing once it is clean", () => {
   assert.deepEqual(recoveryPlan({ permissions: { saved: null, phase: "narrowing" }, drive: { created: true }, grants: [{ role: "r", member: "m", removed: false }] }), [
-    { act: "restore-permissions", to: null },
+    { act: "restore-permissions", to: null, open: [] },
     { act: "delete-service", service: "api-m1-probe" },
     { act: "remove-grant", grant: { role: "r", member: "m", removed: false } },
   ]);
@@ -370,34 +453,82 @@ test("the repair's key sent again must add nothing at Broker: no claim, no dispa
   assert.ok(judge(audit({ [OPID]: NONE })).some(p => p.includes("no audit read after the retry")));
 });
 
-test("the reader's checks: each mutation is refused by permission, and none of them could write", () => {
-  const database = "projects/graffiticode/databases/policy";
-  const ms = readerMutations({ database, existing: "commands/c:present", absent: "commands/c:m1-probe-absent" });
-  assert.deepEqual(ms.map(m => m.permission), ["datastore.entities.create", "datastore.entities.update", "datastore.entities.delete"]);
-  // create: an update requiring absence, aimed at a document that exists;
-  // update and delete: requiring existence, aimed at one that doesn't.
-  const [create, update, del] = ms.map(m => m.body.writes);
-  assert.equal(create.length, 1);
-  assert.equal(create[0].update.name, `${database}/documents/commands/c:present`);
-  assert.deepEqual(create[0].currentDocument, { exists: false });
-  assert.equal(update[0].update.name, `${database}/documents/commands/c:m1-probe-absent`);
-  assert.deepEqual(update[0].currentDocument, { exists: true });
-  assert.equal(del[0].delete, `${database}/documents/commands/c:m1-probe-absent`);
-  assert.deepEqual(del[0].currentDocument, { exists: true });
-  for (const m of ms) assert.ok(m.body.writes.every(w => w.currentDocument), "every write carries a precondition");
+const READER = "m1-probe-reader@graffiticode.iam.gserviceaccount.com";
+const VIEWER = ["datastore.entities.get", "datastore.entities.list", "datastore.databases.getMetadata", "datastore.databases.listTagBindings", "databasesconsole.studioQueries.search", "resourcemanager.projects.get"];
+const SCOPED = "resource.name == \"projects/graffiticode/databases/policy\" && request.time < timestamp(\"2026-12-13T00:00:00Z\")";
+const iam = (extraProject = [], extraOrg = []) => ({
+  reader: READER,
+  project: "graffiticode",
+  policies: [
+    {
+      id: "graffiticode",
+      type: "project",
+      policy: {
+        bindings: [
+          { role: "roles/owner", members: ["user:owner@example.com"] },
+          { role: "roles/datastore.viewer", members: [`serviceAccount:${READER}`], condition: { expression: SCOPED } },
+          ...extraProject,
+        ]
+      }
+    },
+    { id: "496958484376", type: "organization", policy: { bindings: [{ role: "roles/resourcemanager.projectCreator", members: ["domain:example.com"] }, ...extraOrg] } },
+  ],
+  rolePermissions: {
+    "roles/datastore.viewer": VIEWER,
+    "roles/owner": ["datastore.entities.create", "datastore.entities.update", "datastore.entities.delete"],
+    "roles/datastore.user": ["datastore.entities.get", "datastore.entities.create", "datastore.entities.update", "datastore.entities.delete"],
+    "roles/editor": ["datastore.entities.update", "run.services.update"],
+  },
+});
 
-  const refused = ms.map(m => ({ permission: m.permission, status: 403 }));
-  const ok = { policyGet: 404, brokerGet: 403, existing: "commands/c:present", mutations: refused };
-  assert.deepEqual(readerProblems(ok), []);
-  // An empty commit proved nothing; a mutation that isn't refused 403 fails.
-  for (const [i, status] of [[0, 409], [0, 200], [1, 404], [2, 400]]) {
-    const mutations = refused.map((m, j) => (j === i ? { ...m, status } : m));
-    assert.ok(readerProblems({ ...ok, mutations }).some(p => p.startsWith(`${ms[i].permission}: answered ${status}`)), `${i} ${status}`);
-  }
-  assert.ok(readerProblems({ ...ok, mutations: refused.slice(0, 2) }).some(p => p.includes("2 of 3")));
-  assert.ok(readerProblems({ ...ok, existing: null, mutations: [] }).some(p => p.includes("no existing Policy command")));
-  assert.ok(readerProblems({ ...ok, brokerGet: 404 }).some(p => p.includes("broker GET")));
-  assert.ok(readerProblems({ ...ok, policyGet: 403 }).some(p => p.includes("policy GET")));
+test("the reader's permissions are evaluated from IAM alone: one read-only binding on Policy's database, nothing that writes", () => {
+  assert.deepEqual(readerIamProblems(iam()), []);
+  const bad = (q, match) => assert.ok(readerIamProblems(q).some(p => p.includes(match)), `${match}: ${JSON.stringify(readerIamProblems(q))}`);
+  bad(iam([{ role: "roles/datastore.user", members: [`serviceAccount:${READER}`] }]), "named in 2 bindings");
+  bad(iam([{ role: "roles/datastore.user", members: [`serviceAccount:${READER}`] }]), "grants datastore.entities.create");
+  bad(iam([{ role: "roles/owner", members: ["allAuthenticatedUsers"] }]), "grants datastore.entities.delete");
+  bad(iam([{ role: "roles/datastore.user", members: ["group:ops@example.com"] }]), "members group:ops@example.com");
+  bad(iam([], [{ role: "roles/editor", members: [`serviceAccount:${READER}`] }]), "grants datastore.entities.update");
+  bad(iam([{ role: "roles/custom", members: [`serviceAccount:${READER}`] }]), "roles/custom's permissions weren't read");
+  const replace = (expression, role = "roles/datastore.viewer") => {
+    const q = iam();
+    q.policies[0].policy.bindings[1] = { role, members: [`serviceAccount:${READER}`], ...(expression ? { condition: { expression } } : {}) };
+    return q;
+  };
+  bad(replace(null), "isn't conditioned on");
+  bad(replace("resource.name == \"projects/graffiticode/databases/policy\""), "no expiry");
+  bad(replace(`${SCOPED} || true`), "alternative (||)");
+  bad(replace("resource.name == \"projects/graffiticode/databases/broker\" && request.time < timestamp(\"2026-12-13T00:00:00Z\")"), "isn't conditioned on");
+  bad(replace(SCOPED, "roles/datastore.user"), "not only roles/datastore.viewer");
+  // A domain member is never a service account; a user's owner role isn't the reader's.
+  assert.deepEqual(readerIamProblems(iam([{ role: "roles/owner", members: ["domain:example.com", "user:someone@example.com"] }])), []);
+});
+
+test("the reader's reads stop at the first unexpected answer: an absent command that reads 200 sends nothing more", async () => {
+  const sent = [];
+  const answers = { policy: 200, broker: 403 };
+  const problems = await readerReads(async db => { sent.push(db); return answers[db]; });
+  assert.deepEqual(sent, ["policy"]);
+  assert.match(problems[0], /answered 200, not 404: stopping/);
+  sent.length = 0;
+  answers.policy = 404;
+  assert.deepEqual(await readerReads(async db => { sent.push(db); return answers[db]; }), []);
+  assert.deepEqual(sent, ["policy", "broker"]);
+  answers.broker = 404;
+  assert.ok((await readerReads(async db => answers[db])).some(p => p.includes("broker GET answered 404")));
+});
+
+test("preflight stops at the first failed prerequisite: no later step runs", async () => {
+  const ran = [];
+  const reported = [];
+  const step = (name, problems) => ({ name, check: async () => { ran.push(name); if (problems instanceof Error) throw problems; return problems; } });
+  const report = (name, problems) => reported.push([name, problems.length]);
+  assert.deepEqual(await runSteps([step("a", []), step("b", ["bad"]), step("c", [])], report), { ok: false, failed: "b" });
+  assert.deepEqual(ran, ["a", "b"]);
+  ran.length = 0;
+  assert.deepEqual(await runSteps([step("a", new Error("403")), step("b", [])], report), { ok: false, failed: "a" });
+  assert.deepEqual(ran, ["a"]);
+  assert.deepEqual(await runSteps([step("a", []), step("b", [])], report), { ok: true, failed: null });
 });
 
 test("the original's task is parsed with the drive's lexicon, fetched from the drive's URL as its invoker", async t => {

@@ -20,7 +20,8 @@
 // Nothing here creates, changes or deletes a service or a grant: those are
 // the owner's steps in the plan.
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import * as fsp from "node:fs/promises";
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -29,8 +30,8 @@ import { auditByOperation } from "./lib/b6-drive-checks.js";
 import {
   CANARY_UID, CANARY_CONNECTION, DRIVE_SERVICE, SMOKE_ACCOUNT, PAUSE_MS, MARGIN_MS, NARROWED,
   freshSaveKey, isSaveKey, commandIdFor, repairKeyFor, driveEnv, driveProblems, pauseProblems,
-  narrowedFor, restoreExactly, Interrupted, originalProblems, repairProblems, recoveryPlan, canaryWindowProblems,
-  readerMutations, readerProblems, probeEnvOptions, originalTask,
+  narrowedFor, restoreAndConfirm, requestEnded, Interrupted, originalProblems, repairProblems, recoveryPlan, canaryWindowProblems,
+  readerIamProblems, readerBindings, readerReads, runSteps, writeStateAtomically, readState, probeEnvOptions, originalTask,
 } from "./lib/m1-repair-probe.js";
 
 const args = process.argv.slice(2);
@@ -55,11 +56,10 @@ const GATEWAY = "api-run@graffiticode.iam.gserviceaccount.com";
 const CONSOLE = "console-run@graffiticode-app.iam.gserviceaccount.com";
 const READER = `m1-probe-reader@${project}.iam.gserviceaccount.com`;
 
-const state = await readFile(stateFile, "utf8").then(JSON.parse, () => ({}));
-const save = async () => {
-  await mkdir(path.dirname(stateFile), { recursive: true });
-  await writeFile(stateFile, JSON.stringify(state, null, 2) + "\n");
-};
+// The recovery record: read strictly (a file that doesn't parse stops the
+// helper), replaced atomically.
+const state = await readState(stateFile, fsp);
+const save = () => writeStateAtomically(stateFile, state, fsp, path.dirname);
 const results = [];
 const record = (name, problems) => {
   results.push({ name, ok: problems.length === 0, problems });
@@ -159,13 +159,31 @@ const readPermissions = async () => {
   if (!mine) throw new Error(`GET /v1/connections: ${listed.status}, ${CANARY_CONNECTION} not listed`);
   return mine.ownerPermissions ?? null;
 };
-const writePermissions = async list => {
-  const res = await consoleCall("PUT", `/v1/connections/${encodeURIComponent(CANARY_CONNECTION)}/owner-permissions`, { permissions: list });
-  if (res.status !== 200) throw new Error(`PUT owner-permissions: ${res.status} ${JSON.stringify(res.json?.error ?? null)}`);
+// Each write carries its own trace, which Cloud Run records on Policy's
+// request log entry, so its end can be found (requestEnded). Answers the
+// status; throws when no answer came (the lib counts that ambiguous).
+const traceHeaders = trace => ({ "X-Cloud-Trace-Context": `${trace}/1;o=1`, traceparent: `00-${trace}-${randomBytes(8).toString("hex")}-01` });
+const writePermissions = async (list, { trace }) => {
+  const res = await http({
+    method: "PUT",
+    url: `${policyUrl}/v1/connections/${encodeURIComponent(CANARY_CONNECTION)}/owner-permissions`,
+    headers: { ...(await asPolicyCaller(CONSOLE)), ...(await asUser()), ...traceHeaders(trace) },
+    body: { permissions: list },
+  });
+  if (res.status !== 200) console.log(`  PUT owner-permissions (trace ${trace}): ${res.status} ${JSON.stringify(res.json?.error ?? null)}`);
+  return { status: res.status };
 };
-// After a restore reads back, it's read again this long after: a narrowing
-// whose answer was lost would have committed by then.
-const SETTLE_MS = 10_000;
+const policyRequests = async trace => logs([
+  "resource.type=\"cloud_run_revision\"", "resource.labels.service_name=\"policy\"", "httpRequest.requestMethod:*",
+  `trace="projects/${project}/traces/${trace}"`,
+].join(" AND "), 10);
+// The ambiguous writes still open: those whose request Policy's log doesn't
+// show as ended.
+const settleOpen = async open => {
+  const still = [];
+  for (const w of open) if (!requestEnded(await policyRequests(w.trace))) still.push(w);
+  return still;
+};
 const persistPermissions = async p => {
   state.permissions = p;
   await save();
@@ -211,9 +229,12 @@ if (phase === "recover") {
   const steps = recoveryPlan(state);
   console.log(JSON.stringify({ steps }, null, 2));
   for (const s of steps.filter(x => x.act === "restore-permissions")) {
-    const ok = await restoreExactly({ read: readPermissions, write: writePermissions, saved: s.to, settleMs: SETTLE_MS, log: line => console.log(`  ${line}`) });
-    await persistPermissions({ ...state.permissions, phase: ok ? "restored" : "restore-failed", at: new Date().toISOString() });
-    record("the canary connection's permissions restored from the state file", ok ? [] : [`read back ${JSON.stringify(await readPermissions().catch(e => e.message))}`]);
+    // The same restore as the run's: confirmed only once every ambiguous
+    // write it left is shown ended in Policy's request log.
+    const result = await restoreAndConfirm({ read: readPermissions, write: writePermissions, saved: s.to, pending: s.open, settle: settleOpen, log: line => console.log(`  ${line}`) });
+    const phase = result.confirmed ? "restored" : result.restored ? "restore-unconfirmed" : "restore-failed";
+    await persistPermissions({ ...state.permissions, phase, ambiguous: result.open, at: new Date().toISOString() });
+    record("the canary connection's permissions restored and confirmed from the state file", result.confirmed ? [] : [`${phase}; open: ${JSON.stringify(result.open.map(w => w.trace))}`]);
   }
   for (const s of steps.filter(x => x.act !== "restore-permissions")) console.log(`owner step left: ${s.act} ${JSON.stringify(s.service ?? s.grant)} (docs/m1-repair-probe-plan.md, cleanup)`);
   process.exit(results.every(r => r.ok) ? 0 : 1);
@@ -222,41 +243,86 @@ if (phase === "recover") {
 // --------------------------------------------------------- preflight
 
 drive = await describeDrive();
-const preflight = async () => {
-  if (!sourceCommit) throw new Error("--source-commit is required");
-  record(`${DRIVE_SERVICE} is the plan's service`, driveProblems({ ...drive, productionEnv, config: deploy[DRIVE_SERVICE], commandId, sourceCommit, runtimeAccount: RUNTIME, operator }));
+// In order, stopping at the first failure: nothing after a failed
+// prerequisite runs. Every step only reads.
+const preflightSteps = () => [
+  { name: "--source-commit is given", check: async () => (sourceCommit ? [] : ["--source-commit is required"]) },
+  { name: `${DRIVE_SERVICE} is the plan's service`, check: async () => driveProblems({ ...drive, productionEnv, config: deploy[DRIVE_SERVICE], commandId, sourceCommit, runtimeAccount: RUNTIME, operator }) },
   // The drive runs the api's code, so the api's requirements hold for it:
   // live Policy and Broker at the api's milestones (the drive's entry has no
   // `requires` of its own, so Policy's rollback rules don't name it).
-  const check = JSON.parse((await gcloudFree(["node", "packages/deploy/src/cli.js", "release-check", "api", "--env", "production", "--json"])).trim().split("\n").at(-1));
-  record("the api's release check passes (its required Policy and Broker milestones are live)", check.ok ? [] : [JSON.stringify({ belowBaseline: check.belowBaseline, requires: check.requires })]);
-  const original = await policyRead(commandId, "state").catch(e => (String(e.message).includes(" 404 ") || String(e.message).includes("command-not-found") ? null : Promise.reject(e)));
-  record("the key is fresh: Policy has no command for it", original ? [`${commandId} exists (${original.status})`] : []);
-  // The reader: Policy's database read, Broker's refused, and each mutation
-  // refused by permission (readerMutations: preconditions that can't hold,
-  // so nothing is written even if one were permitted).
-  readerToken ??= await gcloud(["auth", "print-access-token", `--impersonate-service-account=${READER}`]);
-  const database = `projects/${project}/databases/policy`;
-  const fs = (db, method, suffix, body) => http({ method, url: `https://firestore.googleapis.com/v1/projects/${project}/databases/${db}/documents${suffix}`, headers: { Authorization: `Bearer ${readerToken}` }, body });
-  const [policyGet, brokerGet, listed] = await Promise.all([
-    fs("policy", "GET", "/commands/c:m1-probe-absent"),
-    fs("broker", "GET", "/receipts/m1-probe-absent"),
-    fs("policy", "GET", "/commands?pageSize=1&mask.fieldPaths=status"),
-  ]);
-  const existing = listed.json?.documents?.[0]?.name?.split("/documents/")[1] ?? null;
-  const mutations = existing ? [] : null;
-  for (const m of existing ? readerMutations({ database, existing, absent: "commands/c:m1-probe-absent" }) : []) {
-    mutations.push({ permission: m.permission, status: (await fs("policy", "POST", ":commit", m.body)).status });
-  }
-  record("the reader reads Policy's database, is refused Broker's, and is refused create, update and delete", readerProblems({ policyGet: policyGet.status, brokerGet: brokerGet.status, existing, mutations: mutations ?? [] }));
-  const permissions = await readPermissions();
-  record("the canary connection's permissions read through its console routes", []);
-  console.log(`  ownerPermissions now: ${JSON.stringify(permissions)}`);
-  const ok = await http({ method: "GET", url: `${drive.url}/`, headers: await asOperator() }).catch(() => ({ status: null }));
-  record("the operator can reach the drive", ok.status !== null && ok.status !== 403 && ok.status !== 401 ? [] : [`GET / answered ${ok.status}`]);
-};
-await preflight();
-if (phase === "preflight" || results.some(r => !r.ok)) process.exit(results.every(r => r.ok) ? 0 : 1);
+  {
+    name: "the api's release check passes (its required Policy and Broker milestones are live)",
+    check: async () => {
+      const check = JSON.parse((await gcloudFree(["node", "packages/deploy/src/cli.js", "release-check", "api", "--env", "production", "--json"])).trim().split("\n").at(-1));
+      return check.ok ? [] : [JSON.stringify({ belowBaseline: check.belowBaseline, requires: check.requires })];
+    },
+  },
+  {
+    name: "the key is fresh: Policy has no command for it",
+    check: async () => {
+      const original = await policyRead(commandId, "state").catch(e => (String(e.message).includes(" 404 ") || String(e.message).includes("command-not-found") ? null : Promise.reject(e)));
+      return original ? [`${commandId} exists (${original.status})`] : [];
+    },
+  },
+  // The reader's permissions, evaluated from IAM without a Firestore request:
+  // its one binding, read-only and scoped to Policy's database, and no role
+  // that reaches it grants a write.
+  {
+    name: "the reader is read-only on Policy's database (IAM, evaluated without a request)",
+    check: async () => {
+      const policies = JSON.parse(await gcloud(["projects", "get-ancestors-iam-policy", project, "--format=json"]));
+      // Only the roles that could reach the reader are read and judged.
+      const roles = [...new Set(readerBindings(policies, READER).map(b => b.role))];
+      const rolePermissions = {};
+      for (const role of roles) {
+        const described = JSON.parse(await gcloud(role.startsWith("projects/") || role.startsWith("organizations/")
+          ? ["iam", "roles", "describe", role.split("/").at(-1), `--${role.split("/")[0].slice(0, -1)}=${role.split("/")[1]}`, "--format=json"]
+          : ["iam", "roles", "describe", role, "--format=json"]));
+        rolePermissions[role] = described.includedPermissions ?? [];
+      }
+      return readerIamProblems({ policies, rolePermissions, reader: READER, project });
+    },
+  },
+  {
+    name: "the reader reads Policy's database and is refused Broker's (GETs only)",
+    check: async () => {
+      readerToken ??= await gcloud(["auth", "print-access-token", `--impersonate-service-account=${READER}`]);
+      return readerReads(async db => (await http({ method: "GET", url: `https://firestore.googleapis.com/v1/projects/${project}/databases/${db}/documents/${db === "policy" ? "commands/c:m1-probe-absent" : "receipts/m1-probe-absent"}`, headers: { Authorization: `Bearer ${readerToken}` } })).status);
+    },
+  },
+  {
+    name: "the canary connection's permissions read through its console routes",
+    check: async () => {
+      console.log(`  ownerPermissions now: ${JSON.stringify(await readPermissions())}`);
+      return [];
+    },
+  },
+  // The ambiguity check depends on Policy's request log carrying the trace
+  // the helper sends: proven here with a read.
+  {
+    name: "Policy's request log records the helper's trace",
+    check: async () => {
+      const trace = randomBytes(16).toString("hex");
+      await http({ method: "GET", url: `${policyUrl}/v1/connections`, headers: { ...(await asPolicyCaller(CONSOLE)), ...(await asUser()), ...traceHeaders(trace) } });
+      for (let i = 0; i < 12; i++) {
+        if (requestEnded(await policyRequests(trace))) return [];
+        await sleep(5000);
+      }
+      return [`no request log entry for trace ${trace} within 60 s`];
+    },
+  },
+  {
+    name: "the operator can reach the drive",
+    check: async () => {
+      const ok = await http({ method: "GET", url: `${drive.url}/`, headers: await asOperator() }).catch(() => ({ status: null }));
+      return ok.status !== null && ok.status !== 403 && ok.status !== 401 ? [] : [`GET / answered ${ok.status}`];
+    },
+  },
+];
+const pre = await runSteps(preflightSteps(), record);
+if (!pre.ok) console.log("stopped at the failed prerequisite; nothing after it ran");
+if (phase === "preflight" || !pre.ok) process.exit(pre.ok ? 0 : 1);
 
 // --------------------------------------------------------------- run
 
@@ -320,7 +386,7 @@ try {
     write: writePermissions,
     persist: persistPermissions,
     signal: interrupt.signal,
-    settleMs: SETTLE_MS,
+    settle: settleOpen,
     log: line => console.log(`  ${line}`),
     during: async ({ narrowVerifiedAt }) => {
       const problems = pauseProblems({ pausedAt, narrowVerifiedAt, pauseMs });

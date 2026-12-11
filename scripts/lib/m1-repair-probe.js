@@ -119,26 +119,101 @@ export const pauseProblems = ({ pausedAt, narrowVerifiedAt, pauseMs, marginMs = 
 
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
-// Restore `saved` and read it back, retrying the write up to `attempts`
-// times. After a read-back matches, wait `settleMs` and read again: a
-// narrowing whose response was lost (the request failed here but committed
-// at Policy later) shows up then, and the restore is written again. The one
-// way permissions are restored: narrowedFor's cleanup and `recover` both use
-// it.
-export const restoreExactly = async ({ read, write, saved, attempts = 3, settleMs = 0, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), log = () => {} }) => {
-  for (let i = 0; i < attempts; i++) {
+const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// A permission write as the helper sends it, with its own trace id so its
+// end can be found in Policy's request log. `write(list, { trace })` answers
+// Policy's HTTP status, or throws when no answer came.
+//   200: committed (Policy writes, then answers);
+//   4xx: refused, nothing written (Policy refuses before it writes; the
+//        front end's 4xx never reached it);
+//   anything else, or no answer: AMBIGUOUS. It may have committed, or may
+//        still commit: Policy's write has no precondition (manage.ts reads
+//        the connection and puts it back whole), so nothing orders it after
+//        a later restore. It stays open until Policy's request log shows its
+//        request ended (`settled`).
+export const newTrace = (bytes = randomBytes(16)) => bytes.toString("hex");
+export const sendWrite = async ({ write, list, newTraceId = newTrace, ambiguous }) => {
+  const trace = newTraceId();
+  const sentAt = new Date().toISOString();
+  let status;
+  try {
+    status = (await write(list, { trace }))?.status ?? null;
+  } catch (e) {
+    ambiguous.push({ trace, sentAt, permissions: list, why: `no answer: ${e?.message ?? e}` });
+    throw e;
+  }
+  if (status === 200) return { trace, status };
+  if (status >= 400 && status < 500) throw new Error(`the permission write was refused: ${status}`);
+  ambiguous.push({ trace, sentAt, permissions: list, why: `answered ${status}` });
+  throw new Error(`the permission write's outcome is unknown: ${status}`);
+};
+
+// Whether an ambiguous write's request has ended, from Policy's request log
+// entries for its trace (Cloud Run's httpRequest records, which carry the
+// trace the helper sent). Ended means the handler answered: any status the
+// container itself returns, after which nothing of that request runs. A 502,
+// 503 or 504, or no entry, isn't proof: the front end answers those, and the
+// handler may still be running (a timed-out request isn't stopped), so the
+// write could yet land.
+export const UNPROVEN_STATUSES = Object.freeze([502, 503, 504]);
+export const requestEnded = entries => (entries ?? []).some(e => {
+  const status = Number(e?.httpRequest?.status);
+  return Number.isInteger(status) && status > 0 && !UNPROVEN_STATUSES.includes(status);
+});
+
+// Restore `saved` and confirm it. Restored: written and read back. Confirmed:
+// restored, and no write that could narrow it is still open, so nothing can
+// land after it. `pending` are the ambiguous writes; `settle(pending)` answers
+// those still open (by requestEnded). While any is open, every `pollMs` the
+// permissions are read again and restored if a late write landed, for at
+// most `watchMs`. Once none is open, a final read must match (restoring once
+// more if a write landed just before it ended). Ends with
+// { restored, confirmed, open }: open lists what kept it unconfirmed. The one
+// way permissions are restored: narrowedFor's cleanup and `recover` use it.
+export const restoreAndConfirm = async ({ read, write, saved, pending = [], settle = async open => open, attempts = 3, pollMs = 10_000, watchMs = 15 * 60_000, sleep = defaultSleep, now = Date.now, log = () => {} }) => {
+  const put = async () => {
+    const res = await write(saved, { trace: newTrace() });
+    // A restore that is lost and lands late writes `saved` again: harmless.
+    if (res?.status !== 200) throw new Error(`restore answered ${res?.status}`);
+  };
+  // `force`: write even when it already reads as saved (the first restore is
+  // always written); later ones write only when a late write changed it.
+  const restoreOnce = async (force = false) => {
+    for (let i = 0; i < attempts; i++) {
+      try {
+        if (!(force && i === 0) && same(await read(), saved)) return true;
+        await put();
+        if (same(await read(), saved)) return true;
+      } catch (e) {
+        log(`restore attempt ${i + 1} failed: ${e?.message ?? e}`);
+      }
+    }
+    return false;
+  };
+  if (!(await restoreOnce(true))) return { restored: false, confirmed: false, open: pending };
+  let open = [...pending];
+  const start = now();
+  while (open.length) {
+    if (now() - start >= watchMs) {
+      log(`${open.length} ambiguous write(s) still open after ${watchMs} ms: restoration is NOT confirmed`);
+      return { restored: same(await read().catch(() => undefined), saved), confirmed: false, open };
+    }
+    await sleep(pollMs);
     try {
-      await write(saved);
-      if (!same(await read(), saved)) continue;
-      if (settleMs > 0) await sleep(settleMs);
-      const later = await read();
-      if (same(later, saved)) return true;
-      log(`restore attempt ${i + 1}: read back ${JSON.stringify(later)} after ${settleMs} ms; restoring again`);
+      open = await settle(open);
     } catch (e) {
-      log(`restore attempt ${i + 1} failed: ${e?.message ?? e}`);
+      log(`couldn't read whether the ambiguous writes ended: ${e?.message ?? e}`);
+    }
+    const current = await read().catch(() => undefined);
+    if (!same(current, saved)) {
+      log(`read ${JSON.stringify(current)} while ${open.length} write(s) open: a late write landed; restoring again`);
+      if (!(await restoreOnce())) return { restored: false, confirmed: false, open };
     }
   }
-  return false;
+  // Nothing can land any more: what is read now stays.
+  const restored = await restoreOnce();
+  return { restored, confirmed: restored, open: [] };
 };
 
 export class Interrupted extends Error {
@@ -150,29 +225,37 @@ export class Interrupted extends Error {
 
 // Narrow, run `during`, and restore exactly what was read, always, through
 // one cleanup path. `persist` records the saved permissions before anything
-// changes, so an interrupted run can be restored from its state file
-// (`recover`).
+// changes, and every ambiguous write as it happens, so an interrupted run can
+// be restored and confirmed from its state file (`recover`).
 //
 // `signal` (an AbortSignal) is how an interruption reaches it: the signal
 // handler only aborts, and never writes the permissions itself. Once
 // aborted, nothing new is started; a permission write already in flight is
-// awaited until it settles (it can't be withdrawn from Policy), and only then
-// is the restore written, so no narrowing can commit after the restore.
+// awaited until it settles, and only then is the restore written. A write
+// that settled without an answer is ambiguous: restoration then stays
+// unconfirmed (phase `restore-unconfirmed`, never `restored`) until Policy's
+// request log shows that request ended (restoreAndConfirm).
 // `during` is raced against the signal, since it only waits on the drive.
-export const narrowedFor = async ({ read, write, persist, narrowed = NARROWED, during, signal, attempts = 3, settleMs = 0, sleep, log = () => {} }) => {
+export const narrowedFor = async ({ read, write, persist, narrowed = NARROWED, during, signal, settle, attempts = 3, pollMs, watchMs, sleep, now, log = () => {}, newTraceId = newTrace }) => {
   const interrupted = () => (signal?.aborted ? new Interrupted(signal.reason) : null);
   if (interrupted()) throw interrupted();
   const saved = await read();
-  await persist({ saved, at: new Date().toISOString(), phase: "narrowing" });
+  const ambiguous = [];
+  const record = phase => persist({ saved, at: new Date().toISOString(), phase, ambiguous: [...ambiguous] });
+  await record("narrowing");
   let outcome;
   let failure = null;
   try {
     if (interrupted()) throw interrupted();
     // Awaited to settlement whatever happens, even when aborted meanwhile.
-    await write(narrowed);
+    try {
+      await sendWrite({ write, list: narrowed, newTraceId, ambiguous });
+    } finally {
+      if (ambiguous.length) await record("narrowing");
+    }
     if (interrupted()) throw interrupted();
-    const now = await read();
-    if (!same(now, narrowed)) throw new Error(`the narrowing reads back as ${JSON.stringify(now)}`);
+    const now2 = await read();
+    if (!same(now2, narrowed)) throw new Error(`the narrowing reads back as ${JSON.stringify(now2)}`);
     if (interrupted()) throw interrupted();
     let onAbort;
     const aborted = new Promise((_resolve, reject) => {
@@ -189,11 +272,15 @@ export const narrowedFor = async ({ read, write, persist, narrowed = NARROWED, d
     failure = e;
   }
   // Always, whatever happened above, and only once every write above has
-  // settled: restore, then read back.
-  const restored = await restoreExactly({ read, write, saved, attempts, settleMs, sleep, log });
-  await persist({ saved, at: new Date().toISOString(), phase: restored ? "restored" : "restore-failed" });
-  if (!restored) {
-    const e = new Error(`the canary connection's permissions were NOT restored to ${JSON.stringify(saved)}: run \`node scripts/m1-repair-probe.js recover\``);
+  // settled: restore, read back, and confirm.
+  const result = await restoreAndConfirm({ read, write, saved, pending: ambiguous, settle, attempts, pollMs, watchMs, sleep, now, log });
+  const phase = result.confirmed ? "restored" : result.restored ? "restore-unconfirmed" : "restore-failed";
+  ambiguous.splice(0, ambiguous.length, ...result.open);
+  await record(phase);
+  if (!result.confirmed) {
+    const e = new Error(result.restored
+      ? `the canary connection's permissions read back as restored, but ${result.open.length} ambiguous write(s) could still land: restoration is NOT confirmed; run \`node scripts/m1-repair-probe.js recover\``
+      : `the canary connection's permissions were NOT restored to ${JSON.stringify(saved)}: run \`node scripts/m1-repair-probe.js recover\``);
     e.cause = failure;
     throw e;
   }
@@ -257,26 +344,128 @@ export const repairProblems = ({ original, repairId, repairState, ledger, audit,
   return problems;
 };
 
-// The reader's effective permissions on Policy's database, by request: each
-// mutation is one whose IAM permission Firestore checks by the mutation
-// requested (an update with exists=false needs datastore.entities.create,
-// with exists=true .update; a delete .delete), sent with a precondition
-// that can't hold, so even a reader that held the permission writes nothing
-// (the create aims at a document that exists, the update and delete at one
-// that doesn't). Each must be refused 403. A Broker read must be refused
-// 403, and a Policy read answered.
-export const readerMutations = ({ database, existing, absent }) => [
-  { permission: "datastore.entities.create", body: { writes: [{ update: { name: `${database}/documents/${existing}`, fields: { m1ProbeCheck: { nullValue: "NULL_VALUE" } } }, updateMask: { fieldPaths: ["m1ProbeCheck"] }, currentDocument: { exists: false } }] } },
-  { permission: "datastore.entities.update", body: { writes: [{ update: { name: `${database}/documents/${absent}`, fields: { m1ProbeCheck: { nullValue: "NULL_VALUE" } } }, updateMask: { fieldPaths: ["m1ProbeCheck"] }, currentDocument: { exists: true } }] } },
-  { permission: "datastore.entities.delete", body: { writes: [{ delete: `${database}/documents/${absent}`, currentDocument: { exists: true } }] } },
-];
-export const readerProblems = ({ policyGet, brokerGet, existing, mutations }) => [
+// The reader's effective permissions, evaluated without sending a request
+// to Firestore that could change anything: from the IAM policies of the
+// project and its ancestors (`gcloud projects get-ancestors-iam-policy`) and
+// the permissions of each role that could reach the reader (`gcloud iam roles
+// describe`). `policies`: [{ id, type, policy: { bindings } }].
+// `rolePermissions`: { role: [permission] } for every role read.
+//
+// A binding reaches the reader if it names it, or allUsers or
+// allAuthenticatedUsers; a group or principal set might, and isn't
+// resolvable here, so a write-capable role bound to one fails the check
+// rather than being assumed away. `domain:` members are Google accounts of a
+// domain, never a service account.
+export const READER_ROLE = "roles/datastore.viewer";
+const READ_VERBS = ["get", "list", "getMetadata", "listEffectiveTags", "listTagBindings", "search"];
+const mightReach = (member, reader) => member === `serviceAccount:${reader}` || member === "allUsers" || member === "allAuthenticatedUsers" || member.startsWith("group:") || member.startsWith("principalSet:");
+export const readerBindings = (policies, reader) => (policies ?? []).flatMap(p => (p.policy?.bindings ?? [])
+  .filter(b => (b.members ?? []).some(m => mightReach(m, reader)))
+  .map(b => ({ on: `${p.type}/${p.id}`, role: b.role, condition: b.condition?.expression ?? null, members: b.members.filter(m => mightReach(m, reader)) })));
+export const readerIamProblems = ({ policies, rolePermissions, reader, project, database = "policy" }) => {
+  const problems = [];
+  const bindings = readerBindings(policies, reader);
+  const own = bindings.filter(b => b.members.includes(`serviceAccount:${reader}`));
+  const scope = `resource.name == "projects/${project}/databases/${database}"`;
+  if (own.length !== 1) problems.push(`the reader is named in ${own.length} bindings, not 1: ${JSON.stringify(own.map(b => `${b.on} ${b.role}`))}`);
+  for (const b of own) {
+    if (b.role !== READER_ROLE) problems.push(`the reader holds ${b.role} on ${b.on}, not only ${READER_ROLE}`);
+    if (b.on !== `project/${project}`) problems.push(`the reader's binding is on ${b.on}, not project/${project}`);
+    if (!b.condition?.includes(scope)) problems.push(`the reader's ${b.role} isn't conditioned on ${scope}`);
+    else if (/\|\|/.test(b.condition)) problems.push(`the reader's condition has an alternative (||): ${b.condition}`);
+    if (!b.condition?.includes("request.time <")) problems.push(`the reader's ${b.role} has no expiry (request.time <)`);
+  }
+  for (const b of bindings) {
+    const perms = rolePermissions?.[b.role];
+    if (!Array.isArray(perms)) {
+      problems.push(`${b.role}'s permissions weren't read`);
+      continue;
+    }
+    const writes = perms.filter(x => !READ_VERBS.includes(x.split(".").at(-1)));
+    for (const w of ["datastore.entities.create", "datastore.entities.update", "datastore.entities.delete"]) {
+      if (perms.includes(w)) problems.push(`${b.role} on ${b.on} (members ${b.members.join(", ")}) grants ${w}`);
+    }
+    if (writes.length) problems.push(`${b.role} on ${b.on} (members ${b.members.join(", ")}) grants more than reads: ${writes.slice(0, 5).join(", ")}${writes.length > 5 ? ", ..." : ""}`);
+  }
+  return problems;
+};
+
+// The reader's reads, which change nothing: an absent Policy command reads
+// as 404 (read, and nothing there), Broker's database is refused 403.
+export const readerReadProblems = ({ policyGet, brokerGet }) => [
   ...(policyGet === 404 ? [] : [`policy GET of an absent command answered ${policyGet}, not 404`]),
   ...(brokerGet === 403 ? [] : [`broker GET answered ${brokerGet}, not 403`]),
-  ...(existing ? [] : ["no existing Policy command to aim the create check at"]),
-  ...(mutations ?? []).filter(m => m.status !== 403).map(m => `${m.permission}: answered ${m.status}, not 403 (it holds the permission, or the check is void)`),
-  ...((mutations ?? []).length === 3 ? [] : [`${(mutations ?? []).length} of 3 mutation checks ran`]),
 ];
+
+// The reads, in order, and none after a failure: if the absent command
+// isn't 404, nothing more is sent. `get(db)` answers an HTTP status.
+export const readerReads = async get => {
+  const policyGet = await get("policy");
+  if (policyGet !== 404) return [`policy GET of an absent command answered ${policyGet}, not 404: stopping`];
+  return readerReadProblems({ policyGet, brokerGet: await get("broker") });
+};
+
+// Preflight's steps, in order, stopping at the first that fails: nothing
+// after a failed prerequisite runs. Each step is { name, check: async () =>
+// [problems] }; `report(name, problems)` prints it.
+export const runSteps = async (steps, report) => {
+  for (const { name, check } of steps) {
+    let problems;
+    try {
+      problems = await check();
+    } catch (e) {
+      problems = [`couldn't check: ${e?.message ?? e}`];
+    }
+    report(name, problems);
+    if (problems.length) return { ok: false, failed: name };
+  }
+  return { ok: true, failed: null };
+};
+
+// The state file is the recovery record: it is replaced atomically (written
+// whole to a temporary file beside it, flushed, then renamed over it), so a
+// crash leaves either the last complete record or the new one, never a torn
+// file. `fs` is node:fs/promises, or a stand-in in tests.
+export const writeStateAtomically = async (file, value, fs, dirname) => {
+  const tmp = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  const text = JSON.stringify(value, null, 2) + "\n";
+  JSON.parse(text);
+  await fs.mkdir(dirname(file), { recursive: true });
+  let handle;
+  try {
+    handle = await fs.open(tmp, "w", 0o600);
+    await handle.writeFile(text);
+    await handle.sync();
+    await handle.close();
+    handle = null;
+    await fs.rename(tmp, file);
+  } catch (e) {
+    await handle?.close().catch(() => {});
+    await fs.rm(tmp, { force: true }).catch(() => {});
+    throw e;
+  }
+  // The rename itself, flushed with its directory (best effort: not every
+  // platform opens a directory).
+  const dir = await fs.open(dirname(file), "r").catch(() => null);
+  await dir?.sync().catch(() => {});
+  await dir?.close().catch(() => {});
+};
+// No file: a fresh state. A file that doesn't parse is never taken for an
+// empty state: it stops the helper, which names the file.
+export const readState = async (file, fs) => {
+  let text;
+  try {
+    text = await fs.readFile(file, "utf8");
+  } catch (e) {
+    if (e?.code === "ENOENT") return {};
+    throw e;
+  }
+  try {
+    return JSON.parse(text);
+  } catch (e) {
+    throw new Error(`the state file ${file} doesn't parse (${e.message}): it is the recovery record; restore it from its last complete copy before going on`);
+  }
+};
 
 // The original's program: one save of a disposable item, tagged by the key,
 // and the options for the canary env that parses it. The lexicon comes from
@@ -309,7 +498,9 @@ export const originalTask = async ({ parse, key }) => {
 // permissions must be restored, and the drive service retired.
 export const recoveryPlan = state => {
   const steps = [];
-  if (state?.permissions && state.permissions.phase !== "restored") steps.push({ act: "restore-permissions", to: state.permissions.saved });
+  // Anything but `restored` (narrowing, restore-unconfirmed, restore-failed)
+  // is restored and confirmed again, with the ambiguous writes it left open.
+  if (state?.permissions && state.permissions.phase !== "restored") steps.push({ act: "restore-permissions", to: state.permissions.saved, open: state.permissions.ambiguous ?? [] });
   if (state?.drive?.created && !state.drive.deleted) steps.push({ act: "delete-service", service: DRIVE_SERVICE });
   for (const g of state?.grants ?? []) if (!g.removed) steps.push({ act: "remove-grant", grant: g });
   return steps;
