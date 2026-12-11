@@ -1233,8 +1233,9 @@ const d4History = {
 test("Policy's D-4-code milestone is #592's merge, no floor, after D-3-code; the api requires it; NONBLOCKING_COMMANDS waits for activation", async () => {
   const raw = JSON.parse(await readFile(new URL("../../../deploy.json", import.meta.url), "utf8"));
   const baselines = raw.services.policy.baselines;
-  assert.deepEqual(baselines.at(-1), { milestone: "D-4-code", commit: D4_CODE });
-  assert.equal(baselines.at(-2).milestone, "D-3-code");
+  const d4 = baselines.findIndex(b => b.milestone === "D-4-code");
+  assert.deepEqual(baselines[d4], { milestone: "D-4-code", commit: D4_CODE });
+  assert.equal(baselines[d4 - 1].milestone, "D-3-code");
   for (const [name, service] of Object.entries(raw.services)) assert.equal(service.env?.NONBLOCKING_COMMANDS, undefined, name);
   const root = new URL("../../../", import.meta.url).pathname;
   const policy = await loadConfig({ ...parseArgs(["--plan"]), service: "policy" }, root, {});
@@ -2876,13 +2877,26 @@ test("the repository's api, policy and auth agree on installation-registry:2, an
       [["INSTALLATION_REGISTRY", "installation-registry", "2", ["policy", "auth", "api"]]], service);
   }
   const auth = await loadConfig({ ...parseArgs(["--plan"]), service: "auth" }, root, {});
-  assert.deepEqual(auth.config.baselines.at(-1), { milestone: "I-auth-installations", commit: I_AUTH_INSTALLATIONS, floor: true });
+  assert.deepEqual(auth.config.baselines.filter(b => b.floor).at(-1), { milestone: "I-auth-installations", commit: I_AUTH_INSTALLATIONS, floor: true });
   // The registry's references are auth's own mounts (the act-as secret and
   // internal key auth already reads), so PINNED_SECRETS resolves them.
   assert.equal(auth.config.secrets.ACT_AS_GRANT_SECRET, "act-as-grant-secret:1");
   assert.equal(auth.config.secrets.INTERNAL_API_KEY, "auth-internal-api-key:2");
   const broker = await loadConfig({ ...parseArgs(["--plan"]), service: "broker" }, root, {});
   assert.deepEqual(broker.agreements, []);
+});
+
+// #596 §8 step 3, parser first: Policy, auth and the API are each released
+// from e15f7880 before any registry uses the service-job parser. W6-step3 is
+// each one's current milestone, and not yet a floor (the floors come with :4).
+const W6_STEP3 = "e15f7880bcef6b3c8d3a7a394153c6dd02ebc00d";
+
+test("the repository's Policy, auth and API are at W6-step3 (e15f7880), not yet a floor", async () => {
+  const root = new URL("../../../", import.meta.url).pathname;
+  for (const service of ["policy", "auth", "api"]) {
+    const loaded = await loadConfig({ ...parseArgs(["--plan"]), service }, root, {});
+    assert.deepEqual(loaded.config.baselines.at(-1), { milestone: "W6-step3", commit: W6_STEP3 }, service);
+  }
 });
 
 const agreementConfig = async (t, services, agreements = [{ ...REGISTRY, services: Object.keys(services) }]) => {

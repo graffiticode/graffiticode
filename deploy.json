@@ -252,6 +252,10 @@
           "milestone": "I-preview-context",
           "commit": "3d2f2851b0509e71fa8fa0677fb498e7c15864a3",
           "floor": true
+        },
+        {
+          "milestone": "W6-step3",
+          "commit": "e15f7880bcef6b3c8d3a7a394153c6dd02ebc00d"
         }
       ],
       "secrets": {
@@ -357,6 +361,10 @@
           "milestone": "I-auth-installations",
           "commit": "7047dd1012cce39b8678b478382a154c3bacbdb3",
           "floor": true
+        },
+        {
+          "milestone": "W6-step3",
+          "commit": "e15f7880bcef6b3c8d3a7a394153c6dd02ebc00d"
         }
       ],
       "retireTags": true,
@@ -690,6 +698,10 @@
         {
           "milestone": "D-4-code",
           "commit": "b4bb7b086ef548d90c454ee72912d9c412167277"
+        },
+        {
+          "milestone": "W6-step3",
+          "commit": "e15f7880bcef6b3c8d3a7a394153c6dd02ebc00d"
         }
       ],
       "requires": [
