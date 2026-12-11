@@ -1,0 +1,182 @@
+# D-4 wake rollout plan
+
+Status: **draft for review.** Drafting is approved (2026-12-11). Every infrastructure change, release and activation step below needs its own approval, and each is coordinated with the boundary session before it runs.
+
+This plan turns on D-4's wake delivery, as decided in [m1-w6-service-worker-design.md §7](m1-w6-service-worker-design.md): an authenticated request through Cloud Tasks. Then it turns on `NONBLOCKING_COMMANDS`. The code is already in production, inert: the api serves `api-rmxjehe6u-7b7527` (eefb67d0), which contains the wake code (#602, a7a1554e). Policy serves `policy-rmxj59qp5-bae77c` (e15f7880), at or above D-4-code.
+
+## 1. What the code already does
+
+In `packages/api/src/commands/wake-tasks.js`, `app.js` and `routes/command.js`:
+- **All of `WAKE_QUEUE`, `WAKE_URL`, `WAKE_INVOKER` and `WAKE_AUDIENCE`, or none.**
+  - With some but not all of them, or a malformed one, the api stops at startup.
+  - `WAKE_URL` must be https and end in `/internal/commands/wake`.
+  - `WAKE_INVOKER` must be a service account, and never `api-run@`.
+- **`NONBLOCKING_COMMANDS=on` needs all four.** Without them, startup stops.
+- **What the four settings do on their own:**
+  - The api mounts `POST /internal/commands/wake`. It is authenticated as the sweep is: an ID token whose audience is `WAKE_AUDIENCE` and whose caller is `WAKE_INVOKER`, and nothing else.
+  - The in-process wake hint is replaced by the enqueue.
+  - A task is enqueued only for a version-2 (deferred) submission. So with the flag off, **nothing is enqueued.** The route is live and authenticated, but idle.
+- **The enqueue.**
+  - It happens during the submission, before the 202 answer, within at most 10 s.
+  - Its task name is derived from `(commandId, generation)`, so a duplicate enqueue gets a 409, read as `exists`.
+  - A failed enqueue is logged (`command-wake-enqueue`, `outcome: failed`) and the answer is still sent. The sweeper continues the command.
+- **The route.**
+  - It takes the command over at the generation the task names, then runs its turn. The request stays open for the turn, so Cloud Run allocates CPU to it.
+  - It answers 200 for `ran`, `turn-ended`, `skipped` (another owner won) or `hard-stop`.
+  - It answers 503 for `failed`, which Cloud Tasks retries.
+  - It answers 400 for a malformed body, and 401 for any other caller.
+  - The soft stop is at 210 s and the hard stop at 270 s. The task's `dispatchDeadline` is 300 s, the api's request timeout.
+- **One owner.** Lease fencing makes a duplicate delivery, a retried task and a racing sweep end with exactly one owner.
+- **Status reads.** `GET /command/:id` works for any command with the version header left out (version 1).
+- **Who sends version 2 today:** no production caller. Only tests send `X-Graffiticode-Command-Version: 2`. `sendWrite` stays on version 1 until D-4 is enabled and verified (design §8). So at activation, the verification account is the only source of version-2 commands.
+
+## 2. Production state today (read 2026-12-11, read only)
+
+| | State |
+|---|---|
+| Cloud Tasks API in `graffiticode` | **disabled** |
+| Queues | none |
+| api access | public: `allUsers` has `run.invoker` (the sweep route relies on its own token check, as the wake route will) |
+| api | timeout 300 s, concurrency 80, 1–20 instances, CPU only during requests |
+| Sweeper | Cloud Scheduler `command-sweep`, every minute, as `command-sweeper@`, which holds no roles; audience is the route's URL |
+| `NONBLOCKING_COMMANDS`, `WAKE_*` | unset on every service |
+
+## 3. Infrastructure (each step separately approved)
+
+All of it is in project `graffiticode`, region `us-central1`. The names follow the sweeper's.
+
+| Step | Change | Why |
+|---|---|---|
+| **I-1** | Enable `cloudtasks.googleapis.com`. | Needed for any queue. Then, read only: confirm the Cloud Tasks service agent `service-656973052505@gcp-sa-cloudtasks.iam.gserviceaccount.com` holds `roles/cloudtasks.serviceAgent`, which it uses to mint each task's OIDC token. If it's missing, adding it is a separate approval. |
+| **I-2** | Queue `command-wake` (settings below). | The wake's queue. |
+| **I-3** | Service account `command-waker@graffiticode.iam.gserviceaccount.com`, "D-4 wake invoker (Cloud Tasks)", **with no roles**. | The dedicated invoker (design §7). It isn't `api-run@`, `command-sweeper@` or `jobs-run@`, so the wake and the sweep each accept only their own caller and can each be revoked alone. |
+| **I-4** | `roles/run.invoker` on service `api` for `command-waker@`. | Required by the design. It is redundant while `api` is public, and it keeps delivery working if access is ever narrowed. |
+| **I-5** | `roles/cloudtasks.enqueuer` on **queue** `command-wake` (not the project) for `api-run@`. | The api creates tasks in this queue only. |
+| **I-6** | `roles/iam.serviceAccountUser` on **service account** `command-waker@` (not the project) for `api-run@`. | A task carrying `command-waker@`'s OIDC token needs `actAs` on it from whoever creates the task. |
+
+**Queue `command-wake`:**
+- **Rates:** `maxDispatchesPerSecond` 5 and `maxConcurrentDispatches` 20. A turn can hold a request for up to 270 s. The api has 1,600 request slots (20 instances × 80), and this keeps wakes to a small share of them. Anything delayed is still picked up by the sweeper within about a minute.
+- **Retries:** `maxAttempts` 5, `minBackoff` 10 s, `maxBackoff` 60 s, `maxDoublings` 3, `maxRetryDuration` 600 s. After about ten minutes the sweeper has long since taken any due command over, so further retries would only be refused.
+- **Logging:** `samplingRatio` 1.0, so every dispatch and its status is in Cloud Logging for verification. This can be lowered after activation.
+
+**Read-back after I-1 to I-6, read only:**
+- the queue's settings, and its IAM: exactly `api-run@` as enqueuer;
+- `command-waker@`'s IAM: exactly `api-run@` as `serviceAccountUser`;
+- the project's and the organization's policies (`get-ancestors-iam-policy`): `command-waker@` holds nothing, and `api-run@` gains no Cloud Tasks or `actAs` role above the queue and the account;
+- `api`'s IAM: `allUsers` plus `command-waker@` as invoker, nothing else changed;
+- every unrelated binding unchanged, compared with a capture taken before I-1.
+
+**Order and coordination.** I-1 to I-6 come before the config release (§4), because that release's route names `command-waker@`. IAM and registry steps are the boundary session's area, so each is checked with it before it runs.
+
+## 4. Configuration, stage 1: the wake route, flag off
+
+The draft config PR changes `deploy.json`, `services.api`:
+
+```json
+"WAKE_QUEUE": "projects/graffiticode/locations/us-central1/queues/command-wake",
+"WAKE_URL": "https://api-sja7fatcta-uc.a.run.app/internal/commands/wake",
+"WAKE_INVOKER": "command-waker@graffiticode.iam.gserviceaccount.com",
+"WAKE_AUDIENCE": "https://api-sja7fatcta-uc.a.run.app/internal/commands/wake"
+```
+
+- The URL and audience are the api's stable URL, as `SWEEP_AUDIENCE` is. The audience is the route's URL, which is what Cloud Tasks would set by default.
+- `api.baselines` gains `{"milestone": "D-4-wake", "commit": "a7a1554e…"}` (#602's merge), **not a floor yet** (§6).
+- `NONBLOCKING_COMMANDS` stays unset everywhere, and the deploy tests keep asserting that.
+- **It merges only after I-1 to I-6 are verified.** It is then released as an ordinary api release (separate approval), pinned to the merge commit.
+
+**What the release changes:** the wake route is mounted and authenticated, and nothing is enqueued, because no version-2 command can be submitted. A Cloud Tasks outage or misconfiguration can't affect anything yet.
+
+## 5. Verification
+
+### 5a. Route authentication (after stage 1, flag off)
+
+Each case gets its expected status, and the api's log line (`command-wake`) or its absence:
+
+| Request to `POST /internal/commands/wake` | Expected |
+|---|---|
+| no `Authorization` | 401 |
+| the operator's own Google ID token | 401 (not the invoker) |
+| `command-sweeper@`'s token | 401 (only `command-waker@` is accepted) |
+| a task with `command-waker@`'s token and the **wrong audience** | 401 on every attempt; the task is then deleted |
+| a task with `command-waker@`'s token, right audience, **malformed body** | 400 |
+| a task with `command-waker@`'s token, right audience, `{commandId: c:<64 hex, unknown>, generation: 1}` | 200 `skipped` (Policy refuses the lease), with nothing written |
+
+- **How the test tasks are made:** they're created in `command-wake` with `gcloud tasks create-http-task`, by the operator, who already holds `actAs` on project accounts as owner. No grant is added for this.
+- **The sweeper's token:** `command-sweeper@`'s case is covered by the unit tests and by the authorizer's single-caller configuration, read back from the serving revision. Minting that token for a manual request would need a new grant, so it isn't done.
+- **Also checked:** the live `release-check api`, and the sweep route still answering 200 to the scheduler. The canary runs as scheduled.
+
+### 5b. Enqueue, duplicate delivery and the sweep fallback (at activation, §6)
+
+Everything is done with the verification account, on L0176, through its canary connection pattern. Each is one command.
+
+1. **Enqueue and delivery:**
+   - A version-2 submission answers **202** with the handle, well under the 10 s enqueue limit.
+   - The api logs `command-wake-enqueue`, `outcome: enqueued`.
+   - Cloud Tasks logs one dispatch, answered 200.
+   - The route logs `command-wake`, `outcome: ran`.
+   - Policy's record shows `dispatch: claimed` at generation 2, and the command completes.
+   - The status read without the version header matches.
+2. **Duplicate enqueue:**
+   - Creating a task with the same name, derived from `(commandId, generation)`, is refused (`ALREADY_EXISTS`).
+   - The same key submitted again finds the command settled, or pending under a live owner, and enqueues nothing.
+3. **Duplicate delivery:**
+   - The queue is paused, and a version-2 submission enqueues its task, which names generation 1.
+   - The operator adds a second task, with a different name but the same `{commandId, generation: 1}`, then resumes the queue.
+   - Exactly one `command-wake` is `ran`, taking the command over at generation 2. The other is `skipped`, because its lease is refused.
+   - Pausing the queue holds every wake. During verification, the verification account is the only version-2 caller.
+   - Broker shows one claim, and each step is dispatched once.
+4. **Sweep fallback:**
+   - With `command-wake` paused, a version-2 submission still answers 202, and its task waits in the queue.
+   - The next sweep, within about a minute, takes the command over and completes it.
+   - On resume, the waiting task is delivered and answered 200 `skipped`. It names generation 1, which the sweep's takeover has already passed, so it does nothing.
+   - The queue is resumed before the step ends.
+5. **Synchronous callers unchanged:** a version-1 submission still runs inline and answers 200 as before. Then one MCP create and one REST create reach ready.
+
+The bounded turn (soft stop and hard stop), enqueue failure and the enqueue deadline are covered by the unit tests in `commands/dispatch-deferred.spec.js` and `commands/worker.spec.js`. They aren't forced in production.
+
+## 6. Activation (separately approved, after §5a)
+
+A second config PR, drafted when §5a is done:
+- `NONBLOCKING_COMMANDS: "on"` on `api`;
+- `D-4-wake` becomes **a floor**: no api rollback below a7a1554e. The rollback target at that point is the stage-1 revision, which carries the route, so the floor doesn't block the normal rollback.
+
+It is released pinned, and §5b runs against it. Version 2 is then accepted from any caller who sends the header. None does in production until `sendWrite`'s own PR moves it.
+
+## 7. Recovery once version-2 commands exist
+
+Each step is checked with the boundary session and approved before it runs, as for any production change.
+
+- **Fastest safe stop: pause the queue** (`gcloud tasks queues pause`).
+  - Submissions still answer 202, and tasks wait.
+  - The sweeper runs every due command within about a minute.
+  - It's slower, but correct, and fully reversible by resuming.
+  - It changes no code, no config and no IAM.
+- **Turn version 2 off:** an api release with `NONBLOCKING_COMMANDS` unset and `WAKE_*` kept, which is stage 1's configuration. It's also the rollback target from §6, so the normal api rollback does exactly this.
+  - New version-2 submissions are refused (400 `command-version-unsupported`).
+  - Commands already deferred keep running. Queued tasks are still delivered to the route, and the sweeper takes any that are due.
+  - Their status is read without the version header, since a version-2 read is refused once the flag is off.
+- **Never below the wake code while deferred commands may exist.** The `D-4-wake` floor blocks an api rollback below a7a1554e, and Policy is held at D-4-code (#595). Recovery below either is forward only.
+- **Dismantling the wake, in this order, each step approved:**
+  1. The flag is off.
+  2. The queue is empty (`gcloud tasks list`).
+  3. No command has `dispatch: intended` (a read-only query of Policy's command records).
+  4. Then an api release without `WAKE_*`. While the flag is on, a revision without them fails to start and is never promoted.
+  5. Then remove I-6, I-5 and I-4, and delete `command-waker@`.
+  6. Then delete the queue. Its name can't be reused for a while after deletion, so a later rollout picks a new name or waits.
+- **Enqueue failures:**
+  - Each is logged (`command-wake-enqueue`, `failed`, with its status), and the sweeper continues the command.
+  - A sustained rate, for example from IAM drift or a Cloud Tasks outage, means slow starts, never lost commands.
+  - The response is to pause the queue or turn the flag off, then repair.
+- **A command that ends badly:** the same as today. A failed occurrence goes to the B6 repair path. An effect whose outcome never came back stays `lost-response` and then `uncertain`, and is never marked failed.
+
+## 8. Order of approvals
+
+1. This plan, reviewed and merged as docs.
+2. I-1, enabling the API, and its service-agent check.
+3. I-2 to I-6, then the read-back.
+4. The stage-1 config PR, merged at its pinned head.
+5. The stage-1 api release, then §5a.
+6. The activation config PR and its release, then §5b.
+7. The record of §5b's evidence, after which D-4 counts as enabled and verified. `sendWrite`'s move to version 2 is its own PR.
+
+The 8.8 s authorize-execution observation stays open and separate. #606 and #607 are separate work.
