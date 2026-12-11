@@ -303,16 +303,32 @@ export const narrowedFor = async ({ read, write, persist, narrowed = NARROWED, d
 // The original, once settled: one occurrence, final and failed, refused at
 // its mint by the narrowing, and nothing written: no claim and no dispatch
 // at Broker for its operation, and no ledger entry yet.
-export const originalProblems = ({ state, outcomes, refusals, ledger, audit, opid }) => {
+//
+// A mint's refusal is recorded by Policy's settleRefusal as the occurrence's
+// OUTCOME (recordRefusal: { outcome: "failed", source: "policy-refusal",
+// final: true, reason }), never in `refusals`, which holds only refusals at
+// bind (bindOccurrence). So the refusal is read from the outcome, and
+// `refusals` must be empty: a bind refusal would mean the save never reached
+// its mint, which isn't this probe.
+export const originalProblems = ({ state, outcomes, refusals, ledger, audit, opid, generation = 1 }) => {
   const problems = [];
   if (state?.status !== "failed") problems.push(`status ${state?.status}, not failed`);
-  const failed = (outcomes ?? []).filter(o => o.outcome === "failed");
-  if ((outcomes ?? []).length !== 1 || failed.length !== 1) problems.push(`outcomes ${JSON.stringify((outcomes ?? []).map(o => o.outcome))}, not one failed`);
-  if (!(refusals ?? []).some(r => r.reason === "not-granted")) problems.push(`no not-granted refusal (${JSON.stringify((refusals ?? []).map(r => r.reason))})`);
+  const all = outcomes ?? [];
+  if (all.length !== 1) problems.push(`${all.length} outcomes, not one`);
+  const [o] = all;
+  if (o) {
+    if (o.outcome !== "failed") problems.push(`the outcome is ${o.outcome}, not failed`);
+    if (o.source !== "policy-refusal") problems.push(`the outcome's source is ${o.source}, not policy-refusal (a refusal at its mint)`);
+    if (o.reason !== "not-granted") problems.push(`the outcome's reason is ${o.reason}, not not-granted`);
+    if (o.final !== true) problems.push("the outcome isn't final");
+    if (o.receipt !== null && o.receipt !== undefined) problems.push(`the outcome has a receipt (${o.receipt}): Broker decided it, not the refusal`);
+    if (o.generation !== generation) problems.push(`the outcome is from generation ${o.generation}, not ${generation} (a takeover is void for the probe)`);
+  }
+  if ((refusals ?? []).length) problems.push(`refused at bind (${JSON.stringify(refusals.map(r => r.reason))}): the save never reached its mint`);
   if ((ledger ?? []).length) problems.push(`${ledger.length} ledger entries before any repair`);
   const at = audit?.get(opid);
   if (!at) problems.push(`no audit read for ${opid}`);
-  else if (at.claims || Object.keys(at.dispatches).length) problems.push(`Broker shows ${at.claims} claims and dispatches ${JSON.stringify(at.dispatches)} for the failed occurrence`);
+  else if (at.claims || at.replays || Object.keys(at.dispatches).length) problems.push(`Broker shows ${at.claims} claims, ${at.replays} replays and dispatches ${JSON.stringify(at.dispatches)} for the failed occurrence`);
   return problems;
 };
 

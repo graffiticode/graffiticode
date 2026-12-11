@@ -653,10 +653,13 @@ describe("the M1 repair probe's sequence", () => {
       `WARN command ${command.commandId}: fault pause-after-session at s0 for 60000 ms`,
       `WARN command ${command.commandId}: fault pause-after-session at s0 ended`,
     ]);
-    // A final failed occurrence: refused at its mint (not-granted), with no claim, no outcome and no write.
+    // A final failed occurrence: refused at its mint (not-granted), with no claim, no Broker outcome and no
+    // write. settleRefusal records the refusal as the occurrence's outcome, not in `refusals` (bind only).
     expect(done).toMatchObject({ status: "failed" });
     const { outcomes } = await policy.commandRead({ caller: GATEWAY, commandId: command.commandId, what: "outcomes" });
-    expect(outcomes).toEqual([expect.objectContaining({ stage: "s0", occurrenceId: "n1.0", outcome: "failed" })]);
+    expect(outcomes).toEqual([expect.objectContaining({ stage: "s0", occurrenceId: "n1.0", outcome: "failed", source: "policy-refusal", reason: "not-granted", final: true, receipt: null, generation: 1 })]);
+    const { refusals } = await policy.commandRead({ caller: GATEWAY, commandId: command.commandId, what: "refusals" });
+    expect(refusals).toEqual([]);
     expect(provider).toHaveLength(0);
     expect(await receipts.getOutcome(`${command.invocationId}/s0/n1.0`)).toBeNull();
     // The repair: admitted on the original (its key is a save attempt's), one write, published as the original's.
