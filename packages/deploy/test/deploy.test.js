@@ -1233,8 +1233,9 @@ const d4History = {
 test("Policy's D-4-code milestone is #592's merge, no floor, after D-3-code; the api requires it; NONBLOCKING_COMMANDS waits for activation", async () => {
   const raw = JSON.parse(await readFile(new URL("../../../deploy.json", import.meta.url), "utf8"));
   const baselines = raw.services.policy.baselines;
-  assert.deepEqual(baselines.at(-1), { milestone: "D-4-code", commit: D4_CODE });
-  assert.equal(baselines.at(-2).milestone, "D-3-code");
+  const d4 = baselines.findIndex(b => b.milestone === "D-4-code");
+  assert.deepEqual(baselines[d4], { milestone: "D-4-code", commit: D4_CODE });
+  assert.equal(baselines[d4 - 1].milestone, "D-3-code");
   for (const [name, service] of Object.entries(raw.services)) assert.equal(service.env?.NONBLOCKING_COMMANDS, undefined, name);
   const root = new URL("../../../", import.meta.url).pathname;
   const policy = await loadConfig({ ...parseArgs(["--plan"]), service: "policy" }, root, {});
