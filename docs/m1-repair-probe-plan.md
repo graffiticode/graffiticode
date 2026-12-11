@@ -1,6 +1,6 @@
 # M1 production repair probe: helper, deployment and IAM plan
 
-Status: **draft for the owner's review**. This document approves nothing. It covers creating the drive service, granting access, running the probe and releasing anything. Each of those needs its own approval. #595 stays held until the probe passes.
+Status: **done.** The probe ran once in production on 2026-12-11 and the owner accepted it as successful. The helper exited 1 on a false negative of its own; the corrected check is in #609. Cleanup is done: the `api-m1-probe` service, its revisions and images, grants G1–G5 and the reader account are removed. This change removes its `deploy.json` entry. #595 merges separately. Everything below is the plan as reviewed.
 
 ## 1. What the probe proves
 
