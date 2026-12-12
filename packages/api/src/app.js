@@ -40,6 +40,7 @@ import { bodyParseRefusal, buildHttpHandler } from "./routes/utils.js";
 import { createStorers } from "./storage/index.js";
 import { deadlineMiddleware, withinDeadline } from "./deadline.js";
 import { buildInstallationIdentity, loadApiRegistry } from "./installation.js";
+import { buildIdentityTelemetry } from "./identity-telemetry.js";
 
 const require = createRequire(import.meta.url);
 
@@ -59,13 +60,15 @@ const env = process.env.NODE_ENV || "development";
 // Tests may supply `validateToken`, `callerIdToken` (the api's ID-token
 // minter for compiles, caller-identity.js), `policyIdToken` (its ID-token
 // minter for Policy, with POLICY_URL), `audit` and `signingLimiter`.
-export const createApp = ({ authUrl, validateToken: givenValidateToken, callerIdToken, policyIdToken, audit: givenAudit, signingLimiter: givenLimiter, renderGrantVerifier: givenRenderGrantVerifier, installationRegistry, verifyIdToken: givenVerifyIdToken } = {}) => {
+export const createApp = ({ authUrl, validateToken: givenValidateToken, callerIdToken, policyIdToken, audit: givenAudit, signingLimiter: givenLimiter, renderGrantVerifier: givenRenderGrantVerifier, installationRegistry, verifyIdToken: givenVerifyIdToken, identityTelemetry } = {}) => {
   // I3: the registry and the inbound service-identity verifier, first: an
   // invalid registry, or leniency beside a second installation, refuses to
   // start (installation.js).
   const installationIdentity = buildInstallationIdentity({
     registry: installationRegistry ?? loadApiRegistry(process.env),
     verifyIdToken: givenVerifyIdToken ?? buildGoogleIdTokenVerifier({ OAuth2Client }),
+    // I4 evidence (docs/i4-rollout-plan.md §2): one line per admitted request.
+    telemetry: identityTelemetry === undefined ? buildIdentityTelemetry() : identityTelemetry,
   });
   const { taskStorer, compileStorer, langOverrideStorer, artifactStorer, stageResultStorer } = createStorers();
   const { compile: langCompile, validateOutput, getBaseUrlForLanguage, getPublicBaseUrlForLanguage, getLangAsset, pingLang } = buildLang({ langOverrideStorer });
