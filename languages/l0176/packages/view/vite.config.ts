@@ -33,5 +33,14 @@ export default defineConfig({
     emptyOutDir: true,
   },
   // bundleTypes emits a single dist/index.d.ts (needs @microsoft/api-extractor).
-  plugins: [react(), dts({ bundleTypes: true })],
+  // Declarations come from src alone. tsconfig also includes `embed` (the dev harness), which
+  // made `dist/src/…` the emitted root; the bundler then found no `dist/index.d.ts` and wrote
+  // `export {}`, so a TypeScript consumer saw no exports (0.1.0 and the first 0.1.2 build).
+  // Tests aren't part of the package's types.
+  plugins: [react(), dts({
+    bundleTypes: true,
+    entryRoot: "src",
+    include: ["src"],
+    exclude: ["src/**/*.test.ts", "src/**/*.test.tsx"],
+  })],
 });
