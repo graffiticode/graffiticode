@@ -1,6 +1,6 @@
 # I4: rollout plan for frontend attestation and the attesting relays
 
-Status (2026-12-12, revision 2): **plan only, nothing started.** Every step that changes code, publishes, writes production data, releases or changes configuration needs its own approval. This plan approves none of them. Leniency removal (I6), OpenAPI's registration, pin retirement, the l0176r floor, I7 and D-4 activation are not part of it.
+Status (2026-12-12, revision 3): **plan only, nothing started.** Every step that changes code, publishes, writes production data, releases or changes configuration needs its own approval. This plan approves none of them. Leniency removal (I6), OpenAPI's registration, pin retirement, the l0176r floor, I7 and D-4 activation are not part of it.
 
 I4 is the [installation boundary plan](installation-boundary-plan.md)'s slice in which the frontends (console, MCP, app) send `X-Caller-Identity` to the api, and browser previews load, recompile and sign through the owning frontend's attesting relay. The relay code is merged:
 
@@ -12,7 +12,7 @@ I4 is the [installation boundary plan](installation-boundary-plan.md)'s slice in
 | graffiticode#588, graffiticode-app#188 | `e31e6c21`, `08bbb1b8` | l0176-view 0.1.2: a parent-fed Form signs through its embedding page; gallery legacy links and MCP's `sign_preview` |
 | graffiticode-app#191 | `dfd1d107` | Previews go through the relay only while attestation is on |
 
-The api side is live. The api serves revisions from `fc00cf43` onward, which carry I3's inbound verifier, I3p's preview contexts and #586's relay signing. Registry `:2`, pinned by Policy, auth and the api, lists `app-run@`, `console-run@` and `mcp-run@` (graffiticode-app) as the api's `frontend` callers. `INSTALLATION_IDENTITY_LENIENT=1` stays set throughout, so a request with no identity is still read as Graffiticode's.
+The api side is live. The api serves revisions from `fc00cf43` onward (today `api-rmxjr5cwn-76b26e` from `95878386`, the D-4 activation release, with `NONBLOCKING_COMMANDS` on), which carry I3's inbound verifier, I3p's preview contexts and #586's relay signing. Registry `:2`, pinned by Policy, auth and the api, lists `app-run@`, `console-run@` and `mcp-run@` (graffiticode-app) as the api's `frontend` callers. `INSTALLATION_IDENTITY_LENIENT=1` stays set throughout, so a request with no identity is still read as Graffiticode's.
 
 Revision 2 follows the owner's review of revision 1:
 - measurable attestation evidence (§2);
@@ -21,16 +21,23 @@ Revision 2 follows the owner's review of revision 1:
 - the owner's decisions on pins, connection reads, OpenAPI, legacy languages and L0013 provenance (§5, §9);
 - l0176-view requires `^0.6.2` before it is published (§3).
 
+Revision 3 follows the owner's review of revision 2:
+- telemetry labels from fixed tables only, as evidence and never authorization (§2);
+- browser evidence for relay use, separate from server evidence, since a View's requests carry the language site's Origin (§2, §7);
+- an accurate count of requests sent without a token, beside the rate-limited message (§2);
+- L0013's generation change acknowledged as the exception to "no change with attestation off" (§1);
+- the read-only tester and candidate sign-in preflight (§6, §9.8–9.9).
+
 ## 1. Why the order matters
 
 - **The View must be updated before any frontend turns attestation on.** With attestation on, the console's relay rewrites the View's data URL to `<console>/api/view/data`. Only l0000-view 0.6.1 and later follow that URL. 0.6.0, which every language serves today, reads `generation` and `generations` only from a URL whose path is `/data`. A rewritten URL would lose both and load from the api unattested (graffiticode-app `packages/console/src/lib/view-060-attestation-off.test.ts`). Recompiles through the relay need 0.6.2.
-- **With attestation off, the new Views change nothing.** 0.6.2 uses the relay only when the api's `/form` names one as `?url=`, which happens only for a frontend with attestation on (#191). So the languages can be released first, while every frontend stays off.
+- **With attestation off, the new shared Views change nothing; L0013 is the exception.** l0000-view 0.6.2 and l0176-view 0.1.2 use the relay only when the api's `/form` names one as `?url=`, which happens only for a frontend with attestation on (#191). L0013's own View does change with attestation off: with §4.2's change it reads `generation`/`generations` from the api's `?url=`, which it ignores today, so it can load a different generation than the serving revision does for the same URL. That is reviewed as a behavior change, and L0013's L-b check compares it with the serving revision. With that exception, the languages can be released first, while every frontend stays off.
 - **No silent generation loss.** Any View that can still be reached and doesn't follow the relay is either made compatible or removed from reach before the frontend that would rewrite its URL is flipped: pins (§5.1), legacy languages (§5.2), L0013 (§4.2).
 - **For the same reason, rollback runs in reverse.** Turn a frontend's attestation off before rolling any language back to a View that doesn't follow the relay (§8).
 
 ## 2. Attestation evidence (telemetry; its own review)
 
-The api can't yet prove that every request was attested. Its verifier (`packages/api/src/installation.js`) logs refusals only. A request with no `X-Caller-Identity` is accepted silently while leniency is on, and a verified one isn't logged at all. The frontends also fail open by design: when `GC_API_ATTESTATION` is on but no token can be minted, core's `apiIdentityHeaders` sends the request without one, logging `api identity: no token` at most once a minute (graffiticode-app `packages/core/src/lib/api-identity.ts`).
+The api can't yet prove that every request was attested. Its verifier (`packages/api/src/installation.js`) logs refusals only. A request with no `X-Caller-Identity` is accepted silently while leniency is on, and a verified one isn't logged at all. The frontends also fail open by design: when `GC_API_ATTESTATION` is on but no token can be minted, core's `apiIdentityHeaders` sends the request without one, logging `api identity: no token` at most once a minute, which shows that failures occurred but not how many (graffiticode-app `packages/core/src/lib/api-identity.ts`).
 
 So I4 needs telemetry before any flip. Two draft PRs, each reviewed and released separately:
 
@@ -38,32 +45,35 @@ So I4 needs telemetry before any flip. Two draft PRs, each reviewed and released
 ```
 { event: "installation-identity", outcome: "verified" | "absent", route, installation, lenient,
   caller,          // verified only: the registered service account (never a user)
-  agent, origin }  // absent only: the User-Agent's first product token, and the Origin host
+  agent, origin }  // absent only: fixed labels from T1's tables, never header text
 ```
-- `route` is a fixed class (`data`, `compile`, `form`, `command`, `task`, `other`), not the raw path, so no ids or tokens reach the log.
-- It is telemetry only: nothing in authorization reads `agent` or `origin`. The review decides whether to log a line per request or to aggregate into log-based metrics, from the api's request volume measured beforehand.
+- `route` is a fixed class (`data`, `compile`, `sign`, `form`, `command`, `task`, `other`), not the raw path, so no ids or tokens reach the log.
+- **Bounded labels.** The User-Agent and Origin headers are set by the caller, so no text extracted from them is logged, not even a first product token or a hostname. Each is mapped through a fixed table in T1's code, reviewed with it:
+  - `agent`: the whole User-Agent product name, matched exactly against T2's four names (`graffiticode-app-console`, `-app`, `-mcp`, `-openapi`), gives `console`, `app`, `mcp` or `openapi`. Anything else, a missing header included, is `unknown`. The version (commit) part is not logged.
+  - `origin`: the whole Origin (scheme, host and port), matched exactly against the approved origins: `https://console.graffiticode.org` is `console`; `https://app.graffiticode.org` is `app`; `https://mcp.graffiticode.org` is `mcp`; the language sites (`https://lNNNN.graffiticode.org` for a language in the api's configured list) are `language`. No Origin header is `none`. Anything else is `unknown`.
+- **Evidence, never authorization.** A label records what a request claimed, not who sent it. Nothing in authorization, routing or rate limiting reads `agent` or `origin`, and a test asserts that the decision is the same with any header values.
+- The review decides whether to log a line per request or to aggregate into log-based metrics, from the api's request volume measured beforehand.
 - Tests:
   - each outcome produces exactly one line;
-  - no header value, token or query string appears in it;
+  - arbitrary User-Agent and Origin values (long, non-ASCII, with newlines, look-alikes such as `https://console.graffiticode.org.example.com`, plain `http`, an extra port) give `unknown`, and no header text, token or query string appears in the line;
   - refusals are unchanged.
 
 **T2, frontends (graffiticode-app).**
-- **User-Agent.** Core's server-side api calls send `User-Agent: graffiticode-app-<service>/<commit>`, with or without attestation, so an api request without an identity can still be attributed to the frontend that sent it.
-- **No-token count.** The "no token" failure becomes a structured line, `{ event: "api-identity", outcome: "no-token", service }`, still rate-limited, so the frontends' own logs count omissions.
+- **User-Agent.** Core's server-side api calls send `User-Agent: graffiticode-app-<service>/<commit>`, with or without attestation, so T1 can label a request without an identity with the frontend that claims to have sent it.
+- **Counting omissions.** Today's `api identity: no token` message is rate-limited to once a minute, so it shows that mint failures happened, not how many requests went without a token. T2 adds an accurate count: each instance counts the requests it sends without a token while attestation is on, and writes `{ event: "api-identity", outcome: "no-token", service, count, since }` at most once a minute and at shutdown, for a nonzero count only. The sum of `count` is the number of omissions. The existing message stays, as a signal.
 - Tests:
   - the agent is set on every core api call path (`task-api`, `api`, `publications`, `language-server-client`, `attested-view`, the console's and mcp's own clients);
-  - a mint failure logs the structured line.
+  - N mint failures within one interval give lines whose `count` sums to N, and none gives no line.
 
-**What counts as proof, per frontend, after its flip:**
+**What counts as proof, per frontend, after its flip.** Server evidence shows whether the frontend's own requests to the api are attested. It can't show that a browser preview used the relay: a View runs in the language's iframe, so its direct requests carry the language site's Origin (`language`), not the embedding frontend's. A count of zero `console`-origin requests therefore proves nothing about the View. Relay use is shown by the browser itself.
 1. **Baseline.** With T1 and T2 live and attestation still off, one business day of `absent` counts by `agent` and by `origin`, per route class. This shows how much traffic each frontend sends, and on which routes.
-2. **After the flip:**
-   - **No omissions:** zero `absent` lines with that frontend's `agent`.
+2. **Server evidence, after the flip:**
+   - **No omissions:** zero `absent` lines with that frontend's `agent` label.
    - **Coverage:** `verified` lines with that frontend's `caller` on every route class where the baseline showed its traffic.
-   - **No failures to mint:** zero `api-identity no-token` lines in the frontend's own logs.
-3. **Browser traffic.** `absent` lines with `origin` equal to the frontend's host, on `data` and `compile`, fall to the expected residuals listed in the baseline's README:
-   - public anonymous reads that don't go through a frontend;
-   - Views that a §5 decision leaves on the direct path.
-4. **Expected exception:** OpenAPI (`agent` `graffiticode-app-openapi`) stays `absent` throughout I4 (§9.3).
+   - **No failures to mint:** the frontend's `no-token` counts sum to zero.
+3. **Browser evidence, from the candidate's signed-in browser check and the post-promotion preview** (§6, §7 F-web): the browser's network log for each preview shows the View's data, recompile and sign requests going to `<frontend>/api/view/*`, and no request from the language frame straight to the api's `/data` or `/compile`. The evidence records the request list as method, host and path only, with no query strings, headers or bodies.
+4. **Server trend, supporting only:** `absent` lines with `origin` `language` on `data` and `compile`, compared with the baseline, fall to the expected residuals listed in the baseline's README: public anonymous reads that don't go through a frontend, and Views that a §5 decision leaves on the direct path. Because frames on any frontend share that label, this is a trend across all frontends, not a per-frontend proof.
+5. **Expected exception:** OpenAPI (`agent` label `openapi`) stays `absent` throughout I4 (§9.3).
 
 The scan covers one scheduled canary cycle plus one business day after the last flip. It is a single read of the logs, not a timed watch.
 
@@ -194,16 +204,24 @@ Ordinary compiles through the api reach the **serving** language, not a staged o
   This exercises the candidate itself, without the api.
 - **Through the api, using a per-user override for a designated tester account.**
   - Command: `node scripts/lang-overrides.js set --uid <tester> --lang NNNN --url <tag URL>`, then the checks, then `clear`.
-  - The tester is a test account the owner names. `VERIFY_UID` is refused by the script, and must stay on default routing.
+  - The tester is a dedicated I4 browser-test account: disposable, and separate from `VERIFY_UID` (refused by the script, and staying on default routing), the scheduled canary's account, and the eval, free-plan, system and personal accounts. Its exact uid is stated in the first override approval.
+  - Preflight (2026-12-12, read-only): no existing account qualifies. The known accounts each have another role, and the console's "release-test" account (its funnel exclusion list) is `VERIFY_UID`. No language override is set today (`lang-overrides.js status` returns `[]`). Creating the account is a separate proposal (§9.8).
   - Each `set`/`clear` is a production Firestore write, approved with its release. The api applies a change within 10 seconds.
   - What it reaches: for that tester, the api's `/form`, `/data` and `/compile` go to the candidate. A signed-in browser preview as the tester, in the serving console with attestation off, exercises the candidate's View end to end: load, generations, edit and recompile, L0176 signing.
   - The script notes that compiles through a connection are refused under an override. Connection reads are therefore checked at the frontend stage (below), against the already-released languages.
 
 **console and app candidates** (HTTP relay routes, `/api/view/*`):
 - server-side requests to the candidate's tag for data, generations, recompiles, signing and, for console only, the gallery's legacy routes (§7 F-web);
-- **a signed-in browser check against the staged candidate before promotion, connection reads included** (owner decision; no waiver). It runs at the candidate's tag URL.
-  - Prerequisite, checked read-only before staging: whether sign-in works on that host (the auth provider's allowed domains).
-  - If it doesn't, either an approved change that allows the tag host, or an approved canary window as the alternative the owner named. Neither is assumed here.
+- **a signed-in browser check against the staged candidate before promotion, connection reads included** (owner decision; no waiver). It runs at the candidate's own tag URL if the existing sign-in settings allow it, and records the browser's network log (§2.3).
+  - The tag host is `https://<release-id>---console-cfdwwd7ega-uc.a.run.app` (app: `---app-cfdwwd7ega-uc`), so it is different for every release.
+  - **Preflight (2026-12-12, read-only), by sign-in path.** Both paths end in Firebase `signInWithCustomToken`.
+    - The auth service (nonces, SIWE, refresh) answers CORS from any origin (`Access-Control-Allow-Origin: *`). SIWE signs only `Nonce: <n>`, with no domain in the message. **Allows the tag host.**
+    - Firebase: the web key's project-config read succeeds with no referer, the console's, and a past console tag's, so the key has no referrer restriction that excludes the tag. Authorized domains (`localhost`, `graffiticode.firebaseapp.com`, `graffiticode.web.app`, `graffiticode.org`, `graffiticode.com`) govern redirect, popup and email-link flows, not custom tokens. **Allows the tag host.**
+    - Email-code sign-in goes through Privy, whose app allows only `https://console.graffiticode.org` and `https://app.graffiticode.org` (`allowed_domains`, read from Privy's public app settings). **Blocks the tag host.**
+    - Wallet sign-in uses an injected browser wallet (wagmi `injected()`), with no host list. **Allows the tag host,** for an account whose key is in the browser's wallet. Not yet shown: that the page's Privy provider, failing on that origin, doesn't stop the wallet path.
+    - The SSO cookie is set for `Domain=.graffiticode.org`, which a browser rejects from a run.app host. A tag session therefore has no cross-subdomain SSO. Whether any console route depends on that cookie after sign-in is to be checked in the first tag sign-in, not assumed.
+    - Not read: the Google Cloud API-key restrictions themselves (`gcloud services api-keys list`), because the local gcloud credentials had expired. The empirical read above stands in for them until the owner re-authenticates.
+  - **So:** sign-in at the tag works only for a wallet account. A disposable tester created as a wallet account in a test browser profile needs no domain change. An email account would need Privy to allow the exact tag host for each release, which isn't approved and isn't assumed. If the wallet path fails at the tag, the exact candidate host, or a bounded canary-window proposal, is brought for approval. Allowed domains are not broadened.
 
 **The MCP candidate** (tools and the widget bridge; no `/api/view/*` routes):
 - MCP tool calls to the candidate's tag with the verification account (`VERIFY_KEY`, piped) (§7 F-mcp).
@@ -287,7 +305,7 @@ Rollback target: `app-rmwu5e93r-8f0952`.
 - **Gallery (console only).**
   - `GET <tag>/api/form/<id>` (legacy) redirects to the relay with the console as `?origin=`.
   - `GET <tag>/api/data/<id>` returns data with `Cache-Control: no-store`, passing only `id` and `access_token`.
-- **Signed-in browser check at the tag, before promotion** (§6):
+- **Signed-in browser check at the tag, before promotion** (§6), with the network log recorded as §2.3 describes (data, recompile and sign requests to `<tag>/api/view/*`, none from the language frame to the api directly):
   - an L0179 item loads and recompiles after an edit;
   - an L0176 item signs;
   - an item read through a Learnosity connection shows its stored result;
@@ -307,6 +325,7 @@ Rollback target: `app-rmwu5e93r-8f0952`.
 **After each promotion:**
 - `release-check`;
 - §2's per-frontend proof over the first hour: no omissions, coverage, no failures to mint;
+- for app and console, one signed-in preview on the live host with its network log (§2.3);
 - no new 401s, 403s or ERROR lines in the frontend's logs;
 - after mcp's promotion: one MCP create, one REST create, and the real-host render (§6);
 - the next scheduled canary passes.
@@ -334,6 +353,10 @@ Rollback target: `app-rmwu5e93r-8f0952`.
 5. **L0013 provenance:** main contains the branch change (`37a130e7`; same `languages/l0013` tree). The shared-kernel differences are still reviewed before release (§4.1).
 6. **l0176-view requires `^0.6.2`** before it is published, from reviewed, pinned source (§3).
 7. **The app catch-up is a normal release** with a review of everything it accumulates (§7 F0).
+8. **Tester:** a dedicated, disposable I4 browser-test account, separate from `VERIFY_UID` and the scheduled canary; its exact uid comes with the first override approval. The preflight found none (§6), so creating it is proposed separately: a wallet account, created in a dedicated test browser profile, with no connections, its key kept by the owner. Not approved; it doesn't block this plan.
+   - Open: the connection-read check (§7 F-web) needs a signed-in account that holds a Learnosity connection, which a disposable tester doesn't. The owner chooses, separately: the owner signing in at the tag with their own account for that one check, or a grant to the tester on a non-production connection. Neither the canary's connection nor the system connection is used.
+9. **Candidate sign-in:** at the staged candidate's own URL if existing settings allow it, checked read-only first; no domain change and no canary window approved. The preflight (§6) shows the wallet path allowed and Privy's email path blocked. If the wallet path fails at the tag, the exact host or a bounded canary window comes back for approval.
+10. **Telemetry:** bounded labels only, as evidence and never authorization; browser evidence for relay use, server evidence for attestation; an accurate omission count (§2).
 
 Residuals:
 - **mcp's lockfile:** `packages/mcp-server` resolves `l0176-view` 0.1.0 for its native fallback only. L0176 is framed from `l0176r`, so I4 needs no mcp dependency change. A later graffiticode-app PR can bump it.
