@@ -102,15 +102,19 @@ These are the merged rollout plan's L-a to L-e (§7 L, §6). **All of them gate 
   - `POST <tag>/compile` and `POST <serving>/compile`, each with the same `{code, data}` for up to 20 corpus programs per language, listed by id in the wave's evidence README. The two answers must be byte-identical, and `status` is 200.
   - Only programs that call no protected function: no L0013 `snap`, no L0176 call through a connection. A pure program writes nothing.
   - **L0176's direct compile is not a system preview.** A direct `POST <tag>/compile` of `init` with no connection comes back **unsigned**, because L0176 signs a no-connection compile only for a verified api identity (gateway-only). The check expects unsigned at both the tag and serving. The signed system preview goes through the api's `/preview/sign`, which reaches the serving l0176r, not the tag. So the candidate's signed preview is L-e's, through the override.
-- **A valid candidate View URL.** `dataSourceFor` and `dataGenerationsFor` accept `?url=` only when it is the api's `/data` for **the same id** as the page's `?id=`; anything else is ignored. So the direct form check opens
-  `<tag>/form?id=<T>&url=<encodeURIComponent("https://api.graffiticode.org/data?id=<T>&generation=<g>")>`,
-  where the inner id `<T>` matches the page's id and `<g>` is the generation the api's `/form` would set for that language (`COMPILE_GENERATION_LNNNN`; L0013: `c5d-1`). The browser log must show the View's single `GET https://api.graffiticode.org/data?id=<T>&generation=<g>`. A second run with a mismatched inner id must show the generation **not** forwarded, which proves the rule is exercised and not just bypassed.
+- **A valid candidate View URL, with the api's own generation parameters.** `dataSourceFor` and `dataGenerationsFor` accept `?url=` only when it is the api's `/data` for **the same id** as the page's `?id=`; anything else is ignored. The parameters aren't written by hand.
+  - **The source:** `GET https://api.graffiticode.org/form?lang=NNNN&id=<T>` (no redirect followed) for a public task `<T>` in that language. Its `Location` carries the inner data URL with exactly the parameters the api sets: `generations` for every interpreted language (L0013: `generations=@L0013=c5d-1`), and `generation` only for L0158 items under an active L0158 generation (`packages/api/src/routes/form.js`).
+  - **The check:** that `url=` value, unchanged, with the candidate's host in place of the api's form host: `<tag>/form?<the redirect's query>`. The browser log must show the View's single `GET https://api.graffiticode.org/data?id=<T>&…` carrying each generation parameter the redirect had, `generation` and `generations` both when both are present.
+  - **The negative case:** the same URL with only the inner `id` changed. The View must ignore `url=`, so the generation parameters are **not** forwarded. That proves the rule is exercised and not just bypassed.
 - **L-d.** The CLI's checks: build tests, `requires`, baselines, smoke (`/`, `/lexicon.json`).
 
 **Through the api, with an override for the tester** (`lang-overrides.js set --uid <tester> --lang NNNN --url <tag>`; each `set`/`clear` approved with its wave):
 - **L-b. Data.** Signed in as the tester in the serving console (attestation off), a preview of a public item in that language loads from the api's `/data`, with `generations` when the api's `/form` sets it. Compared with the serving revision on the same item.
 - **L-c (override). Recompile.** An edit in the preview recompiles through the api. L0013 makes exactly one fetch and no `POST`.
-- **L-e. L0176 signing** (l0176r only): a preview of a corpus L0176 item signs at the api (`/preview/sign`), Policy logs `preview-session` allowed, and there are no new refusals.
+- **L-e. L0176 signing by the candidate** (l0176r only). The api's `/preview/sign` compiles with `uid: null` (`routes/preview.js`), so it never applies the tester's override and always reaches the serving l0176r. It can't show the candidate signed. L-e uses an authenticated path that goes through the override:
+  - signed in as the tester, a `POST /compile { id: <a corpus L0176 task>, data }` through the api (or a `GET /data` of a task not yet compiled under this candidate), whose answer is a fresh compile rather than a cached one;
+  - **the candidate signed:** the answer carries a signed request, Policy logs `preview-session` allowed, and the candidate revision's own request log has that compile. **The revision that answered is recorded by name.** An answer with no request in the candidate's log is a failure (it came from the cache or the serving revision), not a pass;
+  - no new refusals.
 
 **l0176r: the parent-fed path, with attestation off.** `source=parent` turns on the new signing bridge whatever the flag is, so it's checked directly against the candidate's Form. This runs in the mcp-server jsdom harness (`packages/mcp-server/tests/widget-frame-sign.test.ts`), with the **serving** widget renderer as the parent. The frame is `<tag>/form?source=parent&origin=<harness origin>`, and the widget's `sign_preview` is the serving mcp's real tool, called with `VERIFY_KEY` (piped).
   - **The bridge:** the Form sends one `preview-sign { nonce, activity }` to the parent at exactly `?origin=` and accepts only the matching `preview-signed`. It renders the signed request and makes no `/preview/sign` request of its own.
@@ -118,9 +122,9 @@ These are the merged rollout plan's L-a to L-e (§7 L, §6). **All of them gate 
   - **A real host:** after promotion, one L0176 `render_item` in an MCP host, recorded with whether its signing went through the bridge.
 
 **l0013r: the capture check, separately approved.** A direct `snap` compile can upload a thumbnail, so it isn't part of compile parity or any read-only check. It needs its own approval, stating:
-  - one disposable L0013 item created for the check, with its id;
-  - one `snap` compile at the tag, bounded to one capture;
-  - the exact object it writes (the bucket and path the Broker's `gcs.put-thumbnail` gives that item);
+  - one disposable L0013 item created for the check, with its id, and **the captured item** its `snap` names, by id;
+  - one direct `snap` compile at the tag, bounded to one capture. A direct compile goes through the server's own camera (`camera.snap`, the `l0013-capture` crate), **not the Broker**: no `gcs.put-thumbnail` operation, no Policy command;
+  - **the exact object it writes:** `gs://<THUMBNAIL_BUCKET>/thumbnails/<sanitized captured-item id>.png`. The bucket is the candidate revision's `THUMBNAIL_BUCKET`, read from the revision. The name follows `object_path` (`capture/src/lib.rs`). Both are stated in the approval. A capture of an item that already has a thumbnail would overwrite it, so the captured item is a disposable one too;
   - what's recorded: the PNG's hash, compared with the serving revision's capture of the same item if that is also approved;
   - cleanup: the object stays or is removed as that approval says.
 

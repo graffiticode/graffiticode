@@ -110,8 +110,11 @@ app serves `dfcf7e0d`: **173 commits** (55 first-parent merges) behind. Its `dep
 - Smoke `/` and `/sign-in` 200, `/api/health` 200.
 - **The form page: an old path against a new one.** The serving app (`dfcf7e0d`) has no `/api/view/form`. Its `FormHarness` frames the api's `/form?…` directly. The candidate frames `<tag>/api/view/form?…`, which with attestation off redirects (302) to the api's `/form` with the same query. So the check compares outcomes, not endpoint responses:
   - for the same public L0179 item, open `/form/<id>` at the serving app and at the tag;
-  - the candidate's `/api/view/form` request answers 302, with a `Location` equal to the serving page's iframe `src`;
-  - the frame's final URL and its rendered form are the same in both;
+  - the candidate's `/api/view/form` request answers 302 to the api's `/form`;
+  - **`origin` is expected to differ.** Each frame's `origin` parameter names its own parent page: `https://app.graffiticode.org` for the serving app, the tag host for the candidate. So the full URLs can't be identical. The check:
+    - verifies that each frame's `origin` equals its own parent page's origin;
+    - compares every other parameter of the candidate's `Location` with the serving iframe `src` (the same set, the same values);
+    - compares the rendered form;
   - neither frame sends a request to `/api/view/data`, `/compile` or `/sign`.
 - **The data relay while off:** `GET <tag>/api/view/data?id=<public task>` passes the request to the api's `/data` with no identity (`core/lib/attested-view.ts`: "called while off they pass the request on with no identity"). It returns the same data as the api's direct `/data`, with one `absent` line with `agent: "app"`. Compile and sign aren't exercised at F0: the browser never reaches them while off.
 - **The app's main paths:** home, sign-in page, and a form page `/form/<id>` for a public L0179 item load, with the same HTML structure and status as serving. The browser check is signed out; a signed-in app check isn't part of F0.
