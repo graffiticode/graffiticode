@@ -1,0 +1,146 @@
+# I4 language releases: View 0.6.2 and the relay rule, from `8c0383e6`
+
+Status (2026-12-12): **plan only.** Each wave needs its own approval. Each wave's override writes (`set` and `clear` for the tester) are approved with that wave, and need the tester's verified UID first. No connection setup or grant is part of any release. Attestation stays off. This is step L of [the I4 rollout plan](i4-rollout-plan.md).
+
+All 19 Rust language services release from graffiticode `8c0383e6`, the merge of #623. That commit carries the following.
+- **#622:** every language's View at `@graffiticode/l0000-view` `^0.6.2`. That package was published 2026-12-12 and read back. It brings the exported relay rule (`dataSourceFor`). L0013's View loads through that rule.
+- **#623:** l0176-view's type declarations. These are build output for npm, so the served bundle doesn't change.
+
+Every serving revision below is `gc-dirty: false`, and every release is forward. Four services serve a commit from a branch released before its merge: l0013r, l0003r, l0175r and l0181r. For each of those four I checked, file by file, that main holds every change the serving commit had. The only further differences are #622's own lines. For l0013 `View.tsx`, the serving→main diff is identical to #622's diff.
+
+## What each service gets
+
+Diffs run from the serving commit to `8c0383e6`, over the language's own directory plus the kernel (`languages/l0000/crates`). The Dockerfile is unchanged for all 19.
+
+| Service | Serving revision (100%) | Serving commit | Own directory | Kernel crates | deploy.json |
+|---|---|---|---|---|---|
+| l0000r (pinnable) | `l0000r-rmx7yxzh0-239e60` | `340bfe7f` | 18 files, +1301/−55 | 10 files, +465/−12 | same |
+| l0176r (pinnable) | `l0176r-rmxf4fgdr-09d7bc` | `c44a37e6` | 8 files, +477/−15 | 2 files, +79 | same |
+| l0013r (pinnable) | `l0013r-rmxjh50nv-556e06` | `38674eb3` | 4 files, +83/−8 | 10 files, +365/−12 | `network.allow` + `l0187.graffiticode.org` |
+| l0185r (pinnable) | `l0185r-rmxf6k30v-41f19e` | `9628c8c5` | 2 files, +5/−5 | 2 files, +79 | same |
+| l0003r | `l0003r-rmxhudahg-cbdf33` | `ac7b7307` | 2, +5/−5 | 2, +79 | same |
+| l0010r | `l0010r-rmxgx5icq-c457f6` | `9628c8c5` | 2, +5/−5 | 2, +79 | same |
+| l0014r | `l0014r-rmxgwqze2-87e8d6` | `9628c8c5` | 2, +5/−5 | 2, +79 | same |
+| l0174r | `l0174r-rmxgqhm5x-5daba7` | `9628c8c5` | 2, +5/−5 | 2, +79 | same |
+| l0175r | `l0175r-rmxhzigd7-955c2a` | `de085eb7` | 2, +5/−5 | 2, +79 | same |
+| l0177r | `l0177r-rmxgq3bjl-947cc7` | `9628c8c5` | 2, +5/−5 | 2, +79 | same |
+| l0178r | `l0178r-rmxgr0szt-42c391` | `9628c8c5` | 2, +5/−5 | 2, +79 | same |
+| l0179r | `l0179r-rmxgpgr1m-6fdd4e` | `9628c8c5` | 2, +5/−5 | 2, +79 | same |
+| l0180r | `l0180r-rmxgcll54-1e37c8` | `9628c8c5` | 2, +5/−5 | 2, +79 | same |
+| l0181r | `l0181r-rmxh0dpye-829c84` | `f45724cb` | 2, +5/−5 | 2, +79 | same |
+| l0182r | `l0182r-rmxfeub2s-67f3c2` | `9628c8c5` | 2, +5/−5 | 2, +79 | same |
+| l0183r | `l0183r-rmxgo9cxu-0a5189` | `9628c8c5` | 2, +5/−5 | 2, +79 | same |
+| l0184 | `l0184-rmxf46btj-fcce8f` | `9628c8c5` | 2, +5/−5 | 2, +79 | same |
+| l0186r | `l0186r-rmxgyjrki-54bbd8` | `9628c8c5` | 2, +5/−5 | 2, +79 | same |
+| l0187 | `l0187-rmxgz7sgs-7ae806` | `9628c8c5` | 2, +5/−5 | 2, +79 | same |
+
+Notes on the table:
+- The rollback target for each service is its serving revision. Rollback targets are re-read before each wave.
+- The 0% tagged revisions on the pinnable services are kept. The CLI keeps the tags of pinned revisions, and a pinnable release adds its own revision document under `languages/<lang>/revisions`.
+
+The common lines:
+- **"+5/−5"** is #622's View dependency bump: `packages/view/package.json` plus its lockfile. That changes the served `/form` bundle (View 0.6.0 → 0.6.2).
+- **Kernel "+79"** comes from #577, #578, #582 and #599. It has two parts:
+  - entries added to the kernel's public failure table (`failures.json`). They only take effect when a server emits them, and none of these servers emits them yet;
+  - an `operation` detail validator in `public_error.rs`.
+
+  Compile behavior doesn't change.
+
+The three larger diffs:
+- **l0000r** has been behind since C7 (`340bfe7f`).
+  - **View package (+836/−43):** this is View 0.6.0 → 0.6.2: v2 status (#559), the relay rule (#584, #586, #620), and generation reasons (#526).
+  - **Kernel (+465/−12):** I3p's preview context (#572) is forwarded to Policy's `/v1/preview-session` only when a system session is permitted. L0000 has no protected functions, so this path isn't used. The kernel diff also includes the failure-table entries and tests.
+- **l0176r:** its View's `sign.ts`, `parent-fed.tsx` and tests carry I4/I6's relay signing (#586, #588). The rest is the #622 bump and #623's build-only types. Two new signing paths, and they don't share one switch:
+  - **The host relay** (`signRelayFor`): used only when the page's `?url=` is a host's `/api/view/data` for the same id. No frontend issues one while attestation is off.
+  - **The parent bridge** (`parentSignerFor`): used whenever the page is `/form?source=parent` with a parent window at a well-formed `?origin=`. **This doesn't depend on the attestation flag.** The MCP widget frames L0176 this way today. With the candidate, the Form sends `preview-sign` to the widget; the serving widget (mcp `7c1db1b3`, which includes graffiticode-app#188) calls `sign_preview` and answers `preview-signed`. If no usable answer arrives within 15 seconds, the Form falls back to signing at the api's `/preview/sign`, as the serving Form does now.
+- **l0013r:** #611 (View v2, already serving from its branch) and #622 (`dataSourceFor`). The kernel diff is W1/M1's failure table, `policy_client.rs`, `exec.rs` and `server/lib.rs`: I3p's preview context, as above. L0013 doesn't use system preview signing, so that path isn't reached. Its protected function is `snap`, which uploads a thumbnail through the Broker (`gcs.put-thumbnail`). The only config change is the egress allow-list entry #543 added for L0187 previews.
+
+## Offline plans (`--plan` at `8c0383e6`, clean, after `npm ci`)
+
+| Service | sourceHash | files | configHash | requires |
+|---|---|---|---|---|
+| l0000r | `8974519e9104…` | 134 | `76a5626a265a…` | none (baseline W4) |
+| l0176r | `928f5fb5317e…` | 250 | `9e31b4c338b6…` | policy C5d-hold, broker C5d-refusal |
+| l0013r | `191ffffbe6a8…` | 232 | `5a0cec138974…` | policy C5d-hold, broker C5d-refusal |
+| l0185r | `63ece66b4a7b…` | 254 | `986e72a4f4c5…` | api c3-legacy-strip |
+| l0003r | `4bb27fe87f72…` | 217 | `a18683289776…` | none |
+| l0010r | `2fb10429bd1f…` | 211 | `c7f8c030b965…` | none |
+| l0014r | `b923793b986d…` | 217 | `c7cf1899ee9a…` | none |
+| l0174r | `ff1d3218ef33…` | 218 | `514067a16389…` | none |
+| l0175r | `913ef203c6c5…` | 306 | `ffdda25c0763…` | none |
+| l0177r | `6932b73b3deb…` | 216 | `d9a5b4ca4c25…` | none |
+| l0178r | `90f2e11e2468…` | 223 | `330118a5952b…` | none |
+| l0179r | `0e34464428a5…` | 269 | `fb8bc1aadd60…` | none |
+| l0180r | `1af37a9d71e4…` | 289 | `4ef52db65929…` | none |
+| l0181r | `46096196ca50…` | 227 | `db9994623342…` | none |
+| l0182r | `4b8bb2aa3c08…` | 280 | `bc76bade536e…` | none |
+| l0183r | `ba4814be635d…` | 256 | `d7afc88f7fed…` | none |
+| l0184 | `055864a12102…` | 207 | `c2e509ab0cd6…` | none |
+| l0186r | `0ffd71b8f6d8…` | 237 | `38fc6d894cb9…` | none |
+| l0187 | `3215df7ffa46…` | 292 | `a77fdaf67368…` | none |
+
+Each receipt must show `8c0383e6`, `dirty: false` and these hashes. If anything differs, the release stops and the plan comes back.
+
+## Waves
+
+1. **l0000r, then l0176r, then l0013r**, one at a time. These are the pinnable services with code beyond the bump.
+2. **l0185r** (pinnable; bump and failure table only).
+3. **The other 15**, in three batches of five. This grouping is proposed, not traffic-measured; it ends with the most-used languages by name, and a 7-day request count per service will be read before wave 3:
+   - l0003r, l0010r, l0014r, l0174r, l0187;
+   - l0175r, l0177r, l0178r, l0181r, l0186r;
+   - l0180r, l0182r, l0183r, l0184, l0179r.
+
+Every release avoids the :23 canary runs (±15 min). Peer sessions are told before each wave. After a wave is live, Cloudflare's `/form` cache for those hosts needs purging (owner action; only after the release is live).
+
+## Candidate checks (at each tag, before promotion)
+
+These are the merged rollout plan's L-a to L-e (§7 L, §6). **All of them gate promotion**, including the ones that need an override. No language is promoted until they pass, so **no wave can start before the tester's verified UID is recorded and that wave's override writes are approved.** That doesn't change for any wave. Connection reads aren't an L check: they belong to F-web, which runs without an override, against the languages then serving (§6).
+
+**Direct checks (no override):**
+- **L-a. The bundle is the new View.** The tag's `/form` scripts contain `/api/view/data` and `/api/view/compile`; for L0013 they contain its `dataSourceFor` use, and for `l0176r` also `signRelayFor` and `parentSignerFor`. The serving bundle has none of them. The matched strings and the asset hashes go in the evidence.
+- **L-c (direct). Compile parity, pure programs only.**
+  - `POST <tag>/compile` and `POST <serving>/compile`, each with the same `{code, data}` for up to 20 corpus programs per language, listed by id in the wave's evidence README. The two answers must be byte-identical, and `status` is 200.
+  - Only programs that call no protected function: no L0013 `snap`, no L0176 call through a connection. A pure program writes nothing.
+  - **L0176's direct compile is not a system preview.** A direct `POST <tag>/compile` of `init` with no connection comes back **unsigned**, because L0176 signs a no-connection compile only for a verified api identity (gateway-only). The check expects unsigned at both the tag and serving. The signed system preview goes through the api's `/preview/sign`, which reaches the serving l0176r, not the tag. So the candidate's signed preview is L-e's, through the override.
+- **A valid candidate View URL, with the api's own generation parameters.** `dataSourceFor` and `dataGenerationsFor` accept `?url=` only when it is the api's `/data` for **the same id** as the page's `?id=`; anything else is ignored. The parameters aren't written by hand.
+  - **The source:** `GET https://api.graffiticode.org/form?lang=NNNN&id=<T>` (no redirect followed) for a public task `<T>` in that language. Its `Location` carries the inner data URL with exactly the parameters the api sets: `generations` for every interpreted language (L0013: `generations=@L0013=c5d-1`), and `generation` only for L0158 items under an active L0158 generation (`packages/api/src/routes/form.js`).
+  - **The check:** that `url=` value, unchanged, with the candidate's host in place of the api's form host: `<tag>/form?<the redirect's query>`. The browser log must show the View's single `GET https://api.graffiticode.org/data?id=<T>&…` carrying each generation parameter the redirect had, `generation` and `generations` both when both are present.
+  - **The negative case:** the same URL with only the inner `id` changed. The View must ignore `url=`, so the generation parameters are **not** forwarded. That proves the rule is exercised and not just bypassed.
+- **L-d.** The CLI's checks: build tests, `requires`, baselines, smoke (`/`, `/lexicon.json`).
+
+**Through the api, with an override for the tester** (`lang-overrides.js set --uid <tester> --lang NNNN --url <tag>`; each `set`/`clear` approved with its wave):
+- **L-b. Data.** Signed in as the tester in the serving console (attestation off), a preview of a public item in that language loads from the api's `/data`, with `generations` when the api's `/form` sets it. Compared with the serving revision on the same item.
+- **L-c (override). Recompile.** An edit in the preview recompiles through the api. L0013 makes exactly one fetch and no `POST`.
+- **L-e. L0176 signing by the candidate** (l0176r only). The api's `/preview/sign` compiles with `uid: null` (`routes/preview.js`), so it never applies the tester's override and always reaches the serving l0176r. It can't show the candidate signed. L-e uses an authenticated path that goes through the override:
+  - signed in as the tester, a `POST /compile { id: <a corpus L0176 task>, data }` through the api (or a `GET /data` of a task not yet compiled under this candidate), whose answer is a fresh compile rather than a cached one;
+  - **the candidate signed:** the answer carries a signed request, Policy logs `preview-session` allowed, and the candidate revision's own request log has that compile. **The revision that answered is recorded by name.** An answer with no request in the candidate's log is a failure (it came from the cache or the serving revision), not a pass;
+  - no new refusals.
+
+**l0176r: the parent-fed path, with attestation off.** `source=parent` turns on the new signing bridge whatever the flag is, so it's checked directly against the candidate's Form. This runs in the mcp-server jsdom harness (`packages/mcp-server/tests/widget-frame-sign.test.ts`), with the **serving** widget renderer as the parent. The frame is `<tag>/form?source=parent&origin=<harness origin>`, and the widget's `sign_preview` is the serving mcp's real tool, called with `VERIFY_KEY` (piped).
+  - **The bridge:** the Form sends one `preview-sign { nonce, activity }` to the parent at exactly `?origin=` and accepts only the matching `preview-signed`. It renders the signed request and makes no `/preview/sign` request of its own.
+  - **The fallback:** a parent that doesn't answer. After 15 seconds the Form signs at the api's `/preview/sign`, and the answer is compared with the serving Form's direct sign for the same activity (the same request with leniency on). A malformed answer, or one from another origin or nonce, is ignored and also falls back.
+  - **A real host:** after promotion, one L0176 `render_item` in an MCP host, recorded with whether its signing went through the bridge.
+
+**l0013r: the capture check, separately approved.** A direct `snap` compile can upload a thumbnail, so it isn't part of compile parity or any read-only check. It needs its own approval, stating:
+  - one disposable L0013 item created for the check, with its id, and **the captured item** its `snap` names, by id;
+  - one direct `snap` compile at the tag, bounded to one capture. A direct compile goes through the server's own camera (`camera.snap`, the `l0013-capture` crate), **not the Broker**: no `gcs.put-thumbnail` operation, no Policy command;
+  - **the exact object it writes:** `gs://<THUMBNAIL_BUCKET>/thumbnails/<sanitized captured-item id>.png`. The bucket is the candidate revision's `THUMBNAIL_BUCKET`, read from the revision. The name follows `object_path` (`capture/src/lib.rs`). Both are stated in the approval. A capture of an item that already has a thumbnail would overwrite it, so the captured item is a disposable one too;
+  - what's recorded: the PNG's hash, compared with the serving revision's capture of the same item if that is also approved;
+  - cleanup: the object stays or is removed as that approval says.
+
+  - the egress change (the `l0187.graffiticode.org` allow entry) is reached only by a capture of an L0187 form. If it is to be checked before promotion, the same approval names a second bounded capture of an L0187 item; otherwise it is recorded as unverified at the candidate.
+
+**After each promotion:**
+- clear the override, and record the `clear` output;
+- `release-check <service>`;
+- one api compile of a pure public program in that language;
+- no ERROR lines in 10 minutes;
+- one live console preview of that language's item;
+- the next scheduled canary passes.
+
+## Not in this plan
+
+- Override writes, the tester account, connection setup, grants.
+- Frontend flips (`GC_API_ATTESTATION`).
+- The l0176r floor and pin retirement.
+- Any IAM, registry or leniency change.
