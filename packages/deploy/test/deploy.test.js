@@ -1110,8 +1110,11 @@ test("Policy's and the api's I-preview-context floors are #572's merge: releasin
   const raw = JSON.parse(await readFile(new URL("../../../deploy.json", import.meta.url), "utf8"));
   for (const service of ["policy", "api"]) {
     const baselines = raw.services[service].baselines;
-    // The last floor (Policy's D-3-code and D-4-code, after it, are no floors).
-    assert.deepEqual(baselines.filter(b => b.floor === true).at(-1), { milestone: "I-preview-context", commit: I_PREVIEW_CONTEXT, floor: true }, service);
+    // Found by name. Policy's D-3-code and D-4-code, after it, are no floors;
+    // the api's D-4-wake, after it, is (D-4's activation, tested below).
+    assert.deepEqual(baselines.find(b => b.milestone === "I-preview-context"), { milestone: "I-preview-context", commit: I_PREVIEW_CONTEXT, floor: true }, service);
+    const later = baselines.slice(baselines.findIndex(b => b.milestone === "I-preview-context") + 1).filter(b => b.floor === true).map(b => b.milestone);
+    assert.deepEqual(later, service === "api" ? ["D-4-wake"] : [], service);
     // Each service's earlier floors are tested with their own histories.
     const floored = withBaselines(baselines.filter(b => b.floor === true && b.milestone === "I-preview-context"));
     for (const older of [I_ATTESTATION, I3P_TIP, I3P_FIRST, I3_TIP]) {
@@ -1222,21 +1225,21 @@ test("the api isn't promoted while a reachable Policy is below D-3-code", async 
 // command with its dispatch intent. It is no floor, but the api requires it,
 // so a Policy that ignores `dispatch` is never what an api reaches: Policy is
 // released first, and recovery is forward, at or above D-4-code, as for
-// D-3-code. Version 2 stays off (NONBLOCKING_COMMANDS unset) until its own
-// approval.
+// D-3-code. Version 2 is on only on the api, from D-4's activation
+// (docs/d4-wake-rollout-plan.md §6).
 const D4_CODE = "b4bb7b086ef548d90c454ee72912d9c412167277";
 const d4History = {
   git: {
     isAncestor: async (base, commit) => commit === base || (commit === D4_CODE && await d3History.git.isAncestor(base, D3_CODE)) || (commit !== D4_CODE && await d3History.git.isAncestor(base, commit)),
   },
 };
-test("Policy's D-4-code milestone is #592's merge, no floor, after D-3-code; the api requires it; NONBLOCKING_COMMANDS waits for activation", async () => {
+test("Policy's D-4-code milestone is #592's merge, no floor, after D-3-code; the api requires it; NONBLOCKING_COMMANDS on the api only", async () => {
   const raw = JSON.parse(await readFile(new URL("../../../deploy.json", import.meta.url), "utf8"));
   const baselines = raw.services.policy.baselines;
   const d4 = baselines.findIndex(b => b.milestone === "D-4-code");
   assert.deepEqual(baselines[d4], { milestone: "D-4-code", commit: D4_CODE });
   assert.equal(baselines[d4 - 1].milestone, "D-3-code");
-  for (const [name, service] of Object.entries(raw.services)) assert.equal(service.env?.NONBLOCKING_COMMANDS, undefined, name);
+  for (const [name, service] of Object.entries(raw.services)) assert.equal(service.env?.NONBLOCKING_COMMANDS, name === "api" ? "on" : undefined, name);
   const root = new URL("../../../", import.meta.url).pathname;
   const policy = await loadConfig({ ...parseArgs(["--plan"]), service: "policy" }, root, {});
   assert.deepEqual(policy.requiredBy.filter(r => r.milestone === "D-4-code"), [{ service: "api", milestone: "D-4-code", commit: D4_CODE }]);
@@ -1290,11 +1293,13 @@ test("the api isn't promoted while a reachable Policy is below D-4-code", async 
 // (packages/api/src/commands/wake-tasks.js parseWakeConfig) accepts: all four,
 // an https URL of the route, a dedicated invoker (never api-run@), an https
 // audience. The invoker is its own account, not the sweep's caller, so each
-// route accepts only its own. D-4-wake is #602's merge, no floor until
-// activation (§6).
+// route accepts only its own. D-4-wake is #602's merge. At activation (§6)
+// version 2 is turned on, on the api only (it refuses to start without all
+// four WAKE_*), and D-4-wake becomes a floor: no api below the wake code once
+// deferred commands may exist.
 const D4_WAKE = "a7a1554eca9ebf13cd2ec0acb0dea1bb54c47827";
 const WAKE_URL = "https://api-sja7fatcta-uc.a.run.app/internal/commands/wake";
-test("D-4's wake: the api's WAKE_* settings, a dedicated invoker, the D-4-wake milestone (no floor, in commit order), and version 2 still off", async () => {
+test("D-4's wake: the api's WAKE_* settings, a dedicated invoker, the D-4-wake floor (in commit order), and version 2 on the api only", async () => {
   const raw = JSON.parse(await readFile(new URL("../../../deploy.json", import.meta.url), "utf8"));
   const api = raw.services.api;
   assert.deepEqual(
@@ -1315,23 +1320,53 @@ test("D-4's wake: the api's WAKE_* settings, a dedicated invoker, the D-4-wake m
   assert.notEqual(api.env.WAKE_INVOKER, api.runtimeServiceAccount);
   assert.doesNotMatch(api.env.WAKE_INVOKER, /^api-run@/);
   assert.ok(!api.env.SWEEP_CALLERS.split(",").map(c => c.trim()).includes(api.env.WAKE_INVOKER));
-  // Only the api has them, and nothing has version 2 on.
+  // Only the api has them, and only the api has version 2 on (with all four).
   for (const [name, service] of Object.entries(raw.services)) {
     if (name !== "api") assert.deepEqual(Object.keys(service.env ?? {}).filter(k => k.startsWith("WAKE_")), [], name);
-    assert.equal(service.env?.NONBLOCKING_COMMANDS, undefined, name);
+    assert.equal(service.env?.NONBLOCKING_COMMANDS, name === "api" ? "on" : undefined, name);
   }
+  assert.deepEqual(Object.keys(api.env).filter(k => k.startsWith("WAKE_")).sort(), ["WAKE_AUDIENCE", "WAKE_INVOKER", "WAKE_QUEUE", "WAKE_URL"]);
   // Found by name, in commit order (oldest first): right after
   // I-preview-context, which a7a1554e descends from. A later milestone
   // (W6-step3, e15f7880, descends from a7a1554e) stays after it, so the api's
   // current milestone never falls back to D-4-wake.
   const at = api.baselines.findIndex(b => b.milestone === "D-4-wake");
-  assert.deepEqual(api.baselines[at], { milestone: "D-4-wake", commit: D4_WAKE });
+  assert.deepEqual(api.baselines[at], { milestone: "D-4-wake", commit: D4_WAKE, floor: true });
   assert.equal(api.baselines[at - 1].milestone, "I-preview-context");
   assert.deepEqual(api.baselines.slice(at + 1).map(b => b.milestone).filter(m => m !== "W6-step3"), []);
   const root = new URL("../../../", import.meta.url).pathname;
   const loaded = await loadConfig({ ...parseArgs(["--plan"]), service: "api" }, root, {});
-  assert.ok(!loaded.config.baselines.some(b => b.milestone === "D-4-wake" && b.floor === true));
+  assert.deepEqual(loaded.config.baselines.filter(b => b.floor === true && b.milestone === "D-4-wake"), [{ milestone: "D-4-wake", commit: D4_WAKE, floor: true }]);
   assert.equal(loaded.config.env.WAKE_INVOKER, "command-waker@graffiticode.iam.gserviceaccount.com");
+});
+
+// The D-4-wake floor holds the api at the wake code, as the real config gives
+// it: an api below a7a1554e (stage 0's rollback target, a76ccc15) is never
+// rolled back to, --below-baseline or not; the stage-1 revision (fc00cf43,
+// which contains it, without the flag) is the activation's rollback target.
+const BELOW_WAKE = "a76ccc15517d5c6f710dd98352aa4d7b8e5523b0";
+const STAGE1 = "fc00cf43c611d96a54ef73462f8b8f38bd922696";
+const wakeHistory = { git: { isAncestor: async (base, commit) => commit === base || (base === D4_WAKE && commit === STAGE1) } };
+test("the D-4-wake floor: no api rollback below the wake code, --below-baseline or not; the stage-1 revision is a valid target", async t => {
+  const root = new URL("../../../", import.meta.url).pathname;
+  const loaded = await loadConfig({ ...parseArgs(["--plan"]), service: "api" }, root, {});
+  const floored = withBaselines(loaded.config.baselines.filter(b => b.milestone === "D-4-wake"));
+  const h = await harness(t);
+  const old = await release(context, { ...source, commit: BELOW_WAKE }, { ...h.deps, ...wakeHistory });
+  const stage1 = await release(floored, { ...source, commit: STAGE1 }, { ...h.deps, ...wakeHistory });
+  assert.equal(stage1.previousTraffic[old.revision], 100);
+  const before = h.calls.length;
+  for (const allowBelowBaseline of [false, true]) {
+    await assert.rejects(rollback(floored, stage1, { ...h.deps, ...wakeHistory, allowBelowBaseline, switchState: switchOff }),
+      new RegExp(`${old.revision} is below the D-4-wake floor; refusing, with no override`));
+  }
+  assert.ok(!h.calls.slice(before).some(c => c.includes("update-traffic")));
+  // Nothing below it is released either.
+  const fresh = await harness(t);
+  await assert.rejects(release(floored, { ...source, commit: BELOW_WAKE }, { ...fresh.deps, ...wakeHistory }), /is below the D-4-wake floor; refusing to release it, with no override/);
+  // The activation's own rollback target, the stage-1 revision, is above it.
+  const activation = await release(floored, { ...source, commit: STAGE1 }, { ...h.deps, ...wakeHistory });
+  assert.equal((await rollback(floored, activation, { ...h.deps, ...wakeHistory })).status, "rolled-back");
 });
 
 test("Policy requires Broker's C5d-refusal and I-installations, resolved both ways from the repository's deploy.json", async () => {
