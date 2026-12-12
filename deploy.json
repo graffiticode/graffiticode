@@ -116,6 +116,7 @@
         "WAKE_URL": "https://api-sja7fatcta-uc.a.run.app/internal/commands/wake",
         "WAKE_INVOKER": "command-waker@graffiticode.iam.gserviceaccount.com",
         "WAKE_AUDIENCE": "https://api-sja7fatcta-uc.a.run.app/internal/commands/wake",
+        "NONBLOCKING_COMMANDS": "on",
         "POLICY_URL": "https://policy-sja7fatcta-uc.a.run.app",
         "INSTALLATION_IDENTITY_LENIENT": "1",
         "CHAIN_ADMISSION": "all",
@@ -259,7 +260,8 @@
         },
         {
           "milestone": "D-4-wake",
-          "commit": "a7a1554eca9ebf13cd2ec0acb0dea1bb54c47827"
+          "commit": "a7a1554eca9ebf13cd2ec0acb0dea1bb54c47827",
+          "floor": true
         },
         {
           "milestone": "W6-step3",
