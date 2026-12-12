@@ -24,7 +24,7 @@ Revision 2 follows the owner's review of revision 1:
 Revision 3 follows the owner's review of revision 2:
 - telemetry labels from fixed tables only, as evidence and never authorization (§2);
 - browser evidence for relay use, separate from server evidence, since a View's requests carry the language site's Origin (§2, §7);
-- an accurate count of requests sent without a token, beside the rate-limited message (§2);
+- one `no-token` event per request sent without identity, written before dispatch, beside the rate-limited message (§2);
 - L0013's generation change acknowledged as the exception to "no change with attestation off" (§1);
 - the read-only tester and candidate sign-in preflight (§6, §9.8–9.9).
 
