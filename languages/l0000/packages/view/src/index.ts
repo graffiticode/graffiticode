@@ -14,3 +14,8 @@ export type {
 } from "./view";
 export { Form } from "./components/form";
 export { CAPTURE_CONTEXT_GLOBAL, isDisplayOnlyCapture } from "./lib/capture";
+// The relay rule (installation boundary I4): where a view loads its data and
+// sends recompiles, so a language with its own View (L0013) accepts exactly
+// what this one does.
+export { dataSourceFor } from "./lib/api";
+export type { DataLoadSource, DataGenerations } from "./lib/api";
