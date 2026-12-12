@@ -14,8 +14,9 @@
 
 import { createHash } from "node:crypto";
 import { getFirestore } from "../firebase.js";
+import { SERVICE_JOB_GRANTS, SERVICE_JOB_REVOCATIONS } from "./service-job-collections.js";
 
-export const SERVICE_JOB_GRANTS = "service-job-grants";
+export { SERVICE_JOB_GRANTS, SERVICE_JOB_REVOCATIONS };
 
 /** @param {string} key the issuance key, `installation:jobId:stepId` */
 export const issuanceRecordId = key => createHash("sha256").update(key).digest("hex");
@@ -64,13 +65,12 @@ export const createMemoryIssuanceStore = () => {
 // Every issuance record of that installation created at or before
 // `revokedBefore` is revoked, for good: at its next exchange, renewal or
 // reauthorization. Issuance after it starts fresh records. `revokedBefore`
-// only moves forward. Set by the boundary owner's operator tooling (an
-// approved Firestore write through revokeInstallation); nothing in a request
-// path writes it.
-export const SERVICE_JOB_REVOCATIONS = "service-job-revocations";
+// only moves forward. Only an operator's audited act writes it
+// (./service-job-revocations.js, through scripts/service-job-revoke.js):
+// this store reads it, and nothing in a request path writes it.
 
 /**
- * @typedef {{ get(installation: string): Promise<number | null>, revokeInstallation(installation: string, at: number): Promise<number> }} InstallationRevocations
+ * @typedef {{ get(installation: string): Promise<number | null> }} InstallationRevocations
  */
 
 /** @returns {InstallationRevocations} */
@@ -82,17 +82,12 @@ export const createFirestoreInstallationRevocations = ({ db = getFirestore() } =
       const at = snap.exists ? snap.get("revokedBefore") : null;
       return Number.isSafeInteger(at) ? at : null;
     },
-    revokeInstallation: (installation, at) => db.runTransaction(async tx => {
-      const snap = await tx.get(ref(installation));
-      const current = snap.exists ? snap.get("revokedBefore") : null;
-      const revokedBefore = Number.isSafeInteger(current) ? Math.max(current, at) : at;
-      tx.set(ref(installation), { revokedBefore, updatedAt: Date.now() });
-      return revokedBefore;
-    }),
   };
 };
 
-/** @returns {InstallationRevocations & { map: Map<string, number> }} */
+// For route tests only: `revokeInstallation` stands in for the operator's
+// act, which is Firestore's alone.
+/** @returns {InstallationRevocations & { map: Map<string, number>, revokeInstallation(installation: string, at: number): Promise<number> }} */
 export const createMemoryInstallationRevocations = () => {
   const map = new Map();
   return {

@@ -27,7 +27,8 @@
   "exports": {
     ".": "./dist/main.js",
     "./client": "./dist/client/remote.js",
-    "./testing": "./dist/testing/app.js"
+    "./testing": "./dist/testing/app.js",
+    "./service-job-revocations": "./dist/storage/service-job-revocations.js"
   },
   "bin": "./dist/main.js",
   "files": [

@@ -155,6 +155,12 @@ The worker acts for the job's principal through grants that auth issues from the
     - the user's account is disabled, or the credential the grant came from is revoked;
     - the installation revokes service-job act-as.
 
+    **Installation-wide revocation is an operator's act** (owner's decision, 2026-12-11). Only the owner, or a human operator the owner names, acting on the owner's approval, revokes an installation, with `scripts/service-job-revoke.js`. No frontend or worker has a revocation endpoint, and nothing in a request path writes the watermark.
+    - `preview` shows the installation (which must be listed in the registry auth pins), the current and proposed cutoffs, and counts of its issuance records. It writes nothing.
+    - `revoke` advances `service-job-revocations/<installation>.revokedBefore` only forward. Every record created at or before it is refused at its next exchange, renewal or reauthorization. It refuses a cutoff after now, and a watermark that changed since the preview (`--expect-previous`).
+    - In the same transaction it creates `service-job-revocation-audit/<actId>`, recording the operator authenticated through token-info (a user, never a service account), the reason, the time, the installation, and the previous and new cutoffs. No credential, grant, token, uid or job goes in it.
+    - The transaction is `@graffiticode/auth/service-job-revocations`, tested against the emulator.
+
     A revoked job keeps its last observed state and outcome. Nothing at the provider changes.
   - **Eventual expiry.** The first observation period's cap is 30 days after the execution's admission. Renewal stops at the cap, and no grant or token outlives it. A job that reaches it, still unsettled, stays `input_required` with `observation-expired`, and its outcome stays as last observed. Once the execution settles, the last grant simply runs out, and nothing renews it.
   - **Reauthorization: a new observation period.** Only fresh user authentication can start one, through its own operation, `POST /internal/service-job-grants/reauthorize`. It is never the issuance route repeated: a repeat of the original issuance key still returns the original grants, expired or not (step 2).

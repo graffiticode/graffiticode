@@ -3,11 +3,13 @@
 // service-job-revocations/<installation>; and the `src` claim auth's own
 // access tokens now carry, which names the credential a grant came from.
 import { decodeJwt } from "jose";
-import { getAuth } from "../firebase.js";
+import { randomUUID } from "node:crypto";
+import { getAuth, getFirestore } from "../firebase.js";
 import { cleanUpFirebase } from "../testing/firebase.js";
 import { buildApiKeyStorer } from "../storage/api-keys.js";
 import { buildRefreshTokenStorer } from "../storage/refresh-tokens.js";
 import { createFirestoreInstallationRevocations } from "../storage/service-job-grants.js";
+import { createOperatorRevocations } from "../storage/service-job-revocations.js";
 import { createServices } from "../services/index.js";
 import { createStorers } from "../storage/index.js";
 import { createRevocationChecks } from "./revocation.js";
@@ -73,9 +75,14 @@ describe("service-job revocation checks (Firestore and Auth emulators)", () => {
   it("installation-wide: records created at or before revokedBefore, which only moves forward", async () => {
     const { id } = await apiKeyStorer.create({ uid });
     const t = Date.now();
+    const operator = { email: "owner@example.com", verifiedVia: "tokeninfo", azp: "client" };
+    const acts = createOperatorRevocations({ db: getFirestore() });
     expect(await installationRevocations.get("graffiticode")).toBeNull();
-    expect(await installationRevocations.revokeInstallation("graffiticode", t)).toBe(t);
-    expect(await installationRevocations.revokeInstallation("graffiticode", t - 1000)).toBe(t);
+    await acts.revoke({ actId: randomUUID(), installation: "graffiticode", cutoff: t, expectPrevious: null, reason: "test", operator, at: t });
+    expect(await installationRevocations.get("graffiticode")).toBe(t);
+    await expect(acts.revoke({ actId: randomUUID(), installation: "graffiticode", cutoff: t - 1000, expectPrevious: t, reason: "test", operator, at: t }))
+      .rejects.toMatchObject({ reason: "not-advancing" });
+    expect(await installationRevocations.get("graffiticode")).toBe(t);
     expect(await check({ kind: "api-key", id }, { createdAt: t })).toBe("installation-revoked");
     expect(await check({ kind: "api-key", id }, { createdAt: t + 1 })).toBeNull();
     expect(await check({ kind: "api-key", id }, { installation: "artcompiler", createdAt: t - 1 })).toBeNull();
