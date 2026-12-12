@@ -1,8 +1,8 @@
 # I4: rollout plan for frontend attestation and the attesting relays
 
-Status (2026-12-12): **plan only, nothing started.** Every step that publishes, merges, releases or changes configuration needs its own approval. This plan approves none of them. Leniency removal (I6), the I5 follow-ups, D-4 activation, pin retirement, the l0176r floor and I7 are not part of it.
+Status (2026-12-12, revision 2): **plan only, nothing started.** Every step that changes code, publishes, writes production data, releases or changes configuration needs its own approval. This plan approves none of them. Leniency removal (I6), OpenAPI's registration, pin retirement, the l0176r floor, I7 and D-4 activation are not part of it.
 
-I4 is the [installation boundary plan](installation-boundary-plan.md)'s slice in which the frontends (console, MCP, app) send `X-Caller-Identity` to the api, and browser previews load, recompile and sign through the owning frontend's attesting relay. All the code is merged:
+I4 is the [installation boundary plan](installation-boundary-plan.md)'s slice in which the frontends (console, MCP, app) send `X-Caller-Identity` to the api, and browser previews load, recompile and sign through the owning frontend's attesting relay. The relay code is merged:
 
 | PR | Merge | What |
 |---|---|---|
@@ -12,237 +12,339 @@ I4 is the [installation boundary plan](installation-boundary-plan.md)'s slice in
 | graffiticode#588, graffiticode-app#188 | `e31e6c21`, `08bbb1b8` | l0176-view 0.1.2: a parent-fed Form signs through its embedding page; gallery legacy links and MCP's `sign_preview` |
 | graffiticode-app#191 | `dfd1d107` | Previews go through the relay only while attestation is on |
 
-The api side is live. api-rmxjmz3ov-178535 (`fc00cf43`) carries I3's inbound verifier, I3p's preview contexts and #586's relay signing. Registry `:2`, pinned by Policy, auth and the api, lists `app-run@`, `console-run@` and `mcp-run@` (graffiticode-app) as the api's `frontend` callers. `INSTALLATION_IDENTITY_LENIENT=1` stays set throughout, so a request with no identity is still read as Graffiticode's.
+The api side is live. The api serves revisions from `fc00cf43` onward, which carry I3's inbound verifier, I3p's preview contexts and #586's relay signing. Registry `:2`, pinned by Policy, auth and the api, lists `app-run@`, `console-run@` and `mcp-run@` (graffiticode-app) as the api's `frontend` callers. `INSTALLATION_IDENTITY_LENIENT=1` stays set throughout, so a request with no identity is still read as Graffiticode's.
+
+Revision 2 follows the owner's review of revision 1:
+- measurable attestation evidence (§2);
+- L0013's own View (§4.2);
+- how each check reaches a candidate, with separate frontend matrices (§6);
+- the owner's decisions on pins, connection reads, OpenAPI, legacy languages and L0013 provenance (§5, §9);
+- l0176-view requires `^0.6.2` before it is published (§3).
 
 ## 1. Why the order matters
 
 - **The View must be updated before any frontend turns attestation on.** With attestation on, the console's relay rewrites the View's data URL to `<console>/api/view/data`. Only l0000-view 0.6.1 and later follow that URL. 0.6.0, which every language serves today, reads `generation` and `generations` only from a URL whose path is `/data`. A rewritten URL would lose both and load from the api unattested (graffiticode-app `packages/console/src/lib/view-060-attestation-off.test.ts`). Recompiles through the relay need 0.6.2.
 - **With attestation off, the new Views change nothing.** 0.6.2 uses the relay only when the api's `/form` names one as `?url=`, which happens only for a frontend with attestation on (#191). So the languages can be released first, while every frontend stays off.
-- **For the same reason, rollback runs in reverse.** Turn a frontend's attestation off before rolling any language back to View 0.6.0 (§7).
+- **No silent generation loss.** Any View that can still be reached and doesn't follow the relay is either made compatible or removed from reach before the frontend that would rewrite its URL is flipped: pins (§5.1), legacy languages (§5.2), L0013 (§4.2).
+- **For the same reason, rollback runs in reverse.** Turn a frontend's attestation off before rolling any language back to a View that doesn't follow the relay (§8).
 
-## 2. Pinned sources
+## 2. Attestation evidence (telemetry; its own review)
 
-| What | Source | Check |
-|---|---|---|
-| `@graffiticode/l0000-view@0.6.2` | `languages/l0000/packages/view` at `e31e6c21dec7d07a12f5738cc31537e3e71c04cd` (#588's merge) | tree `24ce561c9a05`, identical on main at `95878386`; `package.json` says 0.6.2 |
-| `@graffiticode/l0176-view@0.1.2` | `languages/l0176/packages/view` at the same commit | tree `bda2514321de`, identical on main; `package.json` says 0.1.2 |
+The api can't yet prove that every request was attested. Its verifier (`packages/api/src/installation.js`) logs refusals only. A request with no `X-Caller-Identity` is accepted silently while leniency is on, and a verified one isn't logged at all. The frontends also fail open by design: when `GC_API_ATTESTATION` is on but no token can be minted, core's `apiIdentityHeaders` sends the request without one, logging `api identity: no token` at most once a minute (graffiticode-app `packages/core/src/lib/api-identity.ts`).
 
-`e31e6c21` contains #584 and #586. If either View folder changes on main before the publish, this pin is stale: return for review.
+So I4 needs telemetry before any flip. Two draft PRs, each reviewed and released separately:
 
-**Publishing (gated: one approval covers both packages, in this order):**
-1. Use a clean checkout of `e31e6c21`. Neither package has `prepublishOnly`, and `files` is `["dist"]`, so whatever is in `dist/` is what ships: build it fresh.
-   - l0000: run `npm ci` in `languages/l0000`, then `npm run build -w packages/view`.
-2. Run `npm pack --dry-run` and record the file list and `dist/` hashes. Then `npm publish --access public` from `languages/l0000/packages/view`.
-3. l0176: run `npm ci` in `languages/l0176`, then `npm run build -w packages/view`, `npm pack --dry-run`, and `npm publish --access public` from `languages/l0176/packages/view`.
+**T1, api (graffiticode).** In the installation middleware, emit one structured line per request:
+```
+{ event: "installation-identity", outcome: "verified" | "absent", route, installation, lenient,
+  caller,          // verified only: the registered service account (never a user)
+  agent, origin }  // absent only: the User-Agent's first product token, and the Origin host
+```
+- `route` is a fixed class (`data`, `compile`, `form`, `command`, `task`, `other`), not the raw path, so no ids or tokens reach the log.
+- It is telemetry only: nothing in authorization reads `agent` or `origin`. The review decides whether to log a line per request or to aggregate into log-based metrics, from the api's request volume measured beforehand.
+- Tests:
+  - each outcome produces exactly one line;
+  - no header value, token or query string appears in it;
+  - refusals are unchanged.
+
+**T2, frontends (graffiticode-app).**
+- **User-Agent.** Core's server-side api calls send `User-Agent: graffiticode-app-<service>/<commit>`, with or without attestation, so an api request without an identity can still be attributed to the frontend that sent it.
+- **No-token count.** The "no token" failure becomes a structured line, `{ event: "api-identity", outcome: "no-token", service }`, still rate-limited, so the frontends' own logs count omissions.
+- Tests:
+  - the agent is set on every core api call path (`task-api`, `api`, `publications`, `language-server-client`, `attested-view`, the console's and mcp's own clients);
+  - a mint failure logs the structured line.
+
+**What counts as proof, per frontend, after its flip:**
+1. **Baseline.** With T1 and T2 live and attestation still off, one business day of `absent` counts by `agent` and by `origin`, per route class. This shows how much traffic each frontend sends, and on which routes.
+2. **After the flip:**
+   - **No omissions:** zero `absent` lines with that frontend's `agent`.
+   - **Coverage:** `verified` lines with that frontend's `caller` on every route class where the baseline showed its traffic.
+   - **No failures to mint:** zero `api-identity no-token` lines in the frontend's own logs.
+3. **Browser traffic.** `absent` lines with `origin` equal to the frontend's host, on `data` and `compile`, fall to the expected residuals listed in the baseline's README:
+   - public anonymous reads that don't go through a frontend;
+   - Views that a §5 decision leaves on the direct path.
+4. **Expected exception:** OpenAPI (`agent` `graffiticode-app-openapi`) stays `absent` throughout I4 (§9.3).
+
+The scan covers one scheduled canary cycle plus one business day after the last flip. It is a single read of the logs, not a timed watch.
+
+## 3. Pinned sources and publishing (two stages)
+
+The owner requires l0176-view to require `^0.6.2` before it is published, and L0013 needs l0000-view's relay rule (§4.2). A lockfile can't name 0.6.2 until 0.6.2 is on npm, and `npm ci` refuses a lockfile that's out of step with its `package.json`. So both packages are published in two stages, each from a reviewed merge commit:
+
+**PR-A (graffiticode, before any publish).** l0000-view exports its relay rule:
+- `export { dataSourceFor } from "./lib/api"` and `export type { DataLoadSource }`, plus a test that the package entry exports them;
+- no behavior change, and the version stays 0.6.2, since 0.6.2 hasn't been published.
+
+**P1. Publish `@graffiticode/l0000-view@0.6.2` from PR-A's merge commit** (gated).
+
+**PR-B (graffiticode, after P1).**
+- §4's lockfile change for 18 languages, plus the lockfile test;
+- `languages/l0176/packages/view`: `"@graffiticode/l0000-view": "^0.6.2"`, still version 0.1.2 (unpublished), with `languages/l0176`'s lockfile at 0.6.2;
+- L0013's relay compatibility (§4.2).
+
+**P2. Publish `@graffiticode/l0176-view@0.1.2` from PR-B's merge commit** (gated).
+
+The language releases (§7, L) also come from PR-B's merge commit, which therefore pins everything the browser receives.
+
+**Publishing procedure (P1 and P2):**
+1. Use a clean checkout of the pinned commit. Record the tree hash of the package directory and check that `package.json` names the version.
+   - Neither package has `prepublishOnly`, and `files` is `["dist"]`, so whatever is in `dist/` is what ships: build it fresh, with `npm ci` in `languages/l0000` (or `languages/l0176`), then `npm run build -w packages/view`.
+2. Run `npm pack --dry-run` and record the file list and `dist/` hashes. Then `npm publish --access public` from the package directory.
    - **Don't use `languages/l0176`'s `npm run publish`.** It publishes `@graffiticode/l0176` (core) first, which is not part of this plan.
-4. Read back each package with `npm view <pkg>@<v> version dist.integrity dist.shasum`. Install the tarball into an empty scratch folder and check that its `dist/` matches the hashes from the build.
+3. Read back each package with `npm view <pkg>@<v> version dist.integrity dist.shasum dependencies`. For l0176-view, `dependencies` must show `^0.6.2`.
+4. Install the tarball into an empty scratch folder and check that its `dist/` matches the hashes from the build.
 
-l0176-view treats `@graffiticode/l0000-view` as external, with the range `^0.6.0`. Each consumer's lockfile decides which l0000-view it gets, so the range stays as it is (residual §8.5).
+If a pinned package directory changes on main between review and publish, return for review. A publish can't be undone in practice. A bad build is fixed by publishing 0.6.3 or 0.1.3. Nothing picks up a new version until a lockfile names it.
 
-A publish can't be undone in practice. A bad build is fixed by publishing 0.6.3 or 0.1.3. Nothing picks up a new version until a lockfile names it.
+## 4. Language services
 
-## 3. Affected language services
+### 4.1 Lockfiles and releases
 
 The View reaches the browser inside each language's `/form` bundle. A language's Docker build runs `npm ci` in its own directory and assembles the static assets, so the version it ships is the one in its own `package-lock.json`. On main every language except l0000 resolves `@graffiticode/l0000-view` **0.6.0**. l0000 links its own source, and so does l0176 for `l0176-view`.
 
 | Service | Serving now (2026-12-12) | Source | View it ships | Needs |
 |---|---|---|---|---|
-| `l0000r` | `l0000r-rmx7yxzh0-239e60` | `340bfe7f` | linked source, pre-0.6.1 | release from main |
-| `l0176r` | `l0176r-rmxf4fgdr-09d7bc` | `c44a37e6` | 0.6.0; l0176-view source from before 0.1.2 | lockfile → 0.6.2, release |
-| `l0003r` | `l0003r-rmxhudahg-cbdf33` | `ac7b7307` | 0.6.0 | lockfile, release |
-| `l0010r` | `l0010r-rmxgx5icq-c457f6` | `9628c8c5` | 0.6.0 | lockfile, release |
-| `l0013r` | `l0013r-rmxjh50nv-556e06` | `38674eb3` (branch `release/l0013-view-v2-on-1fe46cd7`, not on main) | 0.6.0 | lockfile, release; see §8.6 |
-| `l0014r` | `l0014r-rmxgwqze2-87e8d6` | `9628c8c5` | 0.6.0 | lockfile, release |
-| `l0174r` | `l0174r-rmxgqhm5x-5daba7` | `9628c8c5` | 0.6.0 | lockfile, release |
-| `l0175r` | `l0175r-rmxhzigd7-955c2a` | `de085eb7` | 0.6.0 (its root also has a legacy `^0.1.1`, unused by `/form`; check) | lockfile, release |
-| `l0177r` | `l0177r-rmxgq3bjl-947cc7` | `9628c8c5` | 0.6.0 | lockfile, release |
-| `l0178r` | `l0178r-rmxgr0szt-42c391` | `9628c8c5` | 0.6.0 | lockfile, release |
-| `l0179r` | `l0179r-rmxgpgr1m-6fdd4e` | `9628c8c5` | 0.6.0 | lockfile, release |
-| `l0180r` | `l0180r-rmxgcll54-1e37c8` | `9628c8c5` | 0.6.0 | lockfile, release |
-| `l0181r` | `l0181r-rmxh0dpye-829c84` | `f45724cb` | 0.6.0 | lockfile, release |
-| `l0182r` | `l0182r-rmxfeub2s-67f3c2` | `9628c8c5` | 0.6.0 | lockfile, release |
-| `l0183r` | `l0183r-rmxgo9cxu-0a5189` | `9628c8c5` | 0.6.0 | lockfile, release |
-| `l0184` | `l0184-rmxf46btj-fcce8f` | `9628c8c5` | 0.6.0 | lockfile, release |
-| `l0185r` | `l0185r-rmxf6k30v-41f19e` | `9628c8c5` | 0.6.0 | lockfile, release |
-| `l0186r` | `l0186r-rmxgyjrki-54bbd8` | `9628c8c5` | 0.6.0 | lockfile, release |
-| `l0187` | `l0187-rmxgz7sgs-7ae806` | `9628c8c5` | 0.6.0 | lockfile, release |
-| `l0000` (TS, pinnable, min 0) | `l0000-rmvpfi6qb-d4d645` | `79c3baf1` | pre-0.6 | decision §8.1 |
-| `l0176` (TS, pinnable, min 0) | `l0176-rmvv31tuj-fa4690` | `177d7b7f` | pre-0.6 | decision §8.1 |
-| `l0176r-drive` (pinnable) | `l0176r-drive-rmwgzicgi-ac4468` | (no local receipt) | pre-0.6 | decision §8.1 |
+| `l0000r` | `l0000r-rmx7yxzh0-239e60` | `340bfe7f` | linked source, pre-0.6.1 | release |
+| `l0176r` | `l0176r-rmxf4fgdr-09d7bc` | `c44a37e6` | 0.6.0; l0176-view source from before 0.1.2 | PR-B, release |
+| `l0013r` | `l0013r-rmxjh50nv-556e06` | `38674eb3` | own View, direct `/data` (§4.2) | PR-B relay change, release |
+| `l0003r` | `l0003r-rmxhudahg-cbdf33` | `ac7b7307` | 0.6.0 | PR-B, release |
+| `l0010r` | `l0010r-rmxgx5icq-c457f6` | `9628c8c5` | 0.6.0 | PR-B, release |
+| `l0014r` | `l0014r-rmxgwqze2-87e8d6` | `9628c8c5` | 0.6.0 | PR-B, release |
+| `l0174r` | `l0174r-rmxgqhm5x-5daba7` | `9628c8c5` | 0.6.0 | PR-B, release |
+| `l0175r` | `l0175r-rmxhzigd7-955c2a` | `de085eb7` | 0.6.0 (its root also has a legacy `^0.1.1`; PR-B checks it isn't in `/form`) | PR-B, release |
+| `l0177r` | `l0177r-rmxgq3bjl-947cc7` | `9628c8c5` | 0.6.0 | PR-B, release |
+| `l0178r` | `l0178r-rmxgr0szt-42c391` | `9628c8c5` | 0.6.0 | PR-B, release |
+| `l0179r` | `l0179r-rmxgpgr1m-6fdd4e` | `9628c8c5` | 0.6.0 | PR-B, release |
+| `l0180r` | `l0180r-rmxgcll54-1e37c8` | `9628c8c5` | 0.6.0 | PR-B, release |
+| `l0181r` | `l0181r-rmxh0dpye-829c84` | `f45724cb` | 0.6.0 | PR-B, release |
+| `l0182r` | `l0182r-rmxfeub2s-67f3c2` | `9628c8c5` | 0.6.0 | PR-B, release |
+| `l0183r` | `l0183r-rmxgo9cxu-0a5189` | `9628c8c5` | 0.6.0 | PR-B, release |
+| `l0184` | `l0184-rmxf46btj-fcce8f` | `9628c8c5` | 0.6.0 | PR-B, release |
+| `l0185r` | `l0185r-rmxf6k30v-41f19e` | `9628c8c5` | 0.6.0 | PR-B, release |
+| `l0186r` | `l0186r-rmxgyjrki-54bbd8` | `9628c8c5` | 0.6.0 | PR-B, release |
+| `l0187` | `l0187-rmxgz7sgs-7ae806` | `9628c8c5` | 0.6.0 | PR-B, release |
+| `l0000`, `l0176`, `l0176r-drive` (pinnable) | `l0000-rmvpfi6qb-d4d645`, `l0176-rmvv31tuj-fa4690`, `l0176r-drive-rmwgzicgi-ac4468` | `79c3baf1`, `177d7b7f`, — | pre-0.6 | §5.1 |
 
-"Serving now" is each service's 100% revision on 2026-12-12. Each rollback target is re-read just before its promotion, since another release may have moved it. The legacy basis languages (`l0001`…`l0173`, including L0158 and its compile generation) don't use l0000-view 0.6; see §8.4.
+"Serving now" is each service's 100% revision on 2026-12-12. Each rollback target is re-read just before its promotion.
 
-**The lockfile change (gated: review and merge approval).** One draft PR on graffiticode:
-- in each of the 18 directories above (`l0003`…`l0187`), set `@graffiticode/l0000-view` to `^0.6.2` and regenerate the lockfile. Install with `npm install` in that directory only, from the registry, after §2's read-back;
-- add a test in `packages/deploy` or `scripts/test` that fails if any language's lockfile resolves l0000-view below 0.6.2.
-
-The PR changes no source and no `deploy.json`.
+**PR-B's lockfile part.**
+- In each of the 18 directories (`l0003`…`l0187`, `l0176` included), set `@graffiticode/l0000-view` to `^0.6.2` and regenerate the lockfile with `npm install` in that directory only, after P1's read-back.
+- Add a test (in `scripts/test`) that fails if any language's lockfile resolves l0000-view below 0.6.2.
 - Use the PR, not `npm run upgrade-l0000-view-and-deploy`. That script pushes to main and deploys by itself, which bypasses both the merge approval and the per-release approval this plan relies on.
-- Each language's own tests run in that language's CI or release build. Record any that fail, and don't merge until they pass.
 
-**What a language release from main carries.** Each release also carries whatever has changed in its directory and in `languages/l0000` since its serving commit. Since `9628c8c5` that includes W1's kernel changes (the `/command` contract header, capability declarations) and the inert D-3 and save-head code. Each release's `--plan` output and directory diff are recorded and reviewed at its approval, as in Stage A of [the step 3 rollout](m1-w6-step3-rollout.md).
+**What each release carries.** Each release also carries whatever has changed in its own directory and in `languages/l0000` since its serving commit. Since `9628c8c5` that includes W1's kernel changes (the `/command` contract header, capability declarations) and the inert D-3 and save-head code.
+- Each release's `--plan` output and its diff of the language's directory and the shared kernel are recorded and reviewed at its approval.
+- L0013 provenance: `languages/l0013` has the same tree (`ffcac62a`) at `38674eb3` and at `95878386`. Main contains that branch's change as `37a130e7`. Its release is reviewed like the others, for its shared-kernel differences.
 
-## 4. Frontends
+### 4.2 L0013's View
 
-| Service | Serving now | Source | Attestation | Registered caller | Carries from main (`ce38fed`) |
-|---|---|---|---|---|---|
-| console | `console-rmxi7506x-2a8114` | `ce38fed2` | unset (off) | `console-run@`, `frontend` | nothing (it is main) |
-| mcp-service | `mcp-service-rmxi4gvux-2229bd` | `7c1db1b3` | off | `mcp-run@`, `frontend` | 4 commits; marks only (`core/src/items.ts`, `core/src/marks.ts`) |
-| app | `app-rmwu5e93r-8f0952` | `dfcf7e0d` | off | `app-run@`, `frontend` | **171 commits**, including all of I4 (#186–#192) and 67 files of `packages/core` |
-| openapi-service | `openapi-service-rmxi4scf3-c50a67` | `7c1db1b3` | off | **not registered** | not in this plan; see §8.3 |
+L0013 ships its own minimal View (`languages/l0013/packages/view/src/components/view/View.tsx`). It keeps the Form mounted during the long snap load, reads once, never recompiles, and never retries. It imports only types from l0000-view and fetches `${apiUrl()}/data?id=…` itself.
+- It ignores `?url=`, so a lockfile bump alone does nothing.
+- It already drops `generation`/`generations`, with attestation off too.
 
-Turning attestation on is a `deploy.json` change in graffiticode-app: `"GC_API_ATTESTATION": "on"` in the `env` of `console`, `mcp` and `app`. It goes in one draft PR (gated: review and merge). That PR also adds a deploy test that keeps `openapi` off until it is registered.
+The change, in PR-B:
+- **Use the shared rule.** `dataSourceFor(location.search, id, { origin })` comes from l0000-view (exported by PR-A), so L0013 accepts exactly what the shared View accepts. The relay is used only when it names this view's `id`, sits on the `?origin=` host, and is HTTPS (or local HTTP); there's no connection, so `connection` must be absent.
+- **When the rule names the relay:** one `GET` to `endpoint`, with `generation`/`generations` when present.
+- **Otherwise:** one `GET` to the api's `/data`, with `generation`/`generations` when the `?url=` names them. This is a behavior change with attestation off too. It is listed for review, since it makes L0013 read the generation the api asked for.
+- **Unchanged:**
+  - exactly one data fetch per mount;
+  - no `POST`, no recompile, no retry, no refresh at expiry;
+  - the host protocol v2 messages.
+- **Tests** (beside `view-v2.spec.ts`):
+  - a relay `?url=` on the origin is fetched once, at the relay, with the generations kept;
+  - a relay `?url=` with the wrong id, a foreign origin, plain HTTP, a connection, or the wrong path, and a missing `?url=`, are each fetched once at the api's `/data`;
+  - no test path issues a second fetch or any `POST`, including after hide and show (the existing test, kept);
+  - the bundle check (L-a) also matches L0013's relay use.
 
-**Code before configuration, for app only.** app has to catch up 171 commits, so it is released first from main with attestation still off. That release is checked as a no-behavior-change release (§5, F0) before the flip. console already runs main. mcp's four commits touch marks only, so its flip can carry them.
+l0013r is pinnable and `requires` Policy's and broker's `C5d-hold`. Its release follows those checks, and is coordinated with whoever holds C5d's l0013r work.
 
-## 5. Order, with candidate checks
+## 5. Inventories before any flip (owner decisions)
 
-Each step is approved separately, and is verified before the next one starts. Each release is staged (`--stage`), its candidate checks run against the tag, and only then is it promoted.
+### 5.1 Pins
+
+Before any frontend whose flip affects them, record two read-only inventories:
+- **Per-user language overrides:** `node scripts/lang-overrides.js status`. These route a tester's `/form`, `/data` and `/compile` for a language to a named service or revision URL.
+- **Approved revisions of the pinnable services** (`l0000`, `l0000r`, `l0013r`, `l0176`, `l0176r`, `l0176r-drive`, `l0185r`): `node scripts/revisions.js status <service>`, and the admitted plans that pin them.
+
+For each pin, the inventory records:
+- whether it reaches a View through a preview path (overrides do; for plan pins, the inventory establishes whether a plan's pin affects preview rendering or only execution);
+- that View's version;
+- whether it follows the relay.
+
+**Owner decision:** no silent generation loss. Each incompatible pin that a flip would reach is resolved first, through separately approved retirement (`revisions.js retire`, or clearing the override) or compatibility work. The flip waits until the inventory shows none left.
+
+### 5.2 Legacy and other reachable languages
+
+The console offers languages beyond the 19 above. The basis languages `l0001`…`l0173`, including L0158 and its compile generation (`COMPILE_GENERATION_L0158`), are served from outside this monorepo with their own Views.
+
+Before the console's and app's flips:
+- record which languages each one can open in a preview, from its language catalog and any item that can still be opened;
+- test each one's actual rendering path through the relay with attestation on, against the staged frontend: data loads, `generation`/`generations` are kept, and edits recompile where the language allows them.
+
+**Owner decision:** L0158 is included, and incompatibilities are fixed before the flip, through a View update in that language or a reviewed frontend change that keeps it off the relay. There's no waiver.
+
+## 6. How the checks reach each candidate
+
+Ordinary compiles through the api reach the **serving** language, not a staged one. So each candidate is reached explicitly:
+
+**Language candidates** (tag URL `https://<tag>---<service>-….run.app`; languages are public):
+- **Direct:**
+  - fetch `<tag>/form` and its script assets (L-a);
+  - send `POST <tag>/compile` with corpus programs (L-c).
+  This exercises the candidate itself, without the api.
+- **Through the api, using a per-user override for a designated tester account.**
+  - Command: `node scripts/lang-overrides.js set --uid <tester> --lang NNNN --url <tag URL>`, then the checks, then `clear`.
+  - The tester is a test account the owner names. `VERIFY_UID` is refused by the script, and must stay on default routing.
+  - Each `set`/`clear` is a production Firestore write, approved with its release. The api applies a change within 10 seconds.
+  - What it reaches: for that tester, the api's `/form`, `/data` and `/compile` go to the candidate. A signed-in browser preview as the tester, in the serving console with attestation off, exercises the candidate's View end to end: load, generations, edit and recompile, L0176 signing.
+  - The script notes that compiles through a connection are refused under an override. Connection reads are therefore checked at the frontend stage (below), against the already-released languages.
+
+**console and app candidates** (HTTP relay routes, `/api/view/*`):
+- server-side requests to the candidate's tag for data, generations, recompiles, signing and, for console only, the gallery's legacy routes (§7 F-web);
+- **a signed-in browser check against the staged candidate before promotion, connection reads included** (owner decision; no waiver). It runs at the candidate's tag URL.
+  - Prerequisite, checked read-only before staging: whether sign-in works on that host (the auth provider's allowed domains).
+  - If it doesn't, either an approved change that allows the tag host, or an approved canary window as the alternative the owner named. Neither is assumed here.
+
+**The MCP candidate** (tools and the widget bridge; no `/api/view/*` routes):
+- MCP tool calls to the candidate's tag with the verification account (`VERIFY_KEY`, piped) (§7 F-mcp).
+- **The widget bridge.** The candidate's widget page loads its assets from `WIDGET_ASSET_ORIGIN` (`https://mcp.graffiticode.org`, the serving service), not from the tag. So the candidate's bridge is checked by running the candidate's own widget bundle (fetched from the tag's asset path) in the jsdom harness of `packages/mcp-server/tests/widget-frame-sign.test.ts`, wired to the candidate's real `sign_preview` over HTTP instead of a fake api.
+- **A real host:** after promotion, an L0179 and an L0176 render in an MCP host (Claude or ChatGPT). Before promotion only if the host accepts the tag URL as a connector, which is to be found out, not assumed.
+
+## 7. Order, with candidate checks
+
+Each step is approved separately and verified before the next one starts. Each release is staged (`--stage`), its candidate checks run as §6 describes, and only then is it promoted.
 
 **Throughout:**
 - registry `:2` everywhere;
 - leniency on;
 - `SAVE_HEADS` unset;
-- D-4 activation as approved separately (not by this plan);
-- no IAM change.
+- no IAM change;
+- D-4 as separately approved.
 
 Coordinate with peer sessions before each release, and stay clear of the canary's scheduled runs at :23 every six hours.
 
-### P. Publish (gated)
+### T. Telemetry (§2)
 
-§2. **Evidence:** pack file lists, build hashes, `npm view` read-back, tarball-to-build comparison.
+T1's api release and T2's frontend releases, with attestation off, each gated.
+- **The frontend releases have to reach all three frontends.**
+  - console and mcp: a normal release of T2's merge.
+  - app: T2 is part of its catch-up release (F0).
+  - openapi: a T2 release too, so its omissions can be attributed.
+- Then the one-business-day baseline.
 
-### L. Language releases, all frontends still off (each gated, or batches as approved)
+### P1, PR-A and PR-B, P2 (§3)
 
-Source: the merge commit of §3's lockfile PR. For `l0000r`, which links its source, it can be any main commit that contains `e31e6c21`; use the same merge commit for every language.
+### L. Language releases, every frontend still off (each gated, or batches as approved)
+
+Source: PR-B's merge commit.
 
 Order:
 1. `l0000r`;
 2. `l0176r`;
-3. the 16 lockfile languages, in batches of about five, quiet ones first, with `l0179r` and `l0180r` last (most traffic);
-4. `l0013r` only after §8.6.
+3. `l0013r`, after its `requires` checks and coordination;
+4. the 16 others, in batches of about five, quiet ones first, with `l0179r` and `l0180r` last.
 
-**Candidate checks for each language, against the tag:**
-- **L-a. The bundle is the new View.**
-  - Fetch the candidate's `/form` and its script assets.
-  - The bundle contains both `/api/view/data` and `/api/view/compile` (0.6.2's relay paths).
-  - For `l0176r`, it also contains the Form's sign relay (l0176-view 0.1.2, `signRelayFor`).
+**Candidate checks for each language:**
+- **L-a. The bundle is the new View** (direct).
+  - The `/form` scripts contain `/api/view/data` and `/api/view/compile`, or for L0013 its use of `dataSourceFor`.
+  - For `l0176r`, they also contain the Form's sign relay (`signRelayFor`).
   - Record the matched strings and asset hashes.
-- **L-b. Data with attestation off.** `/form?lang=…&id=…` for a known public item:
-  - the View loads data from the api's own `/data` URL;
-  - `generations` is kept when the api's `/form` sets it (compare with the serving revision's `/form` for the same id).
-- **L-c. Recompile with attestation off.** A `POST /compile` to the api with a corpus program for the language returns `status` 200. This is the same path the View's edit takes when no relay is named.
-- **L-d. The language's existing smoke and corpus checks**, as its `deploy.json` entry defines them, with `release-check` passing. For `l0176r` and `l0185r`, `requires` and baselines must hold.
-- **L-e. L0176 signing still works with attestation off.**
-  - A candidate preview of a corpus L0176 item signs at the api.
-  - Policy logs `preview-session` allowed.
-  - No new refusals.
+- **L-b. Data with attestation off** (override, tester in a browser): the View loads from the api's `/data`, with `generations` when the api's `/form` sets it; the same as the serving revision for the same item.
+- **L-c. Recompile** (direct, and through the override): corpus programs return `status` 200. Through the override, an edit in the preview recompiles. L0013 is checked to make exactly one fetch and no `POST`.
+- **L-d. The language's existing smoke checks** and its corpus, with `release-check` passing; for `l0176r`, `l0013r` and `l0185r`, `requires` and baselines must hold.
+- **L-e. L0176 signing with attestation off** (override, tester): a preview of a corpus L0176 item signs at the api, Policy logs `preview-session` allowed, and there are no new refusals.
 
 **After each promotion:**
-- `release-check` passes for that service;
+- clear the override (record the `clear` output);
+- `release-check`;
 - no ERROR lines in the first 10 minutes;
-- one live console preview of that language's item, through the console (still off), loads and recompiles after an edit.
+- one live console preview of that language's item.
 
-### F0. app catch-up release, attestation off (gated)
+### F0. app catch-up release, attestation off (gated; a normal release)
 
-Source: graffiticode-app main at the approved commit.
-
-Candidate checks:
-- the app's existing smoke checks;
-- `FormHarness` opens a preview;
-- `/api/view/form` redirects straight to the api's `/form` with the same query, because the relay is inactive while attestation is off;
-- the api's logs show the app's requests with no caller identity, as today.
+app serves `dfcf7e0d`, **171 commits** behind graffiticode-app main.
+- That includes all of I4 (#186–#192), T2, and 67 files of `packages/core` (+7453/−293).
+- Attestation being off doesn't make those commits behavior-neutral. The release is reviewed like any other: the commit list, core's diff as the app uses it, and its own smoke checks and tests, with the candidate's behavior compared against the serving revision on the app's main paths.
+- With the relay inactive, `/api/view/form` must redirect straight to the api's `/form` with the same query.
 
 Rollback target: `app-rmwu5e93r-8f0952`.
 
-### F1. The attestation PR (gated: merge)
+### I. Inventories (§5), then F1: the attestation PR (gated: merge)
 
-Then three releases, each gated, in this order: **app, then mcp, then console**, lowest user traffic first.
+`"GC_API_ATTESTATION": "on"` in the `env` of `console`, `mcp` and `app` in graffiticode-app's `deploy.json`, with a deploy test that keeps `openapi` off. Then three releases, each gated, in this order: **app, then mcp, then console**. Each flip waits until §5 shows nothing incompatible left that it would reach.
 
-**Candidate checks for each frontend, against its tag.** The fake-api tests in #186–#191 already prove these paths. Here they run against the real api:
+**F-web: candidate checks for app and console** (the `/api/view/*` routes, against the tag, the real api, and the then-serving languages):
 - **Data.**
-  - `GET <tag>/api/view/form?lang=…&id=…` for a known public item redirects to the api's `/form` with `?url=<tag>/api/view/data…`.
-  - `GET <tag>/api/view/data?id=…` returns the same data as the api's direct `/data` for that id.
-  - The api's request log shows the request attested by this frontend's account, installation `graffiticode`.
-- **Generations.** For an item of a language whose `/form` sets `generations` (and L0158's `generation`, if §8.4 keeps L0158 reachable), the relayed data URL carries the same `generation`/`generations`, and the data matches the direct read.
-- **Recompiles.** `POST <tag>/api/view/compile` with a corpus program for L0179 and for L0180 returns `status` 200, attested in the api's log.
+  - `GET <tag>/api/view/form?lang=…&id=…` redirects to the api's `/form` with `?url=<tag>/api/view/data…`.
+  - `GET <tag>/api/view/data?id=…` returns the same data as the api's direct `/data`.
+  - T1 shows a `verified` line with this frontend's `caller`.
+- **Generations.** For each language in §5.2's list whose `/form` sets `generation` or `generations`, the relayed data URL keeps them, and the data matches the direct read.
+- **Recompiles.** `POST <tag>/api/view/compile` with corpus programs for L0179 and L0180 returns `status` 200, with a `verified` line.
 - **Signing.**
   - `POST <tag>/api/view/sign` with a corpus L0176 activity returns a signed request.
   - Policy logs `preview-session` allowed, with a gateway identity and a preview context.
-  - A request over 256 KiB is refused with 413.
+  - An activity over 256 KiB is refused with 413.
 - **Gallery (console only).**
-  - `GET <tag>/api/form/<id>` (the legacy link) redirects to the relay with the console as `?origin=`.
-  - `GET <tag>/api/data/<id>` returns data with `Cache-Control: no-store`, and passes only `id` and `access_token`.
-- **MCP widgets (mcp only), with the verification account (`VERIFY_KEY`, piped):**
-  - `render_item` of an L0179 item returns the native widget;
-  - `render_item` of an L0176 item returns the framed route to `l0176.graffiticode.org/form?source=parent`;
+  - `GET <tag>/api/form/<id>` (legacy) redirects to the relay with the console as `?origin=`.
+  - `GET <tag>/api/data/<id>` returns data with `Cache-Control: no-store`, passing only `id` and `access_token`.
+- **Signed-in browser check at the tag, before promotion** (§6):
+  - an L0179 item loads and recompiles after an edit;
+  - an L0176 item signs;
+  - an item read through a Learnosity connection shows its stored result;
+  - each §5.2 language opens.
+
+**F-mcp: candidate checks for mcp** (tools and the widget bridge, against the tag):
+- **Data:** `create_item` and `get_item` with `VERIFY_KEY`, using the fixed `item_id` harness. T1 shows `verified` lines with `mcp-run@`.
+- **Widgets:**
+  - `render_item` for an L0179 item returns the native widget;
+  - `render_item` for an L0176 item returns the framed route to `l0176.graffiticode.org/form?source=parent`.
+- **Signing:**
   - `sign_preview` with a corpus activity returns a signed result, attested as `mcp-run@`;
   - a free-plan call is signed with no user token;
-  - one `create_item` and poll, using the fixed `item_id` harness.
-- **Signed-in data through a connection.** This needs a user with a connection. The verification account has none, and the canary's saved-read is not available (§8.2).
+  - an oversized activity is refused with 413.
+- **Bridge:** the candidate's widget bundle in the jsdom harness signs through the candidate's `sign_preview` (§6).
 
 **After each promotion:**
 - `release-check`;
-- an api log scan for the frontend's account: in the 30 minutes after the flip, every request that reaches the api from that account carries an identity, and none is refused as `installation-unknown` or with a bad audience;
-- no new 401s, 403s or ERROR lines in the frontend's own logs;
-- after console's promotion, one signed-in console preview in a browser: an L0179 item loads, an edit recompiles, and an L0176 item signs. This is the operator's check, or the owner's;
-- after mcp's promotion, one MCP create and one REST create, as in Stage A, with the fixed harness;
+- §2's per-frontend proof over the first hour: no omissions, coverage, no failures to mint;
+- no new 401s, 403s or ERROR lines in the frontend's logs;
+- after mcp's promotion: one MCP create, one REST create, and the real-host render (§6);
 - the next scheduled canary passes.
 
 ### X. Exit
 
-I4's exit criterion from the boundary plan: the api's logs show every request from console, mcp and app attested, over one scheduled canary cycle plus one business day of traffic. The window is a single log scan, not a timed watch. OpenAPI's requests stay unattested, as expected (§8.3).
+§2's proof for all three frontends, over one canary cycle plus one business day after the last flip; OpenAPI is the only expected `absent` agent.
 
-## 6. Evidence
+## 8. Rollback
 
-Store it in `.gc-deploy/evidence/i4-rollout-<date>/`, one subfolder per step (`P`, `L-<service>`, `F0-app`, `F1-<service>`, `X`), each with a README and `SHA256SUMS`:
-
-- **P:** source commit and tree hashes, build logs, pack file lists, `dist/` hashes, `npm view` read-backs, the tarball comparison.
-- **L and F:** for each release:
-  - the `--plan` output and directory diff since the serving commit;
-  - the release id and receipt path;
-  - candidate check outputs (the commands and their raw outputs);
-  - `release-check --json` before and after;
-  - the rollback target as read at promotion.
-- **F1:** the api log queries and their results; the browser check's notes.
-- **X:** the log scan's query and counts.
-
-Attribution, as before: "Operator verification by Claude (agent), not independent review." Evidence files whose hashes are in a receipt are not edited afterwards. Corrections go in an `ERRATA.md`.
-
-## 7. Rollback
-
-- **A frontend's flip:** roll back to its revision from before the flip (attestation off). Leniency is on, so that's safe at any time before I6. Targets: console `console-rmxi7506x-2a8114`, mcp `mcp-service-rmxi4gvux-2229bd`, app the F0 revision (F0's own target is `app-rmwu5e93r-8f0952`).
+- **A frontend's flip:** roll back to its revision from before the flip (attestation off). Leniency is on, so that's safe at any time before I6. Targets: console's and mcp's T2 revisions, and app's F0 revision.
 - **A language:**
   - While every frontend is off, roll back to the serving revision recorded at its promotion.
-  - Once any frontend is on, first turn that frontend's attestation off (roll it back), then the language. A language back on View 0.6.0 behind an attesting frontend loses `generation`/`generations` (§1).
-- **The publish:** no rollback. Fix forward with a new patch version and a lockfile PR.
-- None of these steps adds a baseline or floor. Each rollback is an ordinary receipt rollback.
+  - Once any frontend is on, first turn that frontend's attestation off (roll it back), then the language.
+- **Telemetry:** T1 and T2 roll back like any release. The baseline and the proof are lost while they're rolled back, so no flip proceeds without them.
+- **The publishes:** no rollback. Fix forward with a new patch version and a lockfile PR.
+- None of these steps adds a baseline or floor.
 
-## 8. Open decisions and residuals
+## 9. Decisions taken (owner, 2026-12-12) and residuals
 
-1. **The pinned TypeScript services and old tagged revisions.**
-   - `l0000`, `l0176` and `l0176r-drive`, and the older tagged revisions of the pinnable `l0000r`, `l0013r`, `l0176r` and `l0185r`, serve Views from before 0.6.1. A tester pinned to one of them, previewing through an attesting console, loses `generation`/`generations`.
-   - **Recommendation:** don't rebuild them. Inventory the active per-user overrides before F1's console flip, and pair this with the gated pin retirement. Accept the degradation only for pins that remain.
-2. **Signed-in connection reads through the relay.** These have no automated production check: the verification account has no connection, and the canary's saved-read needs the canary-window IAM re-grant.
-   - **Recommendation:** the owner's browser check after console's flip, or an approved, time-boxed canary window. Otherwise a waiver.
-3. **OpenAPI is not a registered api caller.** Registry `:2` doesn't list `openapi-run@`, and OpenAPI reaches the api through core (`tasks`, `revise`, `versions`).
-   - With attestation off it sends no identity, which is accepted only while leniency is on. With attestation on before registration, it would be refused.
-   - It stays off in I4. Registering it, in a new registry revision, and turning it on are I6 prerequisites, to be planned separately.
-4. **The legacy basis languages.** `l0001`…`l0173`, including L0158 and its compile generation, are served from outside this monorepo, with their own Views. An earlier owner decision waived the rendered L0158 candidate preview.
-   - **Recommendation:** before F1's console flip, list which of them the console still opens. For each one it does, F1's generations check runs on an item of that language. A language that loses data goes on a list for the console to keep off the relay, as a code change.
-5. **l0176-view's l0000-view range stays `^0.6.0`.** An npm consumer could pair 0.1.2 with 0.6.0. Our language lockfiles pin 0.6.2 (§3's test). External consumers have no such guarantee. Change the range to `^0.6.2` only in a later l0176-view release.
-6. **l0013r serves a branch commit.** `38674eb3` is on `release/l0013-view-v2-on-1fe46cd7`, not on main. Releasing l0013r from main would drop what that branch carries.
-   - Coordinate with whoever owns that branch (C5d's held l0013r work).
-   - Release l0013r last, from main only if main contains that branch's change, or else from a rebased branch with its own approval.
-7. **mcp's lockfile.** `packages/mcp-server` resolves `l0176-view` 0.1.0, which it uses only for the native fallback. L0176 is framed from `l0176r`, so I4 doesn't need an mcp dependency bump. A later graffiticode-app PR can bump it.
-8. **API capacity.** Each frontend instance mints one identity token and reuses it for 10 minutes (core `lib/api-identity.ts`, `TOKEN_TTL_MS`), and the api verifies it on each request. No meaningful load change is expected. F1's log scan records latency for the relayed paths.
+1. **Pins:** inventory before any affected flip; no silent generation loss; incompatible pins are resolved by separately approved retirement or compatibility work (§5.1).
+2. **Connection reads:** a signed-in browser check against the staged candidate before promotion; no waiver. A canary window is the alternative, and needs its own approval (§6).
+3. **OpenAPI stays off during I4.** It calls the api directly through core (`tasks`, `revise`, `versions`), and registry `:2` doesn't list `openapi-run@`. With attestation on before registration, its requests would be refused. Registering it and turning on its attestation are explicit I6 prerequisites. T2 still covers it, so its traffic can be measured.
+4. **Legacy languages:** inventory what's reachable and test the actual rendering paths, L0158 included; fix incompatibilities before the flip (§5.2).
+5. **L0013 provenance:** main contains the branch change (`37a130e7`; same `languages/l0013` tree). The shared-kernel differences are still reviewed before release (§4.1).
+6. **l0176-view requires `^0.6.2`** before it is published, from reviewed, pinned source (§3).
+7. **The app catch-up is a normal release** with a review of everything it accumulates (§7 F0).
 
-## 9. Not in this plan
+Residuals:
+- **mcp's lockfile:** `packages/mcp-server` resolves `l0176-view` 0.1.0 for its native fallback only. L0176 is framed from `l0176r`, so I4 needs no mcp dependency change. A later graffiticode-app PR can bump it.
+- **Load:** each frontend instance mints one identity token and reuses it for 10 minutes (`TOKEN_TTL_MS`), and the api verifies it on each request. T1's volume, and the latency of the relayed paths, are recorded in the baseline and in the proof.
+
+## 10. Not in this plan
 
 - I6: leniency removal, `removeEnv`/`forbiddenEnv` for api, Policy and auth, and backfill.
-- OpenAPI's registration (§8.3).
+- OpenAPI's registration and attestation.
 - Registry `:3`/`:4`.
-- Pin retirement.
+- Pin retirement itself (§5.1 only identifies what needs it).
 - The l0176r floor and I7.
 - D-4 activation and the §5b probes.
 - The worker and `SAVE_HEADS`.
