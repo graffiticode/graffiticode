@@ -87,7 +87,9 @@ const actInstallation = act => (act && typeof act === "object" && act.installati
 // Startup: the registry, its leniency (common's identityLeniency throws on
 // leniency with a second installation), and the verifier. Throws to refuse
 // to start.
-export const buildInstallationIdentity = ({ registry, env = process.env, verifyIdToken, log = line => console.warn(line) }) => {
+// `telemetry(req, found)`, if given, records each admitted request's outcome
+// (identity-telemetry.js); refusals never reach it.
+export const buildInstallationIdentity = ({ registry, env = process.env, verifyIdToken, log = line => console.warn(line), telemetry = null }) => {
   const lenient = registry.unconfigured === true ? true : identityLeniency(registry, env);
   if (typeof verifyIdToken !== "function") throw new Error("buildInstallationIdentity needs verifyIdToken");
   const identify = createCallerIdentity({
@@ -118,6 +120,7 @@ export const buildInstallationIdentity = ({ registry, env = process.env, verifyI
       found = { installation: caller.installation, identity: "verified", lenient, email: caller.email };
     }
     req.installation = found;
+    if (telemetry) telemetry(req, found);
     return context.run(found, next);
   };
   // After the user token is verified (routes/auth.js): its act-as claim must
