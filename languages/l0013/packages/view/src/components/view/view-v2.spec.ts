@@ -31,10 +31,11 @@ type Reply = { json: unknown } | { throws: Error };
 
 // Mounts the View with `?id=…&origin=…` (each optional) and a /data that answers `reply` when
 // `release()` is called (immediately unless `hold`).
-async function open(reply: Reply, opts: { id?: string | null; origin?: string | null; hold?: boolean } = {}) {
+async function open(reply: Reply, opts: { id?: string | null; origin?: string | null; hold?: boolean; url?: string } = {}) {
   const q = new URLSearchParams();
   if (opts.id !== null) q.set("id", opts.id ?? "task-1");
   if (opts.origin !== null) q.set("origin", opts.origin ?? ORIGIN);
+  if (opts.url !== undefined) q.set("url", opts.url);
   window.history.replaceState({}, "", `/form?${q}`);
   const posted: { message: any; origin: string }[] = [];
   vi.spyOn(window.parent, "postMessage").mockImplementation(((message: any, origin: string) => {
@@ -154,3 +155,65 @@ describe("L0013 View: the running scrape", () => {
     expect(el.querySelector("img")?.getAttribute("src")).toBe(SNAP.url);
   });
 });
+
+// Installation boundary I4: L0013 applies the shared View's relay rule (l0000-view's
+// dataSourceFor), and still loads exactly once, with GET, and never recompiles.
+describe("L0013 View: where it loads (the attesting relay)", () => {
+  // jsdom runs on localhost, so apiUrl() is the local api, as in development.
+  const API = "http://localhost:3100";
+  const RELAY = `${ORIGIN}/api/view/data`;
+  const only = (fetchSpy: ReturnType<typeof vi.fn>) => {
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchSpy.mock.calls[0] as unknown as [string, RequestInit | undefined];
+    expect(init?.method ?? "GET").toBe("GET");
+    expect(init?.body).toBeUndefined();
+    const u = new URL(url);
+    return { base: `${u.origin}${u.pathname}`, query: Object.fromEntries(u.searchParams) };
+  };
+
+  it("a relay ?url= on the origin is fetched once, at the relay, with the generations kept", async () => {
+    const { fetchSpy, messages } = await open(ok(SNAP), { url: `${RELAY}?id=task-1&generation=g1&generations=g1,g2` });
+    expect(only(fetchSpy)).toEqual({ base: RELAY, query: { id: "task-1", generation: "g1", generations: "g1,g2" } });
+    expect(messages().filter((m) => m.type === "data-updated")).toHaveLength(1);
+  });
+
+  it("the api's own /data ?url= keeps its generations, at the api (a change from before, with attestation off too)", async () => {
+    const { fetchSpy } = await open(ok(SNAP), { url: `${API}/data?id=task-1&generations=g3` });
+    expect(only(fetchSpy)).toEqual({ base: `${API}/data`, query: { id: "task-1", generations: "g3" } });
+  });
+
+  it.each([
+    ["the wrong id", `${RELAY}?id=task-2&generation=g1`],
+    ["a foreign origin", `https://evil.example/api/view/data?id=task-1&generation=g1`],
+    ["plain HTTP", `http://console.example/api/view/data?id=task-1&generation=g1`],
+    ["a connection", `${RELAY}?id=task-1&connection=conn-1&generation=g1`],
+    ["the wrong path", `${ORIGIN}/api/view/other?id=task-1&generation=g1`],
+    ["an unparseable url", "not a url"],
+  ])("a relay ?url= with %s is fetched once at the api's /data, with nothing from it", async (_label, url) => {
+    const { fetchSpy } = await open(ok(SNAP), { url });
+    expect(only(fetchSpy)).toEqual({ base: `${API}/data`, query: { id: "task-1" } });
+  });
+
+  it("with no ?url=, it is fetched once at the api's /data, as before", async () => {
+    const { fetchSpy } = await open(ok(SNAP));
+    expect(only(fetchSpy)).toEqual({ base: `${API}/data`, query: { id: "task-1" } });
+  });
+
+  it("a relay load carries the user's token, as the api load does, and nothing else", async () => {
+    const q = new URLSearchParams({ id: "task-1", origin: ORIGIN, access_token: "user-token", url: `${RELAY}?id=task-1` });
+    window.history.replaceState({}, "", `/form?${q}`);
+    vi.spyOn(window.parent, "postMessage").mockImplementation((() => {}) as any);
+    const fetchSpy = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ status: "success", data: SNAP }) }));
+    vi.stubGlobal("fetch", fetchSpy as any);
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    root = createRoot(el);
+    act(() => { root!.render(createElement(View, { Form })); });
+    await flush();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchSpy.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(`${RELAY}?id=task-1`);
+    expect(init.headers).toEqual({ Authorization: "user-token" });
+  });
+});
+
