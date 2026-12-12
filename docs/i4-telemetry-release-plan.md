@@ -42,7 +42,7 @@ mcp's source hash differs because its profile is pinned at a different ref (`215
    - `GET <tag>/data?id=<public task>` with `User-Agent: graffiticode-app-console/check` and no identity gives one `absent` line, with `route: "data"`, `agent: "console"` and `origin: "none"`.
    - The same request with `Origin: https://console.graffiticode.org.example.com` and a free-text User-Agent gives `agent: "unknown"` and `origin: "unknown"`.
    - Neither line contains the task id, the query or header text. Lines are read by `labels.gc-release` / revision name.
-3. The verified outcome: a request with a registered frontend identity can't be made from here, since minting `console-run@` tokens needs IAM that isn't granted. It is shown after T2 (below), from real frontend traffic.
+3. The `verified` outcome isn't checked in T. A request with a registered frontend identity can't be made from here, since minting `console-run@` tokens needs IAM that isn't granted, and T2 keeps attestation off, so no frontend sends one either. Verified lines first appear at F1, when a frontend turns attestation on. T checks only `absent` lines and their labels.
 4. No change elsewhere:
    - refusals as before (an unregistered identity gets 401, with its existing `refused` line);
    - the command-wake queue is empty;
@@ -70,7 +70,7 @@ T2 is graffiticode-app#194. Every server-side api call sends `User-Agent: graffi
 
 **Candidate checks (each, at its tag):**
 - The deploy CLI's smoke and verify module (`verify/console.mjs`, `verify/mcp.mjs`, `verify/openapi.mjs`).
-- **The agent reaches the api:** an action at the tag that makes a server-side api call gives `installation-identity` `absent` lines with `agent` equal to the service. Console: an item page's data load. mcp: `get_item` with the verify key. openapi: `GET /v1/tasks/<id>` with the verify key.
+- **The agent reaches the api:** an action at the tag that makes a server-side api call gives `installation-identity` `absent` lines with `agent` equal to the service. Console: an item page's data load. mcp: `get_item` with the verify key. openapi: `GET /v1/items/<id>/src` with the verify key, for an existing ready item of the verification account (its id is recorded in the evidence README before staging). That route reads the item's task from the api (`getTask`). openapi has no `/v1/tasks` route.
 - **Unchanged behavior:**
   - console `/api/view/form?…` redirects straight to the api's `/form` with the same query (the relay is inactive while attestation is off; #191);
   - mcp `render_item` for L0179 returns its widget, and for L0176 its framed route;
@@ -99,7 +99,11 @@ app serves `dfcf7e0d`: **173 commits** (55 first-parent merges) behind. Its `dep
 
 **Candidate checks at the tag, compared with the serving revision on the same inputs:**
 - Smoke `/` and `/sign-in` 200, `/api/health` 200.
-- **The form relay with attestation off:** `GET <tag>/api/view/form?lang=0179&id=<public item>` redirects (302) to `https://api.graffiticode.org/form?…` with the same query, and the serving revision does the same.
+- **The form page: an old path against a new one.** The serving app (`dfcf7e0d`) has no `/api/view/form`. Its `FormHarness` frames the api's `/form?…` directly. The candidate frames `<tag>/api/view/form?…`, which with attestation off redirects (302) to the api's `/form` with the same query. So the check compares outcomes, not endpoint responses:
+  - for the same public L0179 item, open `/form/<id>` at the serving app and at the tag;
+  - the candidate's `/api/view/form` request answers 302, with a `Location` equal to the serving page's iframe `src`;
+  - the frame's final URL and its rendered form are the same in both;
+  - neither frame sends a request to `/api/view/data`, `/compile` or `/sign`.
 - **The data relay while off:** `GET <tag>/api/view/data?id=<public task>` passes the request to the api's `/data` with no identity (`core/lib/attested-view.ts`: "called while off they pass the request on with no identity"). It returns the same data as the api's direct `/data`, with one `absent` line with `agent: "app"`. Compile and sign aren't exercised at F0: the browser never reaches them while off.
 - **The app's main paths:** home, sign-in page, and a form page `/form/<id>` for a public L0179 item load, with the same HTML structure and status as serving. The browser check is signed out; a signed-in app check isn't part of F0.
 - **Telemetry:** the form page's server-side api calls give `absent` lines with `agent: "app"`.

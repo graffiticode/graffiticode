@@ -1,6 +1,6 @@
 # I4 language releases: View 0.6.2 and the relay rule, from `8c0383e6`
 
-Status (2026-12-12): **plan only.** Each wave needs its own approval. No override write, connection setup or grant is part of any release. Attestation stays off. This is step L of [the I4 rollout plan](i4-rollout-plan.md).
+Status (2026-12-12): **plan only.** Each wave needs its own approval. Each wave's override writes (`set` and `clear` for the tester) are approved with that wave, and need the tester's verified UID first. No connection setup or grant is part of any release. Attestation stays off. This is step L of [the I4 rollout plan](i4-rollout-plan.md).
 
 All 19 Rust language services release from graffiticode `8c0383e6`, the merge of #623. That commit carries the following.
 - **#622:** every language's View at `@graffiticode/l0000-view` `^0.6.2`. That package was published 2026-12-12 and read back. It brings the exported relay rule (`dataSourceFor`). L0013's View loads through that rule.
@@ -50,8 +50,10 @@ The three larger diffs:
 - **l0000r** has been behind since C7 (`340bfe7f`).
   - **View package (+836/−43):** this is View 0.6.0 → 0.6.2: v2 status (#559), the relay rule (#584, #586, #620), and generation reasons (#526).
   - **Kernel (+465/−12):** I3p's preview context (#572) is forwarded to Policy's `/v1/preview-session` only when a system session is permitted. L0000 has no protected functions, so this path isn't used. The kernel diff also includes the failure-table entries and tests.
-- **l0176r:** its View's `sign.ts`, `parent-fed.tsx` and tests carry I4/I6's relay signing (#586, #588). The rest is the #622 bump and #623's build-only types. Signing goes through the relay only when a relay URL is issued, which never happens while attestation is off.
-- **l0013r:** #611 (View v2, already serving from its branch) and #622 (`dataSourceFor`). The kernel diff is W1/M1's failure table, `policy_client.rs`, `exec.rs` and `server/lib.rs`: I3p's preview context, as above. L0013 uses system signing, so here the context is forwarded, which l0176r already does in production. The only config change is the egress allow-list entry #543 added for L0187 previews.
+- **l0176r:** its View's `sign.ts`, `parent-fed.tsx` and tests carry I4/I6's relay signing (#586, #588). The rest is the #622 bump and #623's build-only types. Two new signing paths, and they don't share one switch:
+  - **The host relay** (`signRelayFor`): used only when the page's `?url=` is a host's `/api/view/data` for the same id. No frontend issues one while attestation is off.
+  - **The parent bridge** (`parentSignerFor`): used whenever the page is `/form?source=parent` with a parent window at a well-formed `?origin=`. **This doesn't depend on the attestation flag.** The MCP widget frames L0176 this way today. With the candidate, the Form sends `preview-sign` to the widget; the serving widget (mcp `7c1db1b3`, which includes graffiticode-app#188) calls `sign_preview` and answers `preview-signed`. If no usable answer arrives within 15 seconds, the Form falls back to signing at the api's `/preview/sign`, as the serving Form does now.
+- **l0013r:** #611 (View v2, already serving from its branch) and #622 (`dataSourceFor`). The kernel diff is W1/M1's failure table, `policy_client.rs`, `exec.rs` and `server/lib.rs`: I3p's preview context, as above. L0013 doesn't use system preview signing, so that path isn't reached. Its protected function is `snap`, which uploads a thumbnail through the Broker (`gcs.put-thumbnail`). The only config change is the egress allow-list entry #543 added for L0187 previews.
 
 ## Offline plans (`--plan` at `8c0383e6`, clean, after `npm ci`)
 
@@ -92,33 +94,45 @@ Every release avoids the :23 canary runs (±15 min). Peer sessions are told befo
 
 ## Candidate checks (at each tag, before promotion)
 
-For every service:
-1. The CLI's checks: build tests (cargo and the language's npm tests), `requires`, baselines, and smoke (`/` and `/lexicon.json` 200).
-2. **Compile parity:** compile the language's corpus sample (up to 20 public tasks from the language's own corpus, listed by id in the wave's evidence README) with `POST <tag>/compile` and `POST <serving>/compile`, using the same `{code, data}`. The responses must be byte-identical.
-3. **The served View is 0.6.2:**
-   - `GET <tag>/form?…` returns a bundle that differs from the serving one, and that bundle contains the `dataSourceFor` relay-rule strings (`generations`, the relay path check).
-   - The serving bundle doesn't contain them.
-4. **The form at the tag, in a browser:** a public item, opened through the api's `/form` with the tag's base URL, isn't possible without an override. So the check opens `<tag>/form?id=<public task>&url=https://api.graffiticode.org/data`, signed out.
-   - The View loads its data from the api's `/data`; there is no relay origin while attestation is off.
-   - It renders the same as serving, with no console errors.
+These are the merged rollout plan's L-a to L-e (§7 L, §6). **All of them gate promotion**, including the ones that need an override. No language is promoted until they pass, so **no wave can start before the tester's verified UID is recorded and that wave's override writes are approved.** That doesn't change for any wave. Connection reads aren't an L check: they belong to F-web, which runs without an override, against the languages then serving (§6).
 
-Per service:
-- **l0013r:**
-  - one public thumbnail render at the tag, compared byte-for-byte with serving;
-  - the egress proxy allows an `l0187.graffiticode.org` fetch from the tag;
-  - a View with `generation`/`generations` in its `url` sends them on the `/data` GET.
-- **l0176r:**
-  - an unsigned preview (`init` through the system session) at the tag returns the same item JSON as serving;
-  - no `/preview/sign` call while attestation is off.
-- **l0000r:** none beyond the above.
+**Direct checks (no override):**
+- **L-a. The bundle is the new View.** The tag's `/form` scripts contain `/api/view/data` and `/api/view/compile`; for L0013 they contain its `dataSourceFor` use, and for `l0176r` also `signRelayFor` and `parentSignerFor`. The serving bundle has none of them. The matched strings and the asset hashes go in the evidence.
+- **L-c (direct). Compile parity, pure programs only.**
+  - `POST <tag>/compile` and `POST <serving>/compile`, each with the same `{code, data}` for up to 20 corpus programs per language, listed by id in the wave's evidence README. The two answers must be byte-identical, and `status` is 200.
+  - Only programs that call no protected function: no L0013 `snap`, no L0176 call through a connection. A pure program writes nothing.
+  - **L0176's direct compile is not a system preview.** A direct `POST <tag>/compile` of `init` with no connection comes back **unsigned**, because L0176 signs a no-connection compile only for a verified api identity (gateway-only). The check expects unsigned at both the tag and serving. The signed system preview goes through the api's `/preview/sign`, which reaches the serving l0176r, not the tag. So the candidate's signed preview is L-e's, through the override.
+- **A valid candidate View URL.** `dataSourceFor` and `dataGenerationsFor` accept `?url=` only when it is the api's `/data` for **the same id** as the page's `?id=`; anything else is ignored. So the direct form check opens
+  `<tag>/form?id=<T>&url=<encodeURIComponent("https://api.graffiticode.org/data?id=<T>&generation=<g>")>`,
+  where the inner id `<T>` matches the page's id and `<g>` is the generation the api's `/form` would set for that language (`COMPILE_GENERATION_LNNNN`; L0013: `c5d-1`). The browser log must show the View's single `GET https://api.graffiticode.org/data?id=<T>&generation=<g>`. A second run with a mismatched inner id must show the generation **not** forwarded, which proves the rule is exercised and not just bypassed.
+- **L-d.** The CLI's checks: build tests, `requires`, baselines, smoke (`/`, `/lexicon.json`).
 
-**Override-based checks:** a signed-in browser path through the api to the tag, and L0176's connection read through #619 §9.11's artifact. These need a per-user override for **the tester's verified UID**, so none run until that UID is recorded and each override write is approved. The releases don't depend on them. These checks are the I4 rollout plan's L-step evidence, and they run against the live revision once the tester exists.
+**Through the api, with an override for the tester** (`lang-overrides.js set --uid <tester> --lang NNNN --url <tag>`; each `set`/`clear` approved with its wave):
+- **L-b. Data.** Signed in as the tester in the serving console (attestation off), a preview of a public item in that language loads from the api's `/data`, with `generations` when the api's `/form` sets it. Compared with the serving revision on the same item.
+- **L-c (override). Recompile.** An edit in the preview recompiles through the api. L0013 makes exactly one fetch and no `POST`.
+- **L-e. L0176 signing** (l0176r only): a preview of a corpus L0176 item signs at the api (`/preview/sign`), Policy logs `preview-session` allowed, and there are no new refusals.
+
+**l0176r: the parent-fed path, with attestation off.** `source=parent` turns on the new signing bridge whatever the flag is, so it's checked directly against the candidate's Form. This runs in the mcp-server jsdom harness (`packages/mcp-server/tests/widget-frame-sign.test.ts`), with the **serving** widget renderer as the parent. The frame is `<tag>/form?source=parent&origin=<harness origin>`, and the widget's `sign_preview` is the serving mcp's real tool, called with `VERIFY_KEY` (piped).
+  - **The bridge:** the Form sends one `preview-sign { nonce, activity }` to the parent at exactly `?origin=` and accepts only the matching `preview-signed`. It renders the signed request and makes no `/preview/sign` request of its own.
+  - **The fallback:** a parent that doesn't answer. After 15 seconds the Form signs at the api's `/preview/sign`, and the answer is compared with the serving Form's direct sign for the same activity (the same request with leniency on). A malformed answer, or one from another origin or nonce, is ignored and also falls back.
+  - **A real host:** after promotion, one L0176 `render_item` in an MCP host, recorded with whether its signing went through the bridge.
+
+**l0013r: the capture check, separately approved.** A direct `snap` compile can upload a thumbnail, so it isn't part of compile parity or any read-only check. It needs its own approval, stating:
+  - one disposable L0013 item created for the check, with its id;
+  - one `snap` compile at the tag, bounded to one capture;
+  - the exact object it writes (the bucket and path the Broker's `gcs.put-thumbnail` gives that item);
+  - what's recorded: the PNG's hash, compared with the serving revision's capture of the same item if that is also approved;
+  - cleanup: the object stays or is removed as that approval says.
+
+  - the egress change (the `l0187.graffiticode.org` allow entry) is reached only by a capture of an L0187 form. If it is to be checked before promotion, the same approval names a second bounded capture of an L0187 item; otherwise it is recorded as unverified at the candidate.
 
 **After each promotion:**
+- clear the override, and record the `clear` output;
 - `release-check <service>`;
-- one api compile of a public task in that language, reaching the new revision;
+- one api compile of a pure public program in that language;
 - no ERROR lines in 10 minutes;
-- the next scheduled canary passes (for l0176r and l0013r, the canary's Learnosity and thumbnail paths).
+- one live console preview of that language's item;
+- the next scheduled canary passes.
 
 ## Not in this plan
 
