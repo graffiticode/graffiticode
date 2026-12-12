@@ -7,7 +7,7 @@ Status (2026-12-12): **plan only.** Each release below needs its own approval. N
 | Release | Repo, commit | Serving now (100%) | Serving commit | Rollback target |
 |---|---|---|---|---|
 | T1 api | graffiticode `8c0383e6` | `api-rmxjr5cwn-76b26e` | `95878386` | `api-rmxjr5cwn-76b26e` |
-| T2 console | graffiticode-app `90b050fa` | `console-rmxi7506x-2a8114` | `ce38fed2` | `console-rmxi7506x-2a8114` |
+| ~~T2 console~~ **superseded** | see below | `console-rmxi7506x-2a8114` | `ce38fed2` | `console-rmxi7506x-2a8114` |
 | T2 mcp | graffiticode-app `90b050fa` | `mcp-service-rmxi4gvux-2229bd` | `7c1db1b3` | `mcp-service-rmxi4gvux-2229bd` |
 | T2 openapi | graffiticode-app `90b050fa` | `openapi-service-rmxi4scf3-c50a67` | `7c1db1b3` | `openapi-service-rmxi4scf3-c50a67` |
 | F0 app (catch-up, carries T2) | graffiticode-app `90b050fa` | `app-rmwu5e93r-8f0952` | `dfcf7e0d` | `app-rmwu5e93r-8f0952` |
@@ -21,7 +21,7 @@ Offline `--plan` output, from clean detached checkouts of the pinned commits aft
 | Service | sourceHash | files | configHash |
 |---|---|---|---|
 | api | `ac524bc951c3…` | 819 | `a7b81137f028…` |
-| console | `92e428804f3f…` | 1094 | `eb43ae75ba52…` |
+| ~~console~~ (superseded) | ~~`92e428804f3f…`~~ | ~~1094~~ | ~~`eb43ae75ba52…`~~ |
 | mcp | `4c39427065ca…` | 1094 | `bf8ed838badb…` |
 | app | `92e428804f3f…` | 1094 | `5c33557c2e61…` |
 | openapi | `92e428804f3f…` | 1094 | `2a72ff5622a2…` |
@@ -62,11 +62,20 @@ T2 is graffiticode-app#194. Every server-side api call sends `User-Agent: graffi
 
 | Service | Also carries since its serving commit | Config change |
 |---|---|---|
-| console | nothing else (`ce38fed2..90b050fa` is #194 alone) | none |
+| console | **superseded:** released from `54e62866` under graffiticode-app-1c's plan (below) | — |
 | mcp | two merges console already serves: `no-mark-on-view` and `unmarked-first-class` (core `items.ts`/`marks.ts`, console lib; 23 files, −600 net) | none since `7c1db1b3` |
 | openapi | the same two merges | none since `7c1db1b3` |
 
-**Order:** T1 first, so every T2 release is observable; then console, mcp, openapi, one at a time.
+**Console is superseded (owner decision, 2026-12-12, option A).** Console's T2 release is one release from graffiticode-app `54e62866`, carrying #194 (T2) and #195 (the `sendWrite` version-2 client, with `NONBLOCKING_WRITES` unset), under graffiticode-app-1c's plan: `.gc-deploy/evidence/console-sendwrite-v2/release-plan.md`.
+- Its offline plan has configHash `eb43ae75…`, the same as this plan's console row had, with sourceHash `00b6b321…` (1096 files).
+- Its candidate checks include this plan's T2 console checks.
+- `GC_API_ATTESTATION` and `NONBLOCKING_WRITES` stay unset and are read back at the tag.
+- Rollback target: `console-rmxi7506x-2a8114`.
+- It proceeds only after T1 is live and verified.
+
+This plan keeps mcp, openapi and app at `90b050fa`.
+
+**Order:** T1 first, so every T2 release is observable; then console (the superseding release), mcp and openapi, one at a time.
 
 **Candidate checks (each, at its tag):**
 - The deploy CLI's smoke and verify module (`verify/console.mjs`, `verify/mcp.mjs`, `verify/openapi.mjs`).
