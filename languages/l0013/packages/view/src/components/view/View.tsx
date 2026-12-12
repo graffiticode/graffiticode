@@ -21,11 +21,17 @@
 //                                     returned (never before it: L0013 has no empty model to
 //                                     report while it scrapes).
 //
+// Where it loads (installation boundary I4): the shared View's own rule, `dataSourceFor` from
+// @graffiticode/l0000-view, so L0013 accepts exactly the relay the shared View accepts. When the
+// api's /form names the host's attesting relay as `?url=` (on the `?origin=` host, for this id,
+// with no connection, over https), the one load goes there; otherwise it goes to the api's /data,
+// as before. Either way it carries `generation`/`generations` when that `?url=` names them.
+//
 // L0013 is read-only: there are no edits, so no `update-result`. Deliberately not adopted from
 // the shared View: Retry and the expiry refresh. Each would GET /data again, and for L0013 a load
 // can start another scrape; whether to add them is a separate decision.
 import { useEffect, useState } from "react";
-import type { FormComponent, CompileError } from "@graffiticode/l0000-view";
+import { dataSourceFor, type FormComponent, type CompileError } from "@graffiticode/l0000-view";
 
 // The shared View's blocking rule: only `warning` and `info` don't block, and a diagnostic with no
 // severity does. The source of truth is `isBlocking` in graffiticode-app's
@@ -69,7 +75,13 @@ export const View = ({ Form }: { Form: FormComponent }) => {
     };
     (async () => {
       try {
-        const resp = await fetch(`${apiUrl()}/data?id=${encodeURIComponent(id)}`, {
+        // L0013 has no connection, so a relay URL that names one is refused (dataSourceFor).
+        const source = dataSourceFor(window.location.search, id, { origin });
+        const query = new URLSearchParams({ id });
+        if (source.generation) query.set("generation", source.generation);
+        if (source.generations) query.set("generations", source.generations);
+        const base = source.endpoint ?? `${apiUrl()}/data`;
+        const resp = await fetch(`${base}?${query}`, {
           headers: { Authorization: accessToken || "" },
         });
         const env = await resp.json();
