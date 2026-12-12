@@ -1,6 +1,6 @@
 # D-4 wake rollout plan
 
-Status: **draft for review.** Drafting is approved (2026-12-11). Every infrastructure change, release and activation step below needs its own approval, and each is coordinated with the boundary session before it runs.
+Status: **done.** D-4 is enabled and verified on `api-rmxjr5cwn-76b26e` (95878386), accepted by the owner 2026-12-12 after reviewing §5b's evidence. The closeout record is §9. The plan below is kept as it was approved, apart from the corrections §9 lists. Every infrastructure change, release and activation step in it needed its own approval, and each was coordinated with the boundary session before it ran.
 
 This plan turns on D-4's wake delivery, as decided in [m1-w6-service-worker-design.md §7](m1-w6-service-worker-design.md): an authenticated request through Cloud Tasks. Then it turns on `NONBLOCKING_COMMANDS`. The code is already in production, inert: the api serves `api-rmxjehe6u-7b7527` (eefb67d0), which contains the wake code (#602, a7a1554e). Policy serves `policy-rmxj59qp5-bae77c` (e15f7880), at or above D-4-code.
 
@@ -28,7 +28,7 @@ In `packages/api/src/commands/wake-tasks.js`, `app.js` and `routes/command.js`:
   - The soft stop is at 210 s and the hard stop at 270 s. The task's `dispatchDeadline` is 300 s, the api's request timeout.
 - **One owner.** Lease fencing makes a duplicate delivery, a retried task and a racing sweep end with exactly one owner.
 - **Status reads.** `GET /command/:id` works for any command with the version header left out (version 1).
-- **Who sends version 2 today:** no production caller. Only tests send `X-Graffiticode-Command-Version: 2`. `sendWrite` stays on version 1 until D-4 is enabled and verified (design §8). So at activation, the verification account is the only source of version-2 commands.
+- **Who sends version 2 today:** no production caller. Only tests send `X-Graffiticode-Command-Version: 2`. `sendWrite` stays on version 1 until D-4 is enabled and verified (design §8). So at activation, §5b's own saves are the only source of version-2 commands.
 
 ## 2. Production state today (read 2026-12-11, read only)
 
@@ -114,7 +114,7 @@ Each case gets its expected status, and the api's log line (`command-wake`) or i
 
 ### 5b. Enqueue, duplicate delivery and the sweep fallback (at activation, §6)
 
-Everything is done with the verification account, on L0176, through its canary connection pattern, one command per case.
+The saves are done as the canary account, through its own sandbox connection, on L0176, one command per case, with disposable saves. The verification account does the MCP and REST creates in case 5. (Corrected 2026-12-12; see §9.)
 
 **Who owned it.** The sweeper keeps running every minute, and pausing the queue doesn't pause it. So every case first identifies the command's actual owner from evidence, never from timing:
 - Policy's record gives the final generation, and `dispatch.claimedAt`.
@@ -143,12 +143,12 @@ A case the sweep won is **inconclusive** for wake delivery. It's repeated with a
    - A task created by hand with the same name (derived from `(commandId, generation)`) is refused (`ALREADY_EXISTS`).
    - The same key submitted again finds the command settled, or pending under a live owner, and enqueues nothing.
 3. **Duplicate delivery** (conclusive only when a wake wins):
-   - The queue is paused, and a version-2 submission enqueues its task, naming generation 1.
+   - The queue is paused, and a version-2 submission enqueues its task, naming generation 1. The task must be seen waiting (listed, not dispatched) before the case counts as having the planned shape: a pause doesn't apply at once (§7).
    - The operator adds a second task, with a different name and the same `{commandId, generation: 1}`, then resumes the queue at once, to keep the window for a sweep short.
    - **Conclusive:** exactly one `command-wake` is `ran` at generation 2, and the other is `skipped` (lease refused).
    - **Inconclusive:** the sweep recovered it, and both wakes are `skipped`. Then the case is retried with a fresh key, as above.
 4. **Sweep fallback** (the sweep must win):
-   - With `command-wake` paused, a version-2 submission still answers 202, and its task waits.
+   - With `command-wake` paused, a version-2 submission still answers 202, and its task waits. As in case 3, the task is seen waiting; the pause's state alone doesn't show it has applied.
    - **Conclusive:** the sweep's `recovered at generation 2` line names the final generation, and the command completes.
    - On resume, the waiting task is delivered and answered 200 `skipped`: it names generation 1, which the takeover has passed.
    - The queue is resumed before the step ends, whatever the outcome.
@@ -168,11 +168,15 @@ It is released pinned, and §5b runs against it. Version 2 is then accepted from
 
 Each step is checked with the boundary session and approved before it runs, as for any production change.
 
-- **Fastest safe stop: pause the queue** (`gcloud tasks queues pause`).
-  - Submissions still answer 202, and tasks wait.
-  - The sweeper runs every due command within about a minute.
-  - It's slower, but correct, and fully reversible by resuming.
-  - It changes no code, no config and no IAM.
+- **Pausing the queue pauses dispatch. It doesn't stop execution** (`gcloud tasks queues pause`).
+  - What it does: Cloud Tasks stops dispatching the queue's tasks until it is resumed, and tasks can still be added ([pause reference](https://docs.cloud.google.com/tasks/docs/reference/rest/v2/projects.locations.queues/pause)). Submissions still answer 202, and their tasks wait.
+  - What it doesn't do:
+    - It doesn't stop work in flight: a wake already delivered runs its turn.
+    - It doesn't stop the sweeper, which runs every due command within about a minute, paused or not.
+    - To stop new version-2 work, turn the flag off (below).
+  - It isn't immediate. In §5b's tests (2026-12-12), a task created about 4 s after the queue read back `PAUSED` was still dispatched. After a resume, the waiting tasks were delivered about 10 s later. The reference states no propagation time, and these are observations, not bounds. Reading the state back doesn't show the pause has applied: a task added afterwards must be seen waiting.
+  - It's correct whenever it applies. Lease fencing gives one owner whether a task is delivered before or after the pause takes effect.
+  - It changes no code, no config and no IAM, and resuming reverses it, with the same kind of delay.
 - **Settings aren't removed by leaving them out.** The deploy tool applies `env` with `--update-env-vars`, which keeps every variable it isn't given (`packages/deploy/src/config.js`). So a forward release removes a setting only by naming it: the setting's value, or the name in `removeEnv`. After every recovery release, the **serving revision's** environment is read back and recorded.
 - **Turn version 2 off, two valid paths:**
   - **Roll traffic back to the retained stage-1 revision,** the rollback target from §6. It never had the flag, and it has `WAKE_*`.
@@ -206,3 +210,27 @@ Each step is checked with the boundary session and approved before it runs, as f
 7. The record of §5b's evidence, after which D-4 counts as enabled and verified. `sendWrite`'s move to version 2 is its own PR.
 
 The 8.8 s authorize-execution observation stays open and separate. #606 and #607 are separate work.
+
+## 9. Closeout (2026-12-12)
+
+**Outcome.** D-4 is enabled and verified on `api-rmxjr5cwn-76b26e` (95878386, `NONBLOCKING_COMMANDS=on`, the `D-4-wake` floor). The owner accepted it after independently checking every §5b attempt: one Broker claim, the expected owner and generation, and unchanged replay activity. Exactly one `questions` dispatch and one `items` dispatch each time, and every command completed. The stage-1 revision `api-rmxjmz3ov-178535` remains the rollback target.
+
+**§5b results** (16:49–17:08Z, the operator's evidence store, `d4-wake/s5b`):
+
+| Case | Attempts | Result |
+|---|---|---|
+| 1. Enqueue and delivery | 1 | The wake won: enqueued at generation 1, one dispatch answered 200, ran at generation 2. |
+| 2. Duplicate enqueue | – | A same-name task refused `ALREADY_EXISTS`. The same key returned the settled command, and nothing more was enqueued. |
+| 3. Duplicate delivery | 2 | Conclusive. One wake ran at generation 2; the other was skipped (`stale-generation`). |
+| 4. Sweep fallback | 1 | The sweep won: recovered at generation 2. The waiting task, delivered after the resume, answered 200 `skipped`. |
+| 5. Synchronous callers | – | A version-1 save ran inline and answered 200 `completed`. One MCP create and one REST create reached ready. |
+
+Intent-to-enqueue latency was 254–621 ms, and the whole submission took 956–1391 ms. Both were recorded with no gate (case 1).
+
+**Identity correction.** The plan, and the first §5b approval, named the verification account with the canary connection pattern. The sandbox canary connection belongs to the canary account, and the verification account owns no connection, so its saves through that connection would have been refused. Before anything ran, the owner corrected the approval: the saves, the version-1 comparison included, run as the canary account through its own sandbox connection, and the verification account does the MCP and REST creates. §1 and §5b above are corrected to match.
+
+**Deviations:**
+- **Case 3, attempt 1: the pause hadn't applied.** The queue read back `PAUSED`, but the task created about 4 s later was dispatched at once. The duplicate delivery still arrived during the first wake's turn, and the result met the conclusive test (one `ran` at generation 2, one `skipped`). It didn't have the planned shape, though, so the case was repeated. In attempt 2 the pause was given time to apply, and both tasks were seen waiting before the resume. This led to the §7 correction above.
+- **Case 4: the wrapper defect.** The operator's wrapper didn't resume the queue after the sweep's takeover. Its exit step resumed it, so the queue stayed paused about 6 minutes instead of about 2.5. Only the test commands were affected, and the sweeper covered them meanwhile. This was a defect of the wrapper, fixed before the next case. It isn't a property of the system.
+
+**Separate work:** `sendWrite`'s move to version 2 is its own PR. The 8.8 s authorize-execution observation stays open.
