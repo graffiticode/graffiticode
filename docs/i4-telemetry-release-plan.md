@@ -10,7 +10,7 @@ Status (2026-12-12): **plan only.** Each release below needs its own approval. N
 | ~~T2 console~~ **superseded** | see below | `console-rmxi7506x-2a8114` | `ce38fed2` | `console-rmxi7506x-2a8114` |
 | T2 mcp | graffiticode-app `90b050fa` | `mcp-service-rmxi4gvux-2229bd` | `7c1db1b3` | `mcp-service-rmxi4gvux-2229bd` |
 | T2 openapi | graffiticode-app `90b050fa` | `openapi-service-rmxi4scf3-c50a67` | `7c1db1b3` | `openapi-service-rmxi4scf3-c50a67` |
-| F0 app (catch-up, carries T2) | graffiticode-app `90b050fa` | `app-rmwu5e93r-8f0952` | `dfcf7e0d` | `app-rmwu5e93r-8f0952` |
+| F0 app (carries T2) | graffiticode-app `90b050fa` | `app-rmxi5x0p7-cfeaf7` | `f62542d2` | `app-rmxi5x0p7-cfeaf7` |
 
 - Serving commits are read from each revision's `commit-sha` label (all `gc-dirty: false`).
 - Each serving commit is an ancestor of its pinned commit, so every release is forward.
@@ -92,39 +92,30 @@ This plan keeps mcp, openapi and app at `90b050fa`.
 - after mcp, one MCP create and one REST create;
 - after openapi, one REST create.
 
-## F0: app catch-up from `90b050fa`, attestation off (a normal release)
+## F0: app from `90b050fa`, attestation off (a normal release)
 
-app serves `dfcf7e0d`: **173 commits** (55 first-parent merges) behind. Its `deploy.json` config is **identical** at both commits; the offline plans have equal config apart from the source.
+**Correction (2026-12-13).** The first version of this section said app served `app-rmwu5e93r-8f0952` (`dfcf7e0d`, 173 commits behind) and planned a catch-up review on that basis. That was wrong when it was written. App has served `app-rmxi5x0p7-cfeaf7` since 2026-12-10 23:36Z. That revision was deployed at 23:20:58Z from `f62542d2` (`gc-dirty: false`) and its traffic moved at 23:36:19Z, both by a gcloud 551 client. No local receipt exists for it. The rollback target is now `app-rmxi5x0p7-cfeaf7`. `app-rmwu5e93r-8f0952` stays tagged at 0%.
 
-**Review scope** (owner decision: "attestation being off doesn't make 171 commits behavior-neutral"):
-- `packages/app` itself: 8 files, +313/−11. These are the I4 relay routes (`/api/view/{form,data,compile,sign}`, `attested-view-routes.ts` with its 175-line test), `FormHarness.tsx`, and `server/api.ts` (T2's User-Agent).
-- The core modules app imports, directly and one level down:
-  - `config`, `auth`, `db`, `identity-token`;
-  - `lib/api-identity`, `lib/attested-view`;
-  - `profile/{public-config,public-config-server,runtime,security-headers}`.
-  Of these, the changed ones are `config.ts`, `auth.ts`, `identity-token.ts`, `lib/api-identity.ts`, `lib/attested-view.ts`, `profile/public-config-server.ts`, `lib/languages.ts` and `lib/free-plan-context.ts`.
-- All of `packages/core` (68 files, +7,859/−293) and `auth-react` (unchanged) ship in the image. The rest of core is console's, mcp's and openapi's: C4 continuations, error handling, act-as grants, marks, generation. It is reviewed through those services' existing releases, which already serve it, and app's paths don't reach it.
-- The merge list is in the PR. It runs from #140 (2026-11-24) to #194 (2026-12-12), including #186–#192 (I4) and #194 (T2).
+**Gap.** `f62542d2` is an ancestor of `90b050fa`, so this is a forward release. The gap is **4 commits (2 first-parent merges): `unmarked-first-class` (`ce38fed2`) and #194 (T2).** The app's `deploy.json` entry is identical at both commits. The offline plan at `90b050fa` matches the hashes above (`92e428804f3f…`, 1094 files, `5c33557c2e61…`). `GC_API_ATTESTATION` is unset on the serving revision.
+
+**Review scope:**
+- `packages/app`: one file, `src/server/api.ts` (+4/−4). Each api call passes its path to `withApiIdentity` (`/task`, `/data`, `/compile`), which is T2's User-Agent and route labelling.
+- `packages/core`: 9 files, +434/−28. These are T2's `lib/api-identity.ts` (with its 318-line telemetry test), plus `config.ts`, `lib/api.ts`, `lib/attested-view.ts`, `lib/task-api.ts`, `lib/language-server-client.ts` and `lib/publications.ts`. The same source already serves console (`54e62866`) and mcp (`90b050fa`).
+- The I4 relay routes (`/api/view/{form,data,compile,sign}`, `FormHarness` framing `/api/view/form`) are **already live** on the serving app. The superseded "old frame against new redirect" comparison doesn't apply: both revisions take the same path.
 
 **Candidate checks at the tag, compared with the serving revision on the same inputs:**
 - Smoke `/` and `/sign-in` 200, `/api/health` 200.
-- **The form page: an old path against a new one.** The serving app (`dfcf7e0d`) has no `/api/view/form`. Its `FormHarness` frames the api's `/form?…` directly. The candidate frames `<tag>/api/view/form?…`, which with attestation off redirects (302) to the api's `/form` with the same query. So the check compares outcomes, not endpoint responses:
-  - for the same public L0179 item, open `/form/<id>` at the serving app and at the tag;
-  - the candidate's `/api/view/form` request answers 302 to the api's `/form`;
-  - **`origin` is expected to differ.** Each frame's `origin` parameter names its own parent page: `https://app.graffiticode.org` for the serving app, the tag host for the candidate. So the full URLs can't be identical. The check:
-    - verifies that each frame's `origin` equals its own parent page's origin;
-    - compares every other parameter of the candidate's `Location` with the serving iframe `src` (the same set, the same values);
-    - compares the rendered form;
-  - neither frame sends a request to `/api/view/data`, `/compile` or `/sign`.
-- **The data relay while off:** `GET <tag>/api/view/data?id=<public task>` passes the request to the api's `/data` with no identity (`core/lib/attested-view.ts`: "called while off they pass the request on with no identity"). It returns the same data as the api's direct `/data`, with one `absent` line with `agent: "app"`. Compile and sign aren't exercised at F0: the browser never reaches them while off.
-- **The app's main paths:** home, sign-in page, and a form page `/form/<id>` for a public L0179 item load, with the same HTML structure and status as serving. The browser check is signed out; a signed-in app check isn't part of F0.
-- **Telemetry:** the form page's server-side api calls give `absent` lines with `agent: "app"`.
-- No ERROR lines from the tag.
+- **Form page:** for one public L0179 item, `/form/<id>` at the tag and at serving. Both frame `/api/view/form?…`, which with attestation off answers 302 to the api's `/form` with the same query. The `Location` parameters are equal except `origin`, which names each page's own origin (the tag host versus `https://app.graffiticode.org`). The rendered form is the same.
+- **Data relay while off:** `GET <tag>/api/view/data?id=<public task>` returns the same data as the api's direct `/data`.
+- **Telemetry, the only behavior change:** the tag's server-side api calls give `installation-identity` `absent` lines with `agent: "app"` and the right route class. The serving revision's calls give `agent: "unknown"`.
+- No `no-token` lines, and no ERROR lines from the tag.
+- Before promotion: re-read app traffic. If it no longer shows `app-rmxi5x0p7-cfeaf7` at 100%, stop and report.
 
 **After promotion:**
 - `release-check app`;
-- no ERROR lines in 10 minutes;
-- one public form page loads on `app.graffiticode.org`.
+- re-read traffic;
+- one public form page loads on `app.graffiticode.org`;
+- a log scan for ERROR lines and `agent: "app"` lines.
 
 ## Baseline (after T1 and all T2 releases)
 

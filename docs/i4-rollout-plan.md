@@ -250,7 +250,7 @@ Coordinate with peer sessions before each release, and stay clear of the canary'
 T1's api release and T2's frontend releases, with attestation off, each gated.
 - **The frontend releases have to reach all three frontends.**
   - console and mcp: a normal release of T2's merge.
-  - app: T2 is part of its catch-up release (F0).
+  - app: T2 is its F0 release.
   - openapi: a T2 release too, so its omissions can be attributed.
 - Then the one-business-day baseline.
 
@@ -282,14 +282,12 @@ Order:
 - no ERROR lines in the first 10 minutes;
 - one live console preview of that language's item.
 
-### F0. app catch-up release, attestation off (gated; a normal release)
+### F0. app release carrying T2, attestation off (gated; a normal release)
 
-app serves `dfcf7e0d`, **171 commits** behind graffiticode-app main.
-- That includes all of I4 (#186–#192), T2, and 67 files of `packages/core` (+7453/−293).
-- Attestation being off doesn't make those commits behavior-neutral. The release is reviewed like any other: the commit list, core's diff as the app uses it, and its own smoke checks and tests, with the candidate's behavior compared against the serving revision on the app's main paths.
-- With the relay inactive, `/api/view/form` must redirect straight to the api's `/form` with the same query.
+**Corrected 2026-12-13.** app serves `app-rmxi5x0p7-cfeaf7` (`f62542d2`, since 2026-12-10), not `dfcf7e0d` as first written. It already carries I4 (#186–#192), so F0 is 4 commits: `unmarked-first-class` and T2 (#194). Scope and checks are in [the telemetry release plan](i4-telemetry-release-plan.md), §F0.
+- With the relay inactive, `/api/view/form` must redirect straight to the api's `/form` with the same query, at both the tag and serving.
 
-Rollback target: `app-rmwu5e93r-8f0952`.
+Rollback target: `app-rmxi5x0p7-cfeaf7`.
 
 ### I. Inventories (§5), then F1: the attestation PR (gated: merge)
 
@@ -356,7 +354,7 @@ Rollback target: `app-rmwu5e93r-8f0952`.
 4. **Legacy languages:** inventory what's reachable and test the actual rendering paths, L0158 included; fix incompatibilities before the flip (§5.2).
 5. **L0013 provenance:** main contains the branch change (`37a130e7`; same `languages/l0013` tree). The shared-kernel differences are still reviewed before release (§4.1).
 6. **l0176-view requires `^0.6.2`** before it is published, from reviewed, pinned source (§3).
-7. **The app catch-up is a normal release** with a review of everything it accumulates (§7 F0).
+7. **The app release (F0) is a normal release** with a review of what it carries (§7 F0).
 8. **Tester:** one disposable I4 wallet account in a dedicated browser profile, separate from `VERIFY_UID` and the scheduled canary (creation approved 2026-12-12; no override writes approved). The wallet credentials never enter agent logs or evidence, so the owner holds them: the owner creates the browser profile and the wallet, and makes the first sign-in at the serving console's tag URL, which creates the account and tests the wallet path at a tag (§6). The uid recorded, here and in the first override approval, is the authenticated session's (Firebase's `currentUser.uid` in that profile), never an unchecked wallet-address string. A wallet uid today is lowercase hex without `0x`. It is checked read-only against Firebase Auth before it's used. The account holds no connection.
    - **Connection reads:** a narrowly scoped grant on a dedicated non-production connection (owner decision). No such connection exists today. Policy holds three: `Canary` and `Preview` (the system connection), both excluded, and the owner's own `Master`. The grant, its connection and its cleanup are brought for approval before anything is created, as §9.11 proposes.
 9. **Candidate sign-in:** at the staged candidate's own URL if existing settings allow it, checked read-only first; no domain change and no canary window approved. The preflight (§6) shows the wallet path allowed and Privy's email path blocked. If the wallet path fails at the tag, the exact host or a bounded canary window comes back for approval.
