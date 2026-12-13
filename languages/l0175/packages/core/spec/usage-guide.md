@@ -84,7 +84,9 @@ bold words or images, which the item can't show. **T13 is the one target that ta
 (`stimuli`): an informational text 1 and an informational or literary text 2, `from` on every
 source and outcome, 25–40% of items written across both texts with both titles in the stem, and no
 item on a literary text 2 alone. Two passages in a request don't make it T13: "a summary question for
-each of these two passages" is two single-passage Central Ideas programs.
+each of these two passages" is two single-passage Central Ideas programs, and one request makes one
+item, so **ask for each passage's item separately** (one `create_item` per passage); a request that
+pastes both gets an item on the first passage only.
 
 **Write at the target grade level.** The grade is the guideline's grade (the target's — Grade 5 for `c1-t4`/`c1-t11`) unless the user's prompt asks for a different grade, in which case author a top-level `grade <n>`. Match the passage AND all question text to that grade: short, mostly simple/compound sentences; concrete, high-frequency vocabulary; an inference drawn from **specific details in the text**, not college-style literary or rhetorical analysis. DOK 3 means strategic reasoning *within* grade-level text — not harder text. The compiler estimates the passage's reading level and warns when it runs above the target grade. See **Grade-appropriate reading level** below.
 

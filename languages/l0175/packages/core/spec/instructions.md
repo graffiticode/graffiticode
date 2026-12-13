@@ -108,7 +108,9 @@ first, then the text type:
 what it asks: a structure or feature question over two texts is `c1-t13` (a dual-text set), but "a
 summary question for each of these two passages" is Central Ideas, written as **two single-passage
 programs** (`c1-t9` for an informational passage, `c1-t2` for a literary one). Only `c1-t13` takes
-`stimuli`.
+`stimuli`. One request makes **one** program, so for such a request write the program for the
+**first** passage only, completely; the other passage needs its own request. Never merge two
+passages into one `lines` list, and never put one under a target that doesn't take `stimuli`.
 
 The skill cues also point at a dimension: character / theme / narrator's point of view → the R&E
 literary target. When the **text type** is genuinely ambiguous, prefer the literary target; when the
@@ -150,7 +152,9 @@ Quote free text (`text`, `rationale`, `subject`, passage heading) and id labels 
   `lines [ "..." ... ]`. **By default each entry is one PARAGRAPH of the passage**, auto-numbered
   from 1 (so the passage shows numbered paragraphs, matching SBAC). **Preserve the paragraph breaks
   the request supplies** — emit one `lines` entry per source paragraph; do not merge the passage
-  into a single entry or re-chunk it. Split by paragraph for **every** task model, including Hot
+  into a single entry or re-chunk it. **Copy each paragraph's text exactly**, punctuation included:
+  a passage's double quotation marks stay double quotation marks (`\"…\"` inside a `lines`
+  string), never single ones. Split by paragraph for **every** task model, including Hot
   Text: the compiler segments each paragraph into sentences and makes each sentence individually
   selectable in Hot Text Part B, so the passage keeps its paragraph layout — do **not** author the
   passage as one sentence per line.
@@ -435,9 +439,10 @@ A dual-text set is two texts and the items written from them. Author it with `st
   cites only that text. A cross-text item cites **both** texts across its correct answer(s).
 - **25–40% of the items are written across both texts**: 1 of 3 or 4, 2 of 5 to 8. The set also
   needs items on text 1 alone. Outside that band the compiler warns.
-- **A cross-text stem names both titles**, from T13's dual-stimuli stems in `stems.md`: "The author
-  used a story in 'Grandpa's Garden' to … What does that tell the reader about … in 'How Seeds
-  Travel'?" (in the program, write the titles in escaped double quotes: `\"How Seeds Travel\"`)
+- **A cross-text stem names both titles in double quotation marks**, from T13's dual-stimuli stems
+  in `stems.md`. In the program that is
+  `stem "The author used a story in \"Grandpa's Garden\" to … What does that tell the reader about … in \"How Seeds Travel\"?"`.
+  Never put either text's name in single quotation marks.
 - Dual text is long text; the compiler checks each text's reading level on its own.
 
 ## Built-in enumerations
