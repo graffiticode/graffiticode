@@ -43,6 +43,7 @@ describe("spec doc examples compile clean", () => {
     expect(targets).toContain("c1-t4");
     expect(targets).toContain("c1-t2");
     expect(targets).toContain("c1-t1");
+    expect(targets).toContain("c1-t13");
   });
 
   for (const [file, n, code] of examples) {

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 # L0175 RAG anchor set — design
 
-_Status: DESIGN (authoring of the golden pairs is a follow-up). Revised 2026-06-30._
+_Status: DESIGN (authoring of the golden pairs is a follow-up). Revised 2026-12-13._
 
 ## Why this exists
 
@@ -36,6 +36,7 @@ number from the query. The corpus just lacks positive output-side exemplars.
    |--------|-----------------------------------|
    | `c1-t9` (validate first — the observed failure) | tm3 ebsr · tm4 hot-text · tm5 short-text · tm1 multiple-choice · tm2 multi-select |
    | `c1-t1`, `c1-t8`, `c1-t10` | tm1 multiple-choice · tm2 multi-select · tm3 hot-text |
+   | `c1-t13` | tm1 multiple-choice · tm2 multi-select, plus a dual-text set of each kind |
    | `c1-t4`, `c1-t11` | tm1 ebsr · tm2 hot-text · tm3 short-text |
 
    Every target × task-model cell gets ≥1 anchor. No target ships without anchors. (Source of truth
@@ -67,8 +68,12 @@ The paired store and the gate now exist:
 - **Corpus check:** `test/corpus.spec.ts` runs the gate over every `spec/examples/*.gc` on each test
   run; `test/verify-example.spec.ts` proves the gate rejects a mislabeled example that compiles clean.
 
-**Coverage: 17 of 17 matrix cells — the full matrix.** Every `targets.<id>.taskModels` cell has a
-gated golden pair (all advisory-free): the c1-t4 / c1-t11 R&E trios, the c1-t1 / c1-t8 / c1-t10 trios, the c1-t2 five, and
-the complete c1-t9 five-item set (tm1 MC, tm2 multi-select, tm3 ebsr, tm4 hot-text, tm5 short-text).
+**Coverage: 19 of 19 matrix cells — the full matrix.** Every `targets.<id>.taskModels` cell has a
+gated golden pair (all advisory-free): the c1-t4 / c1-t11 R&E trios, the c1-t1 / c1-t8 / c1-t10 trios, the c1-t2 five,
+the complete c1-t9 five-item set (tm1 MC, tm2 multi-select, tm3 ebsr, tm4 hot-text, tm5 short-text), and the c1-t13
+pair plus two dual-text sets (both texts informational; an informational text with a literary background text).
+Dual-text examples carry a `dualText` facet (and a `shape:dual-text` tag) on both the source and the composed
+path, and neither text's prose reaches the embedding text. The T13 examples must have **no advisories**
+(`corpus.spec.ts` fails on one); the others log theirs.
 Each is a contrastive sibling set (same passage per target, varying only the task model). Any new or
 edited anchor is re-validated by the gate (`test/corpus.spec.ts`).

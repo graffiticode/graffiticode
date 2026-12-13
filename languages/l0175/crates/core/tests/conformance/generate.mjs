@@ -93,12 +93,16 @@ writeFileSync(
 
 // --- programs --------------------------------------------------------------------------------
 
-// The shipped examples: every target with every task model it offers.
+// The shipped examples: every target with every task model it offers. Target 13's come last,
+// with their own mutations and cases, so that adding them left every earlier case as it was.
 const examplesDir = join(root, "packages/core/spec/examples");
-const examples = readdirSync(examplesDir)
+const exampleFiles = readdirSync(examplesDir)
   .filter((file) => file.endsWith(".gc"))
-  .sort()
-  .map((file) => readFileSync(join(examplesDir, file), "utf8"));
+  .sort();
+const read = (file) => readFileSync(join(examplesDir, file), "utf8");
+const examples = exampleFiles.filter((file) => !file.startsWith("c1-t13-")).map(read);
+const t13Examples = exampleFiles.filter((file) => file.startsWith("c1-t13-")).map(read);
+const example = (name) => read(`${name}.gc`);
 
 // Each example again with something taken away or changed, for the errors and warnings.
 const mutations = [
@@ -272,7 +276,7 @@ const handwritten = [
     ),
   ),
   // thin and duplicated pools
-  tide(Q1, POOL.replace(/\n  claim id "c5"[^\n]*/, "").replace(/\{\},\n\]/, "{}\n]")),
+  tide(Q1, POOL.replace(/\n {2}claim id "c5"[^\n]*/, "").replace(/\{\},\n\]/, "{}\n]")),
   tide(Q1, POOL.replace("Mara is bored.", "Mara is ANGRY at her brother!")),
   tide(Q1, POOL.replace(/plausibility 0\.9/, "plausibility 1.5")),
   tide(Q1, POOL.replace(/plausibility 0\.9/, 'plausibility "high"')),
@@ -347,7 +351,7 @@ const handwritten = [
       "Mara dislikes the outdoors.",
       "Mara cares more about the tide pool than the picnic!",
     )
-      .replace(/\n  claim id "(c5|c2b)"[^\n]*/g, "")
+      .replace(/\n {2}claim id "(c5|c2b)"[^\n]*/g, "")
       .replace(/\{\},\n\]/, "{}\n]"),
   ),
   tide(
@@ -453,17 +457,227 @@ const handwritten = [
   "nope 1..",
 ];
 
+// --- Target 13: text structures and features, section headings, dual-text sets -------------
+
+// The example with one piece of it replaced; a replacement that finds nothing is a mistake here.
+const swap = (src, from, to) => {
+  if (!src.includes(from)) throw new Error(`generate.mjs: no "${from}" to replace`);
+  return src.replace(from, to);
+};
+const T13_MC = example("c1-t13-tm1-multiplechoice");
+const T13_MS = example("c1-t13-tm2-multiselect");
+const DUAL = example("c1-t13-dual-informational");
+const DUAL_LIT = example("c1-t13-dual-literary");
+// A minimal dual-text set with one item per scope, for the 25–40% band.
+const band = (scopes) => {
+  const claims = [];
+  const sources = [];
+  const outcomes = [];
+  scopes.forEach((scope, i) => {
+    const q = `q${i + 1}`;
+    claims.push(
+      `claim id "c${i + 1}" status supported dimension overall-structure text "Correct answer ${i + 1} about how the texts are built." cites [${scope.map((t) => `"e${i + 1}${t}"`).join(" ")}] {}`,
+    );
+    for (const f of [1, 2, 3]) {
+      claims.push(
+        `claim id "f${i + 1}${f}" status distractor error-type erroneous-analysis targets ["${q}"] text "Wrong answer ${i + 1}.${f} about the texts." rationale "Wrong." {}`,
+      );
+    }
+    for (const t of scope) {
+      sources.push(`source id "e${i + 1}${t}" from "${t}" line 1 status directly-supports supports ["c${i + 1}"] {}`);
+    }
+    outcomes.push(
+      `outcome id "${q}" from [${scope.map((t) => `"${t}"`).join(" ")}] dok r-dok2 type multiple-choice task-model tm1 dimension overall-structure focus "c${i + 1}" stem "How do \\"Alpha\\" and \\"Beta\\" work?" {}`,
+    );
+  });
+  sources.push('source id "w" from "t1" line 1 status supports-wrong-claim supports ["f11"] {}');
+  return `target c1-t13 stimuli [
+  stimulus id "t1" title "Alpha" type informational lines [ "The first text has one line." ] {},
+  stimulus id "t2" title "Beta" type informational lines [ "The second text has one line." ] {}
+]
+claims [ ${claims.join(",\n")} ]
+evidence [ ${sources.join(",\n")} ]
+outcomes [ ${outcomes.join(",\n")} ]
+{}..`;
+};
+const [one, two, both] = [["t1"], ["t2"], ["t1", "t2"]];
+const t13Handwritten = [
+  // the profile: item types, task models, error types and standards
+  swap(T13_MC, "type multiple-choice task-model tm1", 'type ebsr stem-b "Which sentence supports it?"'),
+  swap(T13_MC, "type multiple-choice task-model tm1", "type hot-text"),
+  swap(T13_MC, "task-model tm1", "task-model tm3"),
+  swap(T13_MC, "error-type erroneous-analysis plausibility 0.6", "error-type too-narrow plausibility 0.6"),
+  swap(T13_MC, 'dimension text-feature subject "the heading" focus', 'dimension text-feature standard ri-5 subject "the heading" focus'),
+  swap(T13_MC, 'dimension text-feature subject "the heading" focus', 'dimension text-feature standard ri-2 subject "the heading" focus'),
+  swap(T13_MC, 'claim id "s1" status supported dimension text-feature', 'claim id "s1" status supported dimension text-feature standard ri-2'),
+  swap(T13_MC, 'claim id "s1" status supported dimension text-feature', 'claim id "s1" status supported dimension text-feature standard ri-5'),
+  swap(T13_MC, 'claim id "s1" status supported dimension text-feature', 'claim id "s1" status supported dimension text-feature standard ""'),
+  // a claim's standard is still not checked on the other targets
+  tide(Q1, POOL.replace("standard rl-1 text", "standard ri-2 text")),
+  // the option counts
+  swap(T13_MS, 'focus ["s1" "s2"]', 'focus ["s1" "s2" "s3"]').replace(
+    "claims [",
+    'claims [\n  claim id "s3" status supported dimension overall-structure text "It ends with the river clean again." cites ["e4"] {},',
+  ),
+  swap(T13_MS, 'focus ["s1" "s2"]', 'focus ["s1" "s1"]'),
+  swap(T13_MS, 'focus ["s1" "s2"]', 'focus ["s1"]'),
+  swap(
+    T13_MS,
+    'text "It helps the reader see how each step the town took made the river cleaner."',
+    'text "It shows how serious the river\'s problem was before anyone tried to fix it."',
+  ),
+  swap(
+    T13_MS,
+    'text "It shows that the students wrote the law that saved the river."',
+    'text "It helps the reader see how each step the town took made the river cleaner."',
+  ),
+  T13_MS.replace(/\n {2}claim id "d3"[^\n]*/, "").replace(/\n {2}claim id "d4"[^\n]*/, ""),
+  T13_MS.replace(/\n {2}claim id "d4"[^\n]*/, ""),
+  T13_MS.replace(
+    'text "It compares the river in Rosedale with the rivers in other towns."',
+    'text "It explains that the factories cleaned the river on their own."',
+  ).replace(
+    'text "It shows that the students wrote the law that saved the river."',
+    'text "It tells the events of one family\'s life in the order they happened."',
+  ),
+  T13_MC.replace(/\n {2}claim id "d4"[^\n]*/, "").replace(
+    'text "It tells the reader that the passage is about to come to an end."',
+    'text "It tells the reader that the next part explains what people are doing to protect monarchs."',
+  ),
+  T13_MC.replace(/\n {2}claim id "d4"[^\n]*/, ""),
+  swap(T13_MC, 'text "It tells the reader that the passage is about to come to an end."', 'text "IT TELLS THE READER THAT THE AUTHOR THINKS PEOPLE CAUSED THE PROBLEM!"'),
+  // section headings
+  swap(T13_MC, "headings [2 5]", "headings [2 9]"),
+  swap(T13_MC, "headings [2 5]", "headings [2 2]"),
+  swap(T13_MC, "headings [2 5]", "headings [0 2.5 five]"),
+  swap(T13_MC, "headings [2 5]", "headings 5"),
+  swap(T13_MC, "headings [2 5]", "headings []"),
+  tide(Q1, POOL, PASSAGE.replace("type literary lines [", "type literary headings [1] lines [")),
+  swap(
+    T13_MC,
+    '"Why Monarchs Are Disappearing"',
+    '"Extraordinarily Sophisticated Intercontinental Transportation Infrastructure Considerations, Environmental Responsibilities, and Unprecedented Conservation Opportunities"',
+  ),
+  swap(
+    T13_MC,
+    "headings [2 5] ",
+    "",
+  ).replace('"Why Monarchs Are Disappearing"', '"Extraordinarily Sophisticated Intercontinental Transportation Infrastructure Considerations, Environmental Responsibilities, and Unprecedented Conservation Opportunities"'),
+  // `from` without two texts
+  swap(T13_MC, 'outcome id "q1" dok', 'outcome id "q1" from "t1" dok'),
+  swap(T13_MC, 'source id "e1" line 5', 'source id "e1" from "t1" line 5'),
+  // the stimulus contract
+  swap(DUAL, "target c1-t13", "target c1-t9"),
+  swap(DUAL, "target c1-t13\n", 'target c1-t13 passage "Extra" '),
+  swap(DUAL, "target c1-t13\n", "target c1-t13 headings [1]\n"),
+  DUAL.replace(/,\n {2}stimulus id "t2"[\s\S]*?\] \{\}\n\]/, "\n]"),
+  DUAL.replace(/stimuli \[[\s\S]*?\n\]/, "stimuli []"),
+  DUAL.replace(/stimuli \[[\s\S]*?\n\]/, 'stimuli "two"'),
+  swap(DUAL, 'stimulus id "t2"', 'stimulus id " "'),
+  swap(DUAL, 'stimulus id "t2"', 'stimulus id "t1"'),
+  swap(DUAL, 'stimulus id "t2" title "The Bridge Over Pine Creek"', 'stimulus id "t2"'),
+  swap(DUAL, 'title "The Bridge Over Pine Creek"', 'title " "'),
+  swap(DUAL, 'title "The Bridge Over Pine Creek"', 'title "bridges  that last"'),
+  swap(DUAL, 'title "Bridges That Last" type informational', 'title "Bridges That Last" type literary'),
+  swap(DUAL, 'title "Bridges That Last" type informational', 'title "Bridges That Last"'),
+  swap(DUAL, 'title "The Bridge Over Pine Creek" type informational', 'title "The Bridge Over Pine Creek"'),
+  swap(DUAL, 'title "The Bridge Over Pine Creek" type informational', 'title "The Bridge Over Pine Creek" type "poem"'),
+  DUAL.replace(/(stimulus id "t2" title "The Bridge Over Pine Creek" type informational lines \[)[\s\S]*?(\] \{\})/, '$1 "  " $2'),
+  swap(DUAL, 'type informational headings [2 4]', 'type informational headings [2 9]'),
+  swap(DUAL_LIT, 'title "Grandpa\'s Garden" type literary lines', 'title "Grandpa\'s Garden" type literary headings [1] lines'),
+  // items and the texts they are written on
+  swap(DUAL, 'outcome id "q2" from "t2"', 'outcome id "q2" from []'),
+  swap(DUAL, 'outcome id "q2" from "t2"', 'outcome id "q2" from "t3"'),
+  swap(DUAL, 'outcome id "q4" from ["t1" "t2"]', 'outcome id "q4" from ["t1" "t1"]'),
+  swap(DUAL, 'outcome id "q4" from ["t1" "t2"]', 'outcome id "q4" from ["t2" "t1"]'),
+  swap(DUAL, 'outcome id "q1" from "t1"', 'outcome id "q1"'),
+  swap(
+    DUAL,
+    'outcome id "q2" from "t2" dok r-dok2 type multiple-choice task-model tm1',
+    'outcome id "q2" from "t2" dok r-dok2 type ebsr stem-b "Which sentence?"',
+  ),
+  swap(DUAL_LIT, 'outcome id "q2" from "t1"', 'outcome id "q2" from "t2"'),
+  swap(
+    DUAL,
+    'What does that tell the reader about the arch bridge in \\"Bridges That Last\\"?',
+    "What does that tell the reader about the arch bridge?",
+  ),
+  swap(DUAL, "The author used time order in \\\"The Bridge Over Pine Creek\\\" to show", "The author used time order to show"),
+  // sources and where they are
+  swap(DUAL, 'source id "e5" from "t2"', 'source id "e5" from "t9"'),
+  swap(DUAL, 'source id "e5" from "t2"', 'source id "e5" from ["t2"]'),
+  swap(DUAL, 'source id "e5" from "t2" line 2', 'source id "e5" from "t2" line 6'),
+  swap(DUAL, 'source id "e5" from "t2" line 2', 'source id "e5" from "t2" quote "First, the town closed the bridge"'),
+  swap(DUAL, 'source id "e5" from "t2" line 2', 'source id "e5" from "t2" line "two"'),
+  swap(DUAL, 'source id "e5" from "t2" line 2', 'source id "e5" from "t2" line 1.5'),
+  swap(DUAL, 'source id "e5" from "t2" line 2', 'source id "e5" line 2'),
+  // what counts as evidence
+  swap(DUAL, 'cites ["e5" "e6"]', 'cites ["e5" "e6" "e8"]').replace(
+    'source id "e8" from "t1" line 6 status directly-supports supports ["s3"]',
+    'source id "e8" from "t1" line 6 status directly-supports supports ["s3" "s2"]',
+  ),
+  swap(
+    DUAL,
+    'source id "e9" from "t2" line 3 status directly-supports supports ["s4" "s5"] {}',
+    'source id "e9" from "t2" line 3 status irrelevant supports ["s4" "s5"] {},\n  source id "e12" from "t1" line 3 status directly-supports supports ["s4"] {}',
+  ).replace('cites ["e9"] {}', 'cites ["e9" "e12"] {}'),
+  swap(
+    DUAL,
+    'rationale "The town picked an arch because the creek had rock banks." cites ["e9"] {}',
+    'rationale "The town picked an arch because the creek had rock banks." cites [] {}',
+  ),
+  swap(DUAL, 'cites ["e5" "e6"]', "cites []"),
+  swap(DUAL, 'cites ["e5" "e6"]', 'cites ["e5" "e7"]'),
+  swap(DUAL, 'cites ["e5" "e6"]', 'cites ["e5" "nope"]'),
+  // quotes are excerpts of their own line
+  swap(DUAL, 'source id "e5" from "t2" line 2 status', 'source id "e5" from "t2" line 2 quote "Bridges let people cross rivers" status'),
+  swap(DUAL, 'source id "e5" from "t2" line 2 status', 'source id "e5" from "t2" line 2 quote "…" status'),
+  swap(DUAL, 'source id "e5" from "t2" line 2 status', 'source id "e5" from "t2" line 2 quote "  " status'),
+  swap(DUAL, 'source id "e5" from "t2" line 2 status', 'source id "e5" from "t2" line 2 quote "the town  CLOSED" status'),
+  swap(DUAL, 'source id "e5" from "t2" line 2 status', 'source id "e5" from "t2" line 2 quote "the town closed\n the bridge" status'),
+  swap(DUAL, '"First, the town closed the bridge so that no one would get hurt."', '"First, the town asked the mayor to resign."').replace(
+    'source id "e5" from "t2" line 2 status',
+    'source id "e5" from "t2" line 2 quote "the mayor to re-sign" status',
+  ),
+  swap(DUAL, '"First, the town closed the bridge so that no one would get hurt."', '"First, the town’s leaders closed the bridge."').replace(
+    'source id "e5" from "t2" line 2 status',
+    'source id "e5" from "t2" line 2 quote "the  town’s leaders" status',
+  ),
+  // identity
+  swap(DUAL, "began to crack.", "began to sag."),
+  swap(DUAL, "headings [2 4]", "headings [2]"),
+  swap(DUAL, 'stimulus id "t1"', 'stimulus id "a"').replaceAll('from "t1"', 'from "a"').replace('from ["t1" "t2"]', 'from ["a" "t2"]'),
+  swap(DUAL, 'title "Bridges That Last"', 'title "  ¡Bridges—That Last!  "').replaceAll('\\"Bridges That Last\\"', '\\"¡Bridges—That Last!\\"'),
+  // the 25–40% band
+  band([both, one, two, one]),
+  band([both, both, one, two, one]),
+  band([both, one, one, two, one]),
+  band([both, one]),
+  band([both]),
+  band([both, two, two, two]),
+  band([one, two, one, one]),
+  band([one, one, both, both, both, two, one, two]),
+];
+
 // Every mutation on every example is a large fixture for what it adds, so each mutation is
 // applied to one example in five, a different five each time. `L0175_EVERY_MUTATION=1` writes
 // them all, for a one-off run; do not commit that fixture.
 const every = Boolean(process.env.L0175_EVERY_MUTATION);
-const mutated = examples.flatMap((src, i) =>
-  mutations
-    .filter((_, j) => every || (i + j) % 5 === 0)
-    .map((mutate) => mutate(src))
-    .filter((out) => out !== src),
-);
-const programs = [...examples, ...mutated, ...handwritten];
+const mutate = (sources) =>
+  sources.flatMap((src, i) =>
+    mutations
+      .filter((_, j) => every || (i + j) % 5 === 0)
+      .map((mutate) => mutate(src))
+      .filter((out) => out !== src),
+  );
+const programs = [
+  ...examples,
+  ...mutate(examples),
+  ...handwritten,
+  ...t13Examples,
+  ...mutate(t13Examples),
+  ...t13Handwritten,
+];
 
 function run(code) {
   const compiled = new Promise((resolve) =>

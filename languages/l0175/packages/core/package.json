@@ -3,7 +3,7 @@
     "access": "public"
   },
   "name": "@graffiticode/l0175",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "L0175 — a Graffiticode dialect (hello/image/theme/print) inheriting @graffiticode/l0000",
   "type": "module",
   "main": "./dist/index.js",

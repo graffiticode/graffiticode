@@ -12,6 +12,7 @@ import { MultipleChoiceItem } from "./MultipleChoiceItem";
 import { MultiSelectItem } from "./MultiSelectItem";
 import { WordSelectItem } from "./WordSelectItem";
 import { Warnings } from "./Warnings";
+import { scopeLabel } from "./copy";
 
 const TYPE_LABEL: Record<string, string> = {
   "ebsr": "EBSR",
@@ -34,6 +35,7 @@ export function MetaPills({ item }: { item: any }) {
       {claimNum && <Pill>C{claimNum}</Pill>}
       {targetNum && <Pill>T{targetNum}</Pill>}
       {item.taskModel && <Pill>TM{item.taskModel}</Pill>}
+      {scopeLabel(item) && <Pill>{scopeLabel(item)}</Pill>}
       <Pill>{TYPE_LABEL[item.type] ?? item.type}</Pill>
       {(item.standards ?? []).map((s: string) => (
         <Pill key={s}>{s}</Pill>
@@ -48,14 +50,23 @@ export function Passage({ passage }: { passage: any }) {
   if (!passage) return null;
   return (
     <div className="font-sans rounded-md border border-zinc-200 bg-zinc-50 p-3">
+      {passage.label && (
+        <p className="text-xs font-semibold text-zinc-400 uppercase tracking-wide">{passage.label}</p>
+      )}
       <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wide mb-1">{passage.heading}</p>
       <div className="flex flex-col gap-0.5">
-        {passage.lines.map((l: any) => (
-          <p key={l.id} className="text-sm text-zinc-800 leading-relaxed">
-            <span className="text-zinc-400 mr-2 select-none">{l.id}</span>
-            {l.text}
-          </p>
-        ))}
+        {passage.lines.map((l: any) =>
+          l.kind === "heading" ? (
+            <h4 key={l.id} className="text-sm font-semibold text-zinc-900 mt-2">
+              {l.text}
+            </h4>
+          ) : (
+            <p key={l.id} className="text-sm text-zinc-800 leading-relaxed">
+              <span className="text-zinc-400 mr-2 select-none">{l.id}</span>
+              {l.text}
+            </p>
+          ),
+        )}
       </div>
     </div>
   );

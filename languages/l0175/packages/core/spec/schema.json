@@ -32,17 +32,35 @@
           "properties": {
             "id": { "type": "string" },
             "heading": { "type": "string" },
+            "alias": { "type": "string", "description": "Dual-text sets: the stimulus id the program gave this text (e.g. \"t1\")." },
             "type": { "type": "string", "enum": ["literary", "informational"] },
             "lines": {
               "type": "array",
               "items": {
                 "type": "object",
-                "properties": { "id": { "type": "number" }, "text": { "type": "string" } }
+                "properties": {
+                  "id": { "type": "number" },
+                  "text": { "type": "string" },
+                  "kind": { "type": "string", "enum": ["heading"], "description": "Present only on a section heading (Target 13 `headings`)." }
+                }
               }
             }
           }
         },
-        "passages": { "type": ["object", "null"] },
+        "passages": {
+          "type": ["object", "null"],
+          "description": "A dual-text set (Target 13 `stimuli`): both texts and the pair's id, which item ids and seeds use. Null on a single passage. In a dual set `passage` is a copy of `primary`.",
+          "properties": {
+            "id": { "type": "string" },
+            "primary": { "$ref": "#/$defs/item/properties/passage" },
+            "secondary": { "$ref": "#/$defs/item/properties/passage" }
+          }
+        },
+        "from": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Dual-text sets only: the stimulus id(s) the item is written on, one text or both."
+        },
         "stem": {
           "type": "object",
           "properties": {

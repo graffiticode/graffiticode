@@ -182,3 +182,33 @@ describe("Questions mode marks only the clicked response", () => {
     expect(marksCorrect(row({ mode: "review", correct: true, selected: false }))).toBe(true);
   });
 });
+
+// Target 13: section headings render as headings, and a dual-text set shows both texts.
+describe("headings and dual-text sets", () => {
+  const T1 = { id: "bridges", alias: "t1", heading: "Bridges That Last", type: "informational",
+    lines: [{ id: 1, text: "Bridges let people cross." }, { id: 2, text: "Arch Bridges", kind: "heading" }, { id: 3, text: "An arch curves." }] };
+  const T2 = { id: "pine", alias: "t2", heading: "The Bridge Over Pine Creek", type: "informational",
+    lines: [{ id: 1, text: "The old bridge cracked." }] };
+  const DUAL = (id: string, from: string[]): any => ({
+    ...MC, id, target: "c1-t13", passage: { ...T1 }, passages: { id: "pair-1", primary: T1, secondary: T2 }, from,
+  });
+
+  it("renders a section heading as a heading, without its line number", () => {
+    const html = render({ ...MC, passage: T1 }, "passage");
+    expect(html).toMatch(/<h4[^>]*>Arch Bridges<\/h4>/);
+    expect(html).not.toMatch(/>2<\/span>\s*Arch Bridges/);
+  });
+
+  it("shows both texts of a dual set, labeled, once for the set", () => {
+    const html = render({ kind: "items", items: [DUAL("a", ["t1"]), DUAL("b", ["t1", "t2"])] }, "passage");
+    expect(html).toContain("Text 1");
+    expect(html).toContain("Text 2");
+    expect(html.match(/The Bridge Over Pine Creek/g)).toHaveLength(1);
+  });
+
+  it("marks a cross-text item", () => {
+    expect(render(DUAL("b", ["t1", "t2"]), "preview")).toContain("Texts 1 + 2");
+    expect(render(DUAL("a", ["t2"]), "preview")).toContain("Text 2");
+    expect(render(MC, "preview")).not.toContain("Text 1");
+  });
+});

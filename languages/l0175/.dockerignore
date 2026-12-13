@@ -8,3 +8,4 @@ packages/api/static
 .DS_Store
 target
 /static
+guidelines

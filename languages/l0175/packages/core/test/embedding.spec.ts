@@ -296,3 +296,90 @@ describe("extractQueryFacets", () => {
     expect(extractQueryFacets(prompt as string).target).toBe(target);
   });
 });
+
+// ---- Target 13 (Text Structures & Features) and dual-text prompts ---------------------------
+describe("Target 13 routing", () => {
+  it.each([
+    ["Write a question about how the author organized this article about volcanoes.", "c1-t13"],
+    ["Ask why the author used a problem and solution structure in the article.", "c1-t13"],
+    ["Why did the author choose to begin the article with a question?", "c1-t13"],
+    ["Write an item: how does the first paragraph add to the central idea of the article?", "c1-t13"],
+    ["Ask students why the author included the section headings in the article.", "c1-t13"],
+    ["Write an ri-7 item about how the headings help the reader find information.", "c1-t13"],
+  ])("routes %j to %s", (prompt, target) => {
+    const f = extractQueryFacets(prompt as string);
+    expect(f.target).toBe(target);
+    expect(f.passageType).toBe("informational");
+  });
+
+  it.each([
+    ["Summarize the first section of the article.", "c1-t9"],
+    ["Write a summary item about the second section of this story.", "c1-t2"],
+    ["The article says bees help farms. Which detail best supports that? (ri-7)", "c1-t8"],
+  ])("leaves %j on %s", (prompt, target) => {
+    expect(extractQueryFacets(prompt as string).target).toBe(target);
+  });
+});
+
+describe("dual-text prompts", () => {
+  // Two labeled texts, the second literary, whose own prose says "theme" and "story".
+  const MIXED = `Text 1: "How Seeds Travel"
+Plants cannot walk, but their seeds still find ways to travel. Some seeds ride the wind.
+
+Text 2: "Grandpa's Garden"
+The theme of this little story was always the same: Maya and her grandpa blew on dandelions every fall.
+
+Write a multiple-choice question that asks how the structure of the first text helps the reader understand the second.`;
+
+  it("routes a structure question over a literary secondary to c1-t13, informational, dual", () => {
+    const f = extractQueryFacets(MIXED);
+    expect(f.target).toBe("c1-t13");
+    expect(f.passageType).toBe("informational");
+    expect(f.dualText).toBe(true);
+    expect(f.itemTypes).toEqual(["multiple-choice"]);
+  });
+
+  it("keeps a summary-per-passage request on Central Ideas: two texts don't make it T13", () => {
+    const f = extractQueryFacets("Write a separate summary question for each of these two passages.");
+    expect(f.target).toBe("c1-t9");
+    expect(f.dualText).toBe(true);
+  });
+
+  it("strips both texts from the query-side embedding text", () => {
+    const text = stripReadingPassage(MIXED);
+    expect(text).toMatch(/^Write a multiple-choice question/);
+    expect(text).not.toMatch(/dandelions|seeds/);
+  });
+
+  it("a single-passage prompt sets no dualText facet", () => {
+    expect(extractQueryFacets("Write a c1-t13 multiple choice item about a heading.").dualText).toBeUndefined();
+  });
+});
+
+describe("dual-text indexing (doc side)", () => {
+  const code = readFileSync(new URL("../spec/examples/c1-t13-dual-literary.gc", import.meta.url), "utf8");
+  const prompt = `Write a c1-t13 set from two texts. Text 1, "How Seeds Travel": Plants cannot walk, but their seeds still find ways to travel to new places. Text 2, "Grandpa's Garden": In April, Maya found yellow dandelions blooming in the field across the street. Three items, one across both texts.`;
+
+  it("from source: strips both texts and both titles, and sets dualText", () => {
+    const art = buildEmbeddingArtifacts({ prompt, code });
+    expect(art.embeddingText).not.toMatch(/Plants cannot walk|yellow dandelions|How Seeds Travel|Grandpa's Garden/);
+    expect(art.embeddingText).toMatch(/Three items, one across both texts/);
+    expect(art.facets.dualText).toBe(true);
+    expect(art.facets.target).toBe("c1-t13");
+    expect(art.facets.passageType).toBe("informational");
+    expect(art.tags).toContain("shape:dual-text");
+  });
+
+  it("from composed data: the same", async () => {
+    const { data } = await compile(code);
+    const art = buildEmbeddingArtifacts({ prompt, data });
+    expect(art.embeddingText).not.toMatch(/Plants cannot walk|yellow dandelions|How Seeds Travel|Grandpa's Garden/);
+    expect(art.facets.dualText).toBe(true);
+    expect(art.tags).toContain("shape:dual-text");
+  });
+
+  it("a single-passage program has no dualText facet", () => {
+    const single = readFileSync(new URL("../spec/examples/c1-t13-tm1-multiplechoice.gc", import.meta.url), "utf8");
+    expect(buildSignatureFromSource(single).facets.dualText).toBeUndefined();
+  });
+});

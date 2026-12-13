@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 # L0175 Usage Guide
 
-_Revised: 2026-06-18_
+_Revised: 2026-12-13_
 
 Agent-facing guide for authoring L0175 programs. Read this before composing a `create_item` prompt or an `update_item` modification.
 
@@ -72,13 +72,27 @@ word/phrase means**; dimension `word-meaning`, standards `ri-4` + the L-4 family
 `error-type` — `other-meaning`/`misinterprets`/`wrong-context` — and a `rationale`). The outcome's
 `focus` names the word; state the word and its context sentence in the `stem`.
 
+L0175 also composes **`c1-t13` — Text Structures & Features** (informational): the question asks
+**how the text is organized and why** — its overall structure (time order, cause and effect,
+problem and solution, comparison), why the author began, ended or included a part, or what a
+**section heading** does for the reader. Dimensions `overall-structure` and `structural-element`
+(→ `ri-5`) and `text-feature` (→ `ri-7`), with `ri-1` always; only those three standards are
+accepted. DOK 2–3. Item types `multiple-choice` (exactly four options) and `multi-select` (exactly
+two correct among five or six). The correct answer explains an effect or purpose, never just names
+the structure. Mark section headings with `headings [n …]`; don't write about captions, sidebars,
+bold words or images, which the item can't show. **T13 is the one target that takes a dual-text set**
+(`stimuli`): an informational text 1 and an informational or literary text 2, `from` on every
+source and outcome, 25–40% of items written across both texts with both titles in the stem, and no
+item on a literary text 2 alone. Two passages in a request don't make it T13: "a summary question for
+each of these two passages" is two single-passage Central Ideas programs.
+
 **Write at the target grade level.** The grade is the guideline's grade (the target's — Grade 5 for `c1-t4`/`c1-t11`) unless the user's prompt asks for a different grade, in which case author a top-level `grade <n>`. Match the passage AND all question text to that grade: short, mostly simple/compound sentences; concrete, high-frequency vocabulary; an inference drawn from **specific details in the text**, not college-style literary or rhetorical analysis. DOK 3 means strategic reasoning *within* grade-level text — not harder text. The compiler estimates the passage's reading level and warns when it runs above the target grade. See **Grade-appropriate reading level** below.
 
 **Supply the passage already split into paragraphs.** When a request includes or describes the passage text, break it into its paragraphs and keep those breaks — each paragraph becomes one numbered `lines` entry and the rendered passage preserves that paragraph structure. The code generator maintains the paragraphs you provide; it does not re-flow a wall of text into one block or re-chunk it. Separate paragraphs with a blank line (or clearly mark each one) so they survive into the final passage. **Keep paragraphs even for Hot Text** — the compiler segments each paragraph into sentences and makes each one individually selectable in Part B, so the passage keeps its paragraph layout; do not author the passage as one-sentence lines.
 
 When composing a request, declare the `target`, then author the passage and outcomes (with their stems) first, then the inference graph (supported claims, then the targeted distractors), then the evidence. The program is one flat builder chain: top-level forms (`target`, `passage`, `type`, `lines`, `claims`, `evidence`, `outcomes`) thread a single continuation and the whole program ends with one `{}..`. Inside the `claims`/`evidence`/`outcomes` lists, each element (`claim`/`source`/`outcome`) is its own attribute chain terminated by its own `{}`. Attribute values that are free text (`text`, `rationale`, `subject`, `stem`, the passage heading) or id labels (`id`, `focus`, `cites`, `supports`, `targets`) are quoted strings; closed-enum values (`target`, `type`, `status`, `dimension`, `error-type`, `standard`, `dok`) are bare kebab-case identifiers (e.g. `c1-t11`, `ebsr`, `directly-supports`, `ri-1`).
 
-In scope: SBAC Grade 5 · Claim 1 for targets **T4** (Reasoning & Evidence, literary, RL), **T11** (Reasoning & Evidence, informational, RI), **T9** (Central Ideas, informational, RI-1/RI-2), **T8** (Key Details, informational, RI-1/RI-7 — given-inference → evidence selection), and **T10** (Word Meanings, informational, RI-4/L-4 — meaning of a targeted word, authored as `word`/`meaning`); a single passage; the per-target dimensions and distractor taxonomy; item types `ebsr`, `hot-text`, `short-text`, `multiple-choice`, `multi-select` (allowed set varies by target); DOK r-dok1..r-dok3. Out of scope: other claims/grades or Claim-1 targets beyond T4/T11/T9/T8/T10; multi-word-phrase candidates in T10 click-the-word; dual-text stimuli; compile-time LLM generation; auto-scoring of short text; cross-language composition.
+In scope: SBAC Grade 5 · Claim 1 for targets **T4** (Reasoning & Evidence, literary, RL), **T11** (Reasoning & Evidence, informational, RI), **T9** (Central Ideas, informational, RI-1/RI-2), **T8** (Key Details, informational, RI-1/RI-7 — given-inference → evidence selection), **T2** (Central Ideas, literary, RL-1/RL-2), **T1** (Key Details, literary, RL-1), **T10** (Word Meanings, informational, RI-4/L-4 — meaning of a targeted word, authored as `word`/`meaning`), and **T13** (Text Structures & Features, informational, RI-1 + RI-5/RI-7); a single passage, or on T13 a dual-text set; the per-target dimensions and distractor taxonomy; item types `ebsr`, `hot-text`, `short-text`, `multiple-choice`, `multi-select` (allowed set varies by target); DOK r-dok1..r-dok3. Out of scope: other claims/grades or Claim-1 targets beyond T4/T11/T2/T9/T1/T8/T10/T13; multi-word-phrase candidates in T10 click-the-word; dual-text sets on any target but T13; text features the item can't show (captions, sidebars, images); compile-time LLM generation; auto-scoring of short text; cross-language composition.
 
 ## Grade-appropriate reading level
 
@@ -123,6 +137,7 @@ Say this to get that:
 | `c1-t1` — Grade 5 · Claim 1 · Target 1 (Key Details) | multiple-choice | multi-select | hot-text | — | — |
 | `c1-t8` — Grade 5 · Claim 1 · Target 8 (Key Details) | multiple-choice | multi-select | hot-text | — | — |
 | `c1-t10` — Grade 5 · Claim 1 · Target 10 (Word Meanings) | multiple-choice | multi-select | hot-text | — | — |
+| `c1-t13` — Grade 5 · Claim 1 · Target 13 (Text Structures & Features) | multiple-choice | multi-select | — | — | — |
 <!-- GENERATED:task-models END -->
 - **Central Ideas (c1-t2 / c1-t9) distractor `error-type`** — `too-narrow`, `too-broad`, `misreads-detail`, `insignificant` (true-but-not-central); R&E targets use `misreads-detail`/`erroneous-inference`/`faulty-reasoning`. Keep an `insignificant` foil plausible — the guideline warns against details so trivial the option is implausible.
 - **Program terminator** — top-level forms chain with no `{}` between them; the program ends with a single `{}..`.
@@ -143,12 +158,15 @@ Say this to get that:
 - *"In this story, the reader can conclude the boy regrets what he said — which line best supports that?"* → `target c1-t1` (the literary Key Details target), `type multiple-choice`, `dimension supporting-evidence`; standards are `rl-1` alone
 - *"What does the word 'aqueduct' mean as used in this article? (multiple choice)"* → `target c1-t10`, `type multiple-choice`, `dimension word-meaning`; a `word` with candidate `meaning`s, `focus` names the word
 - *"Read the paragraph below. Click the word that means 'a channel that carries water'."* → `target c1-t10`, `type hot-text` (click-the-word); author the candidate `word`s (correct one is `focus` with its paragraph's `line`, plus a few distractor candidate words from the same paragraph); definition in the stem, passage NOT in the stem
+- *"Why did the author include the heading 'How People Are Helping'? (multiple choice)"* → `target c1-t13`, `type multiple-choice`, `dimension text-feature` (standards `ri-1` + `ri-7`); mark the heading lines with `headings`
+- *"Ask why the author used a problem and solution structure; students choose two answers."* → `target c1-t13`, `type multi-select`, `dimension overall-structure`, `focus` lists exactly two claims
+- *"Here are two texts, an article and a story. Write three items about how the article is built, one across both texts."* → `target c1-t13` with `stimuli`; `from` on every source and outcome; the cross-text item names both titles
 - *"Keep the passage at a 4th-grade reading level."* → top-level `grade 4`; author shorter sentences and simpler vocabulary (the default is the guideline's Grade 5)
 
 ## Out of Scope
 
-- **Other targets / grades / claims** — L0175 covers G5 · Claim 1, targets T4 (Reasoning & Evidence, literary), T11 (Reasoning & Evidence, informational), T9 (Central Ideas), T8 (Key Details), and T10 (Word Meanings). Other claims, grades, or Claim-1 targets belong in their own dialects.
-- **Dual-text stimuli** — a single passage only in this version.
+- **Other targets / grades / claims** — L0175 covers G5 · Claim 1, targets T4 and T11 (Reasoning & Evidence), T2 and T9 (Central Ideas), T1 and T8 (Key Details), T10 (Word Meanings), and T13 (Text Structures & Features). Other claims, grades, or Claim-1 targets belong in their own dialects.
+- **Dual-text sets on other targets** — only T13 takes `stimuli`; every other target takes one passage.
 - **Compile-time generation** — the compiler selects and validates authored content; it does not invent claims, distractors, or evidence.
 - **Auto-scoring** — short-text responses are hand-scored against the rubric; the compiler emits the rubric only.
 - **Cross-language composition** — each item runs in exactly one dialect.

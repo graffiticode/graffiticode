@@ -1,0 +1,47 @@
+target c1-t13
+stimuli [
+  stimulus id "t1" title "How Seeds Travel" type informational headings [2 4] lines [
+    "Plants cannot walk, but their seeds still find ways to travel to new places."
+    "Riding the Wind"
+    "Some seeds are very light. A dandelion seed has a tiny puff that the wind can carry far away."
+    "Hitching a Ride"
+    "Other seeds have small hooks. They stick to an animal's fur and fall off somewhere new."
+    "By traveling, seeds find open ground where new plants have room to grow."
+  ] {},
+  stimulus id "t2" title "Grandpa's Garden" type literary lines [
+    "Every fall, Maya and her grandpa blew on dandelion puffs in the backyard."
+    "\"Where do they go?\" Maya asked, watching the seeds float over the fence."
+    "Grandpa smiled. \"Wherever the wind takes them,\" he said. \"Next spring, look for new flowers.\""
+    "In April, Maya found yellow dandelions blooming in the field across the street."
+  ] {}
+]
+claims [
+  claim id "s1" status supported dimension text-feature subject "the headings" text "They show the reader that the passage explains two ways seeds travel." rationale "Each heading names one way seeds move, and the paragraph under it explains that way." cites ["e1" "e2"] {},
+  claim id "s2" status supported dimension text-feature subject "the headings" text "They help the reader find the part about one kind of seed quickly." rationale "A reader looking for hooked seeds can go straight to \"Hitching a Ride.\"" cites ["e1" "e2"] {},
+  claim id "g1" status distractor error-type misreads-detail plausibility 0.6 targets ["q1"] text "They tell the reader that every seed is carried by the wind." rationale "Misreads the passage: some seeds travel on animals." cites ["e7"] {},
+  claim id "g2" status distractor error-type erroneous-analysis plausibility 0.5 targets ["q1"] text "They show that the author thinks hooked seeds are the best seeds." rationale "A heading names a topic; it does not give the author's opinion." {},
+  claim id "g3" status distractor error-type erroneous-analysis plausibility 0.4 targets ["q1"] text "They list the steps for planting a garden in the right order." rationale "Treats the headings as steps; the passage explains, it does not instruct." {},
+  claim id "s3" status supported dimension structural-element subject "the first sentence" text "It points out a puzzle that the rest of the passage explains." rationale "Plants can't move, so the reader wonders how seeds travel, and the sections answer that." cites ["e3" "e4"] {},
+  claim id "h1" status distractor error-type misreads-detail plausibility 0.6 targets ["q2"] text "It tells the reader that some plants are able to walk to new places." rationale "Misreads the sentence, which says plants cannot walk." {},
+  claim id "h2" status distractor error-type erroneous-analysis plausibility 0.5 targets ["q2"] text "It shows that the passage will be a story about just one plant." rationale "Misjudges the opening: the passage explains many seeds, not one plant's story." {},
+  claim id "h3" status distractor error-type erroneous-analysis plausibility 0.4 targets ["q2"] text "It gives the most important fact about how seeds use their hooks." rationale "The hooks come later, in the second section; the opening sets up the question." {},
+  claim id "s4" status supported dimension overall-structure subject "seeds that ride the wind" text "It gives a real example of light seeds blowing to open ground." rationale "Maya's dandelion seeds float away and grow in a field, just as the article explains." cites ["e5" "e6"] {},
+  claim id "i1" status distractor error-type misreads-detail plausibility 0.6 targets ["q3"] text "It shows that dandelion seeds travel by sticking to animal fur." rationale "Mixes up the two ways: dandelion seeds ride the wind." cites ["e7"] {},
+  claim id "i2" status distractor error-type erroneous-analysis plausibility 0.5 targets ["q3"] text "It proves that every seed grows into a flower in just one week." rationale "Overgeneralizes: the flowers came the next spring, and not every seed grows." {},
+  claim id "i3" status distractor error-type misreads-detail plausibility 0.4 targets ["q3"] text "It shows that Maya planted the dandelions in the field herself." rationale "Misreads the story: the wind carried the seeds to the field." {}
+]
+evidence [
+  source id "e1" from "t1" line 2 status directly-supports supports ["s1" "s2"] {},
+  source id "e2" from "t1" line 4 status directly-supports supports ["s1" "s2"] {},
+  source id "e3" from "t1" line 1 status directly-supports supports ["s3"] {},
+  source id "e4" from "t1" line 6 status directly-supports supports ["s3"] {},
+  source id "e5" from "t2" line 2 status directly-supports supports ["s4"] {},
+  source id "e6" from "t1" line 3 status directly-supports supports ["s4"] {},
+  source id "e7" from "t1" line 5 status supports-wrong-claim supports ["g1" "i1"] rationale "Describes seeds that travel on animals, not on the wind." {}
+]
+outcomes [
+  outcome id "q1" from "t1" dok r-dok2 type multi-select task-model tm2 dimension text-feature subject "the headings" focus ["s1" "s2"] stem "What are the most likely reasons the author included the headings \"Riding the Wind\" and \"Hitching a Ride\" in \"How Seeds Travel\"? Select two answers." {},
+  outcome id "q2" from "t1" dok r-dok2 type multiple-choice task-model tm1 dimension structural-element subject "the first sentence" focus "s3" stem "Why did the author choose to begin \"How Seeds Travel\" with the sentence about plants not being able to walk?" {},
+  outcome id "q3" from ["t1" "t2"] dok r-dok3 type multiple-choice task-model tm1 dimension overall-structure subject "seeds that ride the wind" focus "s4" stem "The author used a story about dandelion seeds in \"Grandpa's Garden\" to show seeds traveling. What does that tell the reader about seeds that ride the wind in \"How Seeds Travel\"?" {}
+]
+{}..

@@ -1,0 +1,56 @@
+target c1-t13
+stimuli [
+  stimulus id "t1" title "Bridges That Last" type informational headings [2 4] lines [
+    "Bridges let people cross rivers, valleys, and busy roads. Engineers design each bridge to carry heavy loads safely."
+    "Arch Bridges"
+    "An arch bridge has a curved shape under it. The curve pushes the weight out to the ground at each end."
+    "Suspension Bridges"
+    "A suspension bridge hangs from strong cables. Tall towers hold up the cables, and the cables hold up the road."
+    "Each design solves a different problem, so engineers choose the one that fits the place."
+  ] {},
+  stimulus id "t2" title "The Bridge Over Pine Creek" type informational lines [
+    "In 1990, the old wooden bridge over Pine Creek began to crack."
+    "First, the town closed the bridge so that no one would get hurt."
+    "Next, engineers studied the creek. They chose an arch, because the banks on both sides were solid rock."
+    "Two years later, the new stone bridge opened, and it still carries cars today."
+  ] {}
+]
+claims [
+  claim id "s1" status supported dimension text-feature subject "the headings" text "They help the reader find the facts about each kind of bridge." rationale "Each heading names the kind of bridge the paragraph under it explains." cites ["e1" "e2"] {},
+  claim id "a1" status distractor error-type misreads-detail plausibility 0.6 targets ["q1"] text "They tell the reader which of the two kinds of bridges is the oldest." rationale "Misreads the headings, which name kinds of bridges, not their ages." cites ["e3"] {},
+  claim id "a2" status distractor error-type erroneous-analysis plausibility 0.5 targets ["q1"] text "They show the order in which the kinds of bridges were first built." rationale "Treats the headings as a time order; they sort facts by kind." {},
+  claim id "a3" status distractor error-type erroneous-analysis plausibility 0.4 targets ["q1"] text "They give the author's opinion about which kind of bridge works best." rationale "A heading names a topic; it does not judge which bridge is best." {},
+  claim id "s2" status supported dimension overall-structure subject "the passage" text "It shows each step the town took to replace its old bridge." rationale "The passage moves in time order through each step of replacing the bridge." cites ["e5" "e6"] {},
+  claim id "b1" status distractor error-type misreads-detail plausibility 0.6 targets ["q2"] text "It shows that the new bridge was built and opened in just one week." rationale "Misreads the time: the new bridge opened two years later." cites ["e7"] {},
+  claim id "b2" status distractor error-type erroneous-analysis plausibility 0.5 targets ["q2"] text "It compares the old wooden bridge with the bridges in other towns." rationale "No other towns appear; the passage is in time order, not a comparison." {},
+  claim id "b3" status distractor error-type erroneous-analysis plausibility 0.4 targets ["q2"] text "It explains to the reader how to build a strong wooden bridge." rationale "Mistakes a series of events for instructions." {},
+  claim id "s3" status supported dimension structural-element subject "the last paragraph" text "It sums up the passage: each kind of bridge fits a different place." rationale "The last paragraph draws the two sections together into one idea." cites ["e8"] {},
+  claim id "c1" status distractor error-type misreads-detail plausibility 0.6 targets ["q3"] text "It tells the reader that suspension bridges are stronger than arches." rationale "Misreads the ending, which says each design solves a different problem." {},
+  claim id "c2" status distractor error-type erroneous-analysis plausibility 0.5 targets ["q3"] text "It starts a new topic about how the roads on bridges are built." rationale "Misjudges the ending: it closes the passage rather than opening a new topic." {},
+  claim id "c3" status distractor error-type erroneous-analysis plausibility 0.4 targets ["q3"] text "It asks the reader to draw and design a bridge of their own." rationale "The paragraph states an idea; it gives the reader no task." {},
+  claim id "s4" status supported dimension overall-structure subject "the arch bridge" text "It gives a real place where an arch bridge was the right choice." rationale "The town picked an arch because the creek had rock banks." cites ["e9"] {},
+  claim id "s5" status supported dimension overall-structure subject "the arch bridge" text "It shows why an arch needs solid ground at each end to hold the weight." rationale "The rock banks give the arch the ground it pushes its weight into." cites ["e9" "e10"] {},
+  claim id "f1" status distractor error-type misreads-detail plausibility 0.6 targets ["q4"] text "It shows that the town built a suspension bridge over Pine Creek." rationale "Misreads the detail: the town chose an arch." cites ["e11"] {},
+  claim id "f2" status distractor error-type erroneous-analysis plausibility 0.5 targets ["q4"] text "It tells the reader that arch bridges are always made of wood." rationale "Draws a wrong conclusion: the new arch bridge is stone." {},
+  claim id "f3" status distractor error-type erroneous-analysis plausibility 0.4 targets ["q4"] text "It proves that every old bridge will crack after twenty years." rationale "Overgeneralizes from one bridge to every bridge." {},
+  claim id "f4" status distractor error-type misreads-detail plausibility 0.3 targets ["q4"] text "It shows that the arch bridge hangs from tall towers." rationale "Mixes up the two designs: towers hold up a suspension bridge." {}
+]
+evidence [
+  source id "e1" from "t1" line 2 status directly-supports supports ["s1"] {},
+  source id "e2" from "t1" line 4 status directly-supports supports ["s1"] {},
+  source id "e3" from "t2" line 1 status supports-wrong-claim supports ["a1"] rationale "Mentions an old bridge, but the headings are not about age." {},
+  source id "e5" from "t2" line 2 status directly-supports supports ["s2"] {},
+  source id "e6" from "t2" line 4 status directly-supports supports ["s2"] {},
+  source id "e7" from "t2" line 4 status supports-wrong-claim supports ["b1"] rationale "Gives the opening, two years after the bridge closed." {},
+  source id "e8" from "t1" line 6 status directly-supports supports ["s3"] {},
+  source id "e9" from "t2" line 3 status directly-supports supports ["s4" "s5"] {},
+  source id "e10" from "t1" line 3 status directly-supports supports ["s5"] {},
+  source id "e11" from "t1" line 5 status supports-wrong-claim supports ["f1" "f4"] rationale "Describes a suspension bridge, the design the town did not choose." {}
+]
+outcomes [
+  outcome id "q1" from "t1" dok r-dok2 type multiple-choice task-model tm1 dimension text-feature subject "the headings" focus "s1" stem "What is the most likely reason the author included the headings \"Arch Bridges\" and \"Suspension Bridges\" in \"Bridges That Last\"?" {},
+  outcome id "q2" from "t2" dok r-dok2 type multiple-choice task-model tm1 dimension overall-structure subject "the passage" focus "s2" stem "The author used time order in \"The Bridge Over Pine Creek.\" How does this add to the presentation of information?" {},
+  outcome id "q3" from "t1" dok r-dok2 type multiple-choice task-model tm1 dimension structural-element subject "the last paragraph" focus "s3" stem "Why did the author choose to end \"Bridges That Last\" with the paragraph about choosing a design?" {},
+  outcome id "q4" from ["t1" "t2"] dok r-dok3 type multi-select task-model tm2 dimension overall-structure subject "the arch bridge" focus ["s4" "s5"] stem "The author used time order in \"The Bridge Over Pine Creek\" to show how the town chose a new bridge. What does that tell the reader about the arch bridge in \"Bridges That Last\"? Select two answers." {}
+]
+{}..

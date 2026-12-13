@@ -2,7 +2,8 @@
 // Corpus check: every paired RAG example in spec/examples/ must pass the verifyExample GATE — it
 // compiles clean AND its composed design signature matches its declared expectation. This runs the
 // gate over the whole store on each test run, guarding both bootstrapped and hand-refined examples.
-// Advisory compiler warnings are logged, not failed (a human judges those).
+// Advisory compiler warnings are logged, not failed (a human judges those), except for Target 13's
+// examples, which must have none.
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, existsSync } from "fs";
 import { fileURLToPath } from "url";
@@ -45,6 +46,8 @@ describe("RAG example corpus (spec/examples/*.gc)", () => {
       }
       expect(result.blocking, `${file} blocking failures:\n${result.blocking.join("\n")}`).toEqual([]);
       expect(result.ok).toBe(true);
+      // Target 13 shipped advisory-free, and holds to it: a T13 example's warnings are failures.
+      if (file.startsWith("c1-t13-")) expect(result.advisory, `${file} advisories`).toEqual([]);
     });
 
     // Generation copies these, and dok is always authored (instructions.md), so every outcome shows it.

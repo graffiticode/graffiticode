@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 # L0175 RAG Training Examples
 
-_Revised: 2026-08-28_
+_Revised: 2026-12-13_
 
 Natural-language prompts for training a RAG model on L0175 — composing 5th-grade ELA
 assessment items (Smarter Balanced · Grade 5 · Claim 1). They are written the way a fifth-grade
@@ -103,3 +103,21 @@ entry, or word relationships like synonyms and antonyms.
 33. c1-t10 tm2 — Make an item that asks students to choose the two answers that best give the meaning of a key word as it is used in an informational passage.
 34. c1-t10 tm2 — Make an item that asks students to choose the two words that mean about the same as a key word from the passage.
 35. c1-t10 tm3 — Give students a short dictionary definition and make an item where they click the word in the paragraph that matches it.
+
+## Target 13 (`c1-t13`) — Text Structures & Features, informational
+
+Students explain how an informational text is built and why: its overall structure (time order,
+cause and effect, problem and solution, comparison), why the author began, ended or included a
+part, or what a section heading does for the reader. The correct answer explains an effect or a
+purpose; wrong ones misread a detail or analyze the structure wrongly. T13 also takes a dual-text
+set: two texts, with some items written across both.
+
+36. c1-t13 tm1 — Make an item that asks why the author included the section headings in an informational article.
+37. c1-t13 tm1 — Make an item that asks: how does the first paragraph of the article add to the central idea?
+38. c1-t13 tm2 — Make an item about why the author organized an article as a problem and solution, where students choose the two best answers.
+39. c1-t13 tm2 — Ask: why did the author choose to end the article with a question? Students choose two answers.
+40. c1-t13 tm1 — From two texts, an article and a short story, make an item asking how the time order in the story helps the reader understand the article.
+
+Worked programs: `examples/c1-t13-tm1-multiplechoice.gc` (a heading, RI-7),
+`examples/c1-t13-tm2-multiselect.gc` (problem and solution, RI-5),
+`examples/c1-t13-dual-informational.gc` and `examples/c1-t13-dual-literary.gc` (dual-text sets).

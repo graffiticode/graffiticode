@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 # L0175 Dialect Extensions
 
-_Revised: 2026-08-28_
+_Revised: 2026-12-13_
 
 L0175 composes 5th-grade ELA assessment items (Smarter Balanced · Grade 5 · Claim 1 ·
 Reasoning & Evidence) from an authored, inline superset of tagged content. One language serves
@@ -77,6 +77,20 @@ Always declare a top-level `target` (the SBAC learning target the program compos
   `word` (the targeted word, with `line`/`quote` for context) holding `meanings` — one (MC) or ≥2
   (Multi-Select) `status correct` + `status distractor` meanings (each with a T10 `error-type`
   + `rationale`). The outcome's `focus` names the word; state the word + its context in the `stem`.**
+- **`c1-t13`** — Target 13: **Text Structures & Features** over **informational** texts. The
+  student analyzes how a text is built and why: its **overall structure** (chronology, comparison,
+  cause/effect, problem/solution), why the author put an **element** where it is (an opening, a
+  closing, a sentence, paragraph or section), or how a **text feature** (a section heading) helps
+  the reader. Dimensions: `overall-structure` → `ri-5`, `structural-element` → `ri-5`,
+  `text-feature` → `ri-7`; `ri-1` is always added, so `standards` is `["ri-1", "ri-5"]` or
+  `["ri-1", "ri-7"]`. **Only `ri-1`, `ri-5` and `ri-7` are accepted**, on the outcome or on its
+  correct claim. **DOK 2–3**. Item types: `multiple-choice` (TM1, **exactly four options**: author
+  at least three distinct foils) and `multi-select` (TM2, **exactly two correct** among five or six
+  options: `focus` lists two claims with different text, and at least three distinct foils, four for
+  six options). Distractors: `misreads-detail` and `erroneous-analysis`. **The correct answer
+  explains an effect or a purpose, never just names the structure.** Mark section headings with
+  `headings` (see Forms). T13 is the one target that also takes a **dual-text set** (`stimuli`; see
+  "Dual-text sets" below).
 
 **Infer the target — the user need not state it.** Pick on **two axes: the skill asked, and the
 text type.** Most skills exist in both a literary and an informational target, so decide the skill
@@ -88,13 +102,20 @@ first, then the text type:
 | **Central Ideas** — theme, main idea, the key details that build it, or a summary ("theme/message/main idea/summarize") | `c1-t2` | `c1-t9` |
 | **Key Details** — the request **states an inference and asks which detail/sentence supports it** (the answer is evidence) | `c1-t1` | `c1-t8` |
 | **Word Meanings** — "what does [word] mean [in context]" | — | `c1-t10` |
+| **Text Structures & Features** — how the text is organized, why the author began/ended/included a part, what a heading does for the reader ("structure / organized / time order / problem and solution / why did the author begin with / headings") | — | `c1-t13` |
+
+**Two texts describe the input, not the skill.** A request that pastes two passages still routes on
+what it asks: a structure or feature question over two texts is `c1-t13` (a dual-text set), but "a
+summary question for each of these two passages" is Central Ideas, written as **two single-passage
+programs** (`c1-t9` for an informational passage, `c1-t2` for a literary one). Only `c1-t13` takes
+`stimuli`.
 
 The skill cues also point at a dimension: character / theme / narrator's point of view → the R&E
 literary target. When the **text type** is genuinely ambiguous, prefer the literary target; when the
 **skill** is ambiguous, match the verbs in the request. Write the choice as the first top-level
 form: `target c1-t11`. Use the dimensions, standards, and stem catalog (in `stems.md`) for that
 target; mixing targets' vocabularies is a compile error, and the passage `type` must match the
-target (literary for T4/T2/T1; informational for T11/T9/T8/T10). If `target` is omitted entirely
+target (literary for T4/T2/T1; informational for T11/T9/T8/T10/T13). If `target` is omitted entirely
 the compiler defaults to `c1-t4` and warns — so always emit one explicitly rather than relying on
 the default.
 
@@ -120,7 +141,7 @@ Quote free text (`text`, `rationale`, `subject`, passage heading) and id labels 
 
 ## Forms and attributes
 
-- **target** `c1-t4` | `c1-t11` | `c1-t2` | `c1-t9` | `c1-t1` | `c1-t8` | `c1-t10` — top level; selects the learning-target profile (dimensions,
+- **target** `c1-t4` | `c1-t11` | `c1-t2` | `c1-t9` | `c1-t1` | `c1-t8` | `c1-t10` | `c1-t13` — top level; selects the learning-target profile (dimensions,
   standards, stem catalog). Always author one; if omitted, the compiler defaults to `c1-t4`.
 - **grade** `<n>` — optional, top level (e.g. `grade 5`). The reading-level target the compiler
   checks the passage against. Defaults to the guideline/target's grade (5 for `c1-t4`/`c1-t11`);
@@ -133,6 +154,20 @@ Quote free text (`text`, `rationale`, `subject`, passage heading) and id labels 
   Text: the compiler segments each paragraph into sentences and makes each sentence individually
   selectable in Hot Text Part B, so the passage keeps its paragraph layout — do **not** author the
   passage as one sentence per line.
+- **headings** `[n …]` (**target `c1-t13` only**) — the passage line numbers that are **section
+  headings**: `passage "Saving the Monarchs" type informational headings [2 5] lines [ … ]`. Put a
+  heading on its own `lines` entry. The item shows it as a heading, unnumbered, and leaves it out of
+  the reading level; it keeps its line number, so a `source` can cite it. A number outside the
+  passage, or listed twice, is an error. On a dual-text set, `headings` goes on the `stimulus`.
+- **stimuli** / **stimulus** (**target `c1-t13` only**) — a **dual-text set** in place of
+  `passage`/`type`/`lines`: `stimuli [ stimulus id "t1" title "…" type informational headings […]
+  lines […] {}, stimulus id "t2" title "…" type literary lines […] {} ]`. Exactly two texts, each
+  with its own `id`, a `title` (the two must differ) and `lines`. **Text 1 is informational**; text 2
+  is `informational` or `literary`, and must say which.
+- **from** (**dual-text sets only**) — which text an element belongs to, by stimulus `id`. On a
+  `source`: the one text its `line` is in (`source id "e5" from "t2" line 3 …`). On an `outcome`:
+  the text the item is written on, or both for a cross-text item (`from ["t1" "t2"]`). Omitted, it
+  means the first text. Writing `from` without `stimuli` is an error.
 - **claim** — `id`, `status` (`supported` | `distractor`), `dimension` (required on supported
   claims), `text`. A `distractor` also requires `error-type`, a non-empty `rationale`, and
   `targets` (the outcome id(s) of the question(s) it foils). Optional: `cites` (evidence ids),
@@ -183,16 +218,17 @@ templates verbatim — do not invent phrasings.** `stems.md` has a **section per
 T9, T8, T10), each with its own task models — open the section for the `target` you picked. For
 each item, pick the one template that matches the item type and the task, and fill its bracketed
 `[...]` slot. Author `stem` (Part A / single-question / short-text prompt) and, on EBSR, `stem-b`
-(Part B).
+(Part B). T13's section also lists **dual-stimuli stems**, for an item written across both texts of
+a dual-text set; those name both titles.
 
 ### Task models are per-target — a number alone is meaningless
 
 ⚠ **Task-model numbers are PER-TARGET and COLLIDE across targets.** The same number maps to a
 different item type depending on the `target`. Look at `tm3` alone:
 
-| Number | `c1-t4` / `c1-t11` | `c1-t2` / `c1-t9` | `c1-t1` / `c1-t8` / `c1-t10` |
-|--------|--------------------|-------------------|------------------------------|
-| **tm3** | short-text | **ebsr (two-part)** | hot-text |
+| Number | `c1-t4` / `c1-t11` | `c1-t2` / `c1-t9` | `c1-t1` / `c1-t8` / `c1-t10` | `c1-t13` |
+|--------|--------------------|-------------------|------------------------------|----------|
+| **tm3** | short-text | **ebsr (two-part)** | hot-text | — (none) |
 
 So "task model 3" cannot be resolved without first knowing the target. **Do not assume the
 Reasoning & Evidence (T4/T11) numbering applies elsewhere** — under the Central Ideas targets
@@ -210,6 +246,7 @@ The full per-target task-model → item-type mapping (the compiler enforces exac
 | `c1-t1` — Grade 5 · Claim 1 · Target 1 (Key Details) | multiple-choice | multi-select | hot-text | — | — |
 | `c1-t8` — Grade 5 · Claim 1 · Target 8 (Key Details) | multiple-choice | multi-select | hot-text | — | — |
 | `c1-t10` — Grade 5 · Claim 1 · Target 10 (Word Meanings) | multiple-choice | multi-select | hot-text | — | — |
+| `c1-t13` — Grade 5 · Claim 1 · Target 13 (Text Structures & Features) | multiple-choice | multi-select | — | — | — |
 <!-- GENERATED:task-models END -->
 
 **Normalization rule (required).** When a request names a task model by number ("TM3", "task
@@ -362,19 +399,60 @@ targets.
   it targets). They appear in the item's `distractorAnalysis` output.
 - The same passage + superset can drive several outcomes; add one `outcome` per item you want.
 
+### Target 13: structure, features, and the strict option counts
+
+- **Explain, don't identify.** A T13 correct answer says what the structure or feature *does* —
+  "It shows each step the town took to replace its old bridge" — not what it *is* ("It uses time
+  order"). Write foils the same way, as plausible wrong effects or purposes.
+- **Multiple choice is exactly four options**: author **at least three** distractors that `targets`
+  the item, **with different text from each other and from the correct answer**. A foil that repeats
+  the correct answer's text doesn't count; fewer than three usable foils is a hard error.
+- **Multi-select is exactly two correct among five or six.** `focus` lists **two** supported
+  claims whose text differs; author at least **three** distinct foils (five options), four or more
+  for six. A foil that repeats *either* correct answer is never shown.
+- **Features you may write about:** section headings (mark them with `headings`), and what is
+  already visible as text — an opening or closing paragraph, a question the author poses, a
+  quotation, the order of the paragraphs. **Never write a `text-feature` item about a caption,
+  sidebar, bold or highlighted word, or image**: the item can't show one.
+- **Distractors:** `misreads-detail` (misinterprets a detail of the text or feature) and
+  `erroneous-analysis` (analyzes the structure or feature wrongly), each with a `rationale`.
+
+### Dual-text sets (Target 13)
+
+A dual-text set is two texts and the items written from them. Author it with `stimuli` instead of
+`passage` (see Forms), then follow the guideline's rules; the compiler enforces them:
+
+- **Text 1 is the informational text and the focus.** When text 2 is literary it is background
+  only: **no item may be written on the literary text alone**. When both are informational, items
+  may be written on either or both.
+- **Every item is `multiple-choice` or `multi-select`.**
+- **Give each item a `from`:** `from "t1"` (or omit it), `from "t2"`, or `from ["t1" "t2"]` for an
+  item written across both texts.
+- **Give every `source` a `from` and a `line`.** A `quote`, if any, must be an excerpt of that
+  line. A quote without a line is an error in a dual set, because it can't be placed in a text.
+- **Evidence follows the item's texts.** Each correct claim needs at least one source that counts:
+  `directly-supports`, with a valid line, whose `supports` names the claim. An item on one text
+  cites only that text. A cross-text item cites **both** texts across its correct answer(s).
+- **25–40% of the items are written across both texts**: 1 of 3 or 4, 2 of 5 to 8. The set also
+  needs items on text 1 alone. Outside that band the compiler warns.
+- **A cross-text stem names both titles**, from T13's dual-stimuli stems in `stems.md`: "The author
+  used a story in 'Grandpa's Garden' to … What does that tell the reader about … in 'How Seeds
+  Travel'?" (in the program, write the titles in escaped double quotes: `\"How Seeds Travel\"`)
+- Dual text is long text; the compiler checks each text's reading level on its own.
+
 ## Built-in enumerations
 
-- `target`: `c1-t4`, `c1-t11`, `c1-t2`, `c1-t9`, `c1-t1`, `c1-t8`, `c1-t10` (top level; always author one — defaults to `c1-t4` if omitted)
+- `target`: `c1-t4`, `c1-t11`, `c1-t2`, `c1-t9`, `c1-t1`, `c1-t8`, `c1-t10`, `c1-t13` (top level; always author one — defaults to `c1-t4` if omitted)
 - `grade`: a number (top level, optional; defaults to the target's grade — 5 for all current targets)
 - item `type`: `ebsr`, `hot-text`, `short-text`, `multiple-choice`, `multi-select` · passage `type`: `literary`, `informational`
-  (allowed per target — T4/T11: ebsr/hot-text/short-text · T2/T9: all five · T1/T8/T10: multiple-choice/multi-select/hot-text)
+  (allowed per target — T4/T11: ebsr/hot-text/short-text · T2/T9: all five · T1/T8/T10: multiple-choice/multi-select/hot-text · T13: multiple-choice/multi-select)
 - `dimension` (**c1-t4**): `character`, `setting`, `event`, `point-of-view`, `theme`, `topic`, `narrators-feelings`, `character-relationship`
 - `dimension` (**c1-t11**): `relationships-interactions`, `author-use-of-information`, `point-of-view`, `purpose`, `authors-opinion`
-- `dimension` (**c1-t2**): `theme`, `central-idea`, `key-detail`, `summary` · (**c1-t9**): `central-idea`, `key-detail`, `summary` · (**c1-t1 / c1-t8**): `supporting-evidence` · (**c1-t10**): `word-meaning`
+- `dimension` (**c1-t2**): `theme`, `central-idea`, `key-detail`, `summary` · (**c1-t9**): `central-idea`, `key-detail`, `summary` · (**c1-t1 / c1-t8**): `supporting-evidence` · (**c1-t10**): `word-meaning` · (**c1-t13**): `overall-structure`, `structural-element`, `text-feature`
 - claim `status`: `supported`, `distractor` · source `status`: `directly-supports`, `supports-wrong-claim`, `irrelevant` · meaning `status` (c1-t10): `correct`, `distractor`
-- `error-type` (**c1-t4 / c1-t11**): `misreads-detail`, `erroneous-inference`, `faulty-reasoning` · (**c1-t2 / c1-t9**): `too-narrow`, `too-broad`, `misreads-detail`, `insignificant` · (**c1-t1 / c1-t8**): none — wrong answers are non-supporting `source`s · (**c1-t10**): `other-meaning`, `misinterprets`, `wrong-context`
-- `standard` — primary companions (normally inferred from the dimension; author one only to override): (**c1-t4**) `rl-1` + `rl-2` (theme/topic) / `rl-3` / `rl-6` · (**c1-t11**) `ri-1` + `ri-3` / `ri-6` / `ri-7` / `ri-8` · (**c1-t2**) `rl-1` + `rl-2` (every dimension) · (**c1-t9**) `ri-1` + `ri-2` · (**c1-t1**) `rl-1` **alone** (no companion) · (**c1-t8**) `ri-1` + `ri-7` · (**c1-t10**) `ri-4` + `l-4` / `l-4a` / `l-4b` / `l-4c` / `l-5c`. The **full CCSS Grade-5 strand for the target's text type is accepted**: any `rl-1`–`rl-7` / `rl-9` on a literary target (c1-t4/c1-t2/c1-t1), any `ri-1`–`ri-9` on an informational target (c1-t11/t9/t8/t10), plus the `l-4` / `l-5` families on c1-t10. (`rl-2` is the theme standard — valid; there is no `rl-8`.)
-- `dok`: `r-dok1`, `r-dok2`, `r-dok3` — **required on every outcome** (R&E (c1-t4, c1-t11) → `r-dok3`; T2/T9 selected-response → `r-dok2`, the written response (`short-text`) → `r-dok3`; T1, T8 & T10 → `r-dok2`)
+- `error-type` (**c1-t4 / c1-t11**): `misreads-detail`, `erroneous-inference`, `faulty-reasoning` · (**c1-t2 / c1-t9**): `too-narrow`, `too-broad`, `misreads-detail`, `insignificant` · (**c1-t1 / c1-t8**): none — wrong answers are non-supporting `source`s · (**c1-t10**): `other-meaning`, `misinterprets`, `wrong-context` · (**c1-t13**): `misreads-detail`, `erroneous-analysis`
+- `standard` — primary companions (normally inferred from the dimension; author one only to override): (**c1-t4**) `rl-1` + `rl-2` (theme/topic) / `rl-3` / `rl-6` · (**c1-t11**) `ri-1` + `ri-3` / `ri-6` / `ri-7` / `ri-8` · (**c1-t2**) `rl-1` + `rl-2` (every dimension) · (**c1-t9**) `ri-1` + `ri-2` · (**c1-t1**) `rl-1` **alone** (no companion) · (**c1-t8**) `ri-1` + `ri-7` · (**c1-t10**) `ri-4` + `l-4` / `l-4a` / `l-4b` / `l-4c` / `l-5c`. The **full CCSS Grade-5 strand for the target's text type is accepted**: any `rl-1`–`rl-7` / `rl-9` on a literary target (c1-t4/c1-t2/c1-t1), any `ri-1`–`ri-9` on an informational target (c1-t11/t9/t8/t10), plus the `l-4` / `l-5` families on c1-t10. (`rl-2` is the theme standard — valid; there is no `rl-8`.) **Except `c1-t13`**: `ri-1` + `ri-5` (structure) / `ri-7` (features), and **only** those three, on an outcome or on its correct claim.
+- `dok`: `r-dok1`, `r-dok2`, `r-dok3` — **required on every outcome** (R&E (c1-t4, c1-t11) → `r-dok3`; T2/T9 selected-response → `r-dok2`, the written response (`short-text`) → `r-dok3`; T1, T8 & T10 → `r-dok2`; T13 → `r-dok2`, or `r-dok3` for a deeper analysis or a cross-text item)
 
 ## What composition does
 
@@ -660,4 +738,94 @@ outcomes [
   outcome id "q1" dok r-dok2 type hot-text dimension word-meaning subject "aqueduct" standard l-4c focus "w1"
     stem "Read the paragraph below. Click the word that means a channel that carries water." {}
 ]
+```
+
+## Example (Target 13 — Text Structures & Features, a heading)
+
+A `text-feature` item about a section heading, so `standards` is `["ri-1", "ri-7"]`. The headings
+are marked with `headings`, so the item shows them as headings. The correct answer says what the
+heading does for the reader; three foils make the four options.
+
+```
+target c1-t13 passage "Saving the Monarchs" type informational headings [2 5] lines [
+  "Monarch butterflies are in trouble, but people across North America are working to help them."
+  "Why Monarchs Are Disappearing"
+  "Monarch caterpillars eat only one kind of plant, called milkweed. As farms and towns have grown, much of the wild milkweed has been cleared away. Without milkweed, the caterpillars have nothing to eat."
+  "Long trips are hard on monarchs too. Each fall, millions of them fly south to Mexico, and storms along the way can kill many of them."
+  "How People Are Helping"
+  "Families and schools now plant milkweed in their yards and gardens. Some cities have even planted milkweed along roads and in parks."
+  "Scientists also put tiny stickers on monarchs. When someone finds a butterfly with a sticker, the scientists learn where it went."
+  "With so many helpers, monarchs have a better chance to keep making their long trip each year."
+]
+claims [
+  claim id "s1" status supported dimension text-feature subject "the heading" text "It tells the reader that the next part explains what people are doing to protect monarchs." rationale "The heading names the topic of the section after it, which tells how families, schools, cities, and scientists help monarchs." cites ["e1" "e2"] {},
+  claim id "d1" status distractor error-type misreads-detail plausibility 0.7 targets ["q1"] text "It tells the reader that the next part explains why monarchs fly to Mexico." rationale "Misreads the section: the trip to Mexico is described in the part before it." cites ["e3"] {},
+  claim id "d2" status distractor error-type erroneous-analysis plausibility 0.6 targets ["q1"] text "It tells the reader that the author thinks people caused the problem." rationale "Gives the heading the wrong job: it names the topic of a section, not the author's opinion." {},
+  claim id "d3" status distractor error-type erroneous-analysis plausibility 0.5 targets ["q1"] text "It tells the reader that the passage is about to come to an end." rationale "Misjudges the heading: it opens a new section rather than closing the passage." {},
+  claim id "d4" status distractor error-type misreads-detail plausibility 0.4 targets ["q1"] text "It tells the reader that only scientists are working to help monarchs." rationale "Misreads the section, which also describes families, schools, and cities." cites ["e4"] {}
+]
+evidence [
+  source id "e1" line 5 status directly-supports supports ["s1"] {},
+  source id "e2" line 6 status directly-supports supports ["s1"] {},
+  source id "e3" line 4 status supports-wrong-claim supports ["d1"] rationale "Describes the trip to Mexico, which belongs to the first section." {},
+  source id "e4" line 7 status supports-wrong-claim supports ["d4"] rationale "Names the scientists, but they are only one group of helpers." {}
+]
+outcomes [ outcome id "q1" dok r-dok2 type multiple-choice task-model tm1 dimension text-feature subject "the heading" focus "s1" stem "What is the most likely reason the author included the heading \"How People Are Helping\" in the passage?" {} ]
+{}..
+```
+
+## Example (Target 13 — a dual-text set)
+
+An informational text 1 with headings and a literary text 2 used as background. Three items: two on
+text 1 and one written across both texts (1 of 3, inside 25–40%), whose stem names both titles. No
+item is on the story alone. Each source says which text its line is in.
+
+```
+target c1-t13
+stimuli [
+  stimulus id "t1" title "How Seeds Travel" type informational headings [2 4] lines [
+    "Plants cannot walk, but their seeds still find ways to travel to new places."
+    "Riding the Wind"
+    "Some seeds are very light. A dandelion seed has a tiny puff that the wind can carry far away."
+    "Hitching a Ride"
+    "Other seeds have small hooks. They stick to an animal's fur and fall off somewhere new."
+    "By traveling, seeds find open ground where new plants have room to grow."
+  ] {},
+  stimulus id "t2" title "Grandpa's Garden" type literary lines [
+    "Every fall, Maya and her grandpa blew on dandelion puffs in the backyard."
+    "\"Where do they go?\" Maya asked, watching the seeds float over the fence."
+    "Grandpa smiled. \"Wherever the wind takes them,\" he said. \"Next spring, look for new flowers.\""
+    "In April, Maya found yellow dandelions blooming in the field across the street."
+  ] {}
+]
+claims [
+  claim id "s1" status supported dimension text-feature subject "the headings" text "They show the reader that the passage explains two ways seeds travel." rationale "Each heading names one way seeds move, and the paragraph under it explains that way." cites ["e1" "e2"] {},
+  claim id "s2" status supported dimension text-feature subject "the headings" text "They help the reader find the part about one kind of seed quickly." rationale "A reader looking for hooked seeds can go straight to \"Hitching a Ride.\"" cites ["e1" "e2"] {},
+  claim id "g1" status distractor error-type misreads-detail plausibility 0.6 targets ["q1"] text "They tell the reader that every seed is carried by the wind." rationale "Misreads the passage: some seeds travel on animals." cites ["e7"] {},
+  claim id "g2" status distractor error-type erroneous-analysis plausibility 0.5 targets ["q1"] text "They show that the author thinks hooked seeds are the best seeds." rationale "A heading names a topic; it does not give the author's opinion." {},
+  claim id "g3" status distractor error-type erroneous-analysis plausibility 0.4 targets ["q1"] text "They list the steps for planting a garden in the right order." rationale "Treats the headings as steps; the passage explains, it does not instruct." {},
+  claim id "s3" status supported dimension structural-element subject "the first sentence" text "It points out a puzzle that the rest of the passage explains." rationale "Plants can't move, so the reader wonders how seeds travel, and the sections answer that." cites ["e3" "e4"] {},
+  claim id "h1" status distractor error-type misreads-detail plausibility 0.6 targets ["q2"] text "It tells the reader that some plants are able to walk to new places." rationale "Misreads the sentence, which says plants cannot walk." {},
+  claim id "h2" status distractor error-type erroneous-analysis plausibility 0.5 targets ["q2"] text "It shows that the passage will be a story about just one plant." rationale "Misjudges the opening: the passage explains many seeds, not one plant's story." {},
+  claim id "h3" status distractor error-type erroneous-analysis plausibility 0.4 targets ["q2"] text "It gives the most important fact about how seeds use their hooks." rationale "The hooks come later, in the second section; the opening sets up the question." {},
+  claim id "s4" status supported dimension overall-structure subject "seeds that ride the wind" text "It gives a real example of light seeds blowing to open ground." rationale "Maya's dandelion seeds float away and grow in a field, just as the article explains." cites ["e5" "e6"] {},
+  claim id "i1" status distractor error-type misreads-detail plausibility 0.6 targets ["q3"] text "It shows that dandelion seeds travel by sticking to animal fur." rationale "Mixes up the two ways: dandelion seeds ride the wind." cites ["e7"] {},
+  claim id "i2" status distractor error-type erroneous-analysis plausibility 0.5 targets ["q3"] text "It proves that every seed grows into a flower in just one week." rationale "Overgeneralizes: the flowers came the next spring, and not every seed grows." {},
+  claim id "i3" status distractor error-type misreads-detail plausibility 0.4 targets ["q3"] text "It shows that Maya planted the dandelions in the field herself." rationale "Misreads the story: the wind carried the seeds to the field." {}
+]
+evidence [
+  source id "e1" from "t1" line 2 status directly-supports supports ["s1" "s2"] {},
+  source id "e2" from "t1" line 4 status directly-supports supports ["s1" "s2"] {},
+  source id "e3" from "t1" line 1 status directly-supports supports ["s3"] {},
+  source id "e4" from "t1" line 6 status directly-supports supports ["s3"] {},
+  source id "e5" from "t2" line 2 status directly-supports supports ["s4"] {},
+  source id "e6" from "t1" line 3 status directly-supports supports ["s4"] {},
+  source id "e7" from "t1" line 5 status supports-wrong-claim supports ["g1" "i1"] rationale "Describes seeds that travel on animals, not on the wind." {}
+]
+outcomes [
+  outcome id "q1" from "t1" dok r-dok2 type multi-select task-model tm2 dimension text-feature subject "the headings" focus ["s1" "s2"] stem "What are the most likely reasons the author included the headings \"Riding the Wind\" and \"Hitching a Ride\" in \"How Seeds Travel\"? Select two answers." {},
+  outcome id "q2" from "t1" dok r-dok2 type multiple-choice task-model tm1 dimension structural-element subject "the first sentence" focus "s3" stem "Why did the author choose to begin \"How Seeds Travel\" with the sentence about plants not being able to walk?" {},
+  outcome id "q3" from ["t1" "t2"] dok r-dok3 type multiple-choice task-model tm1 dimension overall-structure subject "seeds that ride the wind" focus "s4" stem "The author used a story about dandelion seeds in \"Grandpa's Garden\" to show seeds traveling. What does that tell the reader about seeds that ride the wind in \"How Seeds Travel\"?" {}
+]
+{}..
 ```

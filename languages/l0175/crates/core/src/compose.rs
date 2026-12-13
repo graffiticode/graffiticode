@@ -21,7 +21,7 @@ use graffiticode_l0000::{NodeId, Number, Value};
 use indexmap::IndexSet;
 use serde_json::{Map, Value as Json, json};
 
-use crate::authored::{Claim, Meaning, Outcome, Program, Source, Word};
+use crate::authored::{Claim, Meaning, Outcome, Program, Source, Stimulus, Word};
 use crate::targets::{AnswerKind, DEFAULT, Target, targets};
 use crate::text::{self, norm};
 
@@ -65,7 +65,7 @@ const HOT_TEXT_PART_B: &str = "Click the sentence(s) from the passage that suppo
 fn error_type_prior(error_type: &str) -> f64 {
     match error_type {
         "faulty-reasoning" | "too-narrow" => 0.1,
-        "erroneous-inference" => 0.08,
+        "erroneous-inference" | "erroneous-analysis" => 0.08,
         "too-broad" => 0.07,
         "misreads-detail" | "insignificant" => 0.05,
         _ => 0.0,
@@ -90,11 +90,17 @@ fn num(n: f64) -> Json {
     }
 }
 
+/// A passage, or one text of a dual-text set.
+#[derive(Clone)]
 struct Passage {
     id: String,
+    /// The id the program gave a text of a dual-text set.
+    alias: Option<String>,
     heading: String,
     kind: String,
     lines: Vec<String>,
+    /// The line numbers that are section headings.
+    headings: HashSet<usize>,
 }
 
 impl Passage {
@@ -108,16 +114,49 @@ impl Passage {
             .map(String::as_str)
     }
 
+    fn is_heading(&self, number: usize) -> bool {
+        self.headings.contains(&number)
+    }
+
     fn to_json(&self) -> Json {
-        let lines: Vec<Json> =
-            self.lines.iter().enumerate().map(|(i, text)| json!({ "id": i + 1, "text": text })).collect();
-        json!({ "id": self.id, "heading": self.heading, "type": self.kind, "lines": lines })
+        let lines: Vec<Json> = self
+            .lines
+            .iter()
+            .enumerate()
+            .map(|(i, text)| {
+                // Only a heading says what kind of line it is, so a passage without headings
+                // composes as it always has.
+                if self.is_heading(i + 1) {
+                    json!({ "id": i + 1, "text": text, "kind": "heading" })
+                } else {
+                    json!({ "id": i + 1, "text": text })
+                }
+            })
+            .collect();
+        let mut passage = Map::new();
+        passage.insert("id".into(), json!(self.id));
+        if let Some(alias) = &self.alias {
+            passage.insert("alias".into(), json!(alias));
+        }
+        passage.insert("heading".into(), json!(self.heading));
+        passage.insert("type".into(), json!(self.kind));
+        passage.insert("lines".into(), Json::Array(lines));
+        Json::Object(passage)
     }
 }
 
 /// A program's content, indexed for composition.
 struct Context<'a> {
+    /// The passage, or text 1 of a dual-text set.
     passage: Passage,
+    /// A dual-text set's texts; empty for one passage.
+    stimuli: Vec<Passage>,
+    dual: bool,
+    /// What item ids and seeds are keyed on: the passage's id, or a dual-text set's pair id.
+    key: String,
+    pair_id: String,
+    /// The texts each outcome is written on, by outcome, in a dual-text set.
+    from_by_outcome: Vec<Vec<String>>,
     target: &'static Target,
     claims: &'a [Claim],
     sources: &'a [Source],
@@ -139,19 +178,50 @@ pub fn compose(mut program: Program) -> (Json, Vec<Problem>) {
     let known = all.get(&program.target);
     let target = known.unwrap_or(all.default_target());
     let grade = if program.grade > 0.0 { program.grade } else { target.grade };
-    let passage_type = program.passage_type.clone().unwrap_or_else(|| target.text_type.clone());
     let every_target = || all.ids().collect::<Vec<_>>();
+    // A dual-text set authors `stimuli` (two texts) in place of the one passage.
+    let dual = program.stimuli.is_some();
 
-    let mut fail = |message: String| problems.push(Problem { at: None, message });
+    let fail = |problems: &mut Vec<Problem>, message: String| problems.push(Problem { at: None, message });
     if !program.target.is_empty() && known.is_none() {
-        fail(format!("unknown target '{}'. Expected one of: {}.", program.target, every_target().join(", ")));
+        fail(
+            &mut problems,
+            format!("unknown target '{}'. Expected one of: {}.", program.target, every_target().join(", ")),
+        );
     }
-    if !passage_type.is_empty() && !matches!(passage_type.as_str(), "literary" | "informational") {
-        fail(format!("Unknown passage type '{passage_type}'. Expected one of: literary, informational."));
-    }
-    if program.lines.is_empty() {
-        fail("Passage has no `lines`.".to_owned());
-    }
+    let (passage, stimuli) = if dual {
+        let stimuli = read_stimuli(&program, target, &mut problems);
+        let passage = stimuli.first().cloned().unwrap_or_else(|| Passage {
+            id: "p".to_owned(),
+            alias: None,
+            heading: String::new(),
+            kind: String::new(),
+            lines: Vec::new(),
+            headings: HashSet::new(),
+        });
+        (passage, stimuli)
+    } else {
+        let passage_type = program.passage_type.clone().unwrap_or_else(|| target.text_type.clone());
+        if !passage_type.is_empty() && !matches!(passage_type.as_str(), "literary" | "informational") {
+            fail(
+                &mut problems,
+                format!("Unknown passage type '{passage_type}'. Expected one of: literary, informational."),
+            );
+        }
+        if program.lines.is_empty() {
+            fail(&mut problems, "Passage has no `lines`.".to_owned());
+        }
+        let headings = read_headings(&program.headings, program.lines.len(), "passage", target, &mut problems, None);
+        let passage = Passage {
+            id: text::slug(&program.heading),
+            alias: None,
+            heading: program.heading.clone(),
+            kind: passage_type,
+            lines: program.lines.clone(),
+            headings,
+        };
+        (passage, Vec::new())
+    };
     for claim in &program.claims {
         check_claim(claim, target, &mut problems);
     }
@@ -164,18 +234,35 @@ pub fn compose(mut program: Program) -> (Json, Vec<Problem>) {
     for outcome in &mut program.outcomes {
         check_outcome(outcome, target, &mut problems);
     }
+    // `from` names a text, so it only means something in a dual-text set.
+    if !dual {
+        let sources = program.sources.iter().map(|source| ("source", &source.id.text, &source.from, source.node));
+        let outcomes =
+            program.outcomes.iter().map(|outcome| ("outcome", &outcome.id.text, &outcome.from, outcome.node));
+        for (kind, id, from, at) in sources.chain(outcomes) {
+            if !matches!(from, Value::Undefined) {
+                let whom = if id.is_empty() { format!("a {kind}") } else { format!("{kind} '{id}'") };
+                let message =
+                    format!("{whom}: `from` names a text of a dual-text set (stimuli); this program has one passage.");
+                problems.push(Problem { at, message });
+            }
+        }
+    }
 
-    let passage = Passage {
-        id: text::slug(&program.heading),
-        heading: program.heading.clone(),
-        kind: passage_type,
-        lines: program.lines.clone(),
-    };
+    // A dual set's items are keyed on both texts' content, so two unrelated sets that reuse the
+    // ids t1/t2 and q1 never collide; a single passage keeps its heading's slug.
+    let pair_id = if dual { pair_id_of(&stimuli) } else { String::new() };
+    let key = if dual { pair_id.clone() } else { passage.id.clone() };
     fn index<'a, T>(items: &'a [T], id: impl Fn(&'a T) -> &'a crate::authored::Id) -> HashMap<&'a str, &'a T> {
         items.iter().filter(|item| id(item).given).map(|item| (id(item).text.as_str(), item)).collect()
     }
-    let cx = Context {
+    let mut cx = Context {
         passage,
+        stimuli,
+        dual,
+        key,
+        pair_id,
+        from_by_outcome: Vec::new(),
         target,
         claims: &program.claims,
         sources: &program.sources,
@@ -200,8 +287,19 @@ pub fn compose(mut program: Program) -> (Json, Vec<Problem>) {
             every_target().join(" | ")
         ));
     }
-    check_readability(&cx.passage, grade, &mut shared);
+    if cx.dual {
+        for (i, stimulus) in cx.stimuli.iter().enumerate() {
+            check_readability(stimulus, grade, &format!("Text {} (\"{}\")", i + 1, stimulus.heading), &mut shared);
+        }
+    } else {
+        check_readability(&cx.passage, grade, "Passage", &mut shared);
+    }
     check_references(&cx, &mut problems, &mut shared);
+    if cx.dual {
+        let (warnings, scopes) = check_dual(&cx, &mut problems);
+        shared.extend(warnings);
+        cx.from_by_outcome = scopes;
+    }
 
     let mut items: Vec<Map<String, Json>> = program
         .outcomes
@@ -279,6 +377,11 @@ fn check_claim(claim: &Claim, target: &Target, problems: &mut Vec<Problem>) {
     let in_range = |value: &Value| matches!(value, Value::Num(n) if (0.0..=1.0).contains(&n.to_f64()));
     if !matches!(claim.plausibility, Value::Undefined) && !in_range(&claim.plausibility) {
         check.fail("plausibility must be a number between 0 and 1.");
+    }
+    // A focus claim's standard stands in for its outcome's when the outcome gives none, so a
+    // target that holds its standards to the guideline's set checks the claim's too.
+    if target.validate_claim_standards && claim.has_standard && !target.standards.contains(&claim.standard) {
+        check.fail(format!("invalid standard '{}' for target {}.", claim.standard, target.id));
     }
 }
 
@@ -396,12 +499,29 @@ fn check_outcome(outcome: &mut Outcome, target: &Target, problems: &mut Vec<Prob
     // The question owns its correct answer. Only a multi-select over statements takes several:
     // where the options are evidence, `focus` is the one given inference.
     let over_statements = kind == "multi-select" && target.answer_kind == AnswerKind::Statement;
+    // A target that enforces its guideline's multi-select shape takes exactly its correct count.
+    let exact = if over_statements { target.multi_select } else { None };
     if outcome.focus.is_empty() {
         check.fail("missing focus (the id of the supported claim this question is built around).");
+    } else if let Some(shape) = exact
+        && outcome.focus.len() != shape.correct
+    {
+        check.fail(format!(
+            "multi-select for target {} takes exactly {} focus claims (the correct set).",
+            target.id, shape.correct
+        ));
     } else if over_statements && outcome.focus.len() < 2 {
         check.fail("multi-select needs at least 2 focus claims (the correct set).");
     } else if !over_statements && outcome.focus.len() > 1 {
         check.fail(format!("{kind} takes a single focus claim; only statement multi-select takes a list."));
+    }
+    if exact.is_some() {
+        let mut seen = HashSet::new();
+        for focus in &outcome.focus {
+            if !seen.insert(focus) {
+                check.fail(format!("focus names '{focus}' twice."));
+            }
+        }
     }
     if outcome.stem.is_empty() {
         check.fail("missing stem (author it from the guideline's Appropriate-Stem catalog).");
@@ -413,10 +533,45 @@ fn check_outcome(outcome: &mut Outcome, target: &Target, problems: &mut Vec<Prob
 
 /// How many distinct distractors are bound to a question.
 fn distractors_bound_to(outcome: &str, cx: &Context<'_>) -> usize {
+    distinct_foils(outcome, cx, &HashSet::new())
+}
+
+/// How many distractors bound to a question read differently, from each other and from the
+/// texts given (normalised).
+fn distinct_foils(outcome: &str, cx: &Context<'_>, except: &HashSet<String>) -> usize {
     let bound = |claim: &&Claim| {
         claim.status == "distractor" && claim.targets.as_ref().is_some_and(|ids| ids.iter().any(|id| id == outcome))
     };
-    cx.claims.iter().filter(bound).map(|claim| norm(&claim.text)).collect::<HashSet<_>>().len()
+    cx.claims
+        .iter()
+        .filter(bound)
+        .map(|claim| norm(&claim.text))
+        .filter(|text| !except.contains(text))
+        .collect::<HashSet<_>>()
+        .len()
+}
+
+/// How many foils an item needs at least and takes at most, for a target that holds its
+/// multiple-choice and multi-select items to the guideline's option counts.
+#[derive(Clone, Copy)]
+struct Shape {
+    min_foils: usize,
+    max_foils: usize,
+}
+
+fn strict_shape(target: &Target, kind: &str) -> Option<Shape> {
+    if target.answer_kind != AnswerKind::Statement {
+        return None;
+    }
+    match kind {
+        "multi-select" => target
+            .multi_select
+            .map(|ms| Shape { min_foils: ms.min_options - ms.correct, max_foils: ms.max_options - ms.correct }),
+        "multiple-choice" => {
+            target.multiple_choice.map(|mc| Shape { min_foils: mc.options - 1, max_foils: mc.options - 1 })
+        }
+        _ => None,
+    }
 }
 
 /// Checks the program's references. A duplicate id, a distractor aimed at no question, a focus
@@ -425,7 +580,8 @@ fn distractors_bound_to(outcome: &str, cx: &Context<'_>) -> usize {
 fn check_references(cx: &Context<'_>, problems: &mut Vec<Problem>, warnings: &mut Vec<String>) {
     let target = cx.target;
     // Each target is tied to a text type. A mismatch is allowed, but said.
-    if !cx.passage.kind.is_empty() && cx.passage.kind != target.text_type {
+    // A dual-text set's types are checked with its texts.
+    if !cx.dual && !cx.passage.kind.is_empty() && cx.passage.kind != target.text_type {
         warnings.push(format!(
             "Target {} expects an {} passage, but this passage is {}.",
             target.id, target.text_type, cx.passage.kind
@@ -489,14 +645,25 @@ fn check_references(cx: &Context<'_>, problems: &mut Vec<Problem>, warnings: &mu
         let kind = outcome.kind.as_str();
         let foils_are_sources =
             target.answer_kind != AnswerKind::Statement || (kind == "hot-text" && target.single_part_hot_text);
+        // A target that enforces its option counts counts what the student would see: distinct
+        // foil texts that differ from every correct answer's too.
+        let shape = strict_shape(target, kind);
         let needed = match kind {
             _ if foils_are_sources => 0,
+            _ if shape.is_some() => shape.map_or(0, |shape| shape.min_foils),
             "ebsr" | "hot-text" | "multiple-choice" => DISTRACTOR_SLOTS,
             "multi-select" => 2,
             _ => 0,
         };
+        let correct: Vec<&Claim> =
+            outcome.focus.iter().filter_map(|focus| cx.claim_by_id.get(focus.as_str()).copied()).collect();
+        let correct_texts: HashSet<String> = correct.iter().map(|claim| norm(&claim.text)).collect();
+        if shape.is_some() && correct_texts.len() < correct.len() {
+            fail(format!("outcome '{id}': two correct answers have the same text; each choice must read differently."));
+        }
         if !id.is_empty() && needed > 0 {
-            let bound = distractors_bound_to(id, cx);
+            let bound =
+                if shape.is_some() { distinct_foils(id, cx, &correct_texts) } else { distractors_bound_to(id, cx) };
             if bound < needed {
                 fail(format!(
                     "outcome '{id}': only {bound} distractor(s) target it; a {kind} item needs at least {needed}."
@@ -511,7 +678,8 @@ fn check_references(cx: &Context<'_>, problems: &mut Vec<Problem>, warnings: &mu
                 warnings.push(format!("source '{}' supports unknown claim id '{backed}'.", source.id.text));
             }
         }
-        if !matches!(source.line, Value::Undefined) && source.quote.is_empty() {
+        // A dual-text set places each source in its own text.
+        if !cx.dual && !matches!(source.line, Value::Undefined) && source.quote.is_empty() {
             let line = crate::authored::number(&source.line);
             if !line.is_finite() || line < 1.0 || line > lines as f64 {
                 let written = crate::authored::text(&source.line);
@@ -522,16 +690,378 @@ fn check_references(cx: &Context<'_>, problems: &mut Vec<Problem>, warnings: &mu
     }
 }
 
-/// Warns when a passage reads well above its grade, so the prose can be simplified.
-fn check_readability(passage: &Passage, grade: f64, warnings: &mut Vec<String>) {
-    let Some(level) = text::grade_level(&passage.lines.join(" ")) else { return };
+/// Warns when a passage reads well above its grade, so the prose can be simplified. Section
+/// headings are labels, not prose, so they are left out.
+fn check_readability(passage: &Passage, grade: f64, label: &str, warnings: &mut Vec<String>) {
+    let prose: Vec<&str> = passage
+        .lines
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !passage.is_heading(i + 1))
+        .map(|(_, line)| line.as_str())
+        .collect();
+    let Some(level) = text::grade_level(&prose.join(" ")) else { return };
     if level > grade + GRADE_LEVEL_TOLERANCE {
         warnings.push(format!(
-            "Passage reads above grade {} (est. grade {}); shorten sentences and use simpler, more concrete vocabulary to match the target reading level.",
+            "{label} reads above grade {} (est. grade {}); shorten sentences and use simpler, more concrete vocabulary to match the target reading level.",
             Number::Float(grade).display(),
             text::one_decimal(level)
         ));
     }
+}
+
+// --- headings and dual-text sets -------------------------------------------------------------
+
+impl Context<'_> {
+    /// The texts of a dual-text set an outcome is written on.
+    fn texts_of(&self, outcome: &Outcome) -> &[String] {
+        self.outcomes
+            .iter()
+            .position(|other| std::ptr::eq(other, outcome))
+            .and_then(|index| self.from_by_outcome.get(index))
+            .map_or(&[], Vec::as_slice)
+    }
+}
+
+/// `headings [n …]`: the line numbers that are section headings. Only a target with headings
+/// takes them, and each must be a line of its passage, listed once.
+fn read_headings(
+    value: &Value,
+    lines: usize,
+    whom: &str,
+    target: &Target,
+    problems: &mut Vec<Problem>,
+    at: Option<NodeId>,
+) -> HashSet<usize> {
+    let mut headings = HashSet::new();
+    if matches!(value, Value::Undefined) {
+        return headings;
+    }
+    let mut fail = |message: String| problems.push(Problem { at, message: format!("{whom}: {message}") });
+    if !target.headings {
+        fail(format!("headings are not available for target {}.", target.id));
+        return headings;
+    }
+    let values = match value {
+        Value::List(items) => items.iter().collect(),
+        one => vec![one],
+    };
+    for value in values {
+        let number = match value {
+            Value::Num(number) => number.to_f64(),
+            _ => f64::NAN,
+        };
+        let written = crate::authored::text(value);
+        if !(number.is_finite() && number.fract() == 0.0 && number >= 1.0 && number <= lines as f64) {
+            fail(format!("heading {written} is not a line of the passage (1..{lines})."));
+        } else if !headings.insert(number as usize) {
+            fail(format!("heading {written} is listed twice."));
+        }
+    }
+    headings
+}
+
+/// A dual-text set's two texts. Text 1 is the primary and must be informational (the
+/// guideline makes the informational text the focus); text 2 is informational or literary
+/// background. Each needs an id, a title (stems name the texts by title, so the two differ)
+/// and some text.
+fn read_stimuli(program: &Program, target: &Target, problems: &mut Vec<Problem>) -> Vec<Passage> {
+    let raw: &[Stimulus] = program.stimuli.as_deref().unwrap_or_default();
+    let fail = |problems: &mut Vec<Problem>, message: String| problems.push(Problem { at: None, message });
+    if !target.dual_text {
+        let all = targets();
+        let dual: Vec<&str> = all.ids().filter(|id| all.get(id).is_some_and(|t| t.dual_text)).collect();
+        fail(
+            problems,
+            format!(
+                "stimuli (two texts) are not available for target {}; it takes one passage. Dual-text targets: {}.",
+                target.id,
+                dual.join(", ")
+            ),
+        );
+    }
+    if program.has_passage
+        || program.has_lines
+        || program.passage_type.is_some()
+        || !matches!(program.headings, Value::Undefined)
+    {
+        fail(problems, "Author either one passage (passage, type, lines, headings) or stimuli, not both.".to_owned());
+    }
+    if raw.len() != 2 {
+        fail(problems, format!("stimuli: a dual-text set has exactly 2 texts; found {}.", raw.len()));
+    }
+    let mut aliases = HashSet::new();
+    let mut titles = HashSet::new();
+    let mut texts = Vec::new();
+    for (i, stimulus) in raw.iter().enumerate() {
+        let alias = &stimulus.alias;
+        let whom =
+            if text::trim(alias).is_empty() { format!("stimulus {}", i + 1) } else { format!("stimulus '{alias}'") };
+        let mut check = Checking { problems: &mut *problems, at: stimulus.node, whom: whom.clone() };
+        let repeated = !aliases.insert(alias.clone());
+        if text::trim(alias).is_empty() {
+            check.fail("missing id.");
+        } else if repeated {
+            check.fail("duplicate stimulus id.");
+        }
+        let title = &stimulus.title;
+        let title_key = text::collapse_whitespace(title).to_lowercase();
+        let repeated = !titles.insert(title_key.clone());
+        if title_key.is_empty() {
+            check.fail("missing title (stems name each text by its title).");
+        } else if repeated {
+            check.fail("has the same title as the other text; stems name each text by its title.");
+        }
+        if !stimulus.lines.iter().any(|line| !text::trim(line).is_empty()) {
+            check.fail("has no lines.");
+        }
+        let kind = stimulus.kind.clone().unwrap_or_default();
+        if i == 0 {
+            if kind != "informational" {
+                let not = if kind.is_empty() { String::new() } else { format!(", not {kind}") };
+                check.fail(format!("text 1 must be informational (the primary text of a dual-text set){not}."));
+            }
+        } else if !matches!(kind.as_str(), "informational" | "literary") {
+            let not = if kind.is_empty() { String::new() } else { format!(", not '{kind}'") };
+            check.fail(format!("type must be informational or literary{not}."));
+        }
+        let headings = read_headings(&stimulus.headings, stimulus.lines.len(), &whom, target, problems, stimulus.node);
+        texts.push(Passage {
+            id: text::slug(title),
+            alias: Some(alias.clone()),
+            heading: title.clone(),
+            kind,
+            lines: stimulus.lines.clone(),
+            headings,
+        });
+    }
+    texts
+}
+
+/// The identity of a dual-text set: both titles, then a hash of both texts' whole content in
+/// order (title, type, line count, and each line's text and whether it is a heading). Every
+/// field is length-prefixed, so no two different pairs encode alike, whatever their text holds.
+fn pair_id_of(texts: &[Passage]) -> String {
+    let field = |value: &str| format!("{}:{value}", text::length(value));
+    let encoded: String = texts
+        .iter()
+        .map(|passage| {
+            let lines: String = passage
+                .lines
+                .iter()
+                .enumerate()
+                .map(|(i, line)| field(line) + &field(if passage.is_heading(i + 1) { "h" } else { "p" }))
+                .collect();
+            field(&passage.heading) + &field(&passage.kind) + &field(&passage.lines.len().to_string()) + &lines
+        })
+        .collect();
+    let titles: Vec<String> = texts.iter().map(|passage| text::slug(&passage.heading)).collect();
+    format!("{}-{:08x}", titles.join("--"), text::hash(&encoded))
+}
+
+/// A dual-text set's own rules, from the guideline's "Dual-Text Stimuli". Problems unless noted:
+///
+/// - `from` names a text: on a source the one its `line` is in, on an outcome the text or texts
+///   the item is written on. Omitted, it is text 1.
+/// - Every source has a line of its own text, and a quote, if any, is an excerpt of that line.
+/// - Items are multiple choice or multi-select, and none is written on a literary text 2 alone.
+/// - Each correct answer has evidence that counts (a directly supporting source with a valid
+///   line whose `supports` names it); then a one-text item's evidence is all in its text, and a
+///   cross-text item's is in both.
+/// - Warnings, about the set: 25–40% of its items are written across both texts, and it has
+///   items on text 1 alone as well as across both.
+///
+/// Gives the warnings, and the texts each outcome is written on.
+fn check_dual(cx: &Context<'_>, problems: &mut Vec<Problem>) -> (Vec<String>, Vec<Vec<String>>) {
+    let mut warnings = Vec::new();
+    let Some(first) = cx.stimuli.first().and_then(|text| text.alias.clone()) else {
+        return (warnings, Vec::new());
+    };
+    let aliases: Vec<&str> = cx.stimuli.iter().filter_map(|text| text.alias.as_deref()).collect();
+    let by_alias: HashMap<&str, &Passage> =
+        cx.stimuli.iter().filter_map(|text| Some((text.alias.as_deref()?, text))).collect();
+
+    // Where each source is, and whether its line (and quote) hold up.
+    let mut placed: HashMap<*const Source, (String, bool)> = HashMap::new();
+    for source in cx.sources {
+        let mut check =
+            Checking { problems: &mut *problems, at: source.node, whom: named("source", "a", &source.id.text) };
+        let mut alias = first.clone();
+        let mut ok = true;
+        match &source.from {
+            Value::List(_) => {
+                check.fail("from names the one text it is in (a stimulus id), not a list.");
+                ok = false;
+            }
+            Value::Undefined => {}
+            from => {
+                alias = crate::authored::text(from);
+                if !by_alias.contains_key(alias.as_str()) {
+                    check.fail(format!("from '{alias}' is not a stimulus id ({}).", aliases.join(", ")));
+                    ok = false;
+                }
+            }
+        }
+        let text = if ok { by_alias.get(alias.as_str()).copied() } else { None };
+        let mut line_text = None;
+        match &source.line {
+            Value::Undefined => {
+                check.fail("in a dual-text set a source needs a line (a quote alone can't be placed in a text).");
+                ok = false;
+            }
+            Value::Num(number) if number.to_f64().is_finite() && number.to_f64().fract() == 0.0 => {
+                if let Some(text) = text {
+                    match text.line(&source.line) {
+                        Some(line) => line_text = Some(line),
+                        None => {
+                            check.fail(format!(
+                                "line {} is outside text '{alias}' (1..{}).",
+                                crate::authored::text(&source.line),
+                                text.lines.len()
+                            ));
+                            ok = false;
+                        }
+                    }
+                }
+            }
+            line => {
+                check.fail(format!("line {} is not a line number.", crate::authored::text(line)));
+                ok = false;
+            }
+        }
+        if source.has_quote {
+            let quote = text::collapse_whitespace(&source.quote);
+            if quote.is_empty() || !quote.chars().any(|c| c.is_alphabetic() || c.is_numeric()) {
+                check.fail("quote has no words; quote an excerpt of the line, or leave the quote out.");
+                ok = false;
+            } else if let Some(line) = line_text
+                && !text::collapse_whitespace(line).contains(&quote)
+            {
+                check.fail(format!("quote is not in line {} of text '{alias}'.", crate::authored::text(&source.line)));
+                ok = false;
+            }
+        }
+        placed.insert(std::ptr::from_ref(source), (alias, ok));
+    }
+
+    // Each outcome's texts, its item type, and the evidence behind its correct answer(s).
+    let mut scopes = Vec::new();
+    for outcome in cx.outcomes {
+        let mut check =
+            Checking { problems: &mut *problems, at: outcome.node, whom: named("outcome", "an", &outcome.id.text) };
+        let named_texts: Vec<String> = match &outcome.from {
+            Value::Undefined => vec![first.clone()],
+            Value::List(items) => items.iter().map(crate::authored::text).collect(),
+            one => vec![crate::authored::text(one)],
+        };
+        let mut scope: Vec<String> = Vec::new();
+        if named_texts.is_empty() {
+            check.fail("from is empty; name the text(s) the item draws on.");
+        }
+        for alias in named_texts {
+            if !by_alias.contains_key(alias.as_str()) {
+                check.fail(format!("from '{alias}' is not a stimulus id ({}).", aliases.join(", ")));
+            } else if scope.contains(&alias) {
+                check.fail(format!("from names '{alias}' twice."));
+            } else {
+                scope.push(alias);
+            }
+        }
+        let kind = outcome.kind.as_str();
+        if targets().item_types().contains(kind) && !matches!(kind, "multiple-choice" | "multi-select") {
+            check.fail(format!("a dual-text set takes multiple-choice and multi-select items only, not {kind}."));
+        }
+        if let [only] = scope.as_slice()
+            && *only != first
+            && by_alias.get(only.as_str()).is_some_and(|text| text.kind == "literary")
+        {
+            check.fail(format!(
+                "text '{only}' is literary background; write items from text 1 or across both texts, never from the literary text alone."
+            ));
+        }
+        let correct: Vec<&Claim> = outcome
+            .focus
+            .iter()
+            .filter_map(|focus| cx.claim_by_id.get(focus.as_str()).copied())
+            .filter(|claim| claim.status == "supported")
+            .collect();
+        let mut cited: IndexSet<String> = IndexSet::new();
+        let mut every_claim_counts = !correct.is_empty();
+        for claim in correct {
+            let counting: Vec<&Source> = claim
+                .cites
+                .iter()
+                .filter_map(|id| cx.source_by_id.get(id.as_str()).copied())
+                .filter(|source| {
+                    source.status == "directly-supports"
+                        && placed.get(&std::ptr::from_ref(*source)).is_some_and(|(_, ok)| *ok)
+                        && source.supports.contains(&claim.id.text)
+                })
+                .collect();
+            if counting.is_empty() {
+                check.fail(format!(
+                    "correct claim '{}' has no evidence that counts (a directly-supports source with a valid line whose supports names it).",
+                    claim.id.text
+                ));
+                every_claim_counts = false;
+            }
+            for source in counting {
+                if let Some((alias, _)) = placed.get(&std::ptr::from_ref(source)) {
+                    cited.insert(alias.clone());
+                }
+            }
+        }
+        if every_claim_counts && !scope.is_empty() {
+            if let [only] = scope.as_slice() {
+                let other: Vec<&str> = cited.iter().filter(|alias| *alias != only).map(String::as_str).collect();
+                if !other.is_empty() {
+                    check.fail(format!(
+                        "it draws on text '{only}' only, but its correct answer cites text '{}'.",
+                        other.join("', '")
+                    ));
+                }
+            } else {
+                let missing: Vec<&str> =
+                    scope.iter().filter(|alias| !cited.contains(*alias)).map(String::as_str).collect();
+                if !missing.is_empty() {
+                    check.fail(format!(
+                        "it is written across both texts, but its correct answer cites no evidence in text '{}'.",
+                        missing.join("', '")
+                    ));
+                }
+            }
+        }
+        scopes.push(scope);
+    }
+
+    // The set's shape.
+    let total = cx.outcomes.len();
+    if total > 0 {
+        let cross = scopes.iter().filter(|scope| scope.len() == 2).count();
+        let share = cross as f64 / total as f64;
+        if !(0.25..=0.4).contains(&share) {
+            let reachable = (0..=total).any(|k| (0.25..=0.4).contains(&(k as f64 / total as f64)));
+            let advice = if reachable {
+                String::new()
+            } else {
+                format!(" No count of {total} item(s) reaches that band; add items.")
+            };
+            warnings.push(format!(
+                "Dual-text set: {cross} of {total} item(s) ({}%) are written across both texts; the guideline wants 25–40%.{advice}",
+                text::round(share * 100.0)
+            ));
+        }
+        if !scopes.iter().any(|scope| scope.len() == 1 && scope[0] == first) {
+            warnings.push(format!(
+                "Dual-text set: no item is written from text 1 (\"{}\") alone; the set should include items from the primary text.",
+                cx.stimuli[0].heading
+            ));
+        }
+        if cross == 0 {
+            warnings.push("Dual-text set: no item is written across both texts.".to_owned());
+        }
+    }
+    (warnings, scopes)
 }
 
 // --- options ---------------------------------------------------------------------------------
@@ -700,11 +1230,16 @@ pub fn plausibility(distractor: &Claim, correct: &Claim, sources: &HashMap<&str,
 
 /// Chooses an item's foils from the distractors bound to its question: first the most
 /// tempting of each kind of error, in the taxonomy's order, then the most tempting left.
+///
+/// `want` is how many the item needs before a shortfall is worth a warning (a Target 13
+/// multi-select takes four foils but is whole with three), and no foil may read like one of
+/// `correct_texts`.
 fn select_distractors<'a>(
     outcome: &Outcome,
     correct: &Claim,
     cx: &Context<'a>,
-    slots: usize,
+    (slots, want): (usize, usize),
+    correct_texts: &[&str],
     warnings: &mut Vec<String>,
 ) -> Vec<&'a Claim> {
     let error_types = &cx.target.error_types;
@@ -722,7 +1257,7 @@ fn select_distractors<'a>(
     let most_tempting_first =
         |a: &&Claim, b: &&Claim| score(b).total_cmp(&score(a)).then_with(|| text::collate(&a.id.text, &b.id.text));
 
-    let mut seen = HashSet::from([norm(&correct.text)]);
+    let mut seen: HashSet<String> = correct_texts.iter().map(|text| norm(text)).collect();
     let mut chosen: Vec<&Claim> = Vec::new();
     let mut take = |claim: &'a Claim, chosen: &mut Vec<&'a Claim>| {
         if seen.insert(norm(&claim.text)) {
@@ -752,9 +1287,9 @@ fn select_distractors<'a>(
     {
         take(claim, &mut chosen);
     }
-    if chosen.len() < slots {
+    if chosen.len() < want {
         warnings
-            .push(format!("Only {} distractor claim(s) target this outcome; this item wants {slots}.", chosen.len()));
+            .push(format!("Only {} distractor claim(s) target this outcome; this item wants {want}.", chosen.len()));
     }
     // Every kind of error can only be represented when the taxonomy fits the slots.
     if error_types.len() <= slots {
@@ -822,7 +1357,7 @@ fn evidence_options<'a>(
     } else if right.is_empty() {
         labelled(text::shuffle(foils, &format!("{seed}:MC")))
     } else {
-        place_correct(right.remove(0), foils, seed, &cx.passage.id, "MC", index)
+        place_correct(right.remove(0), foils, seed, &cx.key, "MC", index)
     };
     (options, pool)
 }
@@ -1066,7 +1601,7 @@ impl Item {
         let mut item = Item(Map::new());
         item.set("kind", json!("item"));
         let suffix = if outcome.id.text.is_empty() { format!("{kind}-{dimension}") } else { outcome.id.text.clone() };
-        item.set("id", json!(format!("{}-{suffix}", cx.passage.id)));
+        item.set("id", json!(format!("{}-{suffix}", cx.key)));
         item.set("type", json!(kind));
         item.set("target", json!(target.id));
         // The task model as authored. It is not derived from the type: several can share one.
@@ -1078,8 +1613,19 @@ impl Item {
         item.set("standards", json!(standards));
         item.set("dok", json!(dok));
         item.set("dimension", json!(dimension));
+        // A dual-text set's items carry both texts; `passage` stays text 1, so a reader that only
+        // knows `passage` sees what it always did.
         item.set("passage", cx.passage.to_json());
-        item.set("passages", Json::Null);
+        if cx.dual {
+            let mut passages = Map::new();
+            passages.insert("id".into(), json!(cx.pair_id));
+            passages.extend(cx.stimuli.first().map(|text| ("primary".to_owned(), text.to_json())));
+            passages.insert("secondary".into(), cx.stimuli.get(1).map_or(Json::Null, Passage::to_json));
+            item.set("passages", Json::Object(passages));
+            item.set("from", json!(cx.texts_of(outcome)));
+        } else {
+            item.set("passages", Json::Null);
+        }
         item.set("stem", Json::Object(stem));
         item.set("distractorAnalysis", json!([]));
         item.set("answerKey", json!({}));
@@ -1118,14 +1664,30 @@ fn compose_item(outcome: &Outcome, index: usize, cx: &Context<'_>, warnings: &mu
         ("", _) => &cx.target.default_dok,
         (authored, _) => authored,
     };
-    let seed = format!("{}:{id}:{kind}", cx.passage.id);
-    let passage = cx.passage.id.as_str();
+    let seed = format!("{}:{id}:{kind}", cx.key);
+    let passage = cx.key.as_str();
 
     // Optional, but it makes the item's task model explicit and checkable.
     if outcome.task_model.is_empty() {
         warnings.push(format!(
             "Outcome '{id}' does not specify a task-model; add one (e.g. `task-model tm3`) so the item's task model is explicit."
         ));
+    }
+    // An item written across both texts names each by its title in the stem.
+    if cx.dual && cx.texts_of(outcome).len() == 2 {
+        let stem = text::collapse_whitespace(&outcome.stem).to_lowercase();
+        let missing: Vec<String> = cx
+            .stimuli
+            .iter()
+            .filter(|text| !stem.contains(&text::collapse_whitespace(&text.heading).to_lowercase()))
+            .map(|text| format!("\"{}\"", text.heading))
+            .collect();
+        if !missing.is_empty() {
+            warnings.push(format!(
+                "Outcome '{id}' is written across both texts; name each text's title in the stem (missing: {}).",
+                missing.join(", ")
+            ));
+        }
     }
     if cx.target.answer_kind == AnswerKind::Meaning {
         return compose_word_meaning(outcome, index, cx, dok, &seed, warnings);
@@ -1234,7 +1796,14 @@ fn compose_item(outcome: &Outcome, index: usize, cx: &Context<'_>, warnings: &mu
             return item;
         }
         "multiple-choice" => {
-            let distractors = select_distractors(outcome, correct, cx, DISTRACTOR_SLOTS, warnings);
+            let distractors = select_distractors(
+                outcome,
+                correct,
+                cx,
+                (DISTRACTOR_SLOTS, DISTRACTOR_SLOTS),
+                &[&correct.text],
+                warnings,
+            );
             let options = statement_options(correct, &distractors, &seed, passage, index);
             check_length_balance(&options, "Options", warnings);
             stem_giveaway(&correct.text, warnings);
@@ -1245,8 +1814,18 @@ fn compose_item(outcome: &Outcome, index: usize, cx: &Context<'_>, warnings: &mu
         }
         "multi-select" => {
             // The correct set is `focus`; the rest of the options are distractors.
-            let slots = MULTI_SELECT_OPTIONS.saturating_sub(correct_claims.len()).max(1);
-            let distractors = select_distractors(outcome, correct, cx, slots, warnings);
+            // A target that enforces its option counts takes as many foils as it may show, is
+            // whole with as many as it must, and never repeats any correct answer.
+            let distractors = match strict_shape(cx.target, kind) {
+                Some(shape) => {
+                    let texts: Vec<&str> = correct_claims.iter().map(|claim| claim.text.as_str()).collect();
+                    select_distractors(outcome, correct, cx, (shape.max_foils, shape.min_foils), &texts, warnings)
+                }
+                None => {
+                    let slots = MULTI_SELECT_OPTIONS.saturating_sub(correct_claims.len()).max(1);
+                    select_distractors(outcome, correct, cx, (slots, slots), &[&correct.text], warnings)
+                }
+            };
             let all = correct_claims
                 .iter()
                 .map(|claim| Choice::claim(claim, true))
@@ -1281,7 +1860,8 @@ fn compose_item(outcome: &Outcome, index: usize, cx: &Context<'_>, warnings: &mu
             "Only {bound} viable distractor(s) target outcome '{id}'; author at least 5 for stronger selection."
         ));
     }
-    let distractors = select_distractors(outcome, correct, cx, DISTRACTOR_SLOTS, warnings);
+    let distractors =
+        select_distractors(outcome, correct, cx, (DISTRACTOR_SLOTS, DISTRACTOR_SLOTS), &[&correct.text], warnings);
     let part_a = statement_options(correct, &distractors, &seed, passage, index);
     item.set("partA", options_json(&part_a));
     check_length_balance(&part_a, "Part A", warnings);
@@ -1588,9 +2168,7 @@ fn compose_word_meaning(
             let foils: Vec<Choice> =
                 wrong.iter().take(PART_OPTIONS - 1).map(|meaning| Choice::meaning(meaning, false)).collect();
             let options = match key {
-                Some(meaning) => {
-                    place_correct(Choice::meaning(meaning, true), foils, seed, &cx.passage.id, "MC", index)
-                }
+                Some(meaning) => place_correct(Choice::meaning(meaning, true), foils, seed, &cx.key, "MC", index),
                 None => {
                     warnings
                         .push("No correct meaning for the targeted word; this item has no correct option.".to_owned());

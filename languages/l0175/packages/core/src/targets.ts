@@ -17,7 +17,7 @@
 // need version-fragile import attributes; build-static serializes it to `dist/static/targets.json`
 // for non-TS consumers (the console RAG pipeline) and humans.
 
-export const TARGETS_REVISED = "2026-08-28";
+export const TARGETS_REVISED = "2026-12-13";
 
 // CCSS Grade-5 reading-standard families. A target's `standards` is the full strand for its
 // text type, so any plausible CCSS code for that text type validates (the `dimStandard` map
@@ -27,6 +27,9 @@ export const STANDARD_FAMILIES = {
   RL_G5: ["rl-1", "rl-2", "rl-3", "rl-4", "rl-5", "rl-6", "rl-7", "rl-9"],
   RI_G5: ["ri-1", "ri-2", "ri-3", "ri-4", "ri-5", "ri-6", "ri-7", "ri-8", "ri-9"],
   L_G5: ["l-4", "l-4a", "l-4b", "l-4c", "l-5", "l-5a", "l-5b", "l-5c"], // vocabulary (T10)
+  // T13 (Text Structures & Features) names exactly these three, so it validates against them rather
+  // than the whole RI strand: an authored `ri-2` on a T13 item is a mistake, not a choice.
+  RI_STRUCTURE: ["ri-1", "ri-5", "ri-7"],
 } as const;
 
 export type StandardFamily = keyof typeof STANDARD_FAMILIES;
@@ -40,8 +43,9 @@ export type TargetData = {
   // The reading SKILL this target assesses. Targets pair up as skill × textType (Reasoning &
   // Evidence is c1-t4 literary / c1-t11 informational, and so on), which is exactly how a request
   // is routed to a target — so the pairing is data here rather than a map duplicated in the RAG
-  // layer and the docs. Word Meanings currently exists only in its informational form.
-  skill: "reasoning-evidence" | "central-ideas" | "key-details" | "word-meanings";
+  // layer and the docs. Word Meanings and Text Structures currently exist only in their
+  // informational forms.
+  skill: "reasoning-evidence" | "central-ideas" | "key-details" | "word-meanings" | "text-structures";
   textType: "literary" | "informational";
   baseStandard: string; // always added by standardsFor (the cite-evidence standard)
   defaultDok: string; // DOK for this target's selected-response items (short-text bumps to r-dok3)
@@ -61,6 +65,22 @@ export type TargetData = {
   dimensions: string[];
   errorTypes: string[]; // distractor taxonomy (ordered for coverage selection)
   dimStandard: Record<string, string>; // dimension → companion standard
+  // --- Optional switches. Absent means off, so the targets that predate them compile exactly as
+  // they did. Only c1-t13 sets them today. ---
+  // Dual-text stimuli: a program may author two texts (`stimuli`) instead of one passage, and its
+  // outcomes say which text(s) they draw on (`from`). See the guideline's "Dual-Text Stimuli".
+  dualText?: boolean;
+  // Section headings: a program may mark passage lines as headings (`headings [n …]`), which render
+  // as headings rather than numbered paragraphs, so a text-feature item can ask about them.
+  headings?: boolean;
+  // The guideline's multi-select shape, enforced: exactly `correct` right answers and between
+  // `minOptions` and `maxOptions` choices, counted by displayed text.
+  multiSelect?: { correct: number; minOptions: number; maxOptions: number };
+  // The guideline's multiple-choice shape, enforced the same way: exactly `options` choices.
+  multipleChoice?: { options: number };
+  // Check a claim's own `standard` against the target's standards, as an outcome's is. The
+  // composed standards read a focus claim's standard when the outcome gives none.
+  validateClaimStandards?: boolean;
 };
 
 // Route a (skill, textType) pair to its target — the skill × text-type grid the docs present to
@@ -102,6 +122,11 @@ const SELECT_TASK_MODELS = { tm1: "multiple-choice", tm2: "multi-select", tm3: "
 const CENTRAL_IDEA_TASK_MODELS = {
   tm1: "multiple-choice", tm2: "multi-select", tm3: "ebsr", tm4: "hot-text", tm5: "short-text",
 };
+// Text Structures & Features (T13) offers only the two selected-response models.
+const STRUCTURE_TASK_MODELS = { tm1: "multiple-choice", tm2: "multi-select" };
+// T13's guideline names two distractor failures: misinterpreting a detail of the text or a text
+// feature, and an erroneous analysis of the text or feature.
+const STRUCTURE_ERROR_TYPES = ["misreads-detail", "erroneous-analysis"];
 
 export const TARGETS_DATA: Record<string, TargetData> = {
   // Claim 1 · Target 4 — Reasoning & Evidence, literary texts (RL standards). The original L0175.
@@ -283,5 +308,41 @@ export const TARGETS_DATA: Record<string, TargetData> = {
     dimStandard: {
       "word-meaning": "l-4",
     },
+  },
+  // Claim 1 · Target 13 — Text Structures & Features, informational texts (RI-1 + RI-5 + RI-7).
+  // "Relate knowledge of text structures … to interpret or explain information." Two evidence
+  // statements: how the OVERALL structure affects meaning (`overall-structure`), and why the author
+  // structured ELEMENTS within the text — an opening, a closing, a section, a sentence — and to what
+  // effect (`structural-element`). `text-feature` is RI-7's half: how a feature (a heading, a section,
+  // a question the author poses) helps the reader find, follow or use information.
+  //   - GO BEYOND IDENTIFYING. "Items should go beyond asking students to identify the way in which a
+  //     text is structured": the correct answer explains an effect or a purpose, never just names
+  //     the structure. The docs carry this; the compiler can't judge it.
+  //   - Only multiple choice (4 options) and multi-select (exactly 2 correct of 5–6), enforced.
+  //   - The only target with dual-text stimuli and section headings switched on.
+  "c1-t13": {
+    id: "c1-t13",
+    label: "Grade 5 · Claim 1 · Target 13 (Text Structures & Features)",
+    grade: 5,
+    skill: "text-structures",
+    textType: "informational",
+    baseStandard: "ri-1",
+    defaultDok: "r-dok2",
+    answerKind: "statement",
+    singlePartHotText: false,
+    taskModels: STRUCTURE_TASK_MODELS,
+    standards: ["RI_STRUCTURE"],
+    dimensions: ["overall-structure", "structural-element", "text-feature"],
+    errorTypes: STRUCTURE_ERROR_TYPES,
+    dimStandard: {
+      "overall-structure": "ri-5",
+      "structural-element": "ri-5",
+      "text-feature": "ri-7",
+    },
+    dualText: true,
+    headings: true,
+    multiSelect: { correct: 2, minOptions: 5, maxOptions: 6 },
+    multipleChoice: { options: 4 },
+    validateClaimStandards: true,
   },
 };

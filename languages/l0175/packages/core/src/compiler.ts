@@ -39,6 +39,7 @@ const SOURCE_STATUS = new Set(["directly-supports", "supports-wrong-claim", "irr
 const ERROR_TYPE_PRIOR: Record<string, number> = {
   "faulty-reasoning": 0.1, "erroneous-inference": 0.08, "misreads-detail": 0.05,
   "too-narrow": 0.1, "too-broad": 0.07, "insignificant": 0.05,
+  "erroneous-analysis": 0.08,
 };
 
 // Hand-tuned thresholds — located here for later calibration (the IRT/response-data track in
@@ -88,6 +89,12 @@ type TargetProfile = {
   dimensions: Set<string>;
   errorTypes: string[];  // the distractor taxonomy for this target (ordered for coverage selection)
   dimStandard: Record<string, string>; // dimension → companion standard
+  // Optional switches from targets.ts (absent = off). See TargetData for what each does.
+  dualText: boolean;
+  headings: boolean;
+  multiSelect: { correct: number; minOptions: number; maxOptions: number } | null;
+  multipleChoice: { options: number } | null;
+  validateClaimStandards: boolean;
 };
 
 // Build a runtime profile from the JSON-shaped source data in ./targets.ts: expand the standard
@@ -109,6 +116,11 @@ function buildProfile(d: TargetData): TargetProfile {
     dimensions: new Set(d.dimensions),
     errorTypes: d.errorTypes,
     dimStandard: d.dimStandard,
+    dualText: d.dualText === true,
+    headings: d.headings === true,
+    multiSelect: d.multiSelect ?? null,
+    multipleChoice: d.multipleChoice ?? null,
+    validateClaimStandards: d.validateClaimStandards === true,
   };
 }
 
@@ -166,6 +178,7 @@ const ATTR_KEYS: Record<string, string> = {
   STEM_B: "stemB", SCORE: "score", DESCRIPTOR: "descriptor",
   CLAIMS: "claims", EVIDENCE: "evidence", OUTCOMES: "outcomes",
   WORDS: "words", MEANINGS: "meanings", // T10 (Word Meanings)
+  FROM: "from", HEADINGS: "headings", STIMULI: "stimuli", // T13 (dual text, section headings)
 };
 
 export class Checker extends BaseChecker {
@@ -193,7 +206,7 @@ export class Transformer extends BaseTransformer {
     }
     // Element wrappers: pass the assembled attribute-chain record through, stamping the
     // element's source coord (Symbol key, so it never leaks into output) for error highlighting.
-    for (const tag of ["CLAIM", "SOURCE", "OUTCOME", "BAND", "WORD", "MEANING"]) {
+    for (const tag of ["CLAIM", "SOURCE", "OUTCOME", "BAND", "WORD", "MEANING", "STIMULUS"]) {
       this[tag] = (node: any, options: any, resume: any) => {
         this.visit(node.elts[0], options, (e0: any, v0: any) => {
           if (v0 && typeof v0 === "object") v0[COORD] = node.coord ?? this.nodePool[node.elts[0]]?.coord;
@@ -247,13 +260,12 @@ function composeProgram(top: any, errors: any[]): any {
   // Resolve the grade: an explicit top-level `grade` (from the user's prompt) wins; otherwise use
   // the guideline's grade carried on the target profile. Drives the reading-level guard below.
   const grade = Number(top.grade) > 0 ? Number(top.grade) : profile.grade;
-  const heading = str(top.passage);
-  const passageType = top.type !== undefined ? str(top.type) : profile.textType;
-  const lineTexts: string[] = Array.isArray(top.lines) ? top.lines.map(str) : [];
   const claims: any[] = Array.isArray(top.claims) ? top.claims : [];
   const sources: any[] = Array.isArray(top.evidence) ? top.evidence : [];
   const words: any[] = Array.isArray(top.words) ? top.words : []; // T10 targeted words
   const outcomes: any[] = Array.isArray(top.outcomes) ? top.outcomes : [];
+  // A dual-text set authors `stimuli` (two texts) in place of the one passage.
+  const dual = top.stimuli !== undefined;
 
   // --- hard validation (fails the compile) ---
   // `target` should be authored explicitly (the instructions tell the generator to always pick
@@ -263,26 +275,56 @@ function composeProgram(top: any, errors: any[]): any {
   if (targetTag && !TARGETS[targetTag]) {
     errors.push({ message: `unknown target '${targetTag}'. Expected one of: ${Object.keys(TARGETS).join(", ")}.` });
   }
-  if (passageType && !PASSAGE_TYPES.has(passageType)) {
-    errors.push({ message: `Unknown passage type '${passageType}'. Expected one of: ${[...PASSAGE_TYPES].join(", ")}.` });
-  }
-  if (lineTexts.length === 0) {
-    errors.push({ message: "Passage has no `lines`." });
+  let passage: any;
+  let stimuli: any[] = [];
+  if (dual) {
+    stimuli = readStimuli(top, profile, errors);
+    passage = stimuli[0] || { id: "p", heading: "", type: "", lines: [] };
+  } else {
+    const heading = str(top.passage);
+    const passageType = top.type !== undefined ? str(top.type) : profile.textType;
+    const lineTexts: string[] = Array.isArray(top.lines) ? top.lines.map(str) : [];
+    if (passageType && !PASSAGE_TYPES.has(passageType)) {
+      errors.push({ message: `Unknown passage type '${passageType}'. Expected one of: ${[...PASSAGE_TYPES].join(", ")}.` });
+    }
+    if (lineTexts.length === 0) {
+      errors.push({ message: "Passage has no `lines`." });
+    }
+    const headings = readHeadings(top.headings, lineTexts.length, "passage", profile, errors, {});
+    passage = {
+      id: slug(heading),
+      heading,
+      type: passageType,
+      lines: buildLines(lineTexts, headings),
+    };
   }
   for (const c of claims) validateClaim(c, errors, profile);
   for (const s of sources) validateSource(s, errors);
   for (const w of words) validateWord(w, errors, profile);
   for (const o of outcomes) validateOutcome(o, errors, profile);
+  // `from` names a text, so it only means something in a dual-text set.
+  if (!dual) {
+    for (const [label, arr] of [["source", sources], ["outcome", outcomes]] as const) {
+      for (const x of arr) {
+        if (x.from !== undefined) {
+          const id = str(x.id);
+          errors.push({ message: `${id ? `${label} '${id}'` : `a ${label}`}: \`from\` names a text of a dual-text set (stimuli); this program has one passage.`, ...coordOf(x) });
+        }
+      }
+    }
+  }
 
-  const passageId = slug(heading);
-  const passage = {
-    id: passageId,
-    heading,
-    type: passageType,
-    lines: lineTexts.map((text, i) => ({ id: i + 1, text })),
-  };
+  // A dual set's items are keyed on both texts' content (pairId), so two unrelated sets that reuse
+  // the aliases t1/t2 and q1 never collide; a single passage keeps its heading slug, as before.
+  const pairId = dual ? pairIdOf(stimuli) : "";
   const ctx = {
     passage,
+    stimuli,
+    dual,
+    key: dual ? pairId : passage.id,
+    pairId,
+    stimulusByAlias: Object.fromEntries(stimuli.map((x: any) => [x.alias, x])),
+    fromByOutcome: new Map<any, string[]>(),
     claims,
     sources,
     words,
@@ -298,8 +340,13 @@ function composeProgram(top: any, errors: any[]): any {
     ? [`No target declared; defaulting to ${DEFAULT_TARGET}. Author a top-level 'target' (${Object.keys(TARGETS).join(" | ")}).`]
     : [];
   const readabilityWarnings: string[] = [];
-  checkReadability(passage, grade, readabilityWarnings);
+  if (dual) {
+    stimuli.forEach((x: any, i: number) => checkReadability(x, grade, readabilityWarnings, `Text ${i + 1} ("${x.heading}")`));
+  } else {
+    checkReadability(passage, grade, readabilityWarnings);
+  }
   const graphWarnings = [...targetWarnings, ...readabilityWarnings, ...validateGraph(ctx, errors)];
+  if (dual) graphWarnings.push(...validateDual(ctx, errors));
   // `title` is not in the spec (users never see it), so new programs are not steered to author
   // it; it stays in the lexicon so programs that already carry a TITLE node parse, compile and
   // unparse unchanged.
@@ -314,6 +361,97 @@ function composeProgram(top: any, errors: any[]): any {
   const result: any = { kind: "items", items, grade };
   if (title) result.title = title;
   return result;
+}
+
+// One passage's lines, numbered from 1; a section heading also says so (`kind`), and only a
+// heading does, so a passage without headings composes exactly as it always has.
+function buildLines(texts: string[], headings: Set<number>): any[] {
+  return texts.map((text, i) => (headings.has(i + 1) ? { id: i + 1, text, kind: "heading" } : { id: i + 1, text }));
+}
+
+// `headings [n …]`: the line numbers that are section headings. Only a target with headings takes
+// them; each must be a line of its passage, listed once.
+function readHeadings(value: any, lineCount: number, where: string, profile: TargetProfile, errors: any[], at: any): Set<number> {
+  const out = new Set<number>();
+  if (value === undefined) return out;
+  if (!profile.headings) {
+    errors.push({ message: `${where}: headings are not available for target ${profile.id}.`, ...at });
+    return out;
+  }
+  for (const v of Array.isArray(value) ? value : [value]) {
+    const n = typeof v === "number" ? v : NaN;
+    if (!Number.isInteger(n) || n < 1 || n > lineCount) {
+      errors.push({ message: `${where}: heading ${str(v)} is not a line of the passage (1..${lineCount}).`, ...at });
+    } else if (out.has(n)) {
+      errors.push({ message: `${where}: heading ${n} is listed twice.`, ...at });
+    } else {
+      out.add(n);
+    }
+  }
+  return out;
+}
+
+// A dual-text set's two texts. Text 1 is the primary and must be informational (the guideline makes
+// the informational text the focus); text 2 is informational or literary background. Each needs a
+// non-blank id, a title (stems name the texts by title, so titles differ) and some text.
+function readStimuli(top: any, profile: TargetProfile, errors: any[]): any[] {
+  const raw: any[] = Array.isArray(top.stimuli) ? top.stimuli : [];
+  if (!profile.dualText) {
+    const dualTargets = Object.values(TARGETS).filter((p) => p.dualText).map((p) => p.id);
+    errors.push({ message: `stimuli (two texts) are not available for target ${profile.id}; it takes one passage. Dual-text targets: ${dualTargets.join(", ")}.` });
+  }
+  if (top.passage !== undefined || top.lines !== undefined || top.type !== undefined || top.headings !== undefined) {
+    errors.push({ message: "Author either one passage (passage, type, lines, headings) or stimuli, not both." });
+  }
+  if (raw.length !== 2) {
+    errors.push({ message: `stimuli: a dual-text set has exactly 2 texts; found ${raw.length}.` });
+  }
+  const aliases = new Set<string>();
+  const titles = new Set<string>();
+  return raw.map((x: any, i: number) => {
+    const at = coordOf(x);
+    const alias = str(x.id);
+    const where = alias.trim() ? `stimulus '${alias}'` : `stimulus ${i + 1}`;
+    const push = (message: string) => errors.push({ message: `${where}: ${message}`, ...at });
+    if (!alias.trim()) push("missing id.");
+    else if (aliases.has(alias)) push("duplicate stimulus id.");
+    aliases.add(alias);
+    const title = str(x.title);
+    const titleKey = collapseWhitespace(title).toLowerCase();
+    if (!titleKey) push("missing title (stems name each text by its title).");
+    else if (titles.has(titleKey)) push("has the same title as the other text; stems name each text by its title.");
+    titles.add(titleKey);
+    const lineTexts: string[] = Array.isArray(x.lines) ? x.lines.map(str) : [];
+    if (!lineTexts.some((l) => l.trim())) push("has no lines.");
+    const type = x.type !== undefined ? str(x.type) : "";
+    if (i === 0) {
+      if (type !== "informational") push(`text 1 must be informational (the primary text of a dual-text set)${type ? `, not ${type}` : ""}.`);
+    } else if (!PASSAGE_TYPES.has(type)) {
+      push(`type must be informational or literary${type ? `, not '${type}'` : ""}.`);
+    }
+    const headings = readHeadings(x.headings, lineTexts.length, where, profile, errors, at);
+    return { id: slug(title), alias, heading: title, type, lines: buildLines(lineTexts, headings) };
+  });
+}
+
+// The identity of a dual-text set: both titles, then a hash of both texts' full content in order
+// (title, type, line count, each line's text and whether it is a heading). Every field is
+// length-prefixed, so no two different pairs encode alike whatever their text holds.
+function pairIdOf(stimuli: any[]): string {
+  const field = (v: string) => `${v.length}:${v}`;
+  const encoded = stimuli.map((x: any) =>
+    field(x.heading) + field(x.type) + field(String(x.lines.length)) +
+    x.lines.map((l: any) => field(l.text) + field(l.kind === "heading" ? "h" : "p")).join(""),
+  ).join("");
+  const hex = strHash(encoded).toString(16).padStart(8, "0");
+  return `${stimuli.map((x: any) => slug(x.heading)).join("--")}-${hex}`;
+}
+
+// White space collapsed to single spaces, and trimmed. Quotes are matched against their lines this
+// way: unlike `norm`, it keeps case, punctuation and every letter, so an ellipsis isn't empty and
+// "re-sign" isn't "resign".
+function collapseWhitespace(t: string): string {
+  return str(t).replace(/\s+/g, " ").trim();
 }
 
 function validateClaim(c: any, errors: any[], profile: TargetProfile) {
@@ -345,6 +483,11 @@ function validateClaim(c: any, errors: any[], profile: TargetProfile) {
   }
   if (c.plausibility !== undefined && (typeof c.plausibility !== "number" || c.plausibility < 0 || c.plausibility > 1)) {
     push(`${where}: plausibility must be a number between 0 and 1.`);
+  }
+  // A focus claim's `standard` stands in for the outcome's when the outcome gives none, so a target
+  // that holds its standards to the guideline's set checks the claim's too.
+  if (profile.validateClaimStandards && c.standard !== undefined && !profile.standards.has(str(c.standard))) {
+    push(`${where}: invalid standard '${str(c.standard)}' for target ${profile.id}.`);
   }
 }
 
@@ -432,9 +575,18 @@ function validateOutcome(o: any, errors: any[], profile: TargetProfile) {
   // the one GIVEN inference and the correct set is sources, not focus claims.
   const focus = focusIds(o);
   const statementMultiSelect = t === "multi-select" && profile.answerKind === "statement";
+  const exact = statementMultiSelect ? profile.multiSelect : null;
   if (focus.length === 0) push(`${where}: missing focus (the id of the supported claim this question is built around).`);
+  else if (exact && focus.length !== exact.correct) push(`${where}: multi-select for target ${profile.id} takes exactly ${exact.correct} focus claims (the correct set).`);
   else if (statementMultiSelect && focus.length < 2) push(`${where}: multi-select needs at least 2 focus claims (the correct set).`);
   else if (!statementMultiSelect && focus.length > 1) push(`${where}: ${t} takes a single focus claim; only statement multi-select takes a list.`);
+  if (exact) {
+    const seen = new Set<string>();
+    for (const f of focus) {
+      if (seen.has(f)) push(`${where}: focus names '${f}' twice.`);
+      seen.add(f);
+    }
+  }
   if (!str(o.stem)) push(`${where}: missing stem (author it from the guideline's Appropriate-Stem catalog).`);
   if (str(o.type) === "ebsr" && !str(o.stemB)) push(`${where}: EBSR needs a Part B stem (stem-b).`);
 }
@@ -463,8 +615,9 @@ function dokFor(profile: TargetProfile, itemType: string): string {
 function validateGraph(ctx: any, errors: any[]): string[] {
   const warnings: string[] = [];
   const lineCount = ctx.passage.lines.length;
-  // The guideline ties each target to a text type; flag a mismatch (non-fatal — dual-text is future scope).
-  if (ctx.passage.type && ctx.passage.type !== ctx.profile.textType) {
+  // The guideline ties each target to a text type; flag a mismatch (non-fatal). A dual-text set's
+  // types are checked with its stimuli.
+  if (!ctx.dual && ctx.passage.type && ctx.passage.type !== ctx.profile.textType) {
     warnings.push(`Target ${ctx.profile.id} expects an ${ctx.profile.textType} passage, but this passage is ${ctx.passage.type}.`);
   }
   for (const [label, arr] of [["claim", ctx.claims], ["source", ctx.sources], ["outcome", ctx.outcomes]] as const) {
@@ -514,14 +667,23 @@ function validateGraph(ctx: any, errors: any[]): string[] {
     // doesn't apply (their viability is warned in composition).
     const t = str(o.type);
     const sourceFoils = ctx.profile.answerKind !== "statement" || (t === "hot-text" && ctx.profile.singlePartHotText);
+    // A target that enforces its guideline's option counts (T13) counts what the student would see:
+    // distinct foil texts that differ from every correct answer's text too.
+    const shape = strictShape(ctx.profile, t);
     const min = sourceFoils ? 0
-      : (t === "ebsr" || t === "hot-text" || t === "multiple-choice") ? TUNING.DISTRACTOR_SLOTS
-        : t === "multi-select" ? 2 : 0;
+      : shape ? shape.minFoils
+        : (t === "ebsr" || t === "hot-text" || t === "multiple-choice") ? TUNING.DISTRACTOR_SLOTS
+          : t === "multi-select" ? 2 : 0;
+    const correctTexts = new Set(focusIds(o).map((f) => ctx.claimById[f]).filter(Boolean).map((c: any) => norm(str(c.text))));
+    if (shape && correctTexts.size < focusIds(o).filter((f) => ctx.claimById[f]).length) {
+      errors.push({ message: `outcome '${oid}': two correct answers have the same text; each choice must read differently.`, ...coordOf(o) });
+    }
     if (oid && min > 0) {
       const distinct = new Set(
         ctx.claims
           .filter((c: any) => str(c.status) === "distractor" && (Array.isArray(c.targets) ? c.targets.map(str) : []).includes(oid))
-          .map((c: any) => norm(str(c.text))),
+          .map((c: any) => norm(str(c.text)))
+          .filter((n: string) => !shape || !correctTexts.has(n)),
       ).size;
       if (distinct < min) {
         errors.push({ message: `outcome '${oid}': only ${distinct} distractor(s) target it; a ${t} item needs at least ${min}.`, ...coordOf(o) });
@@ -532,7 +694,7 @@ function validateGraph(ctx: any, errors: any[]): string[] {
     for (const ref of Array.isArray(s.supports) ? s.supports : []) {
       if (!ctx.claimById[str(ref)]) warnings.push(`source '${str(s.id)}' supports unknown claim id '${str(ref)}'.`);
     }
-    if (s.line !== undefined && !str(s.quote)) {
+    if (!ctx.dual && s.line !== undefined && !str(s.quote)) {
       const ln = Number(s.line);
       if (!Number.isFinite(ln) || ln < 1 || ln > lineCount) {
         warnings.push(`source '${str(s.id)}' line ${str(s.line)} is outside the passage (1..${lineCount}).`);
@@ -540,6 +702,147 @@ function validateGraph(ctx: any, errors: any[]): string[] {
     }
   }
   return warnings;
+}
+
+// A dual-text set's own rules, from the guideline's "Dual-Text Stimuli" (hard errors unless noted):
+//   - `from` resolves to a stimulus: on a source the one text its `line` is in, on an outcome the
+//     text(s) the item draws on; omitted, it is text 1.
+//   - every source has a line of its own text, and a quote, if any, is an excerpt of that line;
+//   - items are multiple choice or multi-select, and none draws on a literary text 2 alone;
+//   - each correct answer has evidence that COUNTS (a directly-supporting source with a valid line
+//     whose `supports` names it); then a one-text item's evidence is all in its text, and a
+//     cross-text item's spans both;
+//   - set-level (warnings): 25–40% of the items are written across both texts, and the set has
+//     items from text 1 alone as well as across both.
+function validateDual(ctx: any, errors: any[]): string[] {
+  const warnings: string[] = [];
+  const stimuli: any[] = ctx.stimuli;
+  if (stimuli.length === 0) return warnings;
+  const aliases: string[] = stimuli.map((x: any) => x.alias);
+  const first = aliases[0];
+  const known = (a: string) => Object.prototype.hasOwnProperty.call(ctx.stimulusByAlias, a);
+  // Where each source is, and whether its line (and quote) hold up.
+  const placed = new Map<any, { alias: string; ok: boolean }>();
+  for (const s of ctx.sources) {
+    const id = str(s.id);
+    const where = id ? `source '${id}'` : "a source";
+    const push = (message: string) => errors.push({ message: `${where}: ${message}`, ...coordOf(s) });
+    let alias = first;
+    let ok = true;
+    if (Array.isArray(s.from)) {
+      push("from names the one text it is in (a stimulus id), not a list.");
+      ok = false;
+    } else if (s.from !== undefined) {
+      alias = str(s.from);
+      if (!known(alias)) { push(`from '${alias}' is not a stimulus id (${aliases.join(", ")}).`); ok = false; }
+    }
+    const text = ok ? ctx.stimulusByAlias[alias] : null;
+    let lineText: string | null = null;
+    if (s.line === undefined) {
+      push("in a dual-text set a source needs a line (a quote alone can't be placed in a text).");
+      ok = false;
+    } else if (typeof s.line !== "number" || !Number.isInteger(s.line)) {
+      push(`line ${str(s.line)} is not a line number.`);
+      ok = false;
+    } else if (text) {
+      const ln = text.lines.find((l: any) => l.id === s.line);
+      if (!ln) { push(`line ${s.line} is outside text '${alias}' (1..${text.lines.length}).`); ok = false; }
+      else lineText = ln.text;
+    }
+    if (s.quote !== undefined) {
+      const q = collapseWhitespace(str(s.quote));
+      if (!q || !/[\p{Alphabetic}\p{N}]/u.test(q)) {
+        push("quote has no words; quote an excerpt of the line, or leave the quote out.");
+        ok = false;
+      } else if (lineText !== null && !collapseWhitespace(lineText).includes(q)) {
+        push(`quote is not in line ${s.line} of text '${alias}'.`);
+        ok = false;
+      }
+    }
+    placed.set(s, { alias, ok });
+  }
+  // Each outcome's texts, its item type, and the evidence behind its correct answer(s).
+  for (const o of ctx.outcomes) {
+    const oid = str(o.id);
+    const where = oid ? `outcome '${oid}'` : "an outcome";
+    const push = (message: string) => errors.push({ message: `${where}: ${message}`, ...coordOf(o) });
+    const raw: any[] = o.from === undefined ? [first] : Array.isArray(o.from) ? o.from : [o.from];
+    const scope: string[] = [];
+    if (raw.length === 0) push("from is empty; name the text(s) the item draws on.");
+    for (const r of raw) {
+      const a = str(r);
+      if (!known(a)) push(`from '${a}' is not a stimulus id (${aliases.join(", ")}).`);
+      else if (scope.includes(a)) push(`from names '${a}' twice.`);
+      else scope.push(a);
+    }
+    ctx.fromByOutcome.set(o, scope);
+    const t = str(o.type);
+    if (ITEM_TYPES.has(t) && t !== "multiple-choice" && t !== "multi-select") {
+      push(`a dual-text set takes multiple-choice and multi-select items only, not ${t}.`);
+    }
+    if (scope.length === 1 && scope[0] !== first && ctx.stimulusByAlias[scope[0]].type === "literary") {
+      push(`text '${scope[0]}' is literary background; write items from text 1 or across both texts, never from the literary text alone.`);
+    }
+    const correctClaims = focusIds(o).map((f) => ctx.claimById[f]).filter((c: any) => c && str(c.status) === "supported");
+    const cited = new Set<string>();
+    let everyClaimCounts = correctClaims.length > 0;
+    for (const c of correctClaims) {
+      const cid = str(c.id);
+      const counting = (Array.isArray(c.cites) ? c.cites : [])
+        .map((r: any) => ctx.sourceById[str(r)])
+        .filter((src: any) => src && str(src.status) === "directly-supports" && placed.get(src)?.ok &&
+          (Array.isArray(src.supports) ? src.supports.map(str) : []).includes(cid));
+      if (counting.length === 0) {
+        push(`correct claim '${cid}' has no evidence that counts (a directly-supports source with a valid line whose supports names it).`);
+        everyClaimCounts = false;
+      }
+      for (const src of counting) cited.add(placed.get(src)!.alias);
+    }
+    if (everyClaimCounts && scope.length > 0) {
+      if (scope.length === 1) {
+        const other = [...cited].filter((a) => a !== scope[0]);
+        if (other.length) push(`it draws on text '${scope[0]}' only, but its correct answer cites text '${other.join("', '")}'.`);
+      } else {
+        const missing = scope.filter((a) => !cited.has(a));
+        if (missing.length) push(`it is written across both texts, but its correct answer cites no evidence in text '${missing.join("', '")}'.`);
+      }
+    }
+  }
+  // Set-level shape (warnings).
+  const total = ctx.outcomes.length;
+  if (total > 0) {
+    const scopes = ctx.outcomes.map((o: any) => ctx.fromByOutcome.get(o) || []);
+    const cross = scopes.filter((sc: string[]) => sc.length === 2).length;
+    const share = cross / total;
+    if (share < 0.25 || share > 0.4) {
+      let reachable = false;
+      for (let k = 0; k <= total; k++) if (k / total >= 0.25 && k / total <= 0.4) reachable = true;
+      warnings.push(
+        `Dual-text set: ${cross} of ${total} item(s) (${Math.round(share * 100)}%) are written across both texts; the guideline wants 25–40%.` +
+        (reachable ? "" : ` No count of ${total} item(s) reaches that band; add items.`),
+      );
+    }
+    if (!scopes.some((sc: string[]) => sc.length === 1 && sc[0] === first)) {
+      warnings.push(`Dual-text set: no item is written from text 1 ("${stimuli[0].heading}") alone; the set should include items from the primary text.`);
+    }
+    if (cross === 0) warnings.push("Dual-text set: no item is written across both texts.");
+  }
+  return warnings;
+}
+
+// The guideline's option counts, for a target that enforces them (T13): how many foils a
+// multiple-choice or multi-select item needs at least (`minFoils`) and takes at most (`maxFoils`).
+function strictShape(profile: TargetProfile, itemType: string): { minFoils: number; maxFoils: number } | null {
+  if (profile.answerKind !== "statement") return null;
+  if (itemType === "multi-select" && profile.multiSelect) {
+    const ms = profile.multiSelect;
+    return { minFoils: ms.minOptions - ms.correct, maxFoils: ms.maxOptions - ms.correct };
+  }
+  if (itemType === "multiple-choice" && profile.multipleChoice) {
+    const n = profile.multipleChoice.options - 1;
+    return { minFoils: n, maxFoils: n };
+  }
+  return null;
 }
 
 function standardsFor(outcome: any, correct: any, dim: string, profile: TargetProfile): string[] {
@@ -650,14 +953,20 @@ export function plausibility(d: any, correct: any, ctx: any): number {
 
 // Select up to 3 foils for an item from the distractors explicitly bound to this question via
 // `targets` (NOT a dimension join) — so the foils are authored against this exact stem + key.
-function selectDistractorClaims(outcome: any, correct: any, ctx: any, warnings: string[], slots = TUNING.DISTRACTOR_SLOTS): any[] {
+// `want` is how many the item needs before a shortfall is worth a warning (a T13 multi-select takes
+// 4 foils but is whole with 3); `correctTexts` are the texts no foil may repeat — every correct
+// answer's, for a target that enforces its option counts, else just the primary's.
+function selectDistractorClaims(
+  outcome: any, correct: any, ctx: any, warnings: string[], slots = TUNING.DISTRACTOR_SLOTS, want = slots,
+  correctTexts: string[] = [str(correct.text)],
+): any[] {
   const oid = str(outcome.id);
   const errorTypes: string[] = ctx.profile.errorTypes;
   const correctSet = new Set(focusIds(outcome)); // never let a correct claim become its own foil (multi-select)
   const pool = ctx.claims.filter((c: any) =>
     str(c.status) === "distractor" && !correctSet.has(str(c.id)) &&
     (Array.isArray(c.targets) ? c.targets.map(str) : []).includes(oid));
-  const seen = new Set([norm(correct.text)]);
+  const seen = new Set(correctTexts.map((t) => norm(t)));
   // Rank candidates by plausibility (desc), tie-break by id for determinism.
   const byScore = (a: any, b: any) =>
     plausibility(b, correct, ctx) - plausibility(a, correct, ctx) || str(a.id).localeCompare(str(b.id));
@@ -676,7 +985,7 @@ function selectDistractorClaims(outcome: any, correct: any, ctx: any, warnings: 
   // Fill remaining slots with the most plausible leftovers.
   const rest = pool.filter((c: any) => !chosen.includes(c)).sort(byScore);
   while (chosen.length < slots && rest.length) take(rest.shift());
-  if (chosen.length < slots) warnings.push(`Only ${chosen.length} distractor claim(s) target this outcome; this item wants ${slots}.`);
+  if (chosen.length < want) warnings.push(`Only ${chosen.length} distractor claim(s) target this outcome; this item wants ${want}.`);
   // Only nudge for full error-type coverage when the taxonomy fits the slot count (R&E: 3 types, 3
   // slots). Wider taxonomies (e.g. T9's 4) can't all appear in 3 options, so don't warn.
   if (errorTypes.length <= slots) {
@@ -717,13 +1026,16 @@ function estimateGradeLevel(text: string): number | null {
 // notably above the target grade, so the upstream generator's repair loop can simplify the prose.
 // The threshold is RELATIVE to the resolved grade (the guideline's grade, or a top-level `grade`
 // override) — not a fixed grade-5 constant — so the same check serves future grade bands.
-function checkReadability(passage: any, grade: number, warnings: string[]): void {
-  const text = (Array.isArray(passage.lines) ? passage.lines : []).map((l: any) => str(l.text)).join(" ");
+function checkReadability(passage: any, grade: number, warnings: string[], label = "Passage"): void {
+  // Section headings are labels, not prose, so they don't count toward the reading level.
+  const text = (Array.isArray(passage.lines) ? passage.lines : [])
+    .filter((l: any) => l.kind !== "heading")
+    .map((l: any) => str(l.text)).join(" ");
   const est = estimateGradeLevel(text);
   if (est === null) return;
   if (est > grade + TUNING.GRADE_LEVEL_TOLERANCE) {
     warnings.push(
-      `Passage reads above grade ${grade} (est. grade ${est.toFixed(1)}); shorten sentences and use simpler, more concrete vocabulary to match the target reading level.`,
+      `${label} reads above grade ${grade} (est. grade ${est.toFixed(1)}); shorten sentences and use simpler, more concrete vocabulary to match the target reading level.`,
     );
   }
 }
@@ -942,7 +1254,7 @@ function composeWordMeaning(
   const correctOpt = key0 ? toOpt(key0, true) : null;
   const distractorOpts = distractorM.slice(0, TUNING.PART_OPTIONS - 1).map((m) => toOpt(m, false));
   const options = correctOpt
-    ? placeCorrect(correctOpt, distractorOpts, seed, ctx.passage.id, "MC", outcomeIndex)
+    ? placeCorrect(correctOpt, distractorOpts, seed, ctx.key, "MC", outcomeIndex)
     : labelize(seededShuffle(distractorOpts, `${seed}:MC`));
   if (!correctOpt) warnings.push("No correct meaning for the targeted word; this item has no correct option.");
   checkLengthBalance(options, "Options", warnings);
@@ -958,13 +1270,19 @@ function composeOutcome(outcome: any, ctx: any, graphWarnings: string[] = [], ou
   const dim = str(outcome.dimension);
   const itemType = str(outcome.type);
   const dok = str(outcome.dok) || dokFor(ctx.profile, itemType);
-  const seed = `${ctx.passage.id}:${str(outcome.id)}:${itemType}`;
+  const seed = `${ctx.key}:${str(outcome.id)}:${itemType}`;
 
   // `task-model` is optional, but recommended: it makes the item's task model explicit
   // (type→task-model is per-target and not reliably invertible). Warn — don't error — when
   // it's omitted, so the authored task model can be shown and verified.
   if (!str(outcome.taskModel)) {
     warnings.push(`Outcome '${str(outcome.id)}' does not specify a task-model; add one (e.g. \`task-model tm3\`) so the item's task model is explicit.`);
+  }
+  // A cross-text item names both texts in its stem, by title.
+  if (ctx.dual && (ctx.fromByOutcome.get(outcome) || []).length === 2) {
+    const stem = collapseWhitespace(str(outcome.stem)).toLowerCase();
+    const missing = ctx.stimuli.filter((x: any) => !stem.includes(collapseWhitespace(x.heading).toLowerCase())).map((x: any) => `"${x.heading}"`);
+    if (missing.length) warnings.push(`Outcome '${str(outcome.id)}' is written across both texts; name each text's title in the stem (missing: ${missing.join(", ")}).`);
   }
 
   // T10 Word Meanings: `focus` names a `word`, and the options are its candidate meanings — a
@@ -1020,7 +1338,7 @@ function composeOutcome(outcome: any, ctx: any, graphWarnings: string[] = [], ou
     }
     // Statement targets: the `focus` claim is the key; its `targets` distractor claims are the foils.
     const distractors = selectDistractorClaims(outcome, correct, ctx, warnings);
-    const options = partAOptions(correct, distractors, seed, ctx.passage.id, outcomeIndex);
+    const options = partAOptions(correct, distractors, seed, ctx.key, outcomeIndex);
     checkLengthBalance(options, "Options", warnings);
     checkStemGiveaway(str(outcome.stem), str(correct.text), str(outcome.subject), warnings);
     item.choice = { options };
@@ -1045,8 +1363,11 @@ function composeOutcome(outcome: any, ctx: any, graphWarnings: string[] = [], ou
     }
     // Statement targets: the full correct set is `focus` (a list); distractor claims are the foils.
     const correctCount = correctClaims.length;
-    const slots = Math.max(1, TUNING.MULTI_SELECT_OPTIONS - correctCount);
-    const distractors = selectDistractorClaims(outcome, correct, ctx, warnings, slots);
+    const shape = strictShape(ctx.profile, itemType);
+    const slots = shape ? shape.maxFoils : Math.max(1, TUNING.MULTI_SELECT_OPTIONS - correctCount);
+    const distractors = shape
+      ? selectDistractorClaims(outcome, correct, ctx, warnings, slots, shape.minFoils, correctClaims.map((c: any) => str(c.text)))
+      : selectDistractorClaims(outcome, correct, ctx, warnings, slots);
     const options = multiSelectOptions(correctClaims, distractors, seed);
     checkLengthBalance(options, "Options", warnings);
     checkStemGiveaway(str(outcome.stem), str(correct.text), str(outcome.subject), warnings);
@@ -1085,7 +1406,7 @@ function composeOutcome(outcome: any, ctx: any, graphWarnings: string[] = [], ou
     warnings.push(`Only ${viableDistractors} viable distractor(s) target outcome '${oid}'; author at least 5 for stronger selection.`);
   }
   const distractors = selectDistractorClaims(outcome, correct, ctx, warnings);
-  item.partA = { options: partAOptions(correct, distractors, seed, ctx.passage.id, outcomeIndex) };
+  item.partA = { options: partAOptions(correct, distractors, seed, ctx.key, outcomeIndex) };
   checkLengthBalance(item.partA.options, "Part A", warnings);
   checkStemGiveaway(str(outcome.stem), str(correct.text), str(outcome.subject), warnings);
   const aKey = item.partA.options.find((o: any) => o.correct)?.key;
@@ -1131,7 +1452,7 @@ function composeOutcome(outcome: any, ctx: any, graphWarnings: string[] = [], ou
   if (bCount < TUNING.PART_OPTIONS) warnings.push(`Only ${bCount} Part B option(s) available; EBSR wants 4. Add irrelevant or supports-wrong-claim evidence sources.`);
   item.partB = {
     options: correctOpt
-      ? placeCorrect(correctOpt, distractorOpts, seed, ctx.passage.id, "B", outcomeIndex)
+      ? placeCorrect(correctOpt, distractorOpts, seed, ctx.key, "B", outcomeIndex)
       : labelize(seededShuffle(distractorOpts, `${seed}:B`)),
   };
   const bKey = item.partB.options.find((o: any) => o.correct)?.key;
@@ -1231,7 +1552,7 @@ function evidenceOptions(
   const options = correctMany
     ? labelize(seededShuffle([...correctOpts, ...foilOpts], `${seed}:ev`))
     : (correctOpts.length
-      ? placeCorrect(correctOpts[0], foilOpts, seed, ctx.passage.id, "MC", outcomeIndex)
+      ? placeCorrect(correctOpts[0], foilOpts, seed, ctx.key, "MC", outcomeIndex)
       : labelize(seededShuffle(foilOpts, `${seed}:MC`)));
   return { options, pool };
 }
@@ -1270,7 +1591,7 @@ function baseItem(itemType: string, outcome: any, ctx: any, dim: string, dok: st
   const standards = standardsFor(outcome, correct, dim, ctx.profile);
   return {
     kind: "item",
-    id: `${ctx.passage.id}-${str(outcome.id) || itemType + "-" + dim}`,
+    id: `${ctx.key}-${str(outcome.id) || itemType + "-" + dim}`,
     type: itemType,
     target: ctx.profile.id,
     // The AUTHORED task model (e.g. "3" from `task-model tm3`), for the TM metadata
@@ -1280,8 +1601,11 @@ function baseItem(itemType: string, outcome: any, ctx: any, dim: string, dok: st
     standards,
     dok,
     dimension: dim,
-    passage: ctx.passage,
-    passages: null,
+    // A dual-text set's items carry both texts; `passage` stays text 1 (a copy of the primary), so a
+    // reader that only knows `passage` sees what it always did.
+    passage: ctx.dual ? structuredClone(ctx.passage) : ctx.passage,
+    passages: ctx.dual ? { id: ctx.pairId, primary: ctx.stimuli[0], secondary: ctx.stimuli[1] ?? null } : null,
+    ...(ctx.dual ? { from: ctx.fromByOutcome.get(outcome) ?? [] } : {}),
     stem: stemFor(itemType, outcome),
     distractorAnalysis: [],
     answerKey: {},
