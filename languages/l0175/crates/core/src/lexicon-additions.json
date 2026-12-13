@@ -132,6 +132,13 @@
     "length": 0,
     "arity": 0
   },
+  "c1-t13": {
+    "tk": 22,
+    "name": "TAG",
+    "cls": "val",
+    "length": 0,
+    "arity": 0
+  },
   "character": {
     "tk": 22,
     "name": "TAG",
@@ -251,6 +258,27 @@
     "length": 0,
     "arity": 0
   },
+  "overall-structure": {
+    "tk": 22,
+    "name": "TAG",
+    "cls": "val",
+    "length": 0,
+    "arity": 0
+  },
+  "structural-element": {
+    "tk": 22,
+    "name": "TAG",
+    "cls": "val",
+    "length": 0,
+    "arity": 0
+  },
+  "text-feature": {
+    "tk": 22,
+    "name": "TAG",
+    "cls": "val",
+    "length": 0,
+    "arity": 0
+  },
   "supported": {
     "tk": 22,
     "name": "TAG",
@@ -350,6 +378,13 @@
     "arity": 0
   },
   "wrong-context": {
+    "tk": 22,
+    "name": "TAG",
+    "cls": "val",
+    "length": 0,
+    "arity": 0
+  },
+  "erroneous-analysis": {
     "tk": 22,
     "name": "TAG",
     "cls": "val",
@@ -783,6 +818,20 @@
     "length": 2,
     "arity": 2
   },
+  "from": {
+    "tk": 1,
+    "name": "FROM",
+    "cls": "function",
+    "length": 2,
+    "arity": 2
+  },
+  "headings": {
+    "tk": 1,
+    "name": "HEADINGS",
+    "cls": "function",
+    "length": 2,
+    "arity": 2
+  },
   "claims": {
     "tk": 1,
     "name": "CLAIMS",
@@ -814,6 +863,13 @@
   "meanings": {
     "tk": 1,
     "name": "MEANINGS",
+    "cls": "function",
+    "length": 2,
+    "arity": 2
+  },
+  "stimuli": {
+    "tk": 1,
+    "name": "STIMULI",
     "cls": "function",
     "length": 2,
     "arity": 2
@@ -856,6 +912,13 @@
   "meaning": {
     "tk": 1,
     "name": "MEANING",
+    "cls": "function",
+    "length": 1,
+    "arity": 1
+  },
+  "stimulus": {
+    "tk": 1,
+    "name": "STIMULUS",
     "cls": "function",
     "length": 1,
     "arity": 1

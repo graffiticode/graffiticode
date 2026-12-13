@@ -1,22 +1,24 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 # L0175 Appropriate-Stem Catalog (SBAC · Grade 5 · Claim 1)
 
-_Revised: 2026-08-28_
+_Revised: 2026-12-13_
 
 The **code generator authors each question's stem from this catalog** and emits it on the
 outcome (`stem`, and `stem-b` on EBSR). The compiler uses the authored text verbatim — it does
 not synthesize stems (it DOES synthesize the Hot-Text Part B selection line). These stems are
-transcribed **verbatim** from the guidelines' "Appropriate Stems" (single-passage only;
-dual-text-stimuli stems are out of scope).
+transcribed **verbatim** from the guidelines' "Appropriate Stems". Dual-text-stimuli stems apply
+only to targets that take a dual-text set (`stimuli`): today that is Target 13 alone, and its
+dual-stimuli stems are listed in its section.
 
 **First match your program's `target`, then use that target's catalog below:**
-- **`c1-t4`** (Reasoning & Evidence, literary) → `packages/core/data/E.G5.C1.T4 Reasoning & Evidence.pdf`
-- **`c1-t11`** (Reasoning & Evidence, informational) → `packages/core/data/E.G5.C1.T11 Reasoning & Evidence.pdf`
-- **`c1-t2`** (Central Ideas, **literary**) → `packages/core/data/E.G5.C1.T2 Central Ideas.pdf`
-- **`c1-t9`** (Central Ideas, informational) → `packages/core/data/E.G5.C1.T9 Central Ideas.pdf`
-- **`c1-t1`** (Key Details, **literary**) → `packages/core/data/E.G5.C1.T1 Key Details.pdf`
-- **`c1-t8`** (Key Details, informational) → `packages/core/data/E.G5.C1.T8 Key Details.pdf`
-- **`c1-t10`** (Word Meanings, informational) → `packages/core/data/E.G5.C1.T10 Word Meanings.pdf`
+- **`c1-t4`** (Reasoning & Evidence, literary) → `guidelines/E.G5.C1.T4 Reasoning & Evidence.pdf`
+- **`c1-t11`** (Reasoning & Evidence, informational) → `guidelines/E.G5.C1.T11 Reasoning & Evidence.pdf`
+- **`c1-t2`** (Central Ideas, **literary**) → `guidelines/E.G5.C1.T2 Central Ideas.pdf`
+- **`c1-t9`** (Central Ideas, informational) → `guidelines/E.G5.C1.T9 Central Ideas.pdf`
+- **`c1-t1`** (Key Details, **literary**) → `guidelines/E.G5.C1.T1 Key Details.pdf`
+- **`c1-t8`** (Key Details, informational) → `guidelines/E.G5.C1.T8 Key Details.pdf`
+- **`c1-t10`** (Word Meanings, informational) → `guidelines/E.G5.C1.T10 Word Meanings.pdf`
+- **`c1-t13`** (Text Structures & Features, informational) → `guidelines/E.G5.C1.T13 Text Structures & Features.pdf`
 
 ## How to use this catalog
 
@@ -26,7 +28,8 @@ dual-text-stimuli stems are out of scope).
    EBSR=TM1, Hot-Text=TM2, Short-Text=TM3. T2 and T9 Central Ideas: Multiple-Choice=TM1,
    Multi-Select=TM2, EBSR=TM3, Hot-Text=TM4, Short-Text=TM5. T1 and T8 Key Details:
    Multiple-Choice=TM1, Multi-Select=TM2, Hot-Text=TM3. T10 Word Meanings: Multiple-Choice=TM1,
-   Multi-Select=TM2, Hot-Text=TM3.)
+   Multi-Select=TM2, Hot-Text=TM3. T13 Text Structures & Features: Multiple-Choice=TM1,
+   Multi-Select=TM2.)
 3. Pick the **one stem template** that matches the task and the dimension, and fill its
    bracketed `[...]` slot.
 
@@ -43,6 +46,7 @@ meaningless without its target):
 | `c1-t1` — Grade 5 · Claim 1 · Target 1 (Key Details) | multiple-choice | multi-select | hot-text | — | — |
 | `c1-t8` — Grade 5 · Claim 1 · Target 8 (Key Details) | multiple-choice | multi-select | hot-text | — | — |
 | `c1-t10` — Grade 5 · Claim 1 · Target 10 (Word Meanings) | multiple-choice | multi-select | hot-text | — | — |
+| `c1-t13` — Grade 5 · Claim 1 · Target 13 (Text Structures & Features) | multiple-choice | multi-select | — | — | — |
 <!-- GENERATED:task-models END -->
 
 
@@ -548,3 +552,80 @@ avoid that. Stems:
 - word-meaning / Hot Text (click the word) →
   `words [ word id "w1" text "aqueduct" line 8 {} word id "w2" text "causeways" {} word id "w3" text "canals" {} word id "w4" text "distributed" {} ]`
   `stem "Read the dictionary entry: aqueduct (noun) a channel that carries water. Click the word in the paragraph that matches this definition."` with `focus "w1"` — line 8's paragraph is shown and the authored candidates (aqueduct, causeways, canals, distributed — all in that paragraph) are clickable; "aqueduct" is correct.
+
+---
+
+# Target 13 (`c1-t13`) — Text Structures & Features (informational)
+
+The student analyzes **how a text is built and why**: its overall structure (chronology,
+comparison, cause/effect, problem/solution), why the author put an element where it is (an
+opening, a closing, a sentence, paragraph or section), or how a **text feature** helps the reader.
+DOK **2–3**. Standards **RI-1** plus **RI-5** (structure) or **RI-7** (features: locating an answer
+quickly), from the dimension: `overall-structure` → `ri-5`, `structural-element` → `ri-5`,
+`text-feature` → `ri-7`. An authored `standard` may pick another of `ri-1`/`ri-5`/`ri-7`, on the
+outcome or on its correct claim, and nothing else. Item types: `multiple-choice` (TM1, exactly four
+options) and `multi-select` (TM2, exactly **two** correct among five or six options). Distractors:
+`misreads-detail` (misinterprets details in the text or feature) and `erroneous-analysis` (an
+erroneous analysis of the text or feature), each with a `rationale`.
+
+**Correct answers explain an effect or a purpose.** The guideline: items "should go beyond asking
+students to identify the way in which a text is structured." "It is organized in time order" is not
+an answer; "It shows each step the town took to replace its old bridge" is.
+
+**Features at launch: section headings, plus what is already visible as text** — an opening or
+closing paragraph, a question the author poses, a quotation, the order of the paragraphs. Mark the
+headings with `headings [n …]` (passage line numbers) so they show as headings. **Captions,
+sidebars, bold or highlighted words and images can't be shown yet: never write a `text-feature`
+item about them**, even where a stem below names them in its slot.
+
+**Dual-text sets.** T13 also takes two texts (`stimuli`): see instructions.md. Text 1 is always the
+informational text. Every item in a set is MC or MS; 25–40% of them are written across both texts
+and name **both titles** in the stem (the dual-stimuli stems below); no item is written on a
+literary text 2 alone.
+
+## Task Model 1 — Multiple Choice (`type multiple-choice`, single-answer, DOK 2–3)
+
+- What effect does [provide text structure/format/feature/etc.] have on the meaning of the passage OR reader's understanding of [provide element affected by structure, such as the structure of the central idea, presentation of information, or the structure of events in the text]?
+- What is the most likely reason the author [used/included] [provide text structure/format/feature/etc.] in the passage? — **RI-7** for a heading
+- The author [used/included] [provide text structure/format/feature]. What is the most likely reason the author wrote the passage this way?
+- The author [used/included] [provide text structure/format/feature/etc.]. How does this [add to/affect] [provide element affected by structure, such as central idea, presentation of information, or events]?
+- How does the [first paragraph/first section/introduction] about [content in text] [add to/affect] [provide element affected by structure, such as central idea, presentation of information, or events]?
+- Read the [sentence(s)/paragraph(s)/section(s)]. [excerpt from text] How do(es) the [sentence(s)/paragraph(s)/section(s)] about [provide content in text] [add to/affect] [provide element affected by structure, such as central idea, presentation of information, or events]?
+- Read the [sentence(s)/heading(s)/question(s)/quotation(s)/ etc.] from the passage. [excerpt from text] Which of these best describes why the author [begun with/ended with/used] [this/these] [sentence(s)/heading(s)/question(s)/cause/effect/problem/etc.] in the passage? — **RI-7** for a heading
+- Read the [sentence(s)/paragraph(s)/section(s)]. [excerpt from text] Why is the difference between [this/these] [sentence(s)/paragraph(s)/section(s)] and the one(s) that came [before it/after it] important to the passage?
+- Read the [sentence(s)/paragraph(s)/section(s)]. [excerpt from text] Choose the statement that best explains why the author chose to include [this/these] sentence(s)/paragraph(s)/section(s).
+- Why did the author choose to [begin/end] the passage with [provide structure (paragraph/section/event/feature/etc.)]?
+- Why is using [provide text structure] important to understanding [the author's point of view/author's purpose/specific information/events/etc.] in the passage?
+- How does [using/beginning/ending/including] affect the meaning of the passage?
+
+Dual-stimuli (a cross-text item, `from ["t1" "t2"]`):
+- The author used [provide passage structure/format/feature] in [title text #2] to [provide purpose]. What does that tell the reader about [provide element affected by structure] in [title text #1]?
+- How might have the information in [title text #2] affected the way [title text #1] was written?
+
+## Task Model 2 — Multi-Select (`type multi-select`, choose two, DOK 2–3)
+
+- What effect does [provide text structure/format/feature/etc.] have on the meaning of the passage OR reader's understanding of [provide element affected by structure, such as the structure of the central idea, presentation of information, or the structure of events in the text]? Select two answers.
+- What are the most likely reasons the author [used/included] [provide text structure/format/feature/etc.] in the passage? Select two answers. — **RI-7** for a heading
+- The author [used/included] [provide text structure/format/feature/etc.]. What are the most likely reasons why the author wrote the passage this way? Select two answers.
+- The author [used/included] [provide text structure/format/feature/etc.]. How does this [add to/affect] [provide element affected by structure, such as central idea, presentation of information, or events]? Select two answers.
+- How does the [first paragraph/first section/introduction] about [provide content in text] [add to/affect] [provide element affected by structure, such as central idea, presentation of information, or events]? Select two answers.
+- Read the [sentence(s)/paragraph(s)/section(s)]. [excerpt from text] How do(es) the [sentence(s)/paragraph(s)/stanza(s)] about [content in text] [add to/affect] [provide element affected by structure, such as the structure of the central idea, presentation of information, or the structure of events in the text]? Select two answers.
+- Read the [sentence(s)/paragraph(s)/section(s)]. [excerpt from text] Which of these best describes why the author [begun with/ended with/used] [this/these] [sentence(s)/heading(s)/question(s)/cause/effect/problem/etc.] in the passage? Select two answers. — **RI-7** for a heading
+- Read the [sentence(s)/paragraph(s)/section(s)]. [excerpt from text] Why is the difference between [this/these] [sentence(s)/paragraph(s)] and the ones that came [before it/after it] important to the passage? Select two answers.
+- Read the [sentence(s)/paragraph(s)/section(s)]. [excerpt from text] Choose the statements that best explain why the author chose to include this [selection/paragraph]. Select two answers.
+- Why did the author choose to [begin/end] the passage with [provide structure (paragraph/section/event/feature/etc.)]? Select two answers.
+- Why is using [provide text structure] important to understanding [the author's point of view/specific information/events/etc.] in the passage? Select two answers.
+- How does [using/beginning/ending/including] affect the meaning of the passage? Select two answers.
+
+Dual-stimuli (a cross-text item, `from ["t1" "t2"]`):
+- The author used [provide structure/format/feature/etc.] in [title text #2] to [provide purpose]. What does that tell the reader about [provide element affected by structure] in [title text #1]? Select two answers.
+- How might have the information in [title text #2] affected the way [title text #1] is written? Select two answers.
+
+## Worked examples (T13, specific slot fills)
+
+- text-feature / Multiple Choice (RI-7) →
+  `headings [2 5]` on the passage, and `stem "What is the most likely reason the author included the heading \"How People Are Helping\" in the passage?"` — `spec/examples/c1-t13-tm1-multiplechoice.gc`
+- overall-structure / Multi-Select (RI-5) →
+  `stem "The author used a problem and solution structure. What are the most likely reasons why the author wrote the passage this way? Select two answers."` with `focus ["s1" "s2"]` and four foils — `spec/examples/c1-t13-tm2-multiselect.gc`
+- overall-structure / cross-text (dual set) →
+  `outcome id "q4" from ["t1" "t2"] … stem "The author used time order in \"The Bridge Over Pine Creek\" to show how the town chose a new bridge. What does that tell the reader about the arch bridge in \"Bridges That Last\"? Select two answers."` — `spec/examples/c1-t13-dual-informational.gc`

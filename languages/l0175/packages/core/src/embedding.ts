@@ -41,6 +41,7 @@ export interface DesignFacets {
   dimensions?: string[];
   standards?: string[];
   doks?: string[];
+  dualText?: boolean; // a two-text stimulus set (stimuli) — the input, not the skill
 }
 
 export interface SignatureResult {
@@ -121,7 +122,14 @@ export function stripReadingPassage(
     return collapseWs(out.replace(/["“”]{2,}/g, " ").replace(/\(\s*\)/g, " "));
   }
 
-  // No passage available (query side): keep cue-bearing sentences.
+  // No passage available (query side). A prompt that pastes TWO texts keeps only its instruction
+  // paragraphs: the texts' own words ("theme", "story", "author") would otherwise pass for cues.
+  if (DUAL_TEXT_CUE.test(prompt)) {
+    const instructions = instructionParagraphs(prompt);
+    if (instructions) return instructions;
+  }
+
+  // Otherwise keep cue-bearing sentences.
   const sentences = splitSentences(collapseWs(prompt));
   const kept = sentences.filter((s) => INTENT_CUE.test(s));
   if (kept.length > 0) return collapseWs(kept.join(" "));
@@ -134,6 +142,23 @@ export function stripReadingPassage(
     return collapseWs(paras.filter((_, i) => i !== longest).join(" "));
   }
   return collapseWs(prompt);
+}
+
+// A prompt that pastes two texts: "two texts", "both passages", "paired texts", "dual-text", or two
+// labeled texts (Text 1 … Text 2, Passage A … Passage B).
+const DUAL_TEXT_CUE =
+  /\b(?:two|both|paired|pair of|dual)[-\s]+(?:texts?|passages?|articles?|stimuli|readings?)\b|\bdual[-\s]?text\b|\b(?:text|passage)\s+(?:1|one|a)\b[\s\S]*\b(?:text|passage)\s+(?:2|two|b)\b/i;
+
+// The paragraph(s) of a prompt that ASK for something, as opposed to texts pasted into it. A
+// paragraph is an instruction when it names an authoring act on an item, a target or task model, or
+// an item type. Returns undefined when the prompt isn't split into paragraphs or none qualifies.
+const INSTRUCTION =
+  /\b(?:write|create|compose|generate|make|author|build|draft|ask|want|need)\b[^.?!]{0,80}\b(?:items?|questions?|sets?|stems?|multi[-\s]?select|multiple[-\s]?choice)\b|\bc1-t\d+\b|\b(?:tm|task[-\s]?model)\s*\d\b|\bebsr\b|\bhot[-\s]?text\b|\bdistractors?\b/i;
+function instructionParagraphs(prompt: string): string | undefined {
+  const paras = prompt.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  if (paras.length < 2) return undefined;
+  const kept = paras.filter((p) => INSTRUCTION.test(p));
+  return kept.length ? collapseWs(kept.join(" ")) : undefined;
 }
 
 // ---- Design signature (tags + facets) --------------------------------------------------------
@@ -160,8 +185,10 @@ export function buildSignatureTags(
   let target: string | undefined;
   let passageType: string | undefined;
   let normalizedStem = "";
+  let dualText = false;
 
   items.forEach((item, idx) => {
+    if (item.passages && item.passages.secondary) dualText = true;
     if (item.type) { tags.add(`item:${item.type}`); itemTypes.push(item.type); }
     if (item.target) { tags.add(`target:${item.target}`); target = target || item.target; }
     if (item.target && item.type) {
@@ -179,6 +206,7 @@ export function buildSignatureTags(
     }
     if (idx === 0) normalizedStem = normalizeStem(item, opts.subject);
   });
+  if (dualText) tags.add("shape:dual-text");
 
   return {
     tags: Array.from(tags),
@@ -190,6 +218,7 @@ export function buildSignatureTags(
       dimensions: uniq(dimensions),
       standards: uniq(standards),
       doks: uniq(doks),
+      ...(dualText ? { dualText } : {}),
     },
     normalizedStem,
   };
@@ -252,6 +281,12 @@ const SKILL_CUES: Array<[RegExp, string]> = [
   // `lesson`, `moral` and a bare `message` belong here as much as `theme` does — a fifth-grade
   // teacher asking "what's the lesson of this fable?" is asking for the theme. Requiring the
   // possessive in `author's message` missed the far commoner bare noun.
+  // Text Structures & Features, BEFORE Central Ideas: a T13 stem names the central idea as the thing
+  // a part of the text adds to ("how does the first paragraph add to the central idea?"). Structure
+  // words, the guideline's "why did the author begin/end/include …" frame, and section headings as a
+  // feature. There is no bare "section" cue: "summarize the first section" stays on Central Ideas.
+  // Captions and sidebars aren't cues because T13 doesn't author them (no way to show them yet).
+  [/\btext structures?\b|\bstructur(?:e|ed|es|al)\b[^.?!]{0,40}\b(?:text|passage|article|author|paragraphs?)\b|\b(?:text|passage|article|author)\b[^.?!]{0,40}\bstructur(?:e|ed|es|al)\b|\borganiz(?:e|ed|es|ing|ation)\b|\bchronological\b|\btime order\b|\bcause and effect\b|\bproblem and solution\b|\bcompare and contrast\b|\bwhy (?:did|does) the (?:author|writer) (?:choose to |decide to )?(?:begin|end|start|open|close|include)\b|\breason the (?:author|writer) (?:included|began|ended|chose)\b|\bhow does the (?:first|last|opening|closing|final|second|third|fourth) (?:paragraph|sentence|section)\b[^.?!]{0,40}\b(?:add|contribute|help|develop)\b|\b(?:sub)?headings?\b|\bdivided\b[^.?!]{0,30}\binto sections\b|\btext features?\b|\bhelps? the reader (?:find|locate)\b/i, "text-structures"],
   [/\b(?:theme|central idea|main idea|summar(?:y|ize|izes|izing)|message|lesson|moral)\b/i, "central-ideas"],
   // The conclusion is GIVEN. Without this frame a supporting-evidence prompt is Reasoning &
   // Evidence, not Key Details. Two registers, and both are needed:
@@ -285,9 +320,18 @@ export function extractQueryFacets(prompt: string): DesignFacets {
   const facets: DesignFacets = {};
   if (!prompt) return facets;
 
+  // Two pasted texts describe the INPUT; the task asked of them still picks the target. So a dual
+  // prompt reads its cues from its instruction paragraphs only (the texts' own words — a story's
+  // "theme" — are not the request), and takes the primary text's type: in a dual-text set text 1 is
+  // informational. `dualText` never picks T13 on its own: "a summary question for each of these
+  // two passages" stays on Central Ideas.
+  const dual = DUAL_TEXT_CUE.test(prompt);
+  if (dual) facets.dualText = true;
+  const cues = dual ? instructionParagraphs(prompt) ?? prompt : prompt;
+
   // Explicit target wins over prose cues. Both the id set and each target's text type come from
   // targets.ts, so adding a target does not silently leave its id unrecognized here.
-  const explicitTarget = prompt.match(TARGET_ID_RE);
+  const explicitTarget = cues.match(TARGET_ID_RE);
   if (explicitTarget) {
     const id = explicitTarget[0].toLowerCase();
     facets.target = id;
@@ -295,12 +339,13 @@ export function extractQueryFacets(prompt: string): DesignFacets {
   } else {
     // No id named: route on the same two axes the spec's routing table uses — the SKILL asked and
     // the TEXT TYPE. An RL/RI standard is the strongest text-type cue; otherwise a genre word.
-    const rl = /\brl-\d\b/i.test(prompt);
-    const ri = /\bri-\d\b/i.test(prompt);
-    const textType = rl || TARGET_LITERARY.test(prompt) ? "literary"
-      : ri || TARGET_INFORMATIONAL.test(prompt) ? "informational"
+    const rl = /\brl-\d\b/i.test(cues);
+    const ri = /\bri-\d\b/i.test(cues);
+    const textType = dual ? "informational"
+      : rl || TARGET_LITERARY.test(cues) ? "literary"
+      : ri || TARGET_INFORMATIONAL.test(cues) ? "informational"
       : undefined;
-    const skill = SKILL_CUES.find(([re]) => re.test(prompt))?.[1];
+    const skill = SKILL_CUES.find(([re]) => re.test(cues))?.[1];
     // Skill + text type resolves exactly; a skill alone still resolves (literary preferred).
     const hit = skill ? targetForSkill(skill, textType) : undefined;
     // With a text type but no skill cue, fall back to Reasoning & Evidence for that type — the
@@ -313,13 +358,13 @@ export function extractQueryFacets(prompt: string): DesignFacets {
     }
   }
 
-  const itemTypes = ITEM_TYPE_CUES.filter(([re]) => re.test(prompt)).map(([, t]) => t);
+  const itemTypes = ITEM_TYPE_CUES.filter(([re]) => re.test(cues)).map(([, t]) => t);
   if (itemTypes.length) facets.itemTypes = itemTypes;
 
   // Task model: an explicit number in the prompt ("task model 3", "TM3") wins; otherwise derive it
   // from the target + item type. The number is per-target, so it only disambiguates alongside the
   // target facet — which is exactly the c1-t9-tm3-means-EBSR case.
-  const explicitTm = prompt.match(/\b(?:tm|task[-\s]?model)\s*[-:]?\s*(\d)\b/i);
+  const explicitTm = cues.match(/\b(?:tm|task[-\s]?model)\s*[-:]?\s*(\d)\b/i);
   if (explicitTm) {
     facets.taskModels = [explicitTm[1]];
   } else if (facets.target && itemTypes.length) {
@@ -327,7 +372,7 @@ export function extractQueryFacets(prompt: string): DesignFacets {
     if (tms.length) facets.taskModels = tms;
   }
 
-  const stds = uniq((prompt.match(/\br[li]-\d\b/gi) || []).map((s) => s.toLowerCase()));
+  const stds = uniq((cues.match(/\br[li]-\d\b/gi) || []).map((s) => s.toLowerCase()));
   if (stds.length) facets.standards = stds;
 
   return facets;
@@ -345,12 +390,15 @@ export function extractQueryFacets(prompt: string): DesignFacets {
 const matchAll = (code: string, re: RegExp): string[] =>
   Array.from(code.matchAll(re), (m) => m[1]).filter(Boolean);
 
+// Every text the program carries: the passage heading, each stimulus title, and the lines of
+// every `lines [...]` block (a dual-text set has two), so neither text's prose reaches the embedding.
 function passageFromSource(code: string): PassageRef | undefined {
   const heading = (code.match(/\bpassage\s+"((?:[^"\\]|\\.)*)"/) || [])[1];
-  const linesBlock = (code.match(/\blines\s*\[([\s\S]*?)\]/) || [])[1] || "";
-  const lines = matchAll(linesBlock, /"((?:[^"\\]|\\.)*)"/g);
-  if (!heading && lines.length === 0) return undefined;
-  return { heading, lines };
+  const titles = matchAll(code, /\bstimulus\b[^\n]*?\btitle\s+"((?:[^"\\]|\\.)*)"/g);
+  const lines = matchAll(code, /\blines\s*\[((?:[^\]"]|"(?:[^"\\]|\\.)*")*)\]/g)
+    .flatMap((block) => matchAll(block, /"((?:[^"\\]|\\.)*)"/g));
+  if (!heading && titles.length === 0 && lines.length === 0) return undefined;
+  return { heading, lines: [...titles, ...lines] };
 }
 
 /** Design signature read directly from L0175 program source. */
@@ -386,6 +434,8 @@ export function buildSignatureFromSource(code: string): SignatureResult {
   doks.forEach((d) => tags.add(`dok:${d}`));
   if (doks.length) facets.doks = doks;
 
+  if (/\bstimuli\s*\[/.test(code)) { tags.add("shape:dual-text"); facets.dualText = true; }
+
   uniq(matchAll(code, /\berror-type\s+([a-z][a-z0-9-]*)/g)).forEach((e) => tags.add(`distractor:${e}`));
 
   // Two-part if any outcome has a stem-b (EBSR) or is hot-text; else single-part.
@@ -416,8 +466,14 @@ export function buildEmbeddingArtifacts(
 
   if (data != null && toItems(data).length > 0) {
     const first = toItems(data)[0];
-    passage = first && first.passage
-      ? { heading: first.passage.heading, lines: (first.passage.lines || []).map((l: any) => (typeof l === "string" ? l : l.text)) }
+    // A dual-text item carries both texts in `passages`; strip both.
+    const texts = first && first.passages ? [first.passages.primary, first.passages.secondary] : first ? [first.passage] : [];
+    const lineText = (l: any) => (typeof l === "string" ? l : l.text);
+    passage = texts.some(Boolean)
+      ? {
+        heading: texts[0]?.heading,
+        lines: [...texts.slice(1).map((t: any) => t?.heading), ...texts.flatMap((t: any) => (t?.lines || []).map(lineText))].filter(Boolean),
+      }
       : undefined;
     sig = buildSignatureTags(data, { subject });
   } else {

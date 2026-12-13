@@ -3,9 +3,12 @@
 [![License: MIT](https://img.shields.io/badge/Code-MIT-blue.svg)](packages/LICENSE)
 [![License: CC BY 4.0](https://img.shields.io/badge/Docs-CC%20BY%204.0-lightgrey.svg)](LICENSE-DOCS)
 
-L0175 is a Graffiticode dialect (child of [@graffiticode/l0000](https://www.npmjs.com/package/@graffiticode/l0000)) for composing **5th-grade English Language Arts assessment items** — Smarter Balanced · Grade 5 · Claim 1 (Reading) · Target 4: Reasoning & Evidence.
+L0175 is a Graffiticode dialect (child of [@graffiticode/l0000](https://www.npmjs.com/package/@graffiticode/l0000)) for composing **5th-grade English Language Arts assessment items** — Smarter Balanced · Grade 5 · Claim 1 (Reading), Targets 1, 2, 4, 8, 9, 10, 11 and 13 (Key
+Details, Central Ideas, Reasoning & Evidence, Word Meanings, Text Structures & Features). The
+example below is Target 4. Target 13 also takes section `headings` and dual-text sets (`stimuli`).
 
-A program authors, inline, a *superset* of tagged content for one literary passage —
+A program authors, inline, a *superset* of tagged content for one passage (or, for Target 13,
+two texts) —
 candidate inference `claim`s and evidence `source`s — plus one or more intended `outcome`s.
 The compiler **composes** each outcome by selecting the best-fitting content and assembling
 a finished item in one of three task models: `ebsr` (two-part selected response),
@@ -25,7 +28,7 @@ outcomes [ outcome type ebsr dimension character subject "Mara" standard rl-1 {}
 {}..
 ```
 
-See [`packages/core/spec/`](packages/core/spec/) for the full vocabulary, examples, and authoring guide, and `packages/core/data/` for the source guideline PDF.
+See [`packages/core/spec/`](packages/core/spec/) for the full vocabulary, examples, and authoring guide, and [`guidelines/`](guidelines/) for the source SBAC guideline PDFs.
 
 ## Structure
 
@@ -72,8 +75,9 @@ Code is licensed under MIT. Documentation and specifications are licensed under 
 ## Rust implementation
 
 `crates/` holds L0175 in Rust: a `Dialect` on the kernel in `languages/l0000/crates`, with a
-language server (`crates/server`, binary `l0175r`). The TypeScript in `packages/` remains
-production, and the RAG helpers (`embedding.ts`, `verify-example.ts`) are not ported.
+language server (`crates/server`, binary `l0175r`). It is production (`l0175r`); the
+TypeScript in `packages/` is the source of the conformance fixtures, the view and the RAG
+helpers (`embedding.ts`, `verify-example.ts`, not ported), and is no longer deployed.
 
 ```bash
 cargo test            # needs no Node and no network

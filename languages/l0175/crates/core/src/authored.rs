@@ -132,6 +132,8 @@ pub struct Claim {
     pub rationale: String,
     pub subject: String,
     pub standard: String,
+    /// Whether `standard` was authored at all.
+    pub has_standard: bool,
     /// The evidence this claim cites.
     pub cites: Vec<String>,
     /// The questions a distractor foils, or `None` if it does not say.
@@ -147,8 +149,12 @@ pub struct Source {
     pub id: Id,
     pub status: String,
     pub quote: String,
+    /// Whether `quote` was authored at all.
+    pub has_quote: bool,
     /// The passage line, as written.
     pub line: Value,
+    /// The text of a dual-text set this source is in, as written.
+    pub from: Value,
     /// The claims this evidence backs.
     pub supports: Vec<String>,
     pub rationale: String,
@@ -208,6 +214,22 @@ pub struct Outcome {
     pub dok: String,
     /// Scoring bands for a constructed response: each a score and its descriptor.
     pub rubric: Vec<(f64, String)>,
+    /// The text(s) of a dual-text set this question is written on, as written.
+    pub from: Value,
+}
+
+/// One text of a dual-text set.
+#[derive(Debug)]
+pub struct Stimulus {
+    pub node: Option<NodeId>,
+    /// The id the program gives the text, which `from` names.
+    pub alias: String,
+    pub title: String,
+    /// The text type, if the program states one.
+    pub kind: Option<String>,
+    pub lines: Vec<String>,
+    /// The line numbers that are section headings, as written.
+    pub headings: Value,
 }
 
 /// Everything a program authored.
@@ -219,6 +241,13 @@ pub struct Program {
     /// The passage type, if the program states one.
     pub passage_type: Option<String>,
     pub lines: Vec<String>,
+    /// Whether the program wrote `passage` and `lines` at all.
+    pub has_passage: bool,
+    pub has_lines: bool,
+    /// The passage's section headings, as written.
+    pub headings: Value,
+    /// A dual-text set's texts, if the program authored `stimuli` in place of one passage.
+    pub stimuli: Option<Vec<Stimulus>>,
     pub claims: Vec<Claim>,
     pub sources: Vec<Source>,
     pub words: Vec<Word>,
@@ -237,6 +266,10 @@ impl Program {
             heading: fields.text("passage"),
             passage_type: fields.has("type").then(|| fields.text("type")),
             lines: fields.texts("lines"),
+            has_passage: fields.has("passage"),
+            has_lines: fields.has("lines"),
+            headings: fields.get("headings").clone(),
+            stimuli: fields.has("stimuli").then(|| each("stimuli").map(stimulus).collect()),
             claims: each("claims").map(claim).collect(),
             sources: each("evidence").map(source).collect(),
             words: each("words").map(word).collect(),
@@ -257,6 +290,7 @@ fn claim(fields: Fields<'_>) -> Claim {
         rationale: fields.text("rationale"),
         subject: fields.text("subject"),
         standard: fields.text("standard"),
+        has_standard: fields.has("standard"),
         cites: fields.texts("cites"),
         targets: fields.list("targets").map(|targets| targets.iter().map(text).collect()),
         plausibility: fields.get("plausibility").clone(),
@@ -269,7 +303,9 @@ fn source(fields: Fields<'_>) -> Source {
         id: Id::read(fields),
         status: fields.text("status"),
         quote: fields.text("quote"),
+        has_quote: fields.has("quote"),
         line: fields.get("line").clone(),
+        from: fields.get("from").clone(),
         supports: fields.texts("supports"),
         rationale: fields.text("rationale"),
     }
@@ -321,5 +357,17 @@ fn outcome(fields: Fields<'_>) -> Outcome {
         subject: fields.text("subject"),
         dok: fields.text("dok"),
         rubric: fields.list("rubric").unwrap_or_default().iter().map(band).collect(),
+        from: fields.get("from").clone(),
+    }
+}
+
+fn stimulus(fields: Fields<'_>) -> Stimulus {
+    Stimulus {
+        node: fields.node(),
+        alias: fields.text("id"),
+        title: fields.text("title"),
+        kind: fields.has("type").then(|| fields.text("type")),
+        lines: fields.texts("lines"),
+        headings: fields.get("headings").clone(),
     }
 }

@@ -1,0 +1,25 @@
+target c1-t13 passage "Saving the Monarchs" type informational headings [2 5] lines [
+  "Monarch butterflies are in trouble, but people across North America are working to help them."
+  "Why Monarchs Are Disappearing"
+  "Monarch caterpillars eat only one kind of plant, called milkweed. As farms and towns have grown, much of the wild milkweed has been cleared away. Without milkweed, the caterpillars have nothing to eat."
+  "Long trips are hard on monarchs too. Each fall, millions of them fly south to Mexico, and storms along the way can kill many of them."
+  "How People Are Helping"
+  "Families and schools now plant milkweed in their yards and gardens. Some cities have even planted milkweed along roads and in parks."
+  "Scientists also put tiny stickers on monarchs. When someone finds a butterfly with a sticker, the scientists learn where it went."
+  "With so many helpers, monarchs have a better chance to keep making their long trip each year."
+]
+claims [
+  claim id "s1" status supported dimension text-feature subject "the heading" text "It tells the reader that the next part explains what people are doing to protect monarchs." rationale "The heading names the topic of the section after it, which tells how families, schools, cities, and scientists help monarchs." cites ["e1" "e2"] {},
+  claim id "d1" status distractor error-type misreads-detail plausibility 0.7 targets ["q1"] text "It tells the reader that the next part explains why monarchs fly to Mexico." rationale "Misreads the section: the trip to Mexico is described in the part before it." cites ["e3"] {},
+  claim id "d2" status distractor error-type erroneous-analysis plausibility 0.6 targets ["q1"] text "It tells the reader that the author thinks people caused the problem." rationale "Gives the heading the wrong job: it names the topic of a section, not the author's opinion." {},
+  claim id "d3" status distractor error-type erroneous-analysis plausibility 0.5 targets ["q1"] text "It tells the reader that the passage is about to come to an end." rationale "Misjudges the heading: it opens a new section rather than closing the passage." {},
+  claim id "d4" status distractor error-type misreads-detail plausibility 0.4 targets ["q1"] text "It tells the reader that only scientists are working to help monarchs." rationale "Misreads the section, which also describes families, schools, and cities." cites ["e4"] {}
+]
+evidence [
+  source id "e1" line 5 status directly-supports supports ["s1"] {},
+  source id "e2" line 6 status directly-supports supports ["s1"] {},
+  source id "e3" line 4 status supports-wrong-claim supports ["d1"] rationale "Describes the trip to Mexico, which belongs to the first section." {},
+  source id "e4" line 7 status supports-wrong-claim supports ["d4"] rationale "Names the scientists, but they are only one group of helpers." {}
+]
+outcomes [ outcome id "q1" dok r-dok2 type multiple-choice task-model tm1 dimension text-feature subject "the heading" focus "s1" stem "What is the most likely reason the author included the heading \"How People Are Helping\" in the passage?" {} ]
+{}..

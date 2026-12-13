@@ -56,6 +56,36 @@ pub struct Target {
     pub dim_standard: IndexMap<String, String>,
     #[serde(skip)]
     pub standards: Vec<String>,
+    /// Whether a program may author a dual-text set (`stimuli`) in place of one passage.
+    #[serde(default)]
+    pub dual_text: bool,
+    /// Whether a passage may mark its section headings (`headings`).
+    #[serde(default)]
+    pub headings: bool,
+    /// The guideline's multi-select shape, for a target that enforces it.
+    #[serde(default)]
+    pub multi_select: Option<MultiSelect>,
+    /// The guideline's multiple-choice option count, for a target that enforces it.
+    #[serde(default)]
+    pub multiple_choice: Option<MultipleChoice>,
+    /// Whether a claim's `standard` is held to the target's standards, as an outcome's is.
+    #[serde(default)]
+    pub validate_claim_standards: bool,
+}
+
+/// How many of a multi-select's options are correct, and how many options it shows.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MultiSelect {
+    pub correct: usize,
+    pub min_options: usize,
+    pub max_options: usize,
+}
+
+/// How many options a multiple-choice item shows.
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct MultipleChoice {
+    pub options: usize,
 }
 
 impl Target {
@@ -123,7 +153,7 @@ mod tests {
         let targets = targets();
         assert_eq!(
             targets.ids().collect::<Vec<_>>(),
-            ["c1-t4", "c1-t11", "c1-t2", "c1-t9", "c1-t1", "c1-t8", "c1-t10"]
+            ["c1-t4", "c1-t11", "c1-t2", "c1-t9", "c1-t1", "c1-t8", "c1-t10", "c1-t13"]
         );
         assert_eq!(
             targets.item_types().into_iter().collect::<Vec<_>>(),
@@ -135,5 +165,15 @@ mod tests {
         // The same number is a different item type in a different target.
         assert_eq!(targets.get("c1-t4").unwrap().task_models["tm3"], "short-text");
         assert_eq!(targets.get("c1-t9").unwrap().task_models["tm3"], "ebsr");
+        // Only Target 13 takes two texts, marks headings and holds its option counts.
+        let t13 = targets.get("c1-t13").unwrap();
+        assert!(t13.dual_text && t13.headings && t13.validate_claim_standards);
+        assert_eq!(t13.standards, ["ri-1", "ri-5", "ri-7"]);
+        assert_eq!(t13.multi_select.map(|ms| (ms.correct, ms.min_options, ms.max_options)), Some((2, 5, 6)));
+        assert_eq!(t13.multiple_choice.map(|mc| mc.options), Some(4));
+        assert!(targets.ids().filter(|id| *id != "c1-t13").all(|id| {
+            let t = targets.get(id).unwrap();
+            !t.dual_text && !t.headings && t.multi_select.is_none() && t.multiple_choice.is_none()
+        }));
     }
 }

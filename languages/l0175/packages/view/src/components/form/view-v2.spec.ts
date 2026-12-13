@@ -111,4 +111,18 @@ describe("L0175 Form through View 0.6.0", () => {
     await tick(50);
     expect(compiles.map((c) => c.response?.choice)).toEqual(["A", "B"]);
   });
+  // A dual-text (Target 13) item answers the same way: the response names the item's own id (the
+  // pair id + outcome id), and both texts survive the merge.
+  it("a dual-text item answers under its own id and keeps both texts", async () => {
+    const T1 = { id: "a", alias: "t1", heading: "Alpha", type: "informational", lines: [{ id: 1, text: "One." }] };
+    const T2 = { id: "b", alias: "t2", heading: "Beta", type: "literary", lines: [{ id: 1, text: "Two." }] };
+    const DUAL = { ...MC, id: "alpha--beta-0a1b2c3d-q1", target: "c1-t13", passage: { ...T1 },
+      passages: { id: "alpha--beta-0a1b2c3d", primary: T1, secondary: T2 }, from: ["t1", "t2"] };
+    const { compiles } = await open(DUAL);
+    expect(document.body.textContent).toContain("Texts 1 + 2");
+    act(() => { option("right").click(); });
+    await tick(50);
+    expect(compiles[0]).toMatchObject({ response: { itemId: "alpha--beta-0a1b2c3d-q1", choice: "A" } });
+    expect(compiles[0].passages).toEqual(DUAL.passages);
+  });
 });

@@ -28,6 +28,13 @@ pub fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(is_space).filter(|word| !word.is_empty())
 }
 
+/// White space collapsed to single spaces, and trimmed: JavaScript's `replace(/\s+/g, " ").trim()`.
+/// Unlike [`norm`] it keeps case, punctuation and every letter, so a quote compared this way to
+/// its line must really be an excerpt of it.
+pub fn collapse_whitespace(text: &str) -> String {
+    words(text).collect::<Vec<_>>().join(" ")
+}
+
 /// A string's length as JavaScript counts it, in UTF-16 code units. Lengths appear in
 /// warnings and weigh on a distractor's score, so they are counted the same way.
 pub fn length(text: &str) -> usize {

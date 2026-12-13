@@ -358,12 +358,16 @@ describe("compose — vocabulary", () => {
     ]);
   });
 
-  // `title` is out of the spec but stays in the lexicon: dropping it (2026-10-05) left stored
-  // programs that carry one unable to unparse.
-  it("keeps title in the lexicon and spec-free", () => {
+  // A top-level `title` is out of the spec but stays in the lexicon: dropping it (2026-10-05) left
+  // stored programs that carry one unable to unparse. Since Target 13 the word has one documented
+  // use, the title of a dual-text set's `stimulus`; the spec must not teach it anywhere else.
+  it("keeps title in the lexicon, and in the spec only on a stimulus", () => {
     expect((lexicon as any).title).toMatchObject({ name: "TITLE", arity: 2 });
     const instructions = readFileSync(new URL("../spec/instructions.md", import.meta.url), "utf8");
-    expect(instructions).not.toMatch(/\btitle\b/);
+    const lines = instructions.split("\n").filter((l) => /\btitle\b/.test(l));
+    expect(lines.length).toBeGreaterThan(0);
+    for (const l of lines) expect(l, l).toMatch(/\bstimulus\b[^\n]*\btitle\b|`title` \(the two must differ\)/);
+    expect(instructions).not.toMatch(/^\s*title\s+"/m); // never a top-level form
   });
 
   it("parses, echoes and unparses a title on programs that already carry one", async () => {
@@ -950,5 +954,411 @@ describe("output shape", () => {
     ).$defs.item.required;
     const { item } = await one(Q1);
     for (const key of required) expect(item, `missing ${key}`).toHaveProperty(key);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Target 13 — Text Structures & Features. The shipped examples are the fixtures; each test edits
+// one in a single place, so a failure points at the one rule it breaks.
+// ---------------------------------------------------------------------------------------------
+const example = (name: string) => readFileSync(new URL(`../spec/examples/${name}.gc`, import.meta.url), "utf8");
+const T13_MC = example("c1-t13-tm1-multiplechoice");
+const T13_MS = example("c1-t13-tm2-multiselect");
+const T13_DUAL = example("c1-t13-dual-informational");
+const T13_DUAL_LIT = example("c1-t13-dual-literary");
+const itemsOf = (data: any) => (data?.kind === "items" ? data.items : [data]);
+const messages = (errors: any[]) => errors.map((e: any) => e.message);
+const swap = (src: string, from: string, to: string) => {
+  expect(src.includes(from), `fixture lacks: ${from}`).toBe(true);
+  return src.replace(from, to);
+};
+
+describe("compose — Target 13 (Text Structures & Features): profile", () => {
+  it("composes a 4-option multiple choice with exactly the guideline's standards", async () => {
+    const { errors, data } = await compile(T13_MC);
+    expect(errors).toEqual([]);
+    expect(data.target).toBe("c1-t13");
+    expect(data.choice.options).toHaveLength(4);
+    expect(data.standards).toEqual(["ri-1", "ri-7"]); // text-feature → RI-7
+    expect(data.warnings).toEqual([]);
+  });
+
+  it("composes a 6-option multi-select over structure with RI-5", async () => {
+    const { errors, data } = await compile(T13_MS);
+    expect(errors).toEqual([]);
+    expect(data.choice.options).toHaveLength(6);
+    expect(data.selectCount).toBe(2);
+    expect(data.standards).toEqual(["ri-1", "ri-5"]); // overall-structure → RI-5
+  });
+
+  for (const [type, extra] of [["ebsr", ` stem-b "Which sentence supports it?"`], ["hot-text", ""], ["short-text", ""]]) {
+    it(`rejects ${type}`, async () => {
+      const src = swap(T13_MC, "type multiple-choice task-model tm1", `type ${type}${extra}`);
+      const { errors } = await compile(src);
+      expect(messages(errors).some((m) => new RegExp(`item type '${type}' is not available for target c1-t13`).test(m))).toBe(true);
+    });
+  }
+
+  it("has no task model 3", async () => {
+    const { errors } = await compile(swap(T13_MC, "task-model tm1", "task-model tm3"));
+    expect(messages(errors).some((m) => /task model 'tm3' is not available for target c1-t13/.test(m))).toBe(true);
+  });
+
+  it("takes erroneous-analysis and rejects a Central Ideas error type", async () => {
+    const { errors } = await compile(swap(T13_MC, "error-type erroneous-analysis plausibility 0.6", "error-type too-narrow plausibility 0.6"));
+    expect(messages(errors).some((m) => /valid error-type for target c1-t13 \(misreads-detail, erroneous-analysis\)/.test(m))).toBe(true);
+  });
+});
+
+describe("compose — Target 13: standards are the guideline's three", () => {
+  it("an outcome may name another of the three (text-feature + ri-5)", async () => {
+    const { errors, data } = await compile(swap(T13_MC, "dimension text-feature subject \"the heading\" focus", "dimension text-feature standard ri-5 subject \"the heading\" focus"));
+    expect(errors).toEqual([]);
+    expect(data.standards).toEqual(["ri-1", "ri-5"]);
+  });
+
+  it("rejects an outcome standard outside them", async () => {
+    const { errors } = await compile(swap(T13_MC, "dimension text-feature subject \"the heading\" focus", "dimension text-feature standard ri-2 subject \"the heading\" focus"));
+    expect(messages(errors).some((m) => /outcome 'q1': invalid standard 'ri-2' for target c1-t13/.test(m))).toBe(true);
+  });
+
+  it("rejects a focus claim's standard outside them, which would otherwise reach the item", async () => {
+    const { errors } = await compile(swap(T13_MC, "claim id \"s1\" status supported dimension text-feature", "claim id \"s1\" status supported dimension text-feature standard ri-2"));
+    expect(messages(errors).some((m) => /claim 's1': invalid standard 'ri-2' for target c1-t13/.test(m))).toBe(true);
+  });
+
+  it("accepts a focus claim's standard within them", async () => {
+    const { errors, data } = await compile(swap(T13_MC, "claim id \"s1\" status supported dimension text-feature", "claim id \"s1\" status supported dimension text-feature standard ri-5"));
+    expect(errors).toEqual([]);
+    expect(data.standards).toEqual(["ri-1", "ri-5"]);
+  });
+
+  it("other targets keep their looser claim check (a pre-existing gap, tracked separately)", async () => {
+    const { errors } = await compile(prog(Q1).replace('claim id "c1" status supported dimension character subject "Mara" standard rl-1', 'claim id "c1" status supported dimension character subject "Mara" standard ri-2'));
+    expect(messages(errors).some((m) => /claim 'c1': invalid standard/.test(m))).toBe(false);
+  });
+});
+
+describe("compose — Target 13: the guideline's option counts", () => {
+  const foilLine = (id: string, text: string) =>
+    `claim id "${id}" status distractor error-type erroneous-analysis targets ["q1"] text "${text}" rationale "A wrong analysis." {},`;
+
+  it("multi-select takes exactly two correct answers", async () => {
+    const src = swap(T13_MS, 'focus ["s1" "s2"]', 'focus ["s1" "s2" "s3"]').replace(
+      "claims [",
+      'claims [\n  claim id "s3" status supported dimension overall-structure text "It ends with the river clean again." cites ["e4"] {},',
+    );
+    const { errors } = await compile(src);
+    expect(messages(errors).some((m) => /takes exactly 2 focus claims/.test(m))).toBe(true);
+  });
+
+  it("rejects a focus that names one claim twice", async () => {
+    const { errors } = await compile(swap(T13_MS, 'focus ["s1" "s2"]', 'focus ["s1" "s1"]'));
+    expect(messages(errors).some((m) => /focus names 's1' twice/.test(m))).toBe(true);
+  });
+
+  it("rejects two correct answers that read the same", async () => {
+    const { errors } = await compile(swap(T13_MS, 'text "It helps the reader see how each step the town took made the river cleaner."', 'text "It shows how serious the river\'s problem was before anyone tried to fix it."'));
+    expect(messages(errors).some((m) => /two correct answers have the same text/.test(m))).toBe(true);
+  });
+
+  it("never shows a foil that repeats the SECOND correct answer, and still fills 5 choices", async () => {
+    // d4 now reads exactly like s2: it can't be a choice, which leaves 3 foils → 5 options.
+    const src = swap(T13_MS, 'text "It shows that the students wrote the law that saved the river."', 'text "It helps the reader see how each step the town took made the river cleaner."');
+    const { errors, data } = await compile(src);
+    expect(errors).toEqual([]);
+    const texts = data.choice.options.map((o: any) => o.text);
+    expect(texts).toHaveLength(5);
+    expect(new Set(texts).size).toBe(5);
+    expect(data.choice.options.filter((o: any) => o.correct)).toHaveLength(2);
+    expect(data.warnings.some((w: string) => /this item wants/.test(w))).toBe(false); // 5 is whole
+  });
+
+  it("rejects a multi-select with only 2 distinct foils", async () => {
+    const src = T13_MS.replace(/\n {2}claim id "d3"[^\n]*/, "").replace(/\n {2}claim id "d4"[^\n]*/, "").replace('rationale "Mistakes the problem-and-solution structure for one family\'s story." {},', 'rationale "Mistakes the problem-and-solution structure for one family\'s story." {}');
+    const { errors } = await compile(src);
+    expect(messages(errors).some((m) => /only 2 distractor\(s\) target it; a multi-select item needs at least 3/.test(m))).toBe(true);
+  });
+
+  it("counts foils by what they say: 4 ids with 2 texts are 2 foils", async () => {
+    const src = T13_MS
+      .replace('text "It compares the river in Rosedale with the rivers in other towns."', 'text "It explains that the factories cleaned the river on their own."')
+      .replace('text "It shows that the students wrote the law that saved the river."', 'text "It tells the events of one family\'s life in the order they happened."');
+    const { errors } = await compile(src);
+    expect(messages(errors).some((m) => /only 2 distractor\(s\) target it; a multi-select item needs at least 3/.test(m))).toBe(true);
+  });
+
+  it("multiple choice: a foil that repeats the correct answer doesn't count toward the 3", async () => {
+    // Drop d4, then make d3 read like the correct answer: 3 authored foils, 2 usable.
+    const src = T13_MC
+      .replace(/\n {2}claim id "d4"[^\n]*/, "")
+      .replace('rationale "Misjudges the heading: it opens a new section rather than closing the passage." {},', 'rationale "Misjudges the heading: it opens a new section rather than closing the passage." {}')
+      .replace('text "It tells the reader that the passage is about to come to an end."', 'text "It tells the reader that the next part explains what people are doing to protect monarchs."');
+    const { errors } = await compile(src);
+    expect(messages(errors).some((m) => /only 2 distractor\(s\) target it; a multiple-choice item needs at least 3/.test(m))).toBe(true);
+  });
+
+  it("multiple choice with three distinct foils has 4 choices and no shortfall warning", async () => {
+    const src = T13_MC.replace(/\n {2}claim id "d4"[^\n]*/, "").replace('rationale "Misjudges the heading: it opens a new section rather than closing the passage." {},', 'rationale "Misjudges the heading: it opens a new section rather than closing the passage." {}');
+    const { errors, data } = await compile(src);
+    expect(errors).toEqual([]);
+    expect(data.choice.options).toHaveLength(4);
+    expect(data.warnings.some((w: string) => /this item wants/.test(w))).toBe(false);
+  });
+
+  it("other targets keep their multi-select rules (T9 still takes 3+ focus claims)", async () => {
+    expect(foilLine("x", "y")).toContain("x"); // keep the helper referenced
+    const t9 = example("c1-t9-tm2-multiselect");
+    const { errors } = await compile(t9);
+    expect(errors).toEqual([]);
+  });
+});
+
+describe("compose — Target 13: section headings", () => {
+  it("marks heading lines, and only them", async () => {
+    const { data } = await compile(T13_MC);
+    const kinds = data.passage.lines.map((l: any) => l.kind ?? null);
+    expect(kinds).toEqual([null, "heading", null, null, "heading", null, null, null]);
+    expect(Object.keys(data.passage.lines[0])).toEqual(["id", "text"]);
+  });
+
+  it("rejects a heading outside the passage", async () => {
+    const { errors } = await compile(swap(T13_MC, "headings [2 5]", "headings [2 9]"));
+    expect(messages(errors).some((m) => /passage: heading 9 is not a line of the passage \(1\.\.8\)/.test(m))).toBe(true);
+  });
+
+  it("rejects a heading listed twice", async () => {
+    const { errors } = await compile(swap(T13_MC, "headings [2 5]", "headings [2 2]"));
+    expect(messages(errors).some((m) => /passage: heading 2 is listed twice/.test(m))).toBe(true);
+  });
+
+  it("is only for a target with headings", async () => {
+    const { errors } = await compile(prog(Q1).replace("type literary lines [", "type literary headings [1] lines ["));
+    expect(messages(errors).some((m) => /passage: headings are not available for target c1-t4/.test(m))).toBe(true);
+  });
+
+  it("leaves headings out of the reading level", async () => {
+    const heavy = "Extraordinarily Sophisticated Intercontinental Transportation Infrastructure Considerations, Environmental Responsibilities, and Unprecedented Conservation Opportunities";
+    const lines = [heavy, "Monarchs fly far. They rest on trees. They eat plants. They lay eggs. Kids help them. Towns plant milkweed. Rain can hurt them. Wind can help them. People watch them. Scientists count them."];
+    const src = (headings: string) => T13_MC.replace(/headings \[2 5\] lines \[[\s\S]*?\n\]/, `${headings}lines [\n${lines.map((l) => JSON.stringify(l)).join("\n")}\n]`)
+      .replace(/source id "e\d" line \d/g, (m) => m.replace(/line \d/, "line 2"));
+    const plain = await compile(src(""));
+    const marked = await compile(src("headings [1] "));
+    expect(plain.data.warnings.some((w: string) => /reads above grade/.test(w))).toBe(true);
+    expect(marked.data.warnings.some((w: string) => /reads above grade/.test(w))).toBe(false);
+  });
+});
+
+describe("compose — Target 13: dual-text sets", () => {
+  it("composes both shipped sets clean, with both texts and each item's scope", async () => {
+    for (const src of [T13_DUAL, T13_DUAL_LIT]) {
+      const { errors, data } = await compile(src);
+      expect(errors).toEqual([]);
+      for (const item of itemsOf(data)) {
+        expect(item.warnings).toEqual([]);
+        expect(item.passages.primary.alias).toBe("t1");
+        expect(item.passages.secondary.alias).toBe("t2");
+        expect(item.passage).toEqual(item.passages.primary); // text 1, unchanged for passage readers
+        expect(item.passage).not.toBe(item.passages.primary); // …as a copy
+        expect(Array.isArray(item.from)).toBe(true);
+      }
+    }
+    const lit = itemsOf((await compile(T13_DUAL_LIT)).data);
+    expect(lit.map((i: any) => i.from)).toEqual([["t1"], ["t1"], ["t1", "t2"]]);
+    expect(lit[0].choice.options).toHaveLength(5); // 2 correct + exactly 3 foils
+  });
+
+  it("single-passage items have no `from` and null `passages`", async () => {
+    const { data } = await compile(T13_MC);
+    expect(data.passages).toBeNull();
+    expect("from" in data).toBe(false);
+  });
+
+  it("is only for a target with dual text", async () => {
+    const { errors } = await compile(swap(T13_DUAL, "target c1-t13", "target c1-t9"));
+    expect(messages(errors).some((m) => /stimuli \(two texts\) are not available for target c1-t9; it takes one passage\. Dual-text targets: c1-t13\./.test(m))).toBe(true);
+  });
+
+  it("is one passage or two texts, not both", async () => {
+    const { errors } = await compile(swap(T13_DUAL, "target c1-t13\n", 'target c1-t13 passage "Extra" '));
+    expect(messages(errors).some((m) => /either one passage .* or stimuli, not both/.test(m))).toBe(true);
+  });
+
+  it("has exactly two texts", async () => {
+    const one = T13_DUAL.replace(/,\n {2}stimulus id "t2"[\s\S]*?\] \{\}\n\]/, "\n]");
+    const { errors } = await compile(one);
+    expect(messages(errors).some((m) => /exactly 2 texts; found 1/.test(m))).toBe(true);
+  });
+
+  const contract: Array<[string, string, string, RegExp]> = [
+    ["blank id", 'stimulus id "t2"', 'stimulus id " "', /stimulus 2: missing id/],
+    ["duplicate id", 'stimulus id "t2"', 'stimulus id "t1"', /stimulus 't1': duplicate stimulus id/],
+    ["blank title", 'title "The Bridge Over Pine Creek"', 'title " "', /stimulus 't2': missing title/],
+    ["equal titles", 'title "The Bridge Over Pine Creek"', 'title "bridges  that last"', /stimulus 't2': has the same title as the other text/],
+    ["literary text 1", 'title "Bridges That Last" type informational', 'title "Bridges That Last" type literary', /stimulus 't1': text 1 must be informational .*, not literary/],
+    ["text 2 without a type", 'title "The Bridge Over Pine Creek" type informational', 'title "The Bridge Over Pine Creek"', /stimulus 't2': type must be informational or literary\./],
+    ["text 2 of an unknown type", 'title "The Bridge Over Pine Creek" type informational', 'title "The Bridge Over Pine Creek" type "poem"', /stimulus 't2': type must be informational or literary, not 'poem'/],
+  ];
+  for (const [label, from, to, re] of contract) {
+    it(`rejects ${label}`, async () => {
+      const { errors } = await compile(swap(T13_DUAL, from, to));
+      expect(messages(errors).some((m) => re.test(m)), messages(errors).join("\n")).toBe(true);
+    });
+  }
+
+  it("rejects a text with no lines", async () => {
+    const src = T13_DUAL.replace(/(stimulus id "t2" title "The Bridge Over Pine Creek" type informational lines \[)[\s\S]*?(\] \{\})/, '$1 "  " $2');
+    const { errors } = await compile(src);
+    expect(messages(errors).some((m) => /stimulus 't2': has no lines/.test(m))).toBe(true);
+  });
+
+  const outcomeRules: Array<[string, string, string, RegExp]> = [
+    ["an empty from", 'outcome id "q2" from "t2"', 'outcome id "q2" from []', /outcome 'q2': from is empty/],
+    ["an unknown from", 'outcome id "q2" from "t2"', 'outcome id "q2" from "t3"', /outcome 'q2': from 't3' is not a stimulus id \(t1, t2\)/],
+    ["a repeated from", 'outcome id "q4" from ["t1" "t2"]', 'outcome id "q4" from ["t1" "t1"]', /outcome 'q4': from names 't1' twice/],
+    ["EBSR in a dual set", 'outcome id "q2" from "t2" dok r-dok2 type multiple-choice task-model tm1', 'outcome id "q2" from "t2" dok r-dok2 type ebsr stem-b "Which sentence?"', /outcome 'q2': a dual-text set takes multiple-choice and multi-select items only, not ebsr/],
+    ["a source with an unknown text", 'source id "e5" from "t2"', 'source id "e5" from "t9"', /source 'e5': from 't9' is not a stimulus id/],
+    ["a source line outside its own text", 'source id "e5" from "t2" line 2', 'source id "e5" from "t2" line 6', /source 'e5': line 6 is outside text 't2' \(1\.\.4\)/],
+    ["a quote-only source", 'source id "e5" from "t2" line 2', 'source id "e5" from "t2" quote "First, the town closed the bridge"', /source 'e5': in a dual-text set a source needs a line/],
+    ["a line that isn't a number", 'source id "e5" from "t2" line 2', 'source id "e5" from "t2" line "two"', /source 'e5': line two is not a line number/],
+  ];
+  for (const [label, from, to, re] of outcomeRules) {
+    it(`rejects ${label}`, async () => {
+      const { errors } = await compile(swap(T13_DUAL, from, to));
+      expect(messages(errors).some((m) => re.test(m)), messages(errors).join("\n")).toBe(true);
+    });
+  }
+
+  it("rejects an item on the literary background text alone", async () => {
+    const src = swap(T13_DUAL_LIT, 'outcome id "q2" from "t1"', 'outcome id "q2" from "t2"');
+    const { errors } = await compile(src);
+    expect(messages(errors).some((m) => /outcome 'q2': text 't2' is literary background/.test(m))).toBe(true);
+  });
+
+  describe("evidence that counts", () => {
+    it("a one-text item can't cite the other text", async () => {
+      const src = swap(T13_DUAL, 'cites ["e5" "e6"]', 'cites ["e5" "e6" "e8"]').replace('source id "e8" from "t1" line 6 status directly-supports supports ["s3"]', 'source id "e8" from "t1" line 6 status directly-supports supports ["s3" "s2"]');
+      const { errors } = await compile(src);
+      expect(messages(errors).some((m) => /outcome 'q2': it draws on text 't2' only, but its correct answer cites text 't1'/.test(m))).toBe(true);
+    });
+
+    it("an irrelevant citation doesn't make a cross-text item span both texts", async () => {
+      // s4 and s5 lose their t2 evidence (e9) to an irrelevant t2 line.
+      const src = swap(T13_DUAL, 'source id "e9" from "t2" line 3 status directly-supports supports ["s4" "s5"] {}', 'source id "e9" from "t2" line 3 status irrelevant supports ["s4" "s5"] {},\n  source id "e12" from "t1" line 3 status directly-supports supports ["s4"] {}')
+        .replace('cites ["e9"] {}', 'cites ["e9" "e12"] {}');
+      const { errors } = await compile(src);
+      expect(messages(errors).some((m) => /outcome 'q4': it is written across both texts, but its correct answer cites no evidence in text 't2'/.test(m)), messages(errors).join("\n")).toBe(true);
+    });
+
+    it("each correct answer of a cross-text multi-select needs its own evidence", async () => {
+      // s5 keeps both texts; s4 loses its only citation.
+      const src = swap(T13_DUAL, 'text "It gives a real place where an arch bridge was the right choice." rationale "The town picked an arch because the creek had rock banks." cites ["e9"] {}', 'text "It gives a real place where an arch bridge was the right choice." rationale "The town picked an arch because the creek had rock banks." cites [] {}');
+      const { errors } = await compile(src);
+      expect(messages(errors).some((m) => /outcome 'q4': correct claim 's4' has no evidence that counts/.test(m))).toBe(true);
+    });
+
+    it("a one-text item with no evidence at all doesn't pass vacuously", async () => {
+      const src = swap(T13_DUAL, 'cites ["e5" "e6"]', "cites []");
+      const { errors } = await compile(src);
+      expect(messages(errors).some((m) => /outcome 'q2': correct claim 's2' has no evidence that counts/.test(m))).toBe(true);
+    });
+  });
+
+  describe("quotes are excerpts of their own line", () => {
+    const quoted = (q: string) => swap(T13_DUAL, 'source id "e5" from "t2" line 2 status', `source id "e5" from "t2" line 2 quote ${JSON.stringify(q)} status`);
+    it("rejects a quote from the other text", async () => {
+      const { errors } = await compile(quoted("Bridges let people cross rivers"));
+      expect(messages(errors).some((m) => /source 'e5': quote is not in line 2 of text 't2'/.test(m))).toBe(true);
+    });
+    it("rejects a punctuation-only quote", async () => {
+      const { errors } = await compile(quoted("…"));
+      expect(messages(errors).some((m) => /source 'e5': quote has no words/.test(m))).toBe(true);
+    });
+    it("keeps punctuation: re-sign is not resign", async () => {
+      const src = swap(T13_DUAL, '"First, the town closed the bridge so that no one would get hurt."', '"First, the town asked the mayor to resign."')
+        .replace('source id "e5" from "t2" line 2 status', 'source id "e5" from "t2" line 2 quote "the mayor to re-sign" status');
+      const { errors } = await compile(src);
+      expect(messages(errors).some((m) => /source 'e5': quote is not in line 2 of text 't2'/.test(m))).toBe(true);
+    });
+    it("accepts an exact excerpt, curly apostrophe and all, whatever its spacing", async () => {
+      const src = swap(T13_DUAL, '"First, the town closed the bridge so that no one would get hurt."', '"First, the town’s leaders closed the bridge."')
+        .replace('source id "e5" from "t2" line 2 status', 'source id "e5" from "t2" line 2 quote "the  town’s leaders" status');
+      const { errors } = await compile(src);
+      expect(errors).toEqual([]);
+    });
+  });
+
+  describe("the 25–40% cross-text band (a warning)", () => {
+    // A minimal two-text set with one outcome per scope given; every item names both titles.
+    const set = (scopes: string[][]) => {
+      const claims: string[] = [];
+      const sources: string[] = [];
+      const outcomes: string[] = [];
+      scopes.forEach((scope, i) => {
+        const q = `q${i + 1}`;
+        const cites = scope.map((t) => `e${i + 1}${t}`);
+        claims.push(`claim id "c${i + 1}" status supported dimension overall-structure text "Correct answer ${i + 1} about how the texts are built." cites [${cites.map((c) => `"${c}"`).join(" ")}] {}`);
+        for (const f of [1, 2, 3]) claims.push(`claim id "f${i + 1}${f}" status distractor error-type erroneous-analysis targets ["${q}"] text "Wrong answer ${i + 1}.${f} about the texts." rationale "Wrong." {}`);
+        for (const t of scope) sources.push(`source id "e${i + 1}${t}" from "${t}" line 1 status directly-supports supports ["c${i + 1}"] {}`);
+        outcomes.push(`outcome id "${q}" from [${scope.map((t) => `"${t}"`).join(" ")}] dok r-dok2 type multiple-choice task-model tm1 dimension overall-structure focus "c${i + 1}" stem "How do \\"Alpha\\" and \\"Beta\\" work?" {}`);
+      });
+      sources.push('source id "w" from "t1" line 1 status supports-wrong-claim supports ["f11"] {}');
+      return `target c1-t13 stimuli [
+  stimulus id "t1" title "Alpha" type informational lines [ "The first text has one line." ] {},
+  stimulus id "t2" title "Beta" type informational lines [ "The second text has one line." ] {}
+]
+claims [ ${claims.join(",\n")} ]
+evidence [ ${sources.join(",\n")} ]
+outcomes [ ${outcomes.join(",\n")} ]
+{}..`;
+    };
+    const band = async (scopes: string[][]) => {
+      const { errors, data } = await compile(set(scopes));
+      expect(errors).toEqual([]);
+      return itemsOf(data)[0].warnings.filter((w: string) => /Dual-text set:/.test(w));
+    };
+    const one = ["t1"], two = ["t2"], both = ["t1", "t2"];
+    it("1 of 4 (25%) and 2 of 5 (40%) are inside it", async () => {
+      expect(await band([both, one, two, one])).toEqual([]);
+      expect(await band([both, both, one, two, one])).toEqual([]);
+    });
+    it("1 of 5 (20%) and 1 of 2 (50%) are outside it", async () => {
+      expect((await band([both, one, one, two, one]))[0]).toMatch(/1 of 5 item\(s\) \(20%\) are written across both texts; the guideline wants 25–40%\.$/);
+      expect((await band([both, one]))[0]).toMatch(/1 of 2 item\(s\) \(50%\) .* No count of 2 item\(s\) reaches that band; add items\./);
+    });
+    it("warns when no item is from text 1 alone, or none spans both", async () => {
+      expect(await band([both, two, two, two])).toContain('Dual-text set: no item is written from text 1 ("Alpha") alone; the set should include items from the primary text.');
+      expect(await band([one, two, one, one])).toContain("Dual-text set: no item is written across both texts.");
+    });
+  });
+
+  it("warns when a cross-text stem doesn't name both titles", async () => {
+    const { data } = await compile(swap(T13_DUAL, 'What does that tell the reader about the arch bridge in \\"Bridges That Last\\"?', "What does that tell the reader about the arch bridge?"));
+    const q4 = itemsOf(data)[3];
+    expect(q4.warnings).toContain(`Outcome 'q4' is written across both texts; name each text's title in the stem (missing: "Bridges That Last").`);
+  });
+
+  describe("identity", () => {
+    it("two sets with the same titles and aliases but different text get different item ids", async () => {
+      const a = itemsOf((await compile(T13_DUAL)).data)[0].id;
+      const b = itemsOf((await compile(swap(T13_DUAL, "began to crack.", "began to sag."))).data)[0].id;
+      expect(a).not.toBe(b);
+      expect(a.startsWith("bridges-that-last--the-bridge-over-pine-creek-")).toBe(true);
+    });
+    it("…and so do two that differ only in which line is a heading", async () => {
+      const a = itemsOf((await compile(T13_DUAL)).data)[0];
+      const b = itemsOf((await compile(swap(T13_DUAL, "headings [2 4]", "headings [2]"))).data)[0];
+      expect(a.id).not.toBe(b.id);
+      expect(a.passages.id).not.toBe(b.passages.id);
+    });
+    it("a single passage keeps its heading-slug ids", async () => {
+      const { data } = await compile(T13_MC);
+      expect(data.id).toBe("saving-the-monarchs-q1");
+    });
+  });
+
+  it("`from` means nothing without two texts", async () => {
+    const { errors } = await compile(swap(T13_MC, 'outcome id "q1" dok', 'outcome id "q1" from "t1" dok'));
+    expect(messages(errors).some((m) => /outcome 'q1': `from` names a text of a dual-text set \(stimuli\); this program has one passage/.test(m))).toBe(true);
   });
 });

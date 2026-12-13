@@ -1,0 +1,26 @@
+target c1-t13 passage "A Cleaner River for Rosedale" type informational lines [
+  "For years, the town of Rosedale had a problem: its only river was too dirty to swim in."
+  "Factories along the bank dumped waste into the water. Trash from the streets washed in every time it rained."
+  "Fish began to disappear, and families stopped visiting the river."
+  "In 2015, the town decided to act. Its leaders passed a law that stopped the factories from dumping waste."
+  "Students helped too. Every spring, they picked up trash along the river and put up signs asking people not to litter."
+  "Today, the river is clean again. Fish have come back, and children swim there on hot summer days."
+]
+claims [
+  claim id "s1" status supported dimension overall-structure subject "the passage" text "It shows how serious the river's problem was before anyone tried to fix it." rationale "The passage opens with the problem and its harm, which makes the later fixes matter." cites ["e1" "e2"] {},
+  claim id "s2" status supported dimension overall-structure subject "the passage" text "It helps the reader see how each step the town took made the river cleaner." rationale "After the problem, the passage moves through each solution to the clean river today." cites ["e3" "e4"] {},
+  claim id "d1" status distractor error-type misreads-detail plausibility 0.7 targets ["q1"] text "It explains that the factories cleaned the river on their own." rationale "Misreads the detail: a law stopped the factories; they did not clean the river." cites ["e5"] {},
+  claim id "d2" status distractor error-type erroneous-analysis plausibility 0.6 targets ["q1"] text "It tells the events of one family's life in the order they happened." rationale "Mistakes the problem-and-solution structure for one family's story." {},
+  claim id "d3" status distractor error-type erroneous-analysis plausibility 0.5 targets ["q1"] text "It compares the river in Rosedale with the rivers in other towns." rationale "Misreads the structure as a comparison; no other towns are described." {},
+  claim id "d4" status distractor error-type misreads-detail plausibility 0.4 targets ["q1"] text "It shows that the students wrote the law that saved the river." rationale "Misreads the detail: the town's leaders passed the law, and the students picked up trash." cites ["e6"] {}
+]
+evidence [
+  source id "e1" line 1 status directly-supports supports ["s1"] {},
+  source id "e2" line 3 status directly-supports supports ["s1"] {},
+  source id "e3" line 4 status directly-supports supports ["s2"] {},
+  source id "e4" line 6 status directly-supports supports ["s2"] {},
+  source id "e5" line 2 status supports-wrong-claim supports ["d1"] rationale "Names the factories, but only as the cause of the problem." {},
+  source id "e6" line 5 status supports-wrong-claim supports ["d4"] rationale "Describes the students, who cleaned up trash but did not make the law." {}
+]
+outcomes [ outcome id "q1" dok r-dok2 type multi-select task-model tm2 dimension overall-structure subject "the passage" focus ["s1" "s2"] stem "The author used a problem and solution structure. What are the most likely reasons why the author wrote the passage this way? Select two answers." {} ]
+{}..

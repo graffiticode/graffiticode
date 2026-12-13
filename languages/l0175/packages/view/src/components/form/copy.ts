@@ -52,6 +52,16 @@ const META_STYLE = "margin:0 0 6px;font-size:9pt;color:#6b7280";
 
 // Claim / Target parse out of the `target` tag (e.g. "c1-t9" → C1, T9); the task-model number is
 // supplied by the compiler. C · T · TM lead the row, matching ItemView.
+// Which text(s) of a dual-text set an item draws on: "Text 1", "Text 2" or "Texts 1 + 2". Null for
+// an item on a single passage.
+export function scopeLabel(item: any): string | null {
+  const ps = item?.passages;
+  const from: string[] = Array.isArray(item?.from) ? item.from : [];
+  if (!ps || !ps.primary || from.length === 0) return null;
+  if (from.length > 1) return "Texts 1 + 2";
+  return from[0] === ps.primary.alias ? "Text 1" : "Text 2";
+}
+
 function metaParts(item: any): string[] {
   const target: string = typeof item.target === "string" ? item.target : "";
   const claimNum = (target.match(/c(\d+)/) ?? [])[1];
@@ -60,6 +70,7 @@ function metaParts(item: any): string[] {
     claimNum && `C${claimNum}`,
     targetNum && `T${targetNum}`,
     item.taskModel && `TM${item.taskModel}`,
+    scopeLabel(item),
     TYPE_LABEL[item.type] ?? item.type,
     ...(item.standards ?? []),
     item.dok,
@@ -74,19 +85,33 @@ const metaHtml = (item: any): string => {
 };
 const metaText = (item: any): string => metaParts(item).join(" · ");
 
+// A text's title line: its heading, led by "Text 1: " / "Text 2: " when it is one of a dual set.
+const titleOf = (p: any): string => [p.label, p.heading].filter(Boolean).join(": ");
+
+// A section heading inside a passage (line kind "heading") is a heading, not a numbered paragraph.
+const HEADING_STYLE = "margin:10px 0 4px;font-size:11pt;font-weight:bold";
+
 function passageHtml(p: any): string {
   if (!p) return "";
-  const heading = p.heading ? P(`<strong>${esc(p.heading)}</strong>`) : "";
-  const lines = (p.lines ?? []).map((l: any) => P(`${NUM(l.id)} ${esc(l.text)}`)).join("");
+  const title = titleOf(p);
+  const heading = title ? P(`<strong>${esc(title)}</strong>`) : "";
+  const lines = (p.lines ?? [])
+    .map((l: any) => (l.kind === "heading" ? `<h4 style="${HEADING_STYLE}">${esc(l.text)}</h4>` : P(`${NUM(l.id)} ${esc(l.text)}`)))
+    .join("");
   return heading + lines;
 }
 
-// Plain reading passage as text (heading + numbered lines), no metadata header.
+// Plain reading passage as text (heading + numbered lines), no metadata header. A section heading
+// stands on its own line, unnumbered, after a blank line.
 function passageText(p: any): string {
   if (!p) return "";
   const lines: string[] = [];
-  if (p.heading) lines.push(p.heading);
-  for (const l of p.lines ?? []) lines.push(`${l.id} ${l.text}`);
+  const title = titleOf(p);
+  if (title) lines.push(title);
+  for (const l of p.lines ?? []) {
+    if (l.kind === "heading") lines.push("", l.text);
+    else lines.push(`${l.id} ${l.text}`);
+  }
   return lines.join("\n");
 }
 
@@ -352,16 +377,34 @@ export function itemToText(item: any, mode: Mode): string {
 // on-screen PassageView and the passage serializers below so they never diverge.
 // Deduped passages paired with the FIRST item that carries each — so the passage copy can prefix
 // the same metadata header (C · T · TM · type · …) as the question/answer-key copy.
+//
+// An item of a dual-text set contributes BOTH its texts, labeled "Text 1" and "Text 2", keyed on the
+// pair's id (which the compiler derives from both texts, headings included). A single passage is
+// keyed on its heading and lines, heading markers included, so two passages that differ only in
+// which line is a section heading stay two.
+function textsOf(item: any): { passage: any; key: string }[] {
+  const ps = item?.passages;
+  if (ps && ps.primary && ps.secondary) {
+    return [
+      { passage: { ...ps.primary, label: "Text 1" }, key: `pair ${ps.id} 1` },
+      { passage: { ...ps.secondary, label: "Text 2" }, key: `pair ${ps.id} 2` },
+    ];
+  }
+  const p = item?.passage;
+  if (!p) return [];
+  const key = `${p.heading} ${(p.lines ?? []).map((l: any) => `${l.id}:${l.kind === "heading" ? "h:" : ""}${l.text}`).join("\n")}`;
+  return [{ passage: p, key }];
+}
+
 function uniquePassageEntries(items: any[]): { passage: any; item: any }[] {
   const seen = new Set<string>();
   const out: { passage: any; item: any }[] = [];
   for (const item of items ?? []) {
-    const p = item?.passage;
-    if (!p) continue;
-    const key = `${p.heading} ${(p.lines ?? []).map((l: any) => `${l.id}:${l.text}`).join("\n")}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push({ passage: p, item });
+    for (const { passage, key } of textsOf(item)) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ passage, item });
+    }
   }
   return out;
 }

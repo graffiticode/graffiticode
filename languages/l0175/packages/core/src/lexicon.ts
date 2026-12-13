@@ -29,7 +29,7 @@ const ENUM_VALUES = [
   // task-model numbers (per-target; resolved to an item type by the compiler via targets.ts)
   "tm1", "tm2", "tm3", "tm4", "tm5",
   // learning targets (the top-level `target` selector)
-  "c1-t4", "c1-t11", "c1-t2", "c1-t9", "c1-t1", "c1-t8", "c1-t10",
+  "c1-t4", "c1-t11", "c1-t2", "c1-t9", "c1-t1", "c1-t8", "c1-t10", "c1-t13",
   // T4 (literary) dimensions
   "character", "setting", "event", "point-of-view",
   "theme", "topic", "narrators-feelings", "character-relationship",
@@ -41,6 +41,8 @@ const ENUM_VALUES = [
   "supporting-evidence",
   // T10 (Word Meanings) dimension
   "word-meaning",
+  // T13 (Text Structures & Features) dimensions
+  "overall-structure", "structural-element", "text-feature",
   "supported", "distractor", "correct",
   "directly-supports", "supports-wrong-claim", "irrelevant",
   // error taxonomies: Reasoning & Evidence (T4/T11) + Central Ideas (T9, significance-based)
@@ -48,6 +50,8 @@ const ENUM_VALUES = [
   "too-narrow", "too-broad", "insignificant",
   // Word Meanings (T10) distractor taxonomy
   "other-meaning", "misinterprets", "wrong-context",
+  // Text Structures & Features (T13) adds one error type to the reused misreads-detail
+  "erroneous-analysis",
   // standards: the full CCSS Grade-5 RL / RI / L families are registered so any plausible CCSS
   // code parses; each target profile (compiler.ts) restricts which are VALID for that target.
   // RL (literary; rl-8 is "not applicable to literature", rl-10 is range-of-reading)
@@ -99,6 +103,8 @@ const additions = {
   "stem-b": fn2("STEM_B"), // optional Part B stem override
   score: fn2("SCORE"), // rubric band score
   descriptor: fn2("DESCRIPTOR"), // rubric band descriptor
+  from: fn2("FROM"), // dual-text: the text a source is in, or the text(s) an outcome draws on
+  headings: fn2("HEADINGS"), // passage line numbers that are section headings (targets with headings)
 
   // --- collection builders (arity-2) ---
   claims: fn2("CLAIMS"),
@@ -106,6 +112,7 @@ const additions = {
   outcomes: fn2("OUTCOMES"),
   words: fn2("WORDS"), // T10 (Word Meanings) — targeted words, top level
   meanings: fn2("MEANINGS"), // candidate meanings inside a `word`
+  stimuli: fn2("STIMULI"), // dual-text: the two texts, in place of passage/type/lines
 
   // --- element wrappers (arity-1) ---
   claim: fn1("CLAIM"),
@@ -114,6 +121,7 @@ const additions = {
   band: fn1("BAND"), // a rubric band: score + descriptor
   word: fn1("WORD"), // T10 — a targeted word + its candidate meanings
   meaning: fn1("MEANING"), // T10 — one candidate meaning (correct or distractor)
+  stimulus: fn1("STIMULUS"), // dual-text — one text: id, title, type, lines (and headings)
 };
 
 export const lexicon = { ...base, ...enums, ...additions };

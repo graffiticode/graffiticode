@@ -19,8 +19,8 @@
 //! ```
 //!
 //! The words are builders. An attribute word takes a value and the rest of its chain and
-//! returns the rest with one more field; `claim`, `source`, `outcome`, `word`, `meaning` and
-//! `band` each close an element's chain. The program's value is then composed: see [`compose`].
+//! returns the rest with one more field; `claim`, `source`, `outcome`, `word`, `meaning`,
+//! `stimulus` and `band` each close an element's chain. The program's value is then composed: see [`compose`].
 //!
 //! - [`targets`] — what each learning target allows.
 //! - [`authored`] — a program's content, read from the records the builders made.
@@ -55,7 +55,7 @@ pub fn lexicon() -> &'static Lexicon {
 
 /// The field each attribute word sets, by node tag. The collection words (`claims`,
 /// `evidence`, …) are attributes too: their value is a list of elements.
-const ATTRIBUTES: [(&str, &str); 35] = [
+const ATTRIBUTES: [(&str, &str); 38] = [
     ("ID", "id"),
     ("STATUS", "status"),
     ("DIMENSION", "dimension"),
@@ -91,10 +91,13 @@ const ATTRIBUTES: [(&str, &str); 35] = [
     ("OUTCOMES", "outcomes"),
     ("WORDS", "words"),
     ("MEANINGS", "meanings"),
+    ("FROM", "from"),
+    ("HEADINGS", "headings"),
+    ("STIMULI", "stimuli"),
 ];
 
 /// The words that close an element's chain.
-const ELEMENTS: [&str; 6] = ["CLAIM", "SOURCE", "OUTCOME", "BAND", "WORD", "MEANING"];
+const ELEMENTS: [&str; 7] = ["CLAIM", "SOURCE", "OUTCOME", "BAND", "WORD", "MEANING", "STIMULUS"];
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct L0175;

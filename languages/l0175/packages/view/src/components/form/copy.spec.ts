@@ -368,3 +368,44 @@ describe("answers — the stem plus just the correct answer(s)", () => {
     expect(answersToText([EBSR], undefined, true)).toContain("Answers");
   });
 });
+
+describe("headings and dual-text sets", () => {
+  const T1 = { id: "bridges", alias: "t1", heading: "Bridges That Last", type: "informational",
+    lines: [{ id: 1, text: "Bridges let people cross." }, { id: 2, text: "Arch Bridges", kind: "heading" }, { id: 3, text: "An arch curves." }] };
+  const T2 = { id: "pine", alias: "t2", heading: "The Bridge Over Pine Creek", type: "literary",
+    lines: [{ id: 1, text: "The old bridge cracked." }] };
+  const MC: any = {
+    type: "multiple-choice", id: "q1", target: "c1-t13", taskModel: "1",
+    stem: { partA: "Why the headings?" },
+    choice: { options: [{ key: "A", text: "right", correct: true }, { key: "B", text: "wrong", correct: false }] },
+    distractorAnalysis: [], answerKey: { choice: "A" }, review: { correctClaim: { id: "c1", text: "x" } }, warnings: [],
+  };
+  const dual = (pairId: string, from: string[], t1 = T1) => ({ ...MC, passage: { ...t1 }, passages: { id: pairId, primary: t1, secondary: T2 }, from });
+
+  it("copies a heading on its own line, unnumbered, and as a heading element", () => {
+    const item = { ...MC, passage: T1 };
+    expect(passagesToText([item])).toContain("1 Bridges let people cross.\n\nArch Bridges\n3 An arch curves.");
+    expect(passagesToHtml([item])).toMatch(/<h4[^>]*>Arch Bridges<\/h4>/);
+  });
+
+  it("copies both texts of a dual set, labeled, once", () => {
+    const text = passagesToText([dual("p", ["t1"]), dual("p", ["t1", "t2"])]);
+    expect(text).toContain("Text 1: Bridges That Last");
+    expect(text).toContain("Text 2: The Bridge Over Pine Creek");
+    expect(text.match(/The old bridge cracked/g)).toHaveLength(1);
+    const qs = itemsToText([dual("p", ["t1", "t2"])], "preview");
+    expect(qs).toContain("Text 2: The Bridge Over Pine Creek");
+    expect(qs).toContain("Texts 1 + 2");
+  });
+
+  it("keeps two passages that differ only by a heading apart", () => {
+    const plain = { ...T1, lines: T1.lines.map((l: any) => ({ id: l.id, text: l.text })) };
+    const text = passagesToText([{ ...MC, passage: T1 }, { ...MC, id: "q2", passage: plain }]);
+    expect(text.match(/An arch curves/g)).toHaveLength(2);
+  });
+
+  it("keeps two dual sets apart by their pair id", () => {
+    const text = passagesToText([dual("p1", ["t1"]), dual("p2", ["t1"])]);
+    expect(text.match(/The old bridge cracked/g)).toHaveLength(2);
+  });
+});

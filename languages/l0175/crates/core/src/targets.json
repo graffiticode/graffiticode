@@ -30,6 +30,11 @@
       "l-5a",
       "l-5b",
       "l-5c"
+    ],
+    "RI_STRUCTURE": [
+      "ri-1",
+      "ri-5",
+      "ri-7"
     ]
   },
   "targets": {
@@ -273,6 +278,49 @@
       "dimStandard": {
         "word-meaning": "l-4"
       }
+    },
+    "c1-t13": {
+      "id": "c1-t13",
+      "label": "Grade 5 · Claim 1 · Target 13 (Text Structures & Features)",
+      "grade": 5,
+      "skill": "text-structures",
+      "textType": "informational",
+      "baseStandard": "ri-1",
+      "defaultDok": "r-dok2",
+      "answerKind": "statement",
+      "singlePartHotText": false,
+      "taskModels": {
+        "tm1": "multiple-choice",
+        "tm2": "multi-select"
+      },
+      "standards": [
+        "RI_STRUCTURE"
+      ],
+      "dimensions": [
+        "overall-structure",
+        "structural-element",
+        "text-feature"
+      ],
+      "errorTypes": [
+        "misreads-detail",
+        "erroneous-analysis"
+      ],
+      "dimStandard": {
+        "overall-structure": "ri-5",
+        "structural-element": "ri-5",
+        "text-feature": "ri-7"
+      },
+      "dualText": true,
+      "headings": true,
+      "multiSelect": {
+        "correct": 2,
+        "minOptions": 5,
+        "maxOptions": 6
+      },
+      "multipleChoice": {
+        "options": 4
+      },
+      "validateClaimStandards": true
     }
   }
 }
