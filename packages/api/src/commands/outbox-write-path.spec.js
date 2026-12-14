@@ -18,14 +18,16 @@
 //      202 once the command and its dispatch intent are allocated, then the
 //      wake runs it at generation 2 and the dispatch is claimed.
 //   D. With the console's fix (graffiticode-app: model validation), the whole
-//      flow through the real command worker and a receipt-keeping Broker:
+//      flow through the real worker and Policy with a Broker stand-in:
 //      verification (GET /data refused, GET /model for every stage) executes
 //      nothing; the outbox's version 2 post executes exactly once, through its
 //      wake; a replayed wake executes nothing (Policy refuses the takeover of
 //      a finished command), nor does the worker run again.
 //
 // Policy is real (an in-memory Policy app over HTTP, as in
-// dispatch-deferred.spec.js); every request it receives is recorded.
+// dispatch-deferred.spec.js); every request it receives is recorded. The
+// Broker is not: D uses an in-process stand-in (see D), so the deployed Broker
+// service, its own checks and its Firestore receipts are not exercised.
 import http from "node:http";
 import { AsyncResource } from "node:async_hooks";
 import express from "express";
@@ -222,10 +224,12 @@ describe("C. the outbox's post of a program with a save (the path the probe need
 // D. The console's verification fix (graffiticode-app, model validation) and
 // the outbox's write after it, with the real command worker. The router, the
 // wake and the worker ask Policy over HTTP, as production's do. The L0176
-// stand-in binds, mints and executes at a Broker that keeps receipts (claim
-// once, replay after), as worker.spec.js's does, on the same Policy. The
-// provider counts the Broker's executions.
-describe("D. verification by model, then the outbox's write, through the real worker and Broker", () => {
+// stand-in binds and mints on the same Policy, then executes at a Broker
+// stand-in, as worker.spec.js's does: an in-process function that calls
+// Policy's authorizeExecution and claims a receipt in the broker package's
+// in-memory receipt store (claim once, replay after). The provider counts its
+// executions.
+describe("D. verification by model, then the outbox's write, through the real worker and Policy with a Broker stand-in", () => {
   const WRITE = "learnosity.write-items";
   const hex = c => c.repeat(64);
   const IMAGES = { "0000": `sha256:${hex("0")}`, "0176": `sha256:${hex("1")}` };
@@ -276,7 +280,7 @@ describe("D. verification by model, then the outbox's write, through the real wo
       log: () => {},
     });
     const url = await listen((req, res) => { received.push({ method: req.method, url: req.url }); policyApp(req, res); });
-    // Every execution the Broker is asked for, and every one that wrote.
+    // Every execution the Broker stand-in is asked for, and every one that wrote.
     const executions = [];
     const provider = [];
     const execute = async ({ executionToken, payload }) => {
@@ -382,7 +386,7 @@ describe("D. verification by model, then the outbox's write, through the real wo
 
     // 4. A replayed wake for the same command, even after its owner's lease
     // has expired: Policy refuses the takeover of a settled command, so the
-    // worker never runs it again and no execution reaches the Broker.
+    // worker never runs it again and no execution reaches the Broker stand-in.
     const record = commandStore.commands.get(commandId);
     commandStore.commands.set(commandId, { ...record, owner: { ...record.owner, leaseExpiresAt: 0 } });
     held.wake({ commandId, generation: record.owner.generation, owned: false });
