@@ -121,10 +121,11 @@ Every release avoids the :23 canary runs (±15 min). Peer sessions are told befo
 **Adopted by the owner 2026-12-15** (the merge, each wave, overrides and any capture are still separately gated):
 1. One reviewed dependency PR, **#632** (draft): in each remaining language, `packages/view/package.json` `^0.6.2` → `^0.6.3` and the lockfile resolving 0.6.3 (integrity `sha512-JYrmRNd7…6ow==`, the published, read-back artifact). Use caret ranges; the I4 view-lockfiles check rejects exact pins. No other change. The 15 remaining services' languages only: L0013's and L0176's own Views (already released under I4) and L0187 (already on 0.6.3) are not in it.
 2. After it merges, its merge commit replaces `8c0383e6` (and `d4043c43` for L0175) as the proposed pin for every remaining wave. Each wave regenerates its plans at that pin and reviews the serving→pin diff before approval, as now. The old hashes in the plan table are then superseded for those services.
-3. L-a for each wave adds the readiness strings (`__graffiticodeCapture`, "the form has nothing to render") to the markers it records, and the candidate bundle hash is recorded.
+3. L-a for each wave adds "the form has nothing to render" (0.6.3's readiness code) to the markers it records, and the candidate bundle hash is recorded. `__graffiticodeCapture` alone does not distinguish 0.6.3: L0175's serving 0.6.2 bundle already contains that string (read 2026-12-15).
 4. No production capture is part of any wave. Captures stay separately approved, as for C-1/C-2.
 
 Why fold rather than release separately: every remaining service needs a staged I4 release anyway. One extra dependency line per language avoids a second release of each service later just for 0.6.3. The trade-off is that 0.6.3's View change then ships with each wave instead of after it. It is the code that passed #630's review and the L0187 candidate and capture checks (C-2 accepted), and its only runtime effect is the readiness signal.
+
 **Wave order after #632 merges:** L0175 first, then wave 2 (`l0185r`) and the rest of wave 3 as listed in Waves, each from #632's merge commit with its own approval.
 
 ## Candidate checks (at each tag, before promotion)
