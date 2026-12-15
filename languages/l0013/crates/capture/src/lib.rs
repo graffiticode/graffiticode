@@ -22,7 +22,8 @@ use image::imageops::FilterType;
 use serde_json::Value as Json;
 use sha1::{Digest, Sha1};
 
-use crate::browser::{CssRect, Session};
+pub use crate::browser::DECLARATION_META;
+use crate::browser::{CssRect, Phase, Session};
 pub use crate::storage::{GoogleStorage, Storage};
 
 pub use graffiticode_l0013::CameraError;
@@ -45,12 +46,32 @@ const RENDER_TIMEOUT: Duration = Duration::from_secs(30);
 const PROBE_WIDTH: u32 = 512;
 const PROBE_MIN_INK: usize = 4;
 const PROBE_INTERVAL: Duration = Duration::from_millis(250);
+/// The bound on a View taking part becoming ready and still again after a change of scale.
+const RECAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
 /// A last paint buffer once the content is stable.
 const SETTLE: Duration = Duration::from_millis(250);
 /// The width of the copy the crop is decided from; positioning does not need full resolution.
 const SCAN_WIDTH: u32 = 512;
 /// Width : height of an explicit crop given no height.
 const CROP_ASPECT: f64 = 4.0 / 3.0;
+
+/// How the camera decided the form was ready.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Readiness {
+    /// The View said `ready`, and its pixels then held still.
+    Signalled,
+    /// The View said `ready`, but its pixels kept changing until the deadline.
+    ReadyUnsettled,
+    /// An older View, which never signals: content appeared and held still.
+    Inferred,
+    /// An older View that never settled by the deadline.
+    TimedOut,
+}
+
+/// Two samples of the same size that differ nowhere by more than the ink threshold.
+fn still(before: &[u8], after: &[u8]) -> bool {
+    before.len() == after.len() && before.iter().zip(after).all(|(a, b)| a.abs_diff(*b) <= INK_THRESHOLD)
+}
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -130,26 +151,99 @@ impl<S: Storage> ChromeCamera<S> {
         Ok((task.to_owned(), body["lang"].as_str().map(str::to_owned)))
     }
 
-    /// Waits until the page has painted content that has stopped changing. Returns `false` if
-    /// it had not by `deadline`.
-    async fn wait_for_render(&self, session: &Session, deadline: Instant) -> Result<bool, CameraError> {
-        let mut previous: Option<Vec<u8>> = None;
+    /// A greyscale sample of the page, for comparing frames. The whole page, not the window: a
+    /// form may render its content below the fold.
+    async fn sample(&self, session: &Session) -> Result<Vec<u8>, CameraError> {
+        let frame = pixels::decode(&session.capture_page().await?)?;
+        Ok(pixels::scan(&frame, PROBE_WIDTH, FilterType::Triangle).0)
+    }
+
+    /// Waits until the form is ready to photograph, by `deadline`.
+    ///
+    /// A View that takes part in the readiness protocol (`browser::CAPTURE_CONTEXT_SCRIPT`)
+    /// says `loading` before it paints anything, so its placeholder is never taken for content:
+    /// it is ready once it has said `ready` and its pixels then hold still for one probe
+    /// interval. Its `failed`, or never saying `ready`, stops the capture.
+    ///
+    /// A page that has finished loading and painted ink without having declared is an older
+    /// View: for it, readiness is inferred from the pixels as before, content appearing and
+    /// going still. Nothing else is judged, so a slow start is never mistaken for an older View:
+    /// a blank page, however long it stays blank, is waited for (a View declares before it
+    /// paints), and so is a page still loading. A page whose HTML paints before its View's
+    /// script has run declares in that HTML ([`DECLARATION_META`]).
+    async fn wait_for_render(&self, session: &Session, deadline: Instant) -> Result<Readiness, CameraError> {
+        // The previous sample, and the signal it was taken under (`None`: an older View).
+        let mut previous: Option<(Option<u64>, Vec<u8>)> = None;
+        let mut signalled = false;
+        let mut ready_seen = false;
         while Instant::now() < deadline {
-            // The whole page, not the window: a form may render its content below the fold.
-            let frame = pixels::decode(&session.capture_page().await?)?;
-            let (luma, ..) = pixels::scan(&frame, PROBE_WIDTH, FilterType::Triangle);
-            let background = luma.first().copied().unwrap_or(0);
-            let ink = luma.iter().filter(|&&p| p.abs_diff(background) > INK_THRESHOLD).count();
-            let still = previous.as_ref().is_some_and(|previous| {
-                previous.len() == luma.len() && previous.iter().zip(&luma).all(|(a, b)| a.abs_diff(*b) <= INK_THRESHOLD)
-            });
-            if ink >= PROBE_MIN_INK && still {
-                return Ok(true);
+            let probe = session.probe().await;
+            match probe.phase {
+                Some(Phase::Failed(reason)) => return Err(format!("the form could not render: {reason}").into()),
+                Some(Phase::Loading) => {
+                    signalled = true;
+                    previous = None;
+                }
+                Some(Phase::Ready) => {
+                    (signalled, ready_seen) = (true, true);
+                    let luma = self.sample(session).await?;
+                    if let Some((Some(seq), before)) = &previous
+                        && *seq == probe.seq
+                        && still(before, &luma)
+                    {
+                        return Ok(Readiness::Signalled);
+                    }
+                    previous = Some((Some(probe.seq), luma));
+                }
+                None if probe.complete && !signalled => {
+                    let luma = self.sample(session).await?;
+                    let background = luma.first().copied().unwrap_or(0);
+                    let ink = luma.iter().filter(|&&p| p.abs_diff(background) > INK_THRESHOLD).count();
+                    if ink >= PROBE_MIN_INK && matches!(&previous, Some((None, before)) if still(before, &luma)) {
+                        return Ok(Readiness::Inferred);
+                    }
+                    previous = Some((None, luma));
+                }
+                None => previous = None,
             }
-            previous = Some(luma);
             tokio::time::sleep(PROBE_INTERVAL).await;
         }
-        Ok(false)
+        match (signalled, ready_seen) {
+            (true, false) => Err("the form said it was loading and was not ready in time".into()),
+            (true, true) => Ok(Readiness::ReadyUnsettled),
+            (false, _) => Ok(Readiness::TimedOut),
+        }
+    }
+
+    /// After a change of device scale: a View taking part must still be ready (waiting for it if
+    /// it went back to loading), and the clip is taken once two captures of it agree.
+    async fn recapture(&self, session: &Session, clip: CssRect, deadline: Instant) -> Result<Vec<u8>, CameraError> {
+        let mut previous: Option<(u64, Vec<u8>)> = None;
+        let mut last = None;
+        while Instant::now() < deadline {
+            let probe = session.probe().await;
+            match probe.phase {
+                Some(Phase::Failed(reason)) => return Err(format!("the form could not render: {reason}").into()),
+                Some(Phase::Ready) => {
+                    let png = session.capture(clip).await?;
+                    let luma = pixels::scan(&pixels::decode(&png)?, PROBE_WIDTH, FilterType::Triangle).0;
+                    if matches!(&previous, Some((seq, before)) if *seq == probe.seq && still(before, &luma)) {
+                        return Ok(png);
+                    }
+                    previous = Some((probe.seq, luma));
+                    last = Some(png);
+                }
+                _ => previous = None,
+            }
+            tokio::time::sleep(PROBE_INTERVAL).await;
+        }
+        match last {
+            Some(png) => {
+                tracing::warn!("the enlarged form did not stop changing in time; capturing anyway");
+                Ok(png)
+            }
+            None => Err("the form was not ready again after re-rendering at a higher scale".into()),
+        }
     }
 
     /// Lays the form out, waits for it, and takes the photograph: the finished PNG.
@@ -168,8 +262,15 @@ impl<S: Storage> ChromeCamera<S> {
         if !session.goto(url, RENDER_TIMEOUT).await? {
             tracing::warn!(item = %request.item, "the form did not finish loading in time; capturing anyway");
         }
-        if !self.wait_for_render(session, deadline).await? {
-            tracing::warn!(item = %request.item, "the form did not stop changing in time; capturing anyway");
+        let readiness = self.wait_for_render(session, deadline).await?;
+        match readiness {
+            Readiness::Signalled | Readiness::Inferred => {}
+            Readiness::ReadyUnsettled => {
+                tracing::warn!(item = %request.item, "the form was ready but did not stop changing in time; capturing anyway");
+            }
+            Readiness::TimedOut => {
+                tracing::warn!(item = %request.item, "the form did not stop changing in time; capturing anyway");
+            }
         }
         tokio::time::sleep(SETTLE).await;
 
@@ -213,7 +314,14 @@ impl<S: Storage> ChromeCamera<S> {
         };
         session.set_window(window_w, window_h, render_scale).await?;
         tokio::time::sleep(RERENDER).await;
-        let sharp = pixels::decode(&session.capture(clip).await?)?;
+        let sharp = match readiness {
+            // A View taking part is held to its signal at the new scale too.
+            Readiness::Signalled | Readiness::ReadyUnsettled => {
+                self.recapture(session, clip, Instant::now() + RECAPTURE_TIMEOUT).await?
+            }
+            Readiness::Inferred | Readiness::TimedOut => session.capture(clip).await?,
+        };
+        let sharp = pixels::decode(&sharp)?;
         pixels::finish(&sharp, None, max_w, max_h)
     }
 }

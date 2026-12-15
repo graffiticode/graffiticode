@@ -13,7 +13,8 @@ export type {
   FormModel,
 } from "./view";
 export { Form } from "./components/form";
-export { CAPTURE_CONTEXT_GLOBAL, isDisplayOnlyCapture } from "./lib/capture";
+export { CAPTURE_CONTEXT_GLOBAL, isDisplayOnlyCapture, signalCapture } from "./lib/capture";
+export type { CapturePhase } from "./lib/capture";
 // The relay rule (installation boundary I4): where a view loads its data and
 // sends recompiles, so a language with its own View (L0013) accepts exactly
 // what this one does.

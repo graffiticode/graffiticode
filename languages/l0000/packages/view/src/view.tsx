@@ -106,7 +106,7 @@ import type { ComponentType, CSSProperties } from "react";
 import useSWR from "swr";
 import { compile, getData } from "./swr/fetchers";
 import { DataLoad, dataSourceFor, type DataLoadSource } from "./lib/api";
-import { isDisplayOnlyCapture } from "./lib/capture";
+import { isDisplayOnlyCapture, signalCapture, type CapturePhase } from "./lib/capture";
 import "./index.css";
 
 export interface CompileError {
@@ -407,8 +407,14 @@ export const View = ({
   const publication = publicationProp ?? params.get("publication") ?? undefined;
   const [targetOrigin] = useState<string | undefined>(params.get("origin") ?? undefined);
   // Opened by a camera (C5): load and render, never recompile (lib/capture.ts). Read once:
-  // the camera sets it before any page script runs.
-  const [displayOnly] = useState(() => isDisplayOnlyCapture());
+  // the camera sets it before any page script runs. In the same first render, before anything
+  // (the "Loading…" placeholder included) is committed, tell a camera offering the readiness
+  // protocol that this View takes part and is loading, so it never photographs the placeholder.
+  const [displayOnly] = useState(() => {
+    const capture = isDisplayOnlyCapture();
+    if (capture) signalCapture("loading");
+    return capture;
+  });
 
   const reducer = useMemo(() => makeReducer(reduce, formModel), [reduce, formModel]);
   const [state, apply] = useReducer(reducer, undefined, (): ViewState => ({
@@ -682,6 +688,21 @@ export const View = ({
     phase.current = "load-failed";
     post({ type: "view-status", v: 2, phase: "load-failed", reason: reasonOf(getDataResp.error) });
   }, [getDataResp.error]);
+
+  // What the camera is told (lib/capture.ts), after each commit: `ready` once the Form (or
+  // whatever is final) has committed, `failed` when the load failed. The camera then waits for
+  // the pixels to hold still before it measures its crop.
+  const capturePhase: CapturePhase = hasRenderable(data, errors)
+    ? "ready"
+    : loadError
+      ? "failed"
+      : getDataResp.isLoading
+        ? "loading"
+        : "ready";
+  const captureReason = capturePhase === "failed" ? reasonOf(loadError) : undefined;
+  useEffect(() => {
+    if (displayOnly) signalCapture(capturePhase, captureReason);
+  }, [displayOnly, capturePhase, captureReason]);
 
   if (hasRenderable(data, errors)) {
     if (!result) return <Form state={formState} />;

@@ -19,12 +19,87 @@ use tokio::task::JoinHandle;
 use crate::CameraError;
 use crate::egress::{QUIET_DISABLED_FEATURES, QUIET_SWITCHES, build_nss_db, chrome_egress};
 
-/// The display-only capture context (C5): run in every document before its own scripts, so
-/// the shared View (`@graffiticode/l0000-view`, `src/lib/capture.ts`) renders what it loads
-/// and never recompiles. A recompile is a `POST /compile`, which a render grant never allows;
-/// its refusal was what the camera photographed. Not writable or reconfigurable by the page.
-pub const CAPTURE_CONTEXT_SCRIPT: &str = "Object.defineProperty(window, \"__graffiticodeCapture\", \
-     { value: Object.freeze({ displayOnly: true }), writable: false, configurable: false, enumerable: false });";
+/// The display-only capture context (C5), run in every document before its own scripts, so the
+/// shared View (`@graffiticode/l0000-view`, `src/lib/capture.ts`) renders what it loads and never
+/// recompiles. A recompile is a `POST /compile`, which a render grant never allows; its refusal
+/// was what the camera photographed. Not writable or reconfigurable by the page.
+///
+/// It also offers the readiness protocol (`readiness: 1`). A View that supports it calls
+/// `signal("loading")` before it paints anything, `signal("ready")` once its Form has committed,
+/// or `signal("failed", reason)` when it cannot render; `failed` is final. The camera reads the
+/// latest phase through `status()` ([`Session::probe`]). A View that never signals is an older
+/// one: the camera falls back to judging readiness from the pixels alone.
+pub const CAPTURE_CONTEXT_SCRIPT: &str = r#"(() => {
+  let state = { phase: null, seq: 0, reason: null };
+  const signal = (phase, reason) => {
+    if (!["loading", "ready", "failed"].includes(phase) || state.phase === "failed" || state.phase === phase) return;
+    state = { phase, seq: state.seq + 1, reason: phase === "failed" ? String(reason ?? "").slice(0, 200) : null };
+  };
+  const status = () => JSON.stringify(state);
+  Object.defineProperty(window, "__graffiticodeCapture", {
+    value: Object.freeze({ displayOnly: true, readiness: 1, signal, status }),
+    writable: false, configurable: false, enumerable: false,
+  });
+})();"#;
+
+/// A page may also declare that it takes part in its HTML, before any script or paint:
+/// `<meta name="graffiticode-capture" content="readiness-1">`. Until its View signals, it
+/// reads as loading. Only for a page whose View signals (`@graffiticode/l0000-view` 0.6.3 or
+/// later): one that declares and never signals stops at the deadline.
+macro_rules! declaration_meta {
+    () => {
+        r#"meta[name="graffiticode-capture"][content="readiness-1"]"#
+    };
+}
+pub const DECLARATION_META: &str = declaration_meta!();
+
+/// Reads the page's load state, any declaration in its HTML and the View's readiness signal,
+/// as one JSON string.
+const PROBE_SCRIPT: &str = concat!(
+    r#"(() => {
+  const context = window.__graffiticodeCapture;
+  let status = null;
+  try { status = context && typeof context.status === "function" ? JSON.parse(context.status()) : null; } catch {}
+  const declared = document.querySelector('"#,
+    declaration_meta!(),
+    r#"') !== null;
+  return JSON.stringify({ complete: document.readyState === "complete", declared, status });
+})()"#
+);
+
+/// What a View has said about its readiness ([`CAPTURE_CONTEXT_SCRIPT`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Loading,
+    Ready,
+    Failed(String),
+}
+
+/// One reading of the page: whether it has finished loading, and the View's latest signal
+/// (`None`: none yet) with its sequence number, which changes with every new phase.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Probe {
+    pub complete: bool,
+    pub phase: Option<Phase>,
+    pub seq: u64,
+}
+
+impl Probe {
+    fn parse(json: &str) -> Self {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else { return Self::default() };
+        let complete = value["complete"].as_bool().unwrap_or(false);
+        let status = &value["status"];
+        let phase = match status["phase"].as_str() {
+            Some("loading") => Some(Phase::Loading),
+            Some("ready") => Some(Phase::Ready),
+            Some("failed") => Some(Phase::Failed(status["reason"].as_str().unwrap_or_default().to_owned())),
+            // Declared in the HTML, not yet signalled: loading.
+            _ if value["declared"] == true => Some(Phase::Loading),
+            _ => None,
+        };
+        Self { complete, phase, seq: status["seq"].as_u64().unwrap_or(0) }
+    }
+}
 
 /// A rectangle in the page's own (CSS) pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -141,6 +216,15 @@ impl Session {
         }
     }
 
+    /// The page's load state and its View's readiness signal. A page between documents (its
+    /// context destroyed by a navigation) reads as not loaded and silent.
+    pub async fn probe(&self) -> Probe {
+        match self.page.evaluate(PROBE_SCRIPT).await {
+            Ok(result) => result.into_value::<String>().map(|json| Probe::parse(&json)).unwrap_or_default(),
+            Err(_) => Probe::default(),
+        }
+    }
+
     /// A PNG of the whole page, including what is below the fold.
     pub async fn capture_page(&self) -> Result<Vec<u8>, CameraError> {
         let size = self.page.layout_metrics().await?.css_content_size;
@@ -169,5 +253,26 @@ impl Session {
             interceptor.abort();
         }
         self.events.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_probe_reads_the_phase_and_its_sequence() {
+        let probe = Probe::parse(r#"{"complete":true,"status":{"phase":"ready","seq":2,"reason":null}}"#);
+        assert_eq!(probe, Probe { complete: true, phase: Some(Phase::Ready), seq: 2 });
+        let failed = Probe::parse(r#"{"complete":false,"status":{"phase":"failed","seq":3,"reason":"no data"}}"#);
+        assert_eq!(failed.phase, Some(Phase::Failed("no data".into())));
+        // A View that never signalled, and an unreadable page.
+        assert_eq!(Probe::parse(r#"{"complete":true,"status":{"phase":null,"seq":0}}"#).phase, None);
+        assert_eq!(Probe::parse("not json"), Probe::default());
+        // Declared in the HTML: loading until the View says otherwise.
+        let declared = Probe::parse(r#"{"complete":true,"declared":true,"status":{"phase":null,"seq":0}}"#);
+        assert_eq!(declared.phase, Some(Phase::Loading));
+        let then = Probe::parse(r#"{"complete":true,"declared":true,"status":{"phase":"ready","seq":2}}"#);
+        assert_eq!(then.phase, Some(Phase::Ready));
     }
 }

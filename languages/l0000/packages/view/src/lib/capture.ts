@@ -25,3 +25,40 @@ export const isDisplayOnlyCapture = (win: unknown = typeof window === "undefined
   const context = (win as Record<string, unknown> | undefined)?.[CAPTURE_CONTEXT_GLOBAL];
   return typeof context === "object" && context !== null && (context as { displayOnly?: unknown }).displayOnly === true;
 };
+
+/**
+ * The readiness protocol (version 1), offered by a camera alongside `displayOnly`:
+ *
+ *   window.__graffiticodeCapture = { displayOnly: true, readiness: 1, signal(phase, reason?), status() }
+ *
+ * A camera cannot tell a placeholder ("Loading…") from content by its pixels, and photographed
+ * one: it decided its crop on the placeholder, then re-captured that rectangle after the form
+ * had painted. So the View says where it is:
+ *
+ * - `loading`, before it paints anything (this declares that it takes part),
+ * - `ready`, once its Form has committed (the camera then waits for the pixels to hold still),
+ * - `failed`, with a reason, when it cannot render (final: the camera stops).
+ *
+ * A camera without the protocol (no `readiness: 1`) gets no calls, and an older View makes
+ * none, so the camera falls back to judging readiness from pixels alone.
+ */
+export type CapturePhase = "loading" | "ready" | "failed";
+
+/** Tells the camera, if one is listening, which phase the View is in. Returns whether it was. */
+export const signalCapture = (
+  phase: CapturePhase,
+  reason?: string,
+  win: unknown = typeof window === "undefined" ? undefined : window,
+): boolean => {
+  const context = (win as Record<string, unknown> | undefined)?.[CAPTURE_CONTEXT_GLOBAL] as
+    | { readiness?: unknown; signal?: unknown }
+    | undefined;
+  if (typeof context !== "object" || context === null || context.readiness !== 1) return false;
+  if (typeof context.signal !== "function") return false;
+  try {
+    (context.signal as (phase: CapturePhase, reason?: string) => void)(phase, reason);
+  } catch {
+    // A camera's failure to record a signal is its own; the View renders regardless.
+  }
+  return true;
+};

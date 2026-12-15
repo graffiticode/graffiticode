@@ -932,6 +932,79 @@ describe("View", () => {
       expect(compilePosts[0].cells).toEqual({ A1: "1", B1: "derived" });
     });
 
+    /** A camera offering the readiness protocol: records each signal, in order. */
+    const camera = () => {
+      const signals: string[] = [];
+      capture({ displayOnly: true, readiness: 1, signal: (phase: string, reason?: string) => signals.push(reason ? `${phase}: ${reason}` : phase), status: () => "" });
+      return signals;
+    };
+
+    test("says loading before the placeholder is shown, and ready after the Form commits", async () => {
+      setSearch("?id=item17");
+      const signals = camera();
+      let gate!: () => void;
+      const held = new Promise<void>((r) => (gate = r));
+      const stored = { cells: { A1: "1" } };
+      vi.stubGlobal("fetch", vi.fn(async () => { await held; return { json: async () => ({ status: "success", data: stored }) }; }));
+      const View = await loadView();
+      let formCommitted = false;
+      const SignalCheckingForm = ({ state }: FormProps) => {
+        React.useEffect(() => { formCommitted = true; }, []);
+        return <div data-testid="form">{JSON.stringify(state.data)}</div>;
+      };
+
+      render(<Wrapper><View Form={SignalCheckingForm} /></Wrapper>);
+      // The placeholder is on screen, and the camera already knows it is one.
+      expect(screen.getByRole("status").textContent).toBe("Loading…");
+      expect(signals).toContain("loading");
+      expect(signals).not.toContain("ready");
+      await tick(30);
+      expect(signals.filter((s) => s !== "loading")).toEqual([]);
+
+      await act(async () => gate());
+      await waitFor(() => expect(signals).toContain("ready"));
+      expect(formCommitted).toBe(true);
+      expect(screen.getByTestId("form")).toBeTruthy();
+      expect(signals[0]).toBe("loading");
+      expect(signals.at(-1)).toBe("ready");
+    });
+
+    test("says failed, with the reason, when the load fails", async () => {
+      setSearch("?id=item18");
+      const signals = camera();
+      vi.stubGlobal("fetch", vi.fn(async () => ({ json: async () => ({ status: "error", error: { message: "no such task" } }) })));
+      const View = await loadView();
+      render(<Wrapper><View Form={CountingForm} /></Wrapper>);
+      await waitFor(() => expect(signals.some((s) => s.startsWith("failed"))).toBe(true));
+      expect(signals[0]).toBe("loading");
+      expect(signals).not.toContain("ready");
+    });
+
+    test("a camera without the protocol gets no calls, and nothing changes for it", async () => {
+      setSearch("?id=item19");
+      const calls: unknown[] = [];
+      capture({ displayOnly: true, signal: (...args: unknown[]) => calls.push(args) });
+      const { compilePosts } = stubApi({ stored: { cells: { A1: "1" } } });
+      const View = await loadView();
+      render(<Wrapper><View Form={CountingForm} /></Wrapper>);
+      await waitFor(() => expect(lastData?.cells).toEqual({ A1: "1" }));
+      await tick(20);
+      expect(calls).toEqual([]);
+      expect(compilePosts.length).toBe(0);
+    });
+
+    test("outside a capture, a readiness-offering global is never signalled", async () => {
+      setSearch("?id=item20");
+      const calls: unknown[] = [];
+      capture({ displayOnly: false, readiness: 1, signal: (...args: unknown[]) => calls.push(args), status: () => "" });
+      stubApi({ stored: { cells: { A1: "1" } } });
+      const View = await loadView();
+      render(<Wrapper><View Form={CountingForm} /></Wrapper>);
+      await waitFor(() => expect(lastData?.cells).toEqual({ A1: "1" }));
+      await tick(20);
+      expect(calls).toEqual([]);
+    });
+
     test("only displayOnly: true counts", async () => {
       for (const [n, value] of [[14, { displayOnly: "true" }], [15, true], [16, { displayOnly: 1 }]] as const) {
         cleanup();
