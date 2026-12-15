@@ -689,27 +689,44 @@ export const View = ({
     post({ type: "view-status", v: 2, phase: "load-failed", reason: reasonOf(getDataResp.error) });
   }, [getDataResp.error]);
 
-  // What the camera is told (lib/capture.ts), after each commit: `ready` once the Form (or
-  // whatever is final) has committed, `failed` when the load failed. The camera then waits for
-  // the pixels to hold still before it measures its crop.
-  const capturePhase: CapturePhase = hasRenderable(data, errors)
-    ? "ready"
+  // What the camera is told (lib/capture.ts). `ready` is never decided here: it is signalled by
+  // <CaptureReady/>, a sibling rendered after the Form, from its own effect, so it runs only once
+  // the Form has committed (React commits the whole tree before any effect, and runs a later
+  // sibling's effects after the Form's). Deciding it from the load state alone was wrong: the
+  // load resolves a render before the reducer has the data and the Form mounts.
+  //
+  // Here: `loading` until then, `failed` when the load failed, and `failed` too when a load was
+  // applied and left nothing to render (a blank page is not something to photograph). Once the
+  // Form is mounted, nothing (null): the View never moves the camera back from `ready`.
+  const renderable = hasRenderable(data, errors);
+  const capturePhase: CapturePhase | null = renderable
+    ? null
     : loadError
       ? "failed"
-      : getDataResp.isLoading
-        ? "loading"
-        : "ready";
-  const captureReason = capturePhase === "failed" ? reasonOf(loadError) : undefined;
+      : initialized.current && !getDataResp.isLoading
+        ? "failed"
+        : "loading";
+  const captureReason =
+    capturePhase !== "failed" ? undefined : loadError ? reasonOf(loadError) : "the form has nothing to render";
   useEffect(() => {
-    if (displayOnly) signalCapture(capturePhase, captureReason);
+    if (displayOnly && capturePhase) signalCapture(capturePhase, captureReason);
   }, [displayOnly, capturePhase, captureReason]);
+  const ready = displayOnly ? <CaptureReady /> : null;
 
-  if (hasRenderable(data, errors)) {
-    if (!result) return <Form state={formState} />;
+  if (renderable) {
+    if (!result) {
+      return (
+        <>
+          <Form state={formState} />
+          {ready}
+        </>
+      );
+    }
     return (
       <>
         <Form state={formState} />
         <CheckBar result={result} checked={checked} onToggle={() => setChecked((c) => !c)} />
+        {ready}
       </>
     );
   }
@@ -734,6 +751,18 @@ export const View = ({
     );
   }
   return <div />;
+};
+
+/**
+ * Rendered after the Form, in the capture context only: its effect runs after the Form (and
+ * everything before it) has committed, and tells the camera the View is `ready`. It renders
+ * nothing, so it changes nothing the camera photographs.
+ */
+const CaptureReady = () => {
+  useEffect(() => {
+    signalCapture("ready");
+  }, []);
+  return null;
 };
 
 /**

@@ -939,34 +939,61 @@ describe("View", () => {
       return signals;
     };
 
-    test("says loading before the placeholder is shown, and ready after the Form commits", async () => {
+    test("says loading before the placeholder is shown, and ready only once the Form has committed", async () => {
       setSearch("?id=item17");
-      const signals = camera();
+      // What was on the page AT EACH SIGNAL, observed inside the camera's callback: not the
+      // eventual state, which would pass even if `ready` came a render too early.
+      const seen: { phase: string; formPresent: boolean; formCommitted: boolean; placeholder: boolean }[] = [];
+      let formCommitted = false;
+      capture({
+        displayOnly: true,
+        readiness: 1,
+        signal: (phase: string) =>
+          seen.push({
+            phase,
+            formPresent: document.querySelector("[data-testid=form]") !== null,
+            formCommitted,
+            placeholder: document.querySelector("[role=status]") !== null,
+          }),
+        status: () => "",
+      });
       let gate!: () => void;
       const held = new Promise<void>((r) => (gate = r));
       const stored = { cells: { A1: "1" } };
       vi.stubGlobal("fetch", vi.fn(async () => { await held; return { json: async () => ({ status: "success", data: stored }) }; }));
       const View = await loadView();
-      let formCommitted = false;
       const SignalCheckingForm = ({ state }: FormProps) => {
         React.useEffect(() => { formCommitted = true; }, []);
         return <div data-testid="form">{JSON.stringify(state.data)}</div>;
       };
 
       render(<Wrapper><View Form={SignalCheckingForm} /></Wrapper>);
-      // The placeholder is on screen, and the camera already knows it is one.
+      // The placeholder is on screen, and the camera already knew it was one before it was.
       expect(screen.getByRole("status").textContent).toBe("Loading…");
-      expect(signals).toContain("loading");
-      expect(signals).not.toContain("ready");
+      expect(seen[0]).toEqual({ phase: "loading", formPresent: false, formCommitted: false, placeholder: false });
       await tick(30);
-      expect(signals.filter((s) => s !== "loading")).toEqual([]);
+      expect(seen.map((s) => s.phase).filter((p) => p !== "loading")).toEqual([]);
 
       await act(async () => gate());
-      await waitFor(() => expect(signals).toContain("ready"));
-      expect(formCommitted).toBe(true);
-      expect(screen.getByTestId("form")).toBeTruthy();
-      expect(signals[0]).toBe("loading");
-      expect(signals.at(-1)).toBe("ready");
+      await waitFor(() => expect(seen.some((s) => s.phase === "ready")).toBe(true));
+      await tick(20);
+      const ready = seen.filter((s) => s.phase === "ready");
+      expect(ready).toEqual([{ phase: "ready", formPresent: true, formCommitted: true, placeholder: false }]);
+      // Nothing after it: the View never sends the camera back to `loading`.
+      expect(seen.at(-1)?.phase).toBe("ready");
+      expect(seen.filter((s) => s.phase === "failed")).toEqual([]);
+    });
+
+    test("says failed, not ready, when the load leaves nothing to render", async () => {
+      setSearch("?id=item21");
+      const signals = camera();
+      stubApi({ stored: {} });
+      const View = await loadView();
+      render(<Wrapper><View Form={CountingForm} /></Wrapper>);
+      await waitFor(() => expect(signals.some((s) => s.startsWith("failed"))).toBe(true));
+      // The camera ignores a repeat of the current phase, so only the changes matter.
+      const changes = signals.filter((s, i) => s !== signals[i - 1]);
+      expect(changes).toEqual(["loading", "failed: the form has nothing to render"]);
     });
 
     test("says failed, with the reason, when the load fails", async () => {

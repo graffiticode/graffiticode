@@ -15,7 +15,7 @@ use axum::response::Html;
 use axum::routing::get;
 use axum::{Json as Body, Router};
 use graffiticode_l0013::{Camera, RenderGrant, SnapRequest};
-use l0013_capture::{CameraError, ChromeCamera, Config, Storage, pixels};
+use l0013_capture::{CameraError, ChromeCamera, Config, Storage, Timeouts, pixels};
 use serde_json::json;
 
 /// The placeholder, as the shared View draws it: centred near the top, for `HOLD_MS`. Ink that
@@ -72,8 +72,63 @@ fn form(task: &str) -> String {
 <body style="margin:0;background:#fff;font:16px sans-serif"><h1 style="margin:8px">Board</h1><div id="root"></div>
 <script>addEventListener('load', () => import('/late.js'));</script></body></html>"#
             .to_owned(),
+        // Ready, but never still (a box that keeps resizing), then back to loading for good.
+        "relapse" => restless("setTimeout(() => window.__graffiticodeCapture.signal('loading'), 1500);"),
+        // Ready, and never still.
+        "restless" => restless(""),
+        // Small, still and ready at the first scale; once enlarged, it never stops changing.
+        "rescaled-restless" => rescaled(
+            "const box = document.getElementById('box'); let n = 0;
+             setInterval(() => { box.style.width = (10 + (n++ % 30)) + 'px'; }, 40);",
+        ),
+        // Small, still and ready at the first scale; once enlarged, it goes back to loading,
+        // moves, and is ready again: not the content its crop was measured on.
+        "rescaled-reready" => rescaled(
+            "const c = window.__graffiticodeCapture; c.signal('loading');
+             document.getElementById('box').style.left = '300px';
+             setTimeout(() => requestAnimationFrame(() => c.signal('ready')), 200);",
+        ),
+        // Its page never finishes loading (an image that hangs past the deadline), and the View
+        // never says more than loading.
+        "hang-loading" => r#"<!doctype html><html><head><script>window.__graffiticodeCapture.signal('loading');</script></head>
+<body style="margin:0;background:#fff;font:16px sans-serif"><div style="text-align:center;padding-top:24px">Loading…</div>
+<img src="/hang" width="1" height="1"></body></html>"#
+            .to_owned(),
+        // The same unfinished page, with a View that is ready and still: photographed.
+        "hang-ready" => format!(
+            r#"<!doctype html><html><head><script>window.__graffiticodeCapture.signal('loading');</script></head>
+<body style="margin:0;background:#fff">{BLUE}<img src="/hang" width="1" height="1">
+<script>requestAnimationFrame(() => window.__graffiticodeCapture.signal('ready'));</script></body></html>"#
+        ),
         other => panic!("no form {other}"),
     }
+}
+
+/// A blue block, large enough to dominate its crop.
+const BLUE: &str =
+    r#"<div style="position:absolute;left:100px;top:300px;width:300px;height:150px;background:#00f"></div>"#;
+
+/// Ready at once with a box that keeps resizing, so it is never still; then `then`.
+fn restless(then: &str) -> String {
+    format!(
+        r#"<!doctype html><html><head><script>window.__graffiticodeCapture.signal('loading');</script></head>
+<body style="margin:0;background:#fff"><div id="box" style="position:absolute;left:100px;top:300px;height:150px;width:100px;background:#00f"></div>
+<script>const box = document.getElementById('box'); let n = 0;
+setInterval(() => {{ box.style.width = (100 + (n++ % 50) * 4) + 'px'; }}, 100);
+requestAnimationFrame(() => window.__graffiticodeCapture.signal('ready'));
+{then}</script></body></html>"#
+    )
+}
+
+/// A small box, ready and still at the first device scale; `enlarged` runs once the camera
+/// raises the scale for its second pass.
+fn rescaled(enlarged: &str) -> String {
+    format!(
+        r#"<!doctype html><html><head><script>window.__graffiticodeCapture.signal('loading');</script></head>
+<body style="margin:0;background:#fff"><div id="box" style="position:absolute;left:600px;top:400px;width:40px;height:20px;background:#000"></div>
+<script>requestAnimationFrame(() => window.__graffiticodeCapture.signal('ready'));
+const watch = setInterval(() => {{ if (devicePixelRatio > 2) {{ clearInterval(watch); {enlarged} }} }}, 20);</script></body></html>"#
+    )
 }
 
 /// The late script of the "late" forms: declares, holds its own placeholder, then draws.
@@ -85,6 +140,12 @@ setTimeout(() => {
 }, 1000);"#;
 /// Longer than several probe intervals, and than any "no declaration yet" grace a camera might allow.
 const LATE_DELAY: Duration = Duration::from_millis(2_500);
+
+/// Longer than any shortened render timeout below.
+const HANG: Duration = Duration::from_secs(15);
+
+/// Timeouts short enough that the deadline cases take seconds, not the production 30.
+const SHORT: Timeouts = Timeouts { render: Duration::from_secs(4), recapture: Duration::from_secs(2) };
 
 async fn serve() -> String {
     let app = Router::new()
@@ -99,6 +160,13 @@ async fn serve() -> String {
             get(|| async {
                 tokio::time::sleep(LATE_DELAY).await;
                 ([(header::CONTENT_TYPE, "text/javascript")], LATE_JS)
+            }),
+        )
+        .route(
+            "/hang",
+            get(|| async {
+                tokio::time::sleep(HANG).await;
+                ([(header::CONTENT_TYPE, "image/gif")], Vec::<u8>::new())
             }),
         )
         .route(
@@ -123,10 +191,15 @@ impl Storage for Discard {
     }
 }
 
-/// A command's capture of `form`.
+/// A command's capture of `form`, under the production timeouts.
 async fn render(form: &str) -> Result<Vec<u8>, CameraError> {
+    render_within(form, Timeouts::default()).await
+}
+
+/// A command's capture of `form`.
+async fn render_within(form: &str, timeouts: Timeouts) -> Result<Vec<u8>, CameraError> {
     let url = serve().await;
-    let config = Config { api_url: url.clone(), app_url: url, chrome: None, fallback_token: None };
+    let config = Config { api_url: url.clone(), app_url: url, chrome: None, fallback_token: None, timeouts };
     let camera = ChromeCamera::new(config, reqwest::Client::new(), Discard);
     let request = SnapRequest {
         item: format!("item-{form}"),
@@ -224,4 +297,59 @@ async fn a_page_declared_in_its_html_is_waited_for_despite_static_ink() {
     let (aspect, _, blue) = shape(&png);
     eprintln!("late start, declared in HTML: aspect {aspect:.2}, {blue:.3} blue");
     assert!(blue > 0.1, "the form's block isn't in the photograph ({blue:.3} blue)");
+}
+
+/// Every deadline a View taking part can reach ends in a failure, never in a photograph of a
+/// form that was not ready and still: a View that went back to loading, one that never held
+/// still, one that changed once enlarged (pass 2), and one whose page never finished loading.
+mod deadlines {
+    use super::*;
+
+    async fn fails_with(form: &str, expected: &str) {
+        if !chrome_is_installed() {
+            return;
+        }
+        let started = Instant::now();
+        let outcome = render_within(form, SHORT).await;
+        eprintln!("{form}: {:?} after {:?}", outcome.as_ref().map(Vec::len), started.elapsed());
+        assert_eq!(outcome.err().map(|e| e.to_string()).as_deref(), Some(expected), "{form}");
+        assert!(started.elapsed() < Duration::from_secs(12), "{form}: {:?}", started.elapsed());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ready_then_loading_again_is_not_ready() {
+        fails_with("relapse", "the form said it was loading and was not ready in time").await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ready_but_never_still_is_not_photographed() {
+        fails_with("restless", "the form was ready but did not stop changing in time").await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_enlarged_form_that_never_agrees_with_itself_is_not_photographed() {
+        fails_with("rescaled-restless", "the enlarged form did not stop changing in time").await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_form_that_changes_after_its_crop_was_measured_is_not_photographed() {
+        fails_with("rescaled-reready", "the form changed after its crop was measured").await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_page_that_never_finishes_loading_is_still_asked() {
+        fails_with("hang-loading", "the form said it was loading and was not ready in time").await;
+    }
+
+    /// The same unfinished page with a View that is ready and still is photographed: the wait
+    /// always gets two probes, even after the navigation used up the deadline.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_ready_form_on_a_page_that_never_finishes_loading_is_photographed() {
+        if !chrome_is_installed() {
+            return;
+        }
+        let png = render_within("hang-ready", SHORT).await.unwrap();
+        let (_, _, blue) = shape(&png);
+        assert!(blue > 0.5, "the form's block isn't what was photographed ({blue:.3} blue)");
+    }
 }
