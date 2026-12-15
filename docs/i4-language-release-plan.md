@@ -1,8 +1,8 @@
-# I4 language releases: View 0.6.2 and the relay rule
+# I4 language releases: relay rule and capture readiness
 
-Status (2026-12-15): **plan only; L0175 pin and baseline corrected below (revision 2: pinned to current main `d4043c43`, which contains `37075b0e`), with View `^0.6.3` folded into the remaining waves (owner decision 2026-12-15; dependency PR #632, draft).** The other services retain the original 2026-12-12 snapshot until their wave's fresh reads. Each wave needs its own approval. Each wave's override writes (`set` and `clear` for the tester) are approved with that wave, and need the tester's verified UID first. No connection setup or grant is part of any release. Attestation stays off. This is step L of [the I4 rollout plan](i4-rollout-plan.md).
+Status (2026-12-15): **four services are deployed under I4; 15 deployments remain. L0175 goes first after #632’s reviewed merge, which supplies the exact source pin for all remaining waves.** The serving inventory and original plans below are historical comparisons, refreshed before each wave. L0176’s real-widget evidence and L0187’s live console preview remain open closeout gates. Each wave needs its own approval, including its scoped tester override set/clear and verified tester UID. No connection setup, grant, capture or attestation change is part of a wave. This is step L of [the I4 rollout plan](i4-rollout-plan.md).
 
-The original pin for the 19 Rust language services was graffiticode `8c0383e6`, the merge of #623. It remains the proposed pin for the other 18 services, subject to their fresh baseline checks. **L0175 must not release from that pin:** its newer pin and baseline are specified below. The original commit carries the following.
+The original pin for the 19 Rust language services was graffiticode `8c0383e6`, the merge of #623. It is retained here only for historical comparison. All 15 remaining services use #632’s exact reviewed merge commit and regenerated plans; L0175 must preserve `37075b0e`. The original commit carried the following.
 - **#622:** every language's View at `@graffiticode/l0000-view` `^0.6.2`. That package was published 2026-12-12 and read back. It brings the exported relay rule (`dataSourceFor`). L0013's View loads through that rule.
 - **#623:** l0176-view's type declarations. These are build output for npm, so the served bundle doesn't change.
 
@@ -12,22 +12,22 @@ Every serving revision in the original snapshot was `gc-dirty: false`. Four serv
 
 A read of Cloud Run confirms `l0175r-rmxme38cy-1923e8` serves 100%, built from clean commit `37075b0e86c534379af7b43958da5eb270c45500`. It includes Target 13, section headings and dual-text support (#625), the L0175 0.4.0 package bump, and the punctuation/title fix. Releasing L0175 from `8c0383e6` would remove that work.
 
-- **Proposed L0175 release source (revision 2):** `d4043c43a6df3e8537f1152a0a6a31351816fd40`, the merge of #631 and main's head on 2026-12-15. It contains `37075b0e` (`git merge-base --is-ancestor` holds), so Target 13, dual-text and the punctuation/title fix are preserved. Any later source needs its own reviewed diff and pinned plan; do not substitute a moving main branch. **Superseded by the owner's decision (2026-12-15):** the `^0.6.3` fold is adopted, so L0175's pin becomes #632's merge commit, recorded when it merges. L0175 is the first wave after that merge. That merge contains `37075b0e`, so the L0175 work stays.
+- **L0175 release source:** #632’s exact reviewed merge commit, recorded after its separately approved merge. L0175 is first after that merge. `d4043c43a6df3e8537f1152a0a6a31351816fd40` is the verified comparison source, containing `37075b0e` and preserving Target 13, dual-text, punctuation and title fixes. Recheck ancestry and the full serving-to-merge delta in the fresh preflight; do not substitute a moving main branch.
 - **Delta from serving (`37075b0e` → `d4043c43`), over the snapshot's `include` (`languages/l0175`, `languages/l0000`, `configs/Dockerfile.l0175r.yaml`):** five files, all in `languages/l0000/packages/view` (#630: `package.json` 0.6.2 → 0.6.3, `src/index.ts`, `src/lib/capture.ts`, `src/view.tsx`, `src/view.test.tsx`; +195/−7). `languages/l0175`, `languages/l0000/crates`, the Dockerfile and `deploy.json` are unchanged. The Dockerfile copies only `languages/l0175` and `languages/l0000/{Cargo.toml,crates}`; L0175's View takes l0000-view from npm through its own lockfile (still 0.6.2), so **the built image's inputs are the same as serving's**. Those View sources are in the snapshot, though, so the source hash differs (below).
 - **Serving baseline and rollback target:** `l0175r-rmxme38cy-1923e8` at 100% (re-read 2026-12-15, service generation 41), to be re-read again before any approval or staging. The old `l0175r-rmxhzigd7-955c2a` baseline and its plan hashes below are superseded.
 - **Serving bundle (read 2026-12-15):** `/form` serves `index-TLY3s_KO.js` (sha256 `d543fd62f888…`), which already contains `/api/view/data` and `/api/view/compile` (View 0.6.2, released with `37075b0e`) and not 0.6.3's readiness code ("the form has nothing to render").
 - **View dependency:** this source already declares `@graffiticode/l0000-view` `^0.6.2` and locks 0.6.2 in the View's own nested dependency. Its root's unused 0.1.5 copy is not the View's dependency. The version declaration alone does not establish that the live bundle passes I4's checks.
 - **Offline plans (clean worktrees, `npm ci`, `--plan`, 2026-12-15):**
-  - at the proposed pin `d4043c43`: sourceHash `64c76d8e282d95b7226fa80ae646452499de0a17603be3bc16ceea0bf9e31aa7`, 315 files, configHash `ffdda25c0763f50b3b24338815003830e9cf54be1ffeb2afd2b5bb194ef5e24b`;
+  - at comparison source `d4043c43` (not a release pin): sourceHash `64c76d8e282d95b7226fa80ae646452499de0a17603be3bc16ceea0bf9e31aa7`, 315 files, configHash `ffdda25c0763f50b3b24338815003830e9cf54be1ffeb2afd2b5bb194ef5e24b`;
   - at serving `37075b0e`, for comparison: sourceHash `c9791ceb637f…`, 315 files, the same configHash. The source hashes differ only by the five l0000 View files above.
 - **A release at `d4043c43` alone would change nothing L0175 serves:** same Rust inputs, same View lock, same configuration. It would only re-stage the live build. **Owner decision (2026-12-15): skip that unchanged-input rebuild.** L0175 waits for the `^0.6.3` fold, which does change the bundle. No deployment at `d4043c43` is authorized.
-- **Checks:** retain all existing L-a through L-e gates applicable to L0175 and the tester/override approvals. Include Target 13, dual-text and punctuation/title cases in the pure-program parity sample. Record the candidate revision that answered. Reusing the live revision as I4 evidence instead of staging a new one needs an explicit reviewed plan; do not silently waive the candidate checks.
+- **Checks:** retain all existing L-a through L-e gates applicable to L0175 and the tester/override approvals. Include Target 13, dual-text and punctuation/title cases in the pure-program parity sample. Record the candidate revision that answered. Use the staged candidate from #632’s reviewed merge; the live revision does not replace those candidate gates.
 
 This is a documentation correction. It approves no deployment, override, package publication, or attestation change. It does not change the console release pin `0e6e43d7`.
 
 ## What each service gets
 
-For the other 18 services, the original diffs run from the serving commit to `8c0383e6`, over the language's own directory plus the kernel (`languages/l0000/crates`). L0175 uses its corrected baseline and pin above. The Dockerfile is unchanged for all 19.
+The table records historical serving-to-`8c0383e6` comparisons, except L0175’s corrected `d4043c43` comparison. It is not the current serving inventory or an active release pin. Every remaining service needs a fresh serving-to-#632-merge diff and plan before release approval. The Dockerfiles were unchanged in these historical comparisons.
 
 | Service | Serving revision (100%) | Serving commit | Own directory | Kernel crates | deploy.json |
 |---|---|---|---|---|---|
@@ -72,9 +72,9 @@ The three larger diffs:
   - **The parent bridge** (`parentSignerFor`): used whenever the page is `/form?source=parent` with a parent window at a well-formed `?origin=`. **This doesn't depend on the attestation flag.** The MCP widget frames L0176 this way today. With the candidate, the Form sends `preview-sign` to the widget; the serving widget (mcp `7c1db1b3`, which includes graffiticode-app#188) calls `sign_preview` and answers `preview-signed`. If no usable answer arrives within 15 seconds, the Form falls back to signing at the api's `/preview/sign`, as the serving Form does now.
 - **l0013r:** #611 (View v2, already serving from its branch) and #622 (`dataSourceFor`). The kernel diff is W1/M1's failure table, `policy_client.rs`, `exec.rs` and `server/lib.rs`: I3p's preview context, as above. L0013 doesn't use system preview signing, so that path isn't reached. Its protected function is `snap`, which uploads a thumbnail through the Broker (`gcs.put-thumbnail`). The only config change is the egress allow-list entry #543 added for L0187 previews.
 
-## Offline plans (`--plan` at `8c0383e6`, except L0175)
+## Historical offline plans (`8c0383e6`; L0175 comparison at `d4043c43`)
 
-The original plans were clean, after `npm ci`. L0175's original plan is withdrawn; the row below is its replacement at the revision-2 pin, and is regenerated if that pin changes.
+The original plans were clean, after `npm ci`. Their rows and L0175’s `d4043c43` comparison are historical reference only. Regenerate source/config hashes for every remaining service at #632’s exact reviewed merge before approving its release.
 
 | Service | sourceHash | files | configHash | requires |
 |---|---|---|---|---|
@@ -98,19 +98,16 @@ The original plans were clean, after `npm ci`. L0175's original plan is withdraw
 | l0186r | `0ffd71b8f6d8…` | 237 | `38fc6d894cb9…` | none |
 | l0187 | `3215df7ffa46…` | 292 | `a77fdaf67368…` | none |
 
-Each other service's receipt must show `8c0383e6`, `dirty: false` and its reviewed hashes. With the fold adopted, every remaining service's receipt, L0175's included, must show #632's merge commit and its regenerated, reviewed hashes. If anything differs, the release stops and the plan comes back.
+Every remaining service’s receipt must show #632’s exact reviewed merge commit, `dirty: false`, and its regenerated, reviewed source/config hashes. The historical `8c0383e6` and `d4043c43` rows authorize no deployment. Stop on any pin, hash, scope or serving-baseline drift.
 
 ## Waves
 
-1. **l0000r, then l0176r, then l0013r**, one at a time. These are the pinnable services with code beyond the bump.
-2. **l0185r** (pinnable; bump and failure table only).
-3. **The other 15**, in three batches of five. This grouping is proposed, not traffic-measured; it ends with the most-used languages by name, and a 7-day request count per service will be read before wave 3:
-   - l0003r, l0010r, l0014r, l0174r, l0187;
-   - l0175r (corrected pin and fresh plan required), l0177r, l0178r, l0181r, l0186r;
-   - l0180r, l0182r, l0183r, l0184, l0179r.
+1. **Already deployed:** l0000r, l0176r, l0013r and l0187. L0176’s real-widget evidence and L0187’s live console preview remain open closeout gates.
+2. **L0175 first**, after #632’s reviewed merge and its own fresh preflight and staged-release approval. Preserve `37075b0e`.
+3. **l0185r** next, with its pinnable-service checks.
+4. **The remaining 13:** l0003r, l0010r, l0014r, l0174r, l0177r, l0178r, l0179r, l0180r, l0181r, l0182r, l0183r, l0184 and l0186r. Group into separately approved waves after fresh seven-day request counts and serving-to-pin comparisons.
 
-Every release avoids the :23 canary runs (±15 min). Peer sessions are told before each wave. After a wave is live, Cloudflare's `/form` cache for those hosts needs purging (owner action; only after the release is live).
-
+Coordinate releases with the actual canary and the :23 scheduled windows (±15 min), including restoration of shared permissions. After promotion verify the actual public `/form` assets. Purge Cloudflare only where it fronts a host; verify direct Google Frontend responses at their actual origin.
 
 ## Wave status and View `^0.6.3` in the remaining waves (2026-12-15)
 
@@ -121,7 +118,7 @@ Every release avoids the :23 canary runs (±15 min). Peer sessions are told befo
 **Adopted by the owner 2026-12-15** (the merge, each wave, overrides and any capture are still separately gated):
 1. One reviewed dependency PR, **#632** (draft): in each remaining language, `packages/view/package.json` `^0.6.2` → `^0.6.3` and the lockfile resolving 0.6.3 (integrity `sha512-JYrmRNd7…6ow==`, the published, read-back artifact). Use caret ranges; the I4 view-lockfiles check rejects exact pins. No other change. The 15 remaining services' languages only: L0013's and L0176's own Views (already released under I4) and L0187 (already on 0.6.3) are not in it.
 2. After it merges, its merge commit replaces `8c0383e6` (and `d4043c43` for L0175) as the proposed pin for every remaining wave. Each wave regenerates its plans at that pin and reviews the serving→pin diff before approval, as now. The old hashes in the plan table are then superseded for those services.
-3. L-a for each wave adds "the form has nothing to render" (0.6.3's readiness code) to the markers it records, and the candidate bundle hash is recorded. `__graffiticodeCapture` alone does not distinguish 0.6.3: L0175's serving 0.6.2 bundle already contains that string (read 2026-12-15).
+3. L-a for each wave fetches the candidate’s actual `/form` JavaScript, verifies its hash against the fresh local build from the pinned source and approved package, and requires "the form has nothing to render" (0.6.3’s readiness code) alongside the relay markers. `__graffiticodeCapture` alone does not distinguish 0.6.3: L0175's serving 0.6.2 bundle already contains that string (read 2026-12-15).
 4. No production capture is part of any wave. Captures stay separately approved, as for C-1/C-2.
 
 Why fold rather than release separately: every remaining service needs a staged I4 release anyway. One extra dependency line per language avoids a second release of each service later just for 0.6.3. The trade-off is that 0.6.3's View change then ships with each wave instead of after it. It is the code that passed #630's review and the L0187 candidate and capture checks (C-2 accepted), and its only runtime effect is the readiness signal.
