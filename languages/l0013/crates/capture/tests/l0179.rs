@@ -170,7 +170,13 @@ async fn capture(view_dir: &std::path::Path, delay: Duration) -> (Vec<u8>, Vec<(
     let (view_origin, view) = serve_view(view_dir.to_path_buf(), delay).await;
     let api = serve_api(view_origin, seen.clone()).await;
     let api_url = format!("http://localhost:{API_PORT}");
-    let config = Config { api_url: api_url.clone(), app_url: api_url, chrome: None, fallback_token: None };
+    let config = Config {
+        api_url: api_url.clone(),
+        app_url: api_url,
+        chrome: None,
+        fallback_token: None,
+        timeouts: Default::default(),
+    };
     let camera = ChromeCamera::new(config, reqwest::Client::new(), Discard);
     let request = SnapRequest {
         item: ITEM.to_owned(),

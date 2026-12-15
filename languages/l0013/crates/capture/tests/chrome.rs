@@ -129,7 +129,8 @@ struct Studio {
 async fn studio() -> Studio {
     let (url, seen) = serve().await;
     let storage = Memory::default();
-    let config = Config { api_url: url.clone(), app_url: url, chrome: None, fallback_token: None };
+    let config =
+        Config { api_url: url.clone(), app_url: url, chrome: None, fallback_token: None, timeouts: Default::default() };
     Studio { camera: ChromeCamera::new(config, reqwest::Client::new(), storage.clone()), storage, seen }
 }
 

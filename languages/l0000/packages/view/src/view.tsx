@@ -106,7 +106,7 @@ import type { ComponentType, CSSProperties } from "react";
 import useSWR from "swr";
 import { compile, getData } from "./swr/fetchers";
 import { DataLoad, dataSourceFor, type DataLoadSource } from "./lib/api";
-import { isDisplayOnlyCapture } from "./lib/capture";
+import { isDisplayOnlyCapture, signalCapture, type CapturePhase } from "./lib/capture";
 import "./index.css";
 
 export interface CompileError {
@@ -407,8 +407,14 @@ export const View = ({
   const publication = publicationProp ?? params.get("publication") ?? undefined;
   const [targetOrigin] = useState<string | undefined>(params.get("origin") ?? undefined);
   // Opened by a camera (C5): load and render, never recompile (lib/capture.ts). Read once:
-  // the camera sets it before any page script runs.
-  const [displayOnly] = useState(() => isDisplayOnlyCapture());
+  // the camera sets it before any page script runs. In the same first render, before anything
+  // (the "Loading…" placeholder included) is committed, tell a camera offering the readiness
+  // protocol that this View takes part and is loading, so it never photographs the placeholder.
+  const [displayOnly] = useState(() => {
+    const capture = isDisplayOnlyCapture();
+    if (capture) signalCapture("loading");
+    return capture;
+  });
 
   const reducer = useMemo(() => makeReducer(reduce, formModel), [reduce, formModel]);
   const [state, apply] = useReducer(reducer, undefined, (): ViewState => ({
@@ -683,12 +689,44 @@ export const View = ({
     post({ type: "view-status", v: 2, phase: "load-failed", reason: reasonOf(getDataResp.error) });
   }, [getDataResp.error]);
 
-  if (hasRenderable(data, errors)) {
-    if (!result) return <Form state={formState} />;
+  // What the camera is told (lib/capture.ts). `ready` is never decided here: it is signalled by
+  // <CaptureReady/>, a sibling rendered after the Form, from its own effect, so it runs only once
+  // the Form has committed (React commits the whole tree before any effect, and runs a later
+  // sibling's effects after the Form's). Deciding it from the load state alone was wrong: the
+  // load resolves a render before the reducer has the data and the Form mounts.
+  //
+  // Here: `loading` until then, `failed` when the load failed, and `failed` too when a load was
+  // applied and left nothing to render (a blank page is not something to photograph). Once the
+  // Form is mounted, nothing (null): the View never moves the camera back from `ready`.
+  const renderable = hasRenderable(data, errors);
+  const capturePhase: CapturePhase | null = renderable
+    ? null
+    : loadError
+      ? "failed"
+      : initialized.current && !getDataResp.isLoading
+        ? "failed"
+        : "loading";
+  const captureReason =
+    capturePhase !== "failed" ? undefined : loadError ? reasonOf(loadError) : "the form has nothing to render";
+  useEffect(() => {
+    if (displayOnly && capturePhase) signalCapture(capturePhase, captureReason);
+  }, [displayOnly, capturePhase, captureReason]);
+  const ready = displayOnly ? <CaptureReady /> : null;
+
+  if (renderable) {
+    if (!result) {
+      return (
+        <>
+          <Form state={formState} />
+          {ready}
+        </>
+      );
+    }
     return (
       <>
         <Form state={formState} />
         <CheckBar result={result} checked={checked} onToggle={() => setChecked((c) => !c)} />
+        {ready}
       </>
     );
   }
@@ -713,6 +751,18 @@ export const View = ({
     );
   }
   return <div />;
+};
+
+/**
+ * Rendered after the Form, in the capture context only: its effect runs after the Form (and
+ * everything before it) has committed, and tells the camera the View is `ready`. It renders
+ * nothing, so it changes nothing the camera photographs.
+ */
+const CaptureReady = () => {
+  useEffect(() => {
+    signalCapture("ready");
+  }, []);
+  return null;
 };
 
 /**
