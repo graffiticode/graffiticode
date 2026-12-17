@@ -427,6 +427,50 @@ unattended: every connection read of a saved L0176 item failed for days, and not
   ```
 - **Pausing:** `gcloud scheduler jobs pause canary --location=us-central1 --project=graffiticode`.
   The missing-run alert fires after 13 h; that's the reminder to resume.
+- **Release completion (#634; docs/i4-language-release-plan.md, "Canary as part of release completion").** Not active
+  until all six steps below are done, each with its own owner approval, in order. Until then the job runs as before and
+  releases don't take the shared lock.
+  1. **Coordination database**, configured like the others (nam5, delete protection, point-in-time recovery):
+     ```bash
+     gcloud firestore databases create --database=coordination --location=nam5 --type=firestore-native \
+       --delete-protection --enable-pitr --project=graffiticode
+     ```
+  2. **The canary's access, to that database only.** `canary-run@` otherwise has only `roles/logging.viewer` and
+     `roles/run.viewer`, so this conditioned binding is its only Firestore permission. Operators (`gc-deploy promote`,
+     `complete`, `lock`) use their own credentials.
+     ```bash
+     gcloud projects add-iam-policy-binding graffiticode \
+       --member=serviceAccount:canary-run@graffiticode.iam.gserviceaccount.com --role=roles/datastore.user \
+       --condition='expression=resource.name=="projects/graffiticode/databases/coordination",title=canary-coordination-only'
+     ```
+  3. **Image and job.** Build and update the image as in "Releasing a new image" above. Then add `--coordinated` to the
+     job's arguments, keeping the existing ones (`--uid … --connection … --chain-admission --after-cutover --command`):
+     ```bash
+     gcloud run jobs update canary --region=us-central1 --project=graffiticode \
+       --image=us-central1-docker.pkg.dev/graffiticode/services/canary@<digest> --args=<existing args>,--coordinated
+     ```
+     Release completion requires the narrowing checks, so the job must keep `--chain-admission` and must not use
+     `--no-revocation-probe`.
+  4. **Monitoring:** `node scripts/monitoring.js --apply --email <operator address> --canary-connection <id>`.
+     `canary_runs` then counts SKIPPED under its own result; the no-pass alert still counts only `passed`.
+  5. **deploy.json:** add `"releaseCompletion": { "project": "graffiticode", "region": "us-central1", "job": "canary" }`
+     to the production environment, in a reviewed PR. From then on, releases are staged, then promoted (taking the
+     lock), then completed:
+     `npm run deploy -- complete <service> --env production --release <id>`.
+  6. **Resume the scheduler** (`gcloud scheduler jobs resume canary --location=us-central1 --project=graffiticode`),
+     only after both of these have been seen:
+     - a release-triggered run: `complete` passes and the receipt has `canary`;
+     - a scheduled-mode run: a manual `gcloud run jobs execute canary` takes and releases the lock, or prints
+       `canary SKIPPED` while a release holds it.
+
+  Operating it:
+  - `npm run deploy -- lock status` shows the holder, state, child and open run (never the token).
+  - A failed completion blocks the lock. Inspect the receipt's `canary.problems` and the execution's output.
+  - If a run's permissions were not verified restored (`openRun` is set), recover it, with the run's own connection,
+    once its execution has stopped: `node scripts/canary.js --uid <uid> --connection <conn> --recover <execution>
+    --execution <recovery name>`.
+  - Then clear the lock: `npm run deploy -- lock clear --holder <holder> --reason <text>`. It refuses while any
+    execution under the lock may still be running. It writes `coordination/lock-clears/<id>` before deleting.
 
 ## Retention and restore (RETAIN-01)
 

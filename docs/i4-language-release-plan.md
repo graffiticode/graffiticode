@@ -270,7 +270,8 @@ job }`:
 - `lock status` (never prints the token) and `lock clear --holder <h> --reason <text>`. Clears are appended to
   `.gc-deploy/lock-clears.jsonl`.
 
-Activation, each a separate owner approval after review:
+Activation, each a separate owner approval after review (commands: docs/protected-execution.md, "Scheduled canary",
+"Release completion"):
 1. Create the `coordination` Firestore database.
 2. Grant `canary-run@` read/write on that database only (IAM condition on the database). Operators already have access.
 3. Rebuild the canary image; redeploy the job with `--coordinated` added to its arguments.
