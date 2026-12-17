@@ -26,8 +26,9 @@ export const restorationVerified = out => {
 };
 
 // -> { verdict: "passed" | "FAILED" | "SKIPPED", result } ; `print` writes the result line and the verdict line.
-export async function coordinatedRun({ coordination, execution, env = {}, run, runId, print = console.log }) {
+export async function coordinatedRun({ coordination, execution, connectionId, env = {}, run, runId, print = console.log }) {
   if (!execution) throw new Error("A coordinated canary run needs its Cloud Run execution name (CLOUD_RUN_EXECUTION).");
+  if (!connectionId) throw new Error("A coordinated canary run needs its connection.");
   const parent = env.CANARY_RELEASE_HOLDER || null;
   const reservation = env.CANARY_CHILD_RESERVATION || null;
   const emit = result => {
@@ -38,7 +39,7 @@ export async function coordinatedRun({ coordination, execution, env = {}, run, r
       : result.verdict === "passed" ? `canary passed (${result.checks.length} checks)` : `canary FAILED (${failed || 1} of ${result.checks.length || 1} checks)`);
     return { verdict: result.verdict, result };
   };
-  const base = { execution, runId, mode: parent ? "child" : "scheduled", parent, reservation };
+  const base = { execution, connectionId, runId, mode: parent ? "child" : "scheduled", parent, reservation };
   if (Boolean(parent) !== Boolean(reservation)) throw new Error("CANARY_RELEASE_HOLDER and CANARY_CHILD_RESERVATION go together.");
 
   let token;
@@ -55,17 +56,19 @@ export async function coordinatedRun({ coordination, execution, env = {}, run, r
 
   let opened = false;
   const onBaseline = async baseline => {
-    await coordination.openRun({ token, execution, baseline, parent });
+    await coordination.openRun({ token, execution, connectionId, baseline, parent });
     opened = true;
   };
+  const beforeNarrow = () => coordination.assertNarrowAllowed({ token, execution });
   let out;
   try {
-    out = await run({ onBaseline });
+    out = await run({ onBaseline, beforeNarrow });
   } catch (e) {
     out = { ok: false, results: [{ name: "canary", ok: false, detail: String(e?.message ?? e) }], permissionsStart: null, permissionsEnd: null };
   }
   const restored = opened ? restorationVerified(out) : true;
-  if (opened && restored) await coordination.closeRun({ execution, restoredBy: execution, verified: true });
+  const restoreChecks = Object.fromEntries((out.results ?? []).filter(r => RESTORE_CHECKS.includes(r.name) || r.name === END_EQUALS_START).map(r => [r.name, r.ok]));
+  if (opened && restored) await coordination.closeRun({ execution, connectionId, restoredBy: execution, verified: true, restoreChecks });
   const verdict = out.ok && restored ? "passed" : "FAILED";
   const checks = (out.results ?? []).map(r => ({ name: r.name, ok: r.ok }));
   const result = {
@@ -87,18 +90,25 @@ export async function coordinatedRun({ coordination, execution, env = {}, run, r
   return emit(result);
 }
 
-// Recovery of a run that narrowed and never verified restoration: put the persisted baseline back, read it back equal,
-// and close the run. The lock itself (stale or blocked) is then cleared by an operator with a reason.
-export async function recoverRun({ coordination, execution, recoveredBy, setPermissions, readPermissions }) {
+// Recovery of a run that narrowed and never verified restoration. Only once its execution has stopped (a live run could
+// narrow again), and only on the connection the run narrowed: put the persisted baseline back, read it back equal, and
+// close the run. An interrupted earlier recovery (run closed, open run not cleared) is finished. The lock itself (stale or
+// blocked) is then cleared by an operator with a reason.
+export async function recoverRun({ coordination, execution, connectionId, recoveredBy, executionStopped, setPermissions, readPermissions }) {
   const run = await coordination.readRun(execution);
   if (!run) throw new Error(`No canary run record ${execution}.`);
-  if (run.record.state === "restored-verified") return { alreadyRestored: true };
+  if (run.record.connectionId !== connectionId) throw new Error(`Run ${execution} narrowed connection ${run.record.connectionId}, not ${connectionId}; recover it with that connection.`);
+  if (!(await executionStopped(execution))) throw new Error(`Execution ${execution} has not stopped; recovery waits for it.`);
+  if (run.record.state === "restored-verified") {
+    await coordination.closeRun({ execution, connectionId, restoredBy: run.record.restoredBy, verified: true });
+    return { alreadyRestored: true };
+  }
   const lock = await coordination.readLock();
   if (lock?.record.openRun !== execution) throw new Error(`The lock does not name ${execution} as its open run.`);
   const baseline = JSON.parse(run.record.baseline);
   await setPermissions(baseline);
   const now = await readPermissions();
   if (JSON.stringify(now) !== JSON.stringify(baseline)) throw new Error(`Owner permissions ${JSON.stringify(now)} after recovery, expected ${JSON.stringify(baseline)}; not closed.`);
-  await coordination.closeRun({ execution, restoredBy: recoveredBy, verified: true });
+  await coordination.closeRun({ execution, connectionId, restoredBy: recoveredBy, verified: true, restoreChecks: { recovery: true } });
   return { alreadyRestored: false, baseline: permissionsHash(baseline) };
 }

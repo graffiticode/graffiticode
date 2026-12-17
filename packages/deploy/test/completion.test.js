@@ -1,14 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fakeFirestore } from "./fake-firestore.js";
-import { createCoordination, releaseHolder, canaryHolder, permissionsHash, LockHeldError } from "../src/release-lock.js";
+import { createCoordination, releaseHolder, canaryHolder, permissionsHash, acquisitionDigest, LockHeldError } from "../src/release-lock.js";
 import { takeReleaseLock, lockForRollback, completeRelease, completionProblems, completionConfigProblems, RESULT_PREFIX } from "../src/completion.js";
+import { REQUIRED_CHECKS, RESTORE_CHECKS, END_EQUALS_START } from "../src/canary-checks.js";
 
 const config = { service: "l0179r", releaseCompletion: { project: "graffiticode", region: "us-central1", job: "canary" } };
 const BASE = [{ lang: "0176", fn: "save-to-itembank" }];
+const CONN = "conn-A";
+const allChecks = (ok = true) => REQUIRED_CHECKS.map(name => ({ name, ok }));
 
 // A canary job that, when executed, behaves as a coordinated child run would: adopt, open, close, finish, print.
-function world({ canary = "pass", logs = true, startFails = false, adoptAs = null, duplicate = false } = {}) {
+// `running: true` leaves the child adopted and narrowing, its execution unfinished.
+function world({ canary = "pass", logs = true, startFails = false, adoptAs = null, duplicate = false, checks = null, running = false } = {}) {
   const fs = fakeFirestore();
   let t = 1_000_000;
   const now = () => t;
@@ -22,21 +26,26 @@ function world({ canary = "pass", logs = true, startFails = false, adoptAs = nul
       const env = Object.fromEntries(args.find(a => a.startsWith("--update-env-vars=")).slice(18).split(",").map(kv => kv.split("=")));
       const name = `canary-x${executions.size + 1}`;
       const execution = adoptAs ?? name;
-      await coordination.adoptChild({ holder: env.CANARY_RELEASE_HOLDER, reservation: env.CANARY_CHILD_RESERVATION, execution });
-      const lock = await coordination.readLock();
-      await coordination.openRun({ token: lock.record.token, execution, baseline: BASE, parent: env.CANARY_RELEASE_HOLDER });
+      const parentToken = await coordination.adoptChild({ holder: env.CANARY_RELEASE_HOLDER, reservation: env.CANARY_CHILD_RESERVATION, execution });
+      await coordination.openRun({ token: parentToken, execution, connectionId: CONN, baseline: BASE, parent: env.CANARY_RELEASE_HOLDER });
+      if (running) {
+        executions.set(name, { running: true, polls: 0 });
+        return { metadata: { name } };
+      }
       const restored = canary !== "unrestored";
-      if (restored) await coordination.closeRun({ execution, restoredBy: execution, verified: true });
       const passed = canary === "pass";
-      await coordination.finishChild({ reservation: env.CANARY_CHILD_RESERVATION, execution, outcome: passed ? "passed" : "failed" });
+      const reported = checks ?? allChecks().map(c => ({ ...c, ok: c.ok && (passed || c.name !== "revocation probe") && (restored || !RESTORE_CHECKS.includes(c.name)) }));
+      if (restored) await coordination.closeRun({ execution, connectionId: CONN, restoredBy: execution, verified: true, restoreChecks: Object.fromEntries([...RESTORE_CHECKS, END_EQUALS_START].map(n => [n, true])) });
+      await coordination.finishChild({ reservation: env.CANARY_CHILD_RESERVATION, execution, outcome: passed && restored ? "passed" : "failed" });
       const result = {
         execution,
+        connectionId: CONN,
         runId: "r1",
         mode: "child",
         parent: env.CANARY_RELEASE_HOLDER,
         reservation: env.CANARY_CHILD_RESERVATION,
-        verdict: passed ? "passed" : "FAILED",
-        checks: [{ name: "a", ok: true }, { name: "b", ok: passed }],
+        verdict: passed && restored ? "passed" : "FAILED",
+        checks: reported,
         narrowed: true,
         restorationVerified: restored,
         permissionsStart: permissionsHash(BASE),
@@ -47,28 +56,32 @@ function world({ canary = "pass", logs = true, startFails = false, adoptAs = nul
     }
     if (args[0] === "run" && args[2] === "executions") {
       const e = executions.get(args[4]);
+      if (!e) return { status: { completionTime: "z" } };
+      if (e.running) return { status: {} };
       e.polls += 1;
       return e.polls < 2 ? { status: {} } : { status: { completionTime: "z", conditions: [{ type: "Completed", status: e.ok ? "True" : "False" }] } };
     }
     if (args[0] === "logging") {
       const name = args[2].match(/execution_name"="([^"]+)"/)[1];
       const e = executions.get(name);
+      if (!logs || !e?.result) return [];
       const entry = { textPayload: `${RESULT_PREFIX}${JSON.stringify(e.result)}` };
-      return logs && e ? (duplicate ? [entry, entry] : [entry]) : [];
+      return duplicate ? [entry, entry] : [entry];
     }
     throw new Error(`unexpected gcloud ${args.join(" ")}`);
   };
   const saved = [];
   const save = async r => { saved.push(structuredClone(r)); };
   const sleep = async ms => { t += ms; };
-  return { ...fs, coordination, cloud, calls, save, saved, sleep, now };
+  return { ...fs, coordination, cloud, calls, executions, save, saved, sleep, now };
 }
 const released = () => ({ id: "rmx2", status: "released", revision: "l0179r-rmx2" });
-const complete = (w, receipt) => completeRelease({ config, receipt, coordination: w.coordination, cloud: w.cloud, save: w.save, sleep: w.sleep, now: w.now, logWaitMs: 60_000 });
+const complete = (w, receipt, extra = {}) => completeRelease({ config, receipt, coordination: w.coordination, cloud: w.cloud, save: w.save, sleep: w.sleep, now: w.now, logWaitMs: 60_000, ...extra });
+const promoted = async w => takeReleaseLock({ coordination: w.coordination, config, receipt: released(), save: w.save });
 
 test("promote takes the lock and keeps its token on the receipt; a second promote is refused", async () => {
   const w = world();
-  const receipt = await takeReleaseLock({ coordination: w.coordination, config, receipt: released(), save: w.save });
+  const receipt = await promoted(w);
   assert.equal(receipt.releaseLock.holder, releaseHolder("l0179r", "rmx2"));
   assert.match(receipt.releaseLock.token, /^[0-9a-f]{32}$/);
   await assert.rejects(takeReleaseLock({ coordination: w.coordination, config: { ...config, service: "l0180r" }, receipt: { id: "rmx3" }, save: w.save }), LockHeldError);
@@ -77,17 +90,14 @@ test("promote takes the lock and keeps its token on the receipt; a second promot
 
 test("complete: runs exactly one child canary, verifies it, records it on the receipt, and releases the lock", async () => {
   const w = world();
-  const receipt = await takeReleaseLock({ coordination: w.coordination, config, receipt: released(), save: w.save });
-  const done = await complete(w, receipt);
+  const done = await complete(w, await promoted(w));
   assert.equal(done.canary.result, "passed");
   assert.equal(done.canary.execution, "canary-x1");
   assert.equal(done.canary.restoration, "verified");
   assert.equal(done.canary.permissionsStart, permissionsHash(BASE));
   assert.equal(await w.coordination.readLock(), null);
   assert.equal(w.calls.filter(a => a[2] === "execute").length, 1);
-  const exec = w.calls.find(a => a[2] === "execute");
-  assert.ok(exec.includes("--async"));
-  // The next release can now take the lock; completing the same release again is refused.
+  assert.ok(w.calls.find(a => a[2] === "execute").includes("--async"));
   await assert.rejects(complete(w, done), /already complete/);
   await takeReleaseLock({ coordination: w.coordination, config: { ...config, service: "l0180r" }, receipt: { id: "rmx3" }, save: w.save });
 });
@@ -100,15 +110,16 @@ for (const [name, opts, pattern] of [
   ["a job that cannot start", { startFails: true }, /starting the canary job failed/],
   ["a result from another execution", { adoptAs: "canary-other" }, /result names execution canary-other/],
   ["two result lines for one execution", { duplicate: true }, /2 canary-result lines/],
+  // Review gap 3: a "passed" result with only an unrelated check, and none of the restoration checks.
+  ["a result with only an unrelated passing check", { checks: [{ name: "token replay", ok: true }] }, /required checks missing or failed: owner permissions baseline recorded, denied final stage, revocation probe/],
 ]) {
   test(`complete: ${name} fails, is recorded on the receipt, and blocks the lock`, async () => {
     const w = world(opts);
-    const receipt = await takeReleaseLock({ coordination: w.coordination, config, receipt: released(), save: w.save });
+    const receipt = await promoted(w);
     await assert.rejects(complete(w, receipt), pattern);
     assert.equal(w.saved.at(-1).canary.result, "FAILED");
     assert.ok(w.saved.at(-1).canary.problems.length > 0);
-    const lock = (await w.coordination.readLock()).record;
-    assert.equal(lock.state, "blocked");
+    assert.equal((await w.coordination.readLock()).record.state, "blocked");
     await assert.rejects(takeReleaseLock({ coordination: w.coordination, config: { ...config, service: "l0180r" }, receipt: { id: "rmx3" }, save: w.save }), /blocked/);
     await assert.rejects(complete(w, receipt), /blocked|already complete/);
   });
@@ -116,7 +127,7 @@ for (const [name, opts, pattern] of [
 
 test("complete: never starts a second child for the same lease", async () => {
   const w = world();
-  const receipt = await takeReleaseLock({ coordination: w.coordination, config, receipt: released(), save: w.save });
+  const receipt = await promoted(w);
   await w.coordination.reserveChild({ token: receipt.releaseLock.token });
   await assert.rejects(complete(w, receipt), /already started child canary/);
   assert.equal(w.calls.filter(a => a[2] === "execute").length, 0);
@@ -124,35 +135,99 @@ test("complete: never starts a second child for the same lease", async () => {
 
 test("complete: refused for a receipt whose lock token is not the current acquisition", async () => {
   const w = world();
-  const receipt = await takeReleaseLock({ coordination: w.coordination, config, receipt: released(), save: w.save });
+  const receipt = await promoted(w);
   const stale = { ...receipt, releaseLock: { ...receipt.releaseLock, token: "f".repeat(32) } };
   await assert.rejects(complete(w, stale), /not held by .* under this release's acquisition/);
   await assert.rejects(complete(w, { ...receipt, status: "staged" }), /only a released or rolled-back/);
   await assert.rejects(completeRelease({ config: { service: "x" }, receipt, coordination: w.coordination }), /no releaseCompletion/);
 });
 
-test("rollback proceeds under the release's own lock even when blocked, and refuses someone else's", async () => {
+test("review gap 1: rollback under its own lock waits while the child is still running, and clear refuses too", async () => {
+  const w = world({ running: true });
+  const receipt = await promoted(w);
+  // complete times out on the still-running child, and blocks the lock.
+  await assert.rejects(complete(w, receipt, { timeoutMs: 60_000 }), /did not finish/);
+  const lock = (await w.coordination.readLock()).record;
+  assert.equal(lock.child.state, "running");
+  await assert.rejects(lockForRollback({ coordination: w.coordination, config, receipt, save: w.save, cloud: w.cloud }), /still running under this release's lock/);
+  // The run is still open (it narrowed), so clear is refused on that ground, and also without stopped evidence.
+  await assert.rejects(w.coordination.clear({ holder: lock.holder, reason: "x", stopped: [] }), /recover it first|may still be running/);
+  // Once the execution has stopped, the rollback proceeds and leaves the open run for recovery.
+  w.executions.get("canary-x1").running = false;
+  w.executions.get("canary-x1").ok = false;
+  w.executions.get("canary-x1").polls = 5;
+  await lockForRollback({ coordination: w.coordination, config, receipt, save: w.save, cloud: w.cloud });
+  assert.equal((await w.coordination.readLock()).record.openRun, "canary-x1");
+});
+
+test("review gap 1: rollback revokes an unadopted reservation, so no execution can adopt it afterwards", async () => {
+  const w = world();
+  const receipt = await promoted(w);
+  const reservation = await w.coordination.reserveChild({ token: receipt.releaseLock.token });
+  await lockForRollback({ coordination: w.coordination, config, receipt, save: w.save, cloud: w.cloud });
+  assert.equal((await w.coordination.readLock()).record.child.state, "revoked");
+  await assert.rejects(w.coordination.adoptChild({ holder: receipt.releaseLock.holder, reservation, execution: "canary-late" }), /revoked/);
+});
+
+test("review gap 5: rollback retires the old canary evidence; the rolled-back release completes again under a fresh lock", async () => {
+  const w = world();
+  const done = await complete(w, await promoted(w));
+  const rolled = await lockForRollback({ coordination: w.coordination, config, receipt: done, save: w.save, cloud: w.cloud });
+  assert.equal(rolled.canary, undefined);
+  assert.equal(rolled.canaryHistory.length, 1);
+  assert.equal(rolled.canaryHistory[0].result, "passed");
+  rolled.status = "rolled-back";
+  const again = await complete(w, rolled);
+  assert.equal(again.canary.result, "passed");
+  assert.equal(again.canary.execution, "canary-x2");
+  assert.equal(await w.coordination.readLock(), null);
+});
+
+test("rolled-back after a failed completion: cleared with stopped evidence, then completed under a fresh lock", async () => {
   const w = world({ canary: "fail" });
-  const receipt = await takeReleaseLock({ coordination: w.coordination, config, receipt: released(), save: w.save });
+  const receipt = await promoted(w);
+  const firstToken = receipt.releaseLock.token;
   await assert.rejects(complete(w, receipt));
-  await lockForRollback({ coordination: w.coordination, config, receipt, save: w.save });
-  await assert.rejects(lockForRollback({ coordination: w.coordination, config: { ...config, service: "l0180r" }, receipt: { id: "rmx9" }, save: w.save }), /blocked/);
+  const rolled = await lockForRollback({ coordination: w.coordination, config, receipt, save: w.save, cloud: w.cloud });
+  rolled.status = "rolled-back";
+  await assert.rejects(complete(w, rolled), /blocked/);
+  const { audit } = await w.coordination.clear({ holder: rolled.releaseLock.holder, reason: "rolled back; canary failure understood" });
+  assert.equal((await w.coordination.readClear(audit)).record.outcome, "cleared");
+  await assert.rejects(complete(w, rolled), /verdict FAILED/, "a fresh lock and a fresh child, which this world fails again");
+  assert.notEqual(w.saved.at(-1).releaseLock.token, firstToken);
+});
+
+test("rollback refuses someone else's lock; with no lock it takes one", async () => {
+  const w = world({ canary: "fail" });
+  const receipt = await promoted(w);
+  await assert.rejects(complete(w, receipt));
+  await assert.rejects(lockForRollback({ coordination: w.coordination, config: { ...config, service: "l0180r" }, receipt: { id: "rmx9" }, save: w.save, cloud: w.cloud }), /blocked/);
   const w2 = world();
-  const fresh = await lockForRollback({ coordination: w2.coordination, config, receipt: released(), save: w2.save });
+  const fresh = await lockForRollback({ coordination: w2.coordination, config, receipt: released(), save: w2.save, cloud: w2.cloud });
   assert.ok(fresh.releaseLock.token);
 });
 
-test("completionProblems: the persisted baseline must match the reported start", () => {
+test("completionProblems: evidence must bind the connection, the acquisition and the required checks", () => {
   const holder = releaseHolder("l0179r", "rmx2");
-  const result = { execution: "e1", mode: "child", parent: holder, reservation: "res", verdict: "passed", checks: [{ name: "a", ok: true }], narrowed: true, restorationVerified: true, permissionsStart: permissionsHash(BASE), permissionsEnd: permissionsHash(BASE) };
+  const lockToken = "a".repeat(32);
+  const result = { execution: "e1", connectionId: CONN, mode: "child", parent: holder, reservation: "res", verdict: "passed", checks: allChecks(), narrowed: true, restorationVerified: true, permissionsStart: permissionsHash(BASE), permissionsEnd: permissionsHash(BASE) };
   const lock = { record: { holder, child: { reservation: "res", execution: "e1", state: "passed" } } };
-  const run = { record: { state: "restored-verified", parent: holder, baseline: JSON.stringify(BASE) } };
-  const args = { result, execution: "e1", executionSucceeded: true, holder, reservation: "res", lock, run };
+  const restoreChecks = Object.fromEntries([...RESTORE_CHECKS, END_EQUALS_START].map(n => [n, true]));
+  const run = { record: { state: "restored-verified", parent: holder, connectionId: CONN, acquisition: acquisitionDigest(lockToken), restoreChecks, baseline: JSON.stringify(BASE) } };
+  const args = { result, execution: "e1", executionSucceeded: true, holder, reservation: "res", lockToken, lock, run };
   assert.deepEqual(completionProblems(args), []);
-  assert.match(completionProblems({ ...args, run: { record: { ...run.record, baseline: "[]" } } }).join(), /persisted baseline differs/);
-  assert.match(completionProblems({ ...args, result: { ...result, narrowed: false } }).join(), /did not exercise/);
-  assert.match(completionProblems({ ...args, lock: { record: { ...lock.record, openRun: "e1" } } }).join(), /still open/);
+  const with_ = (over, runOver = {}) => completionProblems({ ...args, ...over, run: { record: { ...run.record, ...runOver } } }).join("; ");
+  assert.match(with_({}, { baseline: "[]" }), /persisted baseline differs/);
+  assert.match(with_({ result: { ...result, narrowed: false } }), /did not exercise/);
+  assert.match(with_({ lock: { record: { ...lock.record, openRun: "e1" } } }), /still open/);
   assert.match(completionProblems({ ...args, run: null }).join(), /no coordination run record/);
+  assert.match(with_({}, { connectionId: "conn-B" }), /narrowed connection conn-B, result names conn-A/);
+  assert.match(with_({ result: { ...result, connectionId: undefined } }), /names no connection/);
+  assert.match(with_({ lockToken: "b".repeat(32) }), /not made under this release's acquisition/);
+  assert.match(with_({}, { restoreChecks: { recovery: true } }), /lacks passed restoration checks/);
+  for (const name of REQUIRED_CHECKS) {
+    assert.match(with_({ result: { ...result, checks: allChecks().filter(c => c.name !== name) } }), new RegExp(`required checks missing or failed: ${name}`), name);
+  }
 });
 
 test("releaseCompletion config is validated", () => {

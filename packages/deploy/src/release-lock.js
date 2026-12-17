@@ -46,6 +46,7 @@ export const decodeFields = fields => Object.fromEntries(Object.entries(fields ?
 export const COORDINATION_DATABASE = "coordination";
 export const LOCK_DOCUMENT = "locks/release-canary";
 export const RUNS_COLLECTION = "canary-runs";
+export const CLEARS_COLLECTION = "lock-clears";
 export const KINDS = ["release", "canary"];
 export const TTL_MS = { release: 3 * 60 * 60 * 1000, canary: 30 * 60 * 1000 };
 
@@ -66,6 +67,13 @@ export const permissionsHash = permissions => createHash("sha256").update(JSON.s
 export const releaseHolder = (service, releaseId) => `release:${service}:${releaseId}`;
 export const canaryHolder = execution => `canary:${execution}`;
 const newToken = () => randomBytes(16).toString("hex");
+// What a run record keeps of the acquisition it ran under: a digest, never the token itself.
+export const acquisitionDigest = lockToken => createHash("sha256").update(`acquisition:${lockToken}`).digest("hex").slice(0, 32);
+// Executions that may still be running under a lock: a canary's own, and a release's adopted child that has not finished.
+export const activeExecutions = record => [
+  ...(record.kind === "canary" ? [record.holder.slice("canary:".length)] : []),
+  ...(record.child?.state === "running" && record.child.execution ? [record.child.execution] : []),
+];
 const ok = status => status >= 200 && status < 300;
 const describe = res => `${res.status}${res.json?.error?.status ? ` ${res.json.error.status}` : ""}`;
 
@@ -74,6 +82,7 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
   const root = `projects/${project}/databases/${COORDINATION_DATABASE}/documents`;
   const lockPath = `${root}/${LOCK_DOCUMENT}`;
   const runPath = execution => `${root}/${RUNS_COLLECTION}/${encodeURIComponent(execution)}`;
+  const clearPath = id => `${root}/${CLEARS_COLLECTION}/${id}`;
   const get = async path => {
     const res = await firestore("GET", path);
     if (res.status === 404) return null;
@@ -134,18 +143,30 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
       const current = await owned(lockToken);
       return (await update(current, { ...current.record, state: "blocked", reason, blockedAt: now() }, "Blocking the release/canary lock")).record;
     },
-    // Operator: clear a blocked or stale lock, naming its holder, with a reason. Refused while a run is unrestored.
-    async clear({ holder, reason }) {
+    // Operator: clear a blocked or stale lock, naming its holder, with a reason. Refused while a run is unrestored, and
+    // unless every execution that may still run under it (activeExecutions) is in `stopped` (confirmed finished by the
+    // caller). The audit record (lock-clears/<id>) is written before the lock is deleted, and updated with the outcome.
+    async clear({ holder, reason, by = null, stopped = [] }) {
       if (!reason) throw new Error("Clearing the release/canary lock needs a reason.");
       const current = await readLock();
       if (!current) throw new Error("The release/canary lock is not held.");
       if (current.record.holder !== holder) throw new Error(`The lock is held by ${current.record.holder}, not ${holder}.`);
       if (current.record.state === "held" && Number(current.record.expiresAt) > now()) throw new Error(`The lock held by ${holder} is live until ${new Date(Number(current.record.expiresAt)).toISOString()}; it can be cleared only once blocked or stale.`);
       if (current.record.openRun) throw new Error(`Canary run ${current.record.openRun} has not verified its permissions restored; recover it first.`);
+      const running = activeExecutions(current.record).filter(e => !stopped.includes(e));
+      if (running.length) throw new Error(`Execution(s) ${running.join(", ")} may still be running under this lock; confirm they have stopped first.`);
+      const { token: _token, ...shown } = current.record;
+      const id = `${now()}-${token().slice(0, 8)}`;
+      const audit = { lock: shown, acquisition: acquisitionDigest(current.record.token), reason, by, stopped, outcome: "pending", at: now() };
+      const created = await firestore("PATCH", `${clearPath(id)}?currentDocument.exists=false`, { fields: encodeFields(audit) });
+      if (!ok(created.status)) throw new Error(`Recording the lock clear failed: ${describe(created)}; the lock was not cleared.`);
       const res = await firestore("DELETE", `${lockPath}?${at(current)}`);
-      if (!ok(res.status)) throw new Error(`Clearing the release/canary lock failed: ${describe(res)}`);
-      return { ...current.record, clearedAt: now(), clearReason: reason };
+      const outcome = ok(res.status) ? "cleared" : `failed: ${describe(res)}`;
+      const recorded = await firestore("PATCH", clearPath(id), { fields: encodeFields({ ...audit, outcome, finishedAt: now() }) });
+      if (!ok(res.status)) throw new Error(`Clearing the release/canary lock failed: ${describe(res)} (audit ${id})`);
+      return { ...shown, clearedAt: now(), clearReason: reason, audit: id, auditOutcomeRecorded: ok(recorded.status) };
     },
+    readClear: id => get(clearPath(id)),
     // Release: reserve the one child canary execution of this lease. -> reservation id.
     async reserveChild({ token: lockToken }) {
       const current = await owned(lockToken);
@@ -163,8 +184,18 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
       const child = current.record.child;
       if (!child || child.reservation !== reservation) throw new Error("No matching child canary reservation.");
       if (child.execution) throw new Error(`The child canary reservation was already adopted by ${child.execution}.`);
+      if (child.state !== "reserved") throw new Error(`The child canary reservation is ${child.state}.`);
       await update(current, { ...current.record, child: { ...child, execution, state: "running", adoptedAt: now() } }, "Adopting the child canary");
       return current.record.token;
+    },
+    // Release (rollback): revoke a reservation no execution has adopted, so none can adopt it later. -> the child, or null.
+    async revokeChild({ token: lockToken }) {
+      const current = await owned(lockToken);
+      const child = current.record.child;
+      if (!child || child.state !== "reserved") return child ?? null;
+      const revoked = { ...child, state: "revoked", revokedAt: now() };
+      await update(current, { ...current.record, child: revoked }, "Revoking the child canary reservation");
+      return revoked;
     },
     async finishChild({ reservation, execution, outcome, summary }) {
       const current = await readLock();
@@ -173,23 +204,39 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
       await update(current, { ...current.record, child: { ...child, state: outcome, summary, finishedAt: now() } }, "Recording the child canary");
     },
     // Canary: persist the baseline BEFORE narrowing, and mark the lock's open run. Both must succeed, or nothing narrows.
-    async openRun({ token: lockToken, execution, baseline, parent }) {
+    async openRun({ token: lockToken, execution, connectionId, baseline, parent }) {
+      if (!connectionId) throw new Error("A canary run record names its connection.");
       const current = await owned(lockToken);
       if (current.record.openRun && current.record.openRun !== execution) throw new Error(`Canary run ${current.record.openRun} is still open.`);
-      const runRes = await firestore("PATCH", `${runPath(execution)}?currentDocument.exists=false`, { fields: encodeFields({ execution, parent: parent ?? null, baseline: JSON.stringify(baseline), state: "narrowing", openedAt: now() }) });
+      const runRes = await firestore("PATCH", `${runPath(execution)}?currentDocument.exists=false`, { fields: encodeFields({ execution, connectionId, acquisition: acquisitionDigest(lockToken), parent: parent ?? null, baseline: JSON.stringify(baseline), state: "narrowing", openedAt: now() }) });
       if (!ok(runRes.status) && !(runRes.json?.error?.status === "ALREADY_EXISTS" && current.record.openRun === execution)) throw new Error(`Recording the canary baseline failed: ${describe(runRes)}`);
       if (current.record.openRun !== execution) await update(current, { ...current.record, openRun: execution }, "Marking the open canary run");
     },
-    // Canary or recovery: the baseline is back and was read back equal. Closes the run and the lock's open run.
-    async closeRun({ execution, restoredBy, verified }) {
+    // Canary, before each narrowing: the lease is still this run's acquisition, not blocked, its run is the lock's open
+    // run and still narrowing, and (as a child) it is still the running child. Otherwise nothing narrows.
+    async assertNarrowAllowed({ token: lockToken, execution }) {
+      const current = await owned(lockToken);
+      if (current.record.state !== "held") throw new Error(`The release/canary lock is ${current.record.state}; not narrowing.`);
+      if (current.record.openRun !== execution) throw new Error(`Run ${execution} is not the lock's open run; not narrowing.`);
+      const child = current.record.child;
+      if (current.record.kind === "release" && (child?.execution !== execution || child.state !== "running")) throw new Error(`Run ${execution} is not this release's running child; not narrowing.`);
+      const run = await get(runPath(execution));
+      if (run?.record.state !== "narrowing") throw new Error(`Run ${execution} is ${run?.record.state ?? "missing"}; not narrowing.`);
+    },
+    // Canary or recovery: the baseline is back on the run's own connection and was read back equal. Idempotent: an
+    // interrupted close (run recorded, open run not yet cleared) is finished by calling it again.
+    async closeRun({ execution, connectionId, restoredBy, verified, restoreChecks = {} }) {
       if (verified !== true) throw new Error("A run closes only with verified restoration.");
       const run = await get(runPath(execution));
       if (!run) throw new Error(`No canary run record ${execution}.`);
-      const runRes = await firestore("PATCH", `${runPath(execution)}?${at(run)}`, { fields: encodeFields({ ...run.record, state: "restored-verified", restoredBy, restoredAt: now() }) });
-      if (!ok(runRes.status)) throw new Error(`Recording the restoration failed: ${describe(runRes)}`);
+      if (run.record.connectionId !== connectionId) throw new Error(`Run ${execution} narrowed connection ${run.record.connectionId}, not ${connectionId}; not closed.`);
+      if (run.record.state !== "restored-verified") {
+        const runRes = await firestore("PATCH", `${runPath(execution)}?${at(run)}`, { fields: encodeFields({ ...run.record, state: "restored-verified", restoredBy, restoreChecks, restoredAt: now() }) });
+        if (!ok(runRes.status)) throw new Error(`Recording the restoration failed: ${describe(runRes)}`);
+      }
       const current = await readLock();
       if (current?.record.openRun === execution) {
-        const { openRun, ...rest } = current.record;
+        const { openRun: _openRun, ...rest } = current.record;
         await update(current, rest, "Closing the open canary run");
       }
     },

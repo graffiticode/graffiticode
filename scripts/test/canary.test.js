@@ -477,7 +477,7 @@ const memoryRetryState = () => {
   const state = { value: null };
   return { state, load: async () => state.value, save: async v => { state.value = v; }, clear: async () => { state.value = null; } };
 };
-const run = async (w, over = {}, { retryState = null, runId = "t1", servingRevision = async lang => w.serving[lang], archiveDrafts = null, auditEvents = w.auditEvents, snapReads = w.snapReads, onBaseline = null, http = w.http } = {}) => runCanary({
+const run = async (w, over = {}, { retryState = null, runId = "t1", servingRevision = async lang => w.serving[lang], archiveDrafts = null, auditEvents = w.auditEvents, snapReads = w.snapReads, onBaseline = null, beforeNarrow = null, http = w.http } = {}) => runCanary({
   archiveDrafts,
   auditEvents,
   snapReads,
@@ -486,6 +486,7 @@ const run = async (w, over = {}, { retryState = null, runId = "t1", servingRevis
   sleep: async ms => { w.clock.slept.push(ms); w.clock.now += ms; },
   http,
   onBaseline,
+  beforeNarrow,
   idToken: w.idToken,
   accessToken: async () => "user-token",
   parse: async src => ({ src, code: src }),
@@ -554,6 +555,15 @@ test("#634: under chain admission, both narrowings follow the baseline and both 
   assert.equal(out.ok, true, JSON.stringify(out.results.filter(r => !r.ok)));
   assert.equal(events[0], "baseline");
   for (const name of [BASELINE_CHECK, END_EQUALS_START, ...RESTORE_CHECKS]) assert.equal(byName(out.results)[name], true, name);
+});
+
+test("#634: a narrowing the coordination guard refuses never reaches Policy, and the run fails", async () => {
+  const w = await world();
+  const { events, http } = tracing(w);
+  const out = await run(w, {}, { http, onBaseline: async () => {}, beforeNarrow: async () => { throw new Error("under another acquisition; not narrowing"); } });
+  assert.equal(out.ok, false);
+  assert.equal(events.filter(e => e === "narrow-or-restore").length, 1, "only the restore in finally, back to the baseline");
+  assert.equal(byName(out.results)[END_EQUALS_START], true);
 });
 
 test("#634: when the baseline cannot be persisted, nothing narrows and the run fails", async () => {

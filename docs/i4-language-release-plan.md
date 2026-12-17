@@ -215,6 +215,15 @@ canary's write access is granted for that database alone and never for `revision
   clearing the lock.
 - A failed completion blocks the lock: it refuses everything until cleared with a reason.
 - Contention is reported only when a re-read shows another owner; any other Firestore failure is an error.
+- Second review (2026-12-17):
+  - A run record names its connection and a digest of the acquisition it ran under. Closing or recovering it for
+    another connection is refused.
+  - Closing is idempotent, so an interrupted close is finished by closing again, without rewriting its evidence.
+  - Before each narrowing the canary confirms that its acquisition still holds the lock, unblocked, and that its run is
+    the lock's open run (and, for a child, the running child). Otherwise it doesn't narrow.
+  - A clear requires every execution that may still run under the lock (a canary's own, or an adopted, unfinished
+    child) to be confirmed stopped. An audit record `lock-clears/<id>`, without the token, is written before the
+    delete and updated with the outcome.
 
 **Canary** (`scripts/lib/canary-coordination.js`; `scripts/canary.js --coordinated`):
 - Scheduled or manual: takes the lock as `canary:<execution>`. If it is held, the run is **SKIPPED**: no checks, exit 0,
@@ -229,20 +238,28 @@ canary's write access is granted for that database alone and never for `revision
 - It prints one `canary-result {...}` line: execution, run id, mode, parent and reservation, verdict, every check, whether
   it narrowed, whether restoration was verified, and hashes of the start and end permissions.
 - A run that cannot verify restoration leaves its run open. A scheduled run also blocks the lock.
-  `scripts/canary.js --recover <execution>` restores the persisted baseline, reads it back, and closes the run; the lock is
-  then cleared with a reason.
+  `scripts/canary.js --recover <execution>` waits for that execution to have stopped and refuses any other connection. It
+  then restores the persisted baseline, reads it back, and closes the run (or finishes an interrupted close); the lock
+  is then cleared with a reason.
 
 **Deploy CLI** (`packages/deploy/src/completion.js`), active only with deploy.json `releaseCompletion { project, region,
 job }`:
 - A release must be staged (`--stage`), then promoted. `promote` takes the lock before traffic changes and keeps the token
   on the receipt (`releaseLock`).
-- `rollback` runs under the release's own lock in any state (a failed completion never prevents rolling back), or takes
-  the lock; someone else's lock refuses it.
+- `rollback` runs under the release's own lock in any state, so a failed completion never prevents rolling back:
+  - it revokes an unadopted child reservation;
+  - it waits for an adopted child to stop;
+  - it leaves an open run for recovery.
+
+  Otherwise it takes the lock; someone else's lock refuses it. It moves the receipt's earlier canary evidence to
+  `canaryHistory`. A rolled-back release whose lock was cleared takes a fresh lock in `complete`.
 - `complete <service> --release <id>`:
   - reserves the child and executes the job (`--async`) with the child variables;
   - waits for the execution and reads its single `canary-result` line from Cloud Logging;
-  - requires the execution to succeed, the verdict passed, every check passed, and the narrowing exercised with
-    restoration verified;
+  - requires the execution to succeed, the verdict passed, and every check passed, including each named required check:
+    baseline, both narrowings, both restores, and end equals start;
+  - requires the run record to name the result's connection, carry the release's acquisition digest, and record both
+    restores and end equals start as passed;
   - requires the start and end hashes to be equal, and equal to the hash of the baseline persisted in `canary-runs`;
   - requires the lock to record this execution as its passed child, with no open run;
   - then writes `canary { execution, runId, result, checks, permissionsStart, permissionsEnd, restoration }` to the receipt

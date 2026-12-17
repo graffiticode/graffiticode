@@ -11,10 +11,13 @@
 //      it with a reason (gc-deploy lock clear).
 // Without `releaseCompletion` nothing here runs and releases behave as before. `cloud` here is gcloud for
 // releaseCompletion's project and region (the canary job's), not the service's.
-import { createCoordination, releaseHolder, permissionsHash, LockHeldError } from "./release-lock.js";
+import { createCoordination, releaseHolder, permissionsHash, acquisitionDigest, activeExecutions, LockHeldError } from "./release-lock.js";
+import { REQUIRED_CHECKS, RESTORE_CHECKS, END_EQUALS_START } from "./canary-checks.js";
 import { requireValue } from "./config.js";
 
 export const RESULT_PREFIX = "canary-result ";
+/** @param {string} _line */
+const quiet = _line => {};
 const NAME = /^[a-z][a-z0-9-]{0,62}$/;
 
 export const completionConfigProblems = rc => {
@@ -30,7 +33,7 @@ export const completionConfigProblems = rc => {
 export const coordinationFor = (config, firestore) => createCoordination({ project: config.releaseCompletion.project, firestore });
 
 // promote: before traffic changes. Refuses if anyone holds the lock (held, stale or blocked).
-export async function takeReleaseLock({ coordination, config, receipt, save, log = line => void line }) {
+export async function takeReleaseLock({ coordination, config, receipt, save, log = quiet }) {
   const holder = releaseHolder(config.service, receipt.id);
   const { token, record } = await coordination.acquire({ holder, kind: "release", note: `promote ${receipt.revision ?? receipt.id}` });
   receipt.releaseLock = { holder, token, acquiredAt: record.acquiredAt };
@@ -39,20 +42,50 @@ export async function takeReleaseLock({ coordination, config, receipt, save, log
   return receipt;
 }
 
-// rollback: proceeds under the release's own lock in any state (held, stale or blocked: a failed completion must never
-// prevent rolling that release back); otherwise takes the lock afresh. Someone else's lock refuses.
-export async function lockForRollback({ coordination, config, receipt, save, log = line => void line }) {
+// Which of the executions that may still run under a lock record have finished (Cloud Run: completionTime set).
+export async function stoppedExecutions(record, { cloud }) {
+  const stopped = [];
+  for (const name of activeExecutions(record)) {
+    const described = await cloud(["run", "jobs", "executions", "describe", name]);
+    if (described?.status?.completionTime) stopped.push(name);
+  }
+  return stopped;
+}
+
+// A receipt's canary evidence belongs to the traffic it was checked against: a rollback moves it to canaryHistory.
+const retireCanaryEvidence = receipt => {
+  if (receipt.canary) receipt.canaryHistory = [...(receipt.canaryHistory ?? []), { ...receipt.canary, retiredBy: "rollback" }];
+  delete receipt.canary;
+  return receipt;
+};
+
+// rollback: under the release's own lock in any state (held, stale or blocked: a failed completion must never prevent
+// rolling that release back), but only once no child canary can run concurrently: an unadopted reservation is revoked,
+// and an adopted, unfinished child must have stopped. An open (unrestored) run is left as it is, for recovery. Otherwise
+// the lock is taken afresh; someone else's lock refuses. Either way the receipt's old canary evidence is retired.
+export async function lockForRollback({ coordination, config, receipt, save, cloud, log = quiet }) {
   const current = await coordination.readLock();
   if (current && receipt.releaseLock && current.record.token === receipt.releaseLock.token) {
-    log(`Rolling back under this release's own lock (${current.record.state}).`);
+    if (current.record.child?.state === "reserved") {
+      await coordination.revokeChild({ token: receipt.releaseLock.token });
+      log("Revoked this release's unadopted child canary reservation.");
+    }
+    const live = activeExecutions(current.record);
+    const stopped = live.length ? await stoppedExecutions(current.record, { cloud }) : [];
+    const running = live.filter(e => !stopped.includes(e));
+    requireValue(running.length === 0, `Child canary ${running.join(", ")} is still running under this release's lock; rollback waits for it to stop.`);
+    log(`Rolling back under this release's own lock (${current.record.state}${current.record.openRun ? `; run ${current.record.openRun} still needs recovery` : ""}).`);
+    retireCanaryEvidence(receipt);
+    await save(receipt);
     return receipt;
   }
   if (current) throw new LockHeldError(current.record);
+  retireCanaryEvidence(receipt);
   return takeReleaseLock({ coordination, config, receipt, save, log });
 }
 
 // The problems with a completed child canary, from its result line, its execution and the coordination records.
-export function completionProblems({ result, execution, executionSucceeded, holder, reservation, lock, run }) {
+export function completionProblems({ result, execution, executionSucceeded, holder, reservation, lockToken, lock, run }) {
   const p = [];
   if (!executionSucceeded) p.push(`execution ${execution} did not succeed`);
   if (!result) return [...p, `no canary-result line for ${execution}`];
@@ -62,6 +95,10 @@ export function completionProblems({ result, execution, executionSucceeded, hold
   const failed = (result.checks ?? []).filter(c => !c.ok).map(c => c.name);
   if (!result.checks?.length) p.push("no checks reported");
   if (failed.length) p.push(`failed checks: ${failed.join(", ")}`);
+  const passedChecks = new Set((result.checks ?? []).filter(c => c.ok).map(c => c.name));
+  const missing = REQUIRED_CHECKS.filter(n => !passedChecks.has(n));
+  if (missing.length) p.push(`required checks missing or failed: ${missing.join(", ")}`);
+  if (!result.connectionId) p.push("result names no connection");
   if (result.narrowed !== true) p.push("the run did not exercise the permission narrowing");
   if (result.restorationVerified !== true) p.push("restoration not verified by the run");
   if (!result.permissionsStart || result.permissionsStart !== result.permissionsEnd) p.push(`owner permissions at end (${result.permissionsEnd}) differ from start (${result.permissionsStart})`);
@@ -74,6 +111,11 @@ export function completionProblems({ result, execution, executionSucceeded, hold
   else {
     if (run.record.state !== "restored-verified") p.push(`run record state ${run.record.state}`);
     if (run.record.parent !== holder) p.push("run record names another parent");
+    if (!run.record.connectionId || run.record.connectionId !== result.connectionId) p.push(`run record narrowed connection ${run.record.connectionId ?? "(none)"}, result names ${result.connectionId ?? "(none)"}`);
+    if (!lockToken || run.record.acquisition !== acquisitionDigest(lockToken)) p.push("run record was not made under this release's acquisition");
+    const durable = run.record.restoreChecks ?? {};
+    const unrecorded = [...RESTORE_CHECKS, END_EQUALS_START].filter(n => durable[n] !== true);
+    if (unrecorded.length) p.push(`run record lacks passed restoration checks: ${unrecorded.join(", ")}`);
     let baseline = null;
     try { baseline = permissionsHash(JSON.parse(run.record.baseline)); } catch { p.push("run record baseline unreadable"); }
     if (baseline && baseline !== result.permissionsStart) p.push("persisted baseline differs from the reported start");
@@ -84,12 +126,17 @@ export function completionProblems({ result, execution, executionSucceeded, hold
 const succeeded = described => (described?.status?.conditions ?? []).some(c => c.type === "Completed" && c.status === "True");
 const finished = described => Boolean(described?.status?.completionTime);
 
-export async function completeRelease({ config, receipt, coordination, cloud, save, log = line => void line, sleep, now = () => Date.now(), pollMs = 15_000, timeoutMs = 25 * 60_000, logWaitMs = 3 * 60_000 }) {
+export async function completeRelease({ config, receipt, coordination, cloud, save, log = quiet, sleep, now = () => Date.now(), pollMs = 15_000, timeoutMs = 25 * 60_000, logWaitMs = 3 * 60_000 }) {
   const rc = requireValue(config.releaseCompletion, "deploy.json has no releaseCompletion; nothing to complete");
   requireValue(["released", "rolled-back"].includes(receipt.status), `Release ${receipt.id} is ${receipt.status}; only a released or rolled-back release is completed`);
   requireValue(receipt.canary?.result !== "passed", `Release ${receipt.id} is already complete (canary ${receipt.canary?.execution})`);
+  let current = await coordination.readLock();
+  // A rolled-back release whose own lock was cleared (after a failed completion) takes the lock afresh to complete.
+  if (receipt.status === "rolled-back" && !current && receipt.releaseLock?.token) {
+    await takeReleaseLock({ coordination, config, receipt, save, log });
+    current = await coordination.readLock();
+  }
   const lockRef = requireValue(receipt.releaseLock, `Release ${receipt.id} holds no release/canary lock (released before releaseCompletion?)`);
-  const current = await coordination.readLock();
   requireValue(current?.record.token === lockRef.token, `The release/canary lock is not held by ${lockRef.holder} under this release's acquisition`);
   requireValue(current.record.state === "held", `The release/canary lock is ${current.record.state} (${current.record.reason ?? ""}); clear it with a reason before completing again`);
   requireValue(!current.record.child, `This release already started child canary ${current.record.child?.execution ?? "(not adopted)"}; a second one is never started. Inspect it, then block or clear the lock.`);
@@ -147,6 +194,7 @@ export async function completeRelease({ config, receipt, coordination, cloud, sa
     executionSucceeded: succeeded(described),
     holder: lockRef.holder,
     reservation,
+    lockToken: lockRef.token,
     lock: await coordination.readLock(),
     run: await coordination.readRun(execution),
   });

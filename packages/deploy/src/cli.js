@@ -9,7 +9,7 @@ import { snapshot } from "./snapshot.js";
 import { run, streamOutput } from "./process.js";
 import { release, rollback, readReceipt, retireTags, staleTags, releaseCheck, approveReleased, promote, evidenceProblems } from "./release.js";
 import { createFirestoreRest, createRevisionClient, retainedTags } from "./revisions.js";
-import { coordinationFor, takeReleaseLock, lockForRollback, completeRelease } from "./completion.js";
+import { coordinationFor, takeReleaseLock, lockForRollback, completeRelease, stoppedExecutions } from "./completion.js";
 import { fetchProfile, profileAware, selectedProfile, validateProfile, writeProfile } from "./profile.js";
 
 // gcloud, scoped to a project (and, for Cloud Build and Cloud Run, its region).
@@ -88,12 +88,19 @@ Requires Node 22+, git, tar, gcloud, and an existing provisioned Cloud Run servi
       console.log(current ? JSON.stringify({ ...shown, stale: shown.state === "held" && Number(shown.expiresAt) <= Date.now() }, null, 2) : "The release/canary lock is free.");
       return;
     }
-    const cleared = await coordination.clear({ holder: options.holder, reason: options.reason });
-    const { token, ...shown } = cleared;
+    // Every execution that may still run under the lock must have finished; the shared audit record (lock-clears/<id>)
+    // is written before the delete. The local line is a convenience copy, appended before and after.
+    const current = await coordination.readLock();
+    requireValue(current, "The release/canary lock is not held.");
+    const jobCloud = gcloud({ project: target.releaseCompletion.project, region: target.releaseCompletion.region, root: target.root }).cloud;
+    const stopped = await stoppedExecutions(current.record, { cloud: jobCloud });
+    const by = String(await run("gcloud", ["config", "get-value", "account"])).trim() || null;
     const record = path.join(target.root, ".gc-deploy", "lock-clears.jsonl");
     await mkdir(path.dirname(record), { recursive: true });
-    await writeFile(record, `${JSON.stringify(shown)}\n`, { flag: "a", mode: 0o600 });
-    console.log(`Cleared the release/canary lock held by ${shown.holder} (${shown.state}): ${options.reason}\nRecorded in ${record}.`);
+    await writeFile(record, `${JSON.stringify({ holder: options.holder, reason: options.reason, stopped, outcome: "attempting", at: Date.now() })}\n`, { flag: "a", mode: 0o600 });
+    const cleared = await coordination.clear({ holder: options.holder, reason: options.reason, by, stopped });
+    await writeFile(record, `${JSON.stringify({ ...cleared, outcome: "cleared" })}\n`, { flag: "a", mode: 0o600 });
+    console.log(`Cleared the release/canary lock held by ${cleared.holder} (${cleared.state}): ${options.reason}\nAudit: lock-clears/${cleared.audit}${cleared.auditOutcomeRecorded ? "" : " (outcome update failed; the record says pending)"}; local copy ${record}.`);
     return;
   }
   if (options.command === "reconcile-image-tags") {
@@ -242,7 +249,7 @@ Requires Node 22+, git, tar, gcloud, and an existing provisioned Cloud Run servi
     }
     if (options.command === "rollback") {
       let receipt = await readReceipt(root, options.release);
-      if (completion) receipt = await lockForRollback({ coordination: completion.coordination, config, receipt, save, log: console.log });
+      if (completion) receipt = await lockForRollback({ coordination: completion.coordination, config, receipt, save, cloud: completion.cloud, log: console.log });
       await save(await rollback(context, receipt, { cloud, log: console.log, git, switchState, allowBelowBaseline: Boolean(options["below-baseline"]) }));
       console.log(`Restored the traffic preceding ${receipt.id}.`);
       return;

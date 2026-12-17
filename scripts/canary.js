@@ -344,12 +344,14 @@ if (coordinated || recover) {
   const coordination = createCoordination({ project, firestore: createFirestoreRest({ project, accessToken: async () => (await gcloud(["auth", "print-access-token"])).trim() }) });
   if (recover) {
     const perms = await ownerPermissions({ http, idToken, userToken: await accessToken(), policyUrl: config.policyUrl, consoleAccount: config.consoleAccount, connectionId });
-    const out = await recoverRun({ coordination, execution: recover, recoveredBy: execution, setPermissions: perms.setPermissions, readPermissions: perms.current });
+    // Recovery waits for the run's execution to have finished: a live run could narrow again.
+    const executionStopped = async name => Boolean(JSON.parse(await gcloud(["run", "jobs", "executions", "describe", name, `--region=${region}`, "--format=json"]))?.status?.completionTime);
+    const out = await recoverRun({ coordination, execution: recover, connectionId, recoveredBy: execution, executionStopped, setPermissions: perms.setPermissions, readPermissions: perms.current });
     console.log(out.alreadyRestored ? `canary run ${recover} was already restored and verified` : `canary run ${recover} recovered: owner permissions ${out.baseline} restored and read back; clear the lock with gc-deploy lock clear`);
     process.exit(0);
   }
   // A coordination failure is a failed run (the canary-failed alert matches it), never SKIPPED.
-  const verdict = await coordinatedRun({ coordination, execution, env: process.env, runId, run: ({ onBaseline }) => runOnce({ onBaseline }) })
+  const verdict = await coordinatedRun({ coordination, execution, connectionId, env: process.env, runId, run: ({ onBaseline, beforeNarrow }) => runOnce({ onBaseline, beforeNarrow }) })
     .then(r => r.verdict, e => { console.log(`canary FAILED (coordination: ${String(e?.message ?? e).slice(0, 300)})`); return "FAILED"; });
   process.exit(verdict === "FAILED" ? 1 : 0);
 }

@@ -133,6 +133,7 @@
 //
 // Returns one result per check; the caller decides how to report and exit.
 
+import { BASELINE_CHECK, END_EQUALS_START } from "../../packages/deploy/src/canary-checks.js";
 import { createHash, randomBytes } from "node:crypto";
 import { argsDigest as canonicalDigest } from "@graffiticode/broker";
 import { decodeChainId } from "@graffiticode/common/chain";
@@ -359,10 +360,8 @@ export const ownerPermissions = async ({ http, idToken, userToken, policyUrl, co
   };
   return { current, setPermissions };
 };
-export const BASELINE_CHECK = "owner permissions baseline recorded";
-export const END_EQUALS_START = "owner permissions at end equal start";
-export const RESTORE_CHECKS = ["denied final stage: permissions restored", "revocation probe: permissions restored"];
-export const runCanary = async ({ http: send, archiveDrafts = null, auditEvents = null, snapReads = null, idToken, accessToken, parse, config, servingRevision = null, retryState = null, onBaseline = null, runId = randomBytes(4).toString("hex"), log = () => {}, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), now = Date.now }) => {
+export { BASELINE_CHECK, END_EQUALS_START, RESTORE_CHECKS } from "../../packages/deploy/src/canary-checks.js";
+export const runCanary = async ({ http: send, archiveDrafts = null, auditEvents = null, snapReads = null, idToken, accessToken, parse, config, servingRevision = null, retryState = null, onBaseline = null, beforeNarrow = null, runId = randomBytes(4).toString("hex"), log = () => {}, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), now = Date.now }) => {
   const {
     apiUrl, policyUrl, brokerUrl, gatewayAccount, compilerAccount, consoleAccount, connectionId, revocationProbe = true,
     chainAdmission = false, afterCutover = false, languageUrl = null, reconcile = false, provider = null,
@@ -883,7 +882,11 @@ export const runCanary = async ({ http: send, archiveDrafts = null, auditEvents 
   // final stage and the revocation probe narrow them to `init` and back.
   const managing = async () => {
     const { current, setPermissions } = await ownerPermissions({ http, idToken, userToken, policyUrl, consoleAccount, connectionId });
-    const narrow = () => setPermissions([{ lang: "0176", fn: "init" }]);
+    // #634: each narrowing first confirms the run still owns its lease and open run (beforeNarrow throws otherwise).
+    const narrow = async () => {
+      if (beforeNarrow) await beforeNarrow();
+      await setPermissions([{ lang: "0176", fn: "init" }]);
+    };
     // Restore exactly what was there, and prove it.
     const restore = async (name, saved) => attempt(name, async () => {
       await setPermissions(saved);
