@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fakeFirestore } from "./fake-firestore.js";
 import { createCoordination, releaseHolder, canaryHolder, permissionsHash, acquisitionDigest, LockHeldError } from "../src/release-lock.js";
-import { takeReleaseLock, lockForRollback, completeRelease, completionProblems, completionConfigProblems, RESULT_PREFIX } from "../src/completion.js";
+import { takeReleaseLock, lockForRollback, finishRollback, resumeRollback, completeRelease, completionProblems, completionConfigProblems, RESULT_PREFIX } from "../src/completion.js";
 import { REQUIRED_CHECKS, RESTORE_CHECKS, END_EQUALS_START } from "../src/canary-checks.js";
 
 const config = { service: "l0179r", releaseCompletion: { project: "graffiticode", region: "us-central1", job: "canary" } };
@@ -188,6 +188,7 @@ test("review gap 5: rollback retires the old canary evidence; the rolled-back re
   assert.equal(rolled.canaryHistory.length, 1);
   assert.equal(rolled.canaryHistory[0].result, "passed");
   rolled.status = "rolled-back";
+  await finishRollback({ coordination: w.coordination, receipt: rolled });
   const again = await complete(w, rolled);
   assert.equal(again.canary.result, "passed");
   assert.equal(again.canary.execution, "canary-x2");
@@ -320,7 +321,6 @@ test("review 3: a held, frozen lease refuses narrowing because of the freeze its
 });
 
 test("review 3: a successful rollback lifts the freeze, and the rolled-back release then completes", async () => {
-  const { finishRollback } = await import("../src/completion.js");
   const w = world();
   const receipt = await promoted(w);
   const rolled = await lockForRollback({ coordination: w.coordination, config, receipt, save: w.save, cloud: w.cloud });
@@ -367,8 +367,64 @@ test("review 3: an unlock that did happen (lock gone) is recorded as found done"
 test("review 3: resuming an unlock refuses a lock that does not record this passed child", async () => {
   const w = world();
   const receipt = await promoted(w);
-  const forged = { ...receipt, canary: { result: "passed", execution: "canary-x1" } };
+  const forged = { ...receipt, canary: { result: "passed", execution: "canary-x1", epoch: 0 } };
   await assert.rejects(complete(w, forged), /does not record canary-x1 as this release's passed child/);
   assert.equal((await w.coordination.readLock()).record.state, "held");
   assert.equal(w.calls.filter(a => a[2] === "execute").length, 0);
+});
+
+// Review 4, gap 1: a fresh rollback lock is frozen from its creation.
+test("review 4: rollback's fresh lock is created frozen; completion cannot reserve or release it before the traffic change", async () => {
+  const w = world();
+  const done = await complete(w, await promoted(w));
+  const rolled = await lockForRollback({ coordination: w.coordination, config, receipt: done, save: w.save, cloud: w.cloud });
+  const lock = (await w.coordination.readLock()).record;
+  assert.ok(lock.rollback?.fresh, "frozen in the same create");
+  // The receipt still says released (traffic not yet changed): completing it now is refused, and runs nothing.
+  assert.equal(rolled.status, "released");
+  await assert.rejects(complete(w, rolled), /rolling back; complete it after the rollback has finished/);
+  await assert.rejects(w.coordination.reserveChild({ token: rolled.releaseLock.token }), /rolling back/);
+  await assert.rejects(w.coordination.release({ token: rolled.releaseLock.token }), /rolling back/);
+  assert.equal(w.calls.filter(a => a[2] === "execute").length, 1, "only the original release's canary");
+  assert.equal((await w.coordination.readLock()).record.token, rolled.releaseLock.token);
+});
+
+// Review 4, gap 2: completion evidence from before a rollback never unlocks.
+test("review 4: a saved passed receipt from before the rollback cannot release the frozen lease, nor unlock after the unfreeze", async () => {
+  const w = world();
+  const receipt = await promoted(w);
+  w.inject((method, path) => (method === "DELETE" && path.endsWith("/locks/release-canary") ? { status: 503, json: null } : null));
+  await assert.rejects(complete(w, receipt), /releasing the lock failed/);
+  w.inject(null);
+  const stale = structuredClone(w.saved.at(-1)); // passed at epoch 0, unlock unfinished
+  assert.equal(stale.canary.epoch, 0);
+  const rolled = await lockForRollback({ coordination: w.coordination, config, receipt: structuredClone(stale), save: w.save, cloud: w.cloud });
+  assert.equal((await w.coordination.readLock()).record.epoch, 1);
+  await assert.rejects(complete(w, structuredClone(stale)), /rolling back; its earlier canary does not unlock/);
+  await assert.rejects(w.coordination.release({ token: stale.releaseLock.token, epoch: 0 }), /rolling back/);
+  rolled.status = "rolled-back";
+  await finishRollback({ coordination: w.coordination, receipt: rolled });
+  await assert.rejects(complete(w, structuredClone(stale)), /from lease epoch 0, not the current epoch 1/);
+  await assert.rejects(w.coordination.release({ token: stale.releaseLock.token, epoch: 0 }), /epoch 0 does not unlock epoch 1/);
+  assert.ok(await w.coordination.readLock(), "the lease survives the stale evidence");
+  // The rolled-back release completes with a new canary under the current epoch.
+  const again = await complete(w, rolled);
+  assert.deepEqual([again.canary.result, again.canary.epoch, again.canary.execution], ["passed", 1, "canary-x2"]);
+  assert.equal(await w.coordination.readLock(), null);
+});
+
+// Review 4, gap 3: a failed unfreeze is retried through rollback, which verifies traffic and changes none.
+test("review 4: a failed unfreeze is resumed by verifying the live traffic, without changing it", async () => {
+  const w = world();
+  const receipt = { ...(await promoted(w)), previousTraffic: { "l0179r-old": 100 } };
+  const rolled = await lockForRollback({ coordination: w.coordination, config, receipt, save: w.save, cloud: w.cloud });
+  rolled.status = "rolled-back"; // traffic changed; endRollback then failed
+  await assert.rejects(complete(w, rolled), /rolling back/);
+  await assert.rejects(resumeRollback({ coordination: w.coordination, receipt: rolled, liveTraffic: async () => ({ "l0179r-new": 100 }) }), /is not the restored traffic \{"l0179r-old":100\}; not lifting/);
+  assert.ok((await w.coordination.readLock()).record.rollback);
+  await resumeRollback({ coordination: w.coordination, receipt: rolled, liveTraffic: async () => ({ "l0179r-old": 100 }) });
+  assert.equal((await w.coordination.readLock()).record.rollback, undefined);
+  await assert.rejects(resumeRollback({ coordination: w.coordination, receipt: { ...rolled, status: "released" }, liveTraffic: async () => ({}) }), /not rolled back/);
+  const done = await complete(w, rolled);
+  assert.equal(done.canary.result, "passed");
 });

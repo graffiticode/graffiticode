@@ -256,6 +256,15 @@ job }`:
   same write. Only the executions the frozen record names are then checked; the freeze is lifted after the traffic
   change succeeds (third review, 2026-12-17).
 
+  Fourth review (2026-12-17):
+  - A rollback that has to take a fresh lock creates it already frozen, in the same conditional create.
+  - Every lease has an epoch. Each freeze advances it, and a child reservation and the receipt's passed canary record the
+    epoch they were made under. A frozen lease is never released. An unlock must name the current epoch, so completion
+    evidence from before a rollback never unlocks, during or after the freeze. Lifting the freeze retires the earlier
+    epoch's child.
+  - If the traffic change succeeded but lifting the freeze failed, `rollback` again on the rolled-back receipt changes no
+    traffic: it lifts the freeze only once the live traffic equals the receipt's restored traffic.
+
   Otherwise it takes the lock; someone else's lock refuses it. It moves the receipt's earlier canary evidence to
   `canaryHistory`. A rolled-back release whose lock was cleared takes a fresh lock in `complete`.
 - `complete <service> --release <id>`:

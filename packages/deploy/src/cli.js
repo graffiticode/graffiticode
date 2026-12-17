@@ -7,9 +7,9 @@ import { planImageTags, applyImageTags } from "./image-tags.js";
 import { createGit } from "./git.js";
 import { snapshot } from "./snapshot.js";
 import { run, streamOutput } from "./process.js";
-import { release, rollback, readReceipt, retireTags, staleTags, releaseCheck, approveReleased, promote, evidenceProblems } from "./release.js";
+import { release, rollback, readReceipt, retireTags, staleTags, releaseCheck, approveReleased, promote, evidenceProblems, traffic } from "./release.js";
 import { createFirestoreRest, createRevisionClient, retainedTags } from "./revisions.js";
-import { coordinationFor, takeReleaseLock, lockForRollback, finishRollback, completeRelease, stoppedExecutions } from "./completion.js";
+import { coordinationFor, takeReleaseLock, lockForRollback, finishRollback, resumeRollback, completeRelease, stoppedExecutions } from "./completion.js";
 import { fetchProfile, profileAware, selectedProfile, validateProfile, writeProfile } from "./profile.js";
 
 // gcloud, scoped to a project (and, for Cloud Build and Cloud Run, its region).
@@ -249,6 +249,11 @@ Requires Node 22+, git, tar, gcloud, and an existing provisioned Cloud Run servi
     }
     if (options.command === "rollback") {
       let receipt = await readReceipt(root, options.release);
+      // Already rolled back (the unfreeze failed after the traffic change): verify the live traffic and lift the freeze.
+      if (completion && receipt.status === "rolled-back") {
+        await resumeRollback({ coordination: completion.coordination, receipt, liveTraffic: async () => traffic(await cloud(["run", "services", "describe", config.service])), log: console.log });
+        return;
+      }
       if (completion) receipt = await lockForRollback({ coordination: completion.coordination, config, receipt, save, cloud: completion.cloud, log: console.log });
       const rolledBack = await rollback(context, receipt, { cloud, log: console.log, git, switchState, allowBelowBaseline: Boolean(options["below-baseline"]) });
       await save(rolledBack);

@@ -116,12 +116,15 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
     readLock,
     readRun: execution => get(runPath(execution)),
     // -> { token, record }. Refuses (LockHeldError) whenever the document exists: held, stale or blocked.
-    async acquire({ holder, kind, ttlMs = TTL_MS[kind], note }) {
+    // A rollback's fresh acquisition is created frozen (`frozen`), in the same conditional create: nothing can complete
+    // under it before the traffic change. Every lease starts at epoch 0; each freeze advances it (see freezeForRollback).
+    async acquire({ holder, kind, ttlMs = TTL_MS[kind], note, frozen = false }) {
       if (!KINDS.includes(kind)) throw new Error(`Unknown lock kind ${kind}`);
       if (!holder || !holder.startsWith(`${kind}:`)) throw new Error(`Lock holder ${holder} does not name a ${kind}`);
       const current = await readLock();
       if (current) throw new LockHeldError(current.record, now());
-      const record = { holder, kind, token: token(), state: "held", acquiredAt: now(), expiresAt: now() + ttlMs, ...(note ? { note } : {}) };
+      if (frozen && kind !== "release") throw new Error("Only a release lock is taken frozen for rollback.");
+      const record = { holder, kind, token: token(), state: "held", epoch: 0, acquiredAt: now(), expiresAt: now() + ttlMs, ...(note ? { note } : {}), ...(frozen ? { rollback: { frozenAt: now(), fresh: true } } : {}) };
       const res = await firestore("PATCH", `${lockPath}?currentDocument.exists=false`, { fields: encodeFields(record) });
       if (!ok(res.status)) await failed(res, "Taking the release/canary lock", record.token);
       return { token: record.token, record };
@@ -131,9 +134,13 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
       const current = await readLock();
       return Boolean(current && current.record.token === lockToken && current.record.state === "held");
     },
-    async release({ token: lockToken }) {
+    // `epoch`, when given, is the lease epoch the caller's completion evidence was made under: evidence from before a
+    // rollback (an older epoch) never unlocks. A frozen lease is never released here (only cleared, with a reason).
+    async release({ token: lockToken, epoch }) {
       const current = await owned(lockToken);
       if (current.record.state !== "held") throw new LockHeldError(current.record, now());
+      if (current.record.rollback) throw new Error("The release is rolling back; its lock is not released until the rollback has finished.");
+      if (epoch !== undefined && (current.record.epoch ?? 0) !== epoch) throw new Error(`Completion evidence from lease epoch ${epoch} does not unlock epoch ${current.record.epoch ?? 0} (a rollback came between).`);
       if (current.record.openRun) throw new Error(`Canary run ${current.record.openRun} has not verified its permissions restored; recover it first.`);
       const res = await firestore("DELETE", `${lockPath}?${at(current)}`);
       if (!ok(res.status)) await failed(res, "Releasing the release/canary lock", lockToken);
@@ -175,7 +182,7 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
       if (current.record.rollback) throw new Error("This release is rolling back; no child canary is reserved under its lease.");
       if (current.record.child) throw new Error(`This release already reserved child canary ${current.record.child.reservation} (${current.record.child.state}).`);
       const reservation = token();
-      await update(current, { ...current.record, child: { reservation, state: "reserved", reservedAt: now() } }, "Reserving the child canary");
+      await update(current, { ...current.record, child: { reservation, state: "reserved", epoch: current.record.epoch ?? 0, reservedAt: now() } }, "Reserving the child canary");
       return reservation;
     },
     // Canary started by a release: adopt the reservation, exactly once. -> the parent's lock token (for run records).
@@ -201,6 +208,7 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
         const child = current.record.child;
         const frozen = {
           ...current.record,
+          epoch: (current.record.epoch ?? 0) + 1,
           rollback: { frozenAt: now() },
           ...(child?.state === "reserved" ? { child: { ...child, state: "revoked", revokedAt: now() } } : {}),
         };
@@ -214,8 +222,8 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
     async endRollback({ token: lockToken }) {
       const current = await owned(lockToken);
       if (!current.record.rollback) return current.record;
-      const { rollback, ...rest } = current.record;
-      const record = { ...rest, rolledBack: { ...rollback, endedAt: now() } };
+      const { rollback, child, ...rest } = current.record;
+      const record = { ...rest, rolledBack: { ...rollback, endedAt: now() }, ...(child ? { retiredChildren: [...(rest.retiredChildren ?? []), { ...child, retiredBy: "rollback" }] } : {}) };
       await update(current, record, "Ending the rollback freeze");
       return record;
     },
