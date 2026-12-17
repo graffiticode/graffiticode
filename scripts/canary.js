@@ -106,7 +106,11 @@
 import { readFile, writeFile, rm, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { VERIFY_UID } from "../verify/auth.js";
-import { runCanary, DEFAULT_THUMBNAIL_BUCKET } from "./lib/canary.js";
+import { randomBytes } from "node:crypto";
+import { runCanary, ownerPermissions, DEFAULT_THUMBNAIL_BUCKET } from "./lib/canary.js";
+import { coordinatedRun, recoverRun } from "./lib/canary-coordination.js";
+import { createCoordination } from "../packages/deploy/src/release-lock.js";
+import { createFirestoreRest } from "../packages/deploy/src/revisions.js";
 import { createDraftArchiver } from "./lib/canary-archive.js";
 import { createCanaryEnv, loadDeployServices, languageRoute, runAppService, routedRevision, revisionEnv, domainServices, http } from "./lib/canary-env.js";
 
@@ -125,6 +129,21 @@ const thumbnailBucket = flag("--thumbnail-bucket") ?? DEFAULT_THUMBNAIL_BUCKET;
 const apiServiceName = flag("--api-service") ?? "api";
 const apiInvoker = flag("--api-invoker") ?? null;
 const canaryRunId = flag("--run-id") ?? null;
+// #634 (release completion): --coordinated takes part in the shared release/canary
+// lock (scripts/lib/canary-coordination.js); the execution is CLOUD_RUN_EXECUTION
+// (or --execution, run by hand). --recover <execution> puts back the owner
+// permissions a coordinated run persisted and never verified restored.
+const coordinated = args.includes("--coordinated");
+const recover = flag("--recover") ?? null;
+const execution = flag("--execution") ?? process.env.CLOUD_RUN_EXECUTION ?? null;
+if ((coordinated || recover) && !/^[a-z0-9-]{1,63}$/.test(execution ?? "")) {
+  console.error("--coordinated and --recover need the run's execution name (CLOUD_RUN_EXECUTION, or --execution <name>)");
+  process.exit(2);
+}
+if (recover !== null && !/^[a-z0-9-]{1,63}$/.test(recover)) {
+  console.error("--recover needs the execution name of the run to recover");
+  process.exit(2);
+}
 if (canaryRunId !== null && !/^[a-z0-9]{4,40}$/.test(canaryRunId)) {
   console.error("--run-id must be 4-40 lowercase letters and digits");
   process.exit(2);
@@ -319,6 +338,21 @@ if (process.env.LRN_SANDBOX_KEY && process.env.LRN_SANDBOX_SECRET) {
   const { default: LearnositySDK } = await import("learnosity-sdk-nodejs");
   archiveDrafts = createDraftArchiver({ sdk: new LearnositySDK(), key: process.env.LRN_SANDBOX_KEY, secret: process.env.LRN_SANDBOX_SECRET, domain: process.env.LRN_SANDBOX_DOMAIN || "l0176.graffiticode.org" });
 }
-const { ok, results } = await runCanary({ http, archiveDrafts, auditEvents, snapReads, idToken, accessToken, parse, config, servingRevision, retryState, ...(canaryRunId ? { runId: canaryRunId } : {}), log: line => console.log(`  ${line}`) });
+const runId = canaryRunId ?? randomBytes(4).toString("hex");
+const runOnce = extra => runCanary({ http, archiveDrafts, auditEvents, snapReads, idToken, accessToken, parse, config, servingRevision, retryState, runId, log: line => console.log(`  ${line}`), ...extra });
+if (coordinated || recover) {
+  const coordination = createCoordination({ project, firestore: createFirestoreRest({ project, accessToken: async () => (await gcloud(["auth", "print-access-token"])).trim() }) });
+  if (recover) {
+    const perms = await ownerPermissions({ http, idToken, userToken: await accessToken(), policyUrl: config.policyUrl, consoleAccount: config.consoleAccount, connectionId });
+    const out = await recoverRun({ coordination, execution: recover, recoveredBy: execution, setPermissions: perms.setPermissions, readPermissions: perms.current });
+    console.log(out.alreadyRestored ? `canary run ${recover} was already restored and verified` : `canary run ${recover} recovered: owner permissions ${out.baseline} restored and read back; clear the lock with gc-deploy lock clear`);
+    process.exit(0);
+  }
+  // A coordination failure is a failed run (the canary-failed alert matches it), never SKIPPED.
+  const verdict = await coordinatedRun({ coordination, execution, env: process.env, runId, run: ({ onBaseline }) => runOnce({ onBaseline }) })
+    .then(r => r.verdict, e => { console.log(`canary FAILED (coordination: ${String(e?.message ?? e).slice(0, 300)})`); return "FAILED"; });
+  process.exit(verdict === "FAILED" ? 1 : 0);
+}
+const { ok, results } = await runOnce({});
 console.log(ok ? `canary passed (${results.length} checks)` : `canary FAILED (${results.filter(r => !r.ok).length} of ${results.length} checks)`);
 process.exit(ok ? 0 : 1);

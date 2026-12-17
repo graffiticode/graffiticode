@@ -193,51 +193,73 @@ This replaces "the next scheduled canary passes" as the closing check after each
 - **Canaries remain paused** until that change and its execution are approved.
 - Closeouts already recorded as deferred and unpassed stay so. This section neither waives nor passes them.
 
-### Implementation (draft, 2026-12-17)
+### Implementation (draft, 2026-12-17; revised after owner review)
 
 What exists today: the scheduled canary is the Cloud Run job `canary` (`scripts/canary.js`, `scripts/lib/canary.js`),
 run by Cloud Scheduler every 6 h as `canary-run@`. Its "temporary permission changes" are not IAM changes: it narrows its
 own sandbox connection's owner permissions in Policy (`PUT /v1/connections/:id/owner-permissions`) twice per run, for the
-"denied final stage" check and the revocation probe, and restores them in `finally` blocks. Restoration is recorded only
-as two PASS/FAIL stdout lines, the run's result only as its last stdout line, and nothing ties a run to its Cloud Run
-execution. The deploy CLI's locks are local files, one per service.
+"denied final stage" check and the revocation probe, and restores them in `finally` blocks. Before this change,
+restoration was recorded only as two PASS/FAIL stdout lines, nothing tied a run to its Cloud Run execution, and the deploy
+CLI's locks were local files, one per service.
 
-The draft adds, in order:
+**Coordination records** (`packages/deploy/src/release-lock.js`). A separate Firestore database, `coordination`, so the
+canary's write access is granted for that database alone and never for `revisions` (compiler-admission records).
+- `locks/release-canary`: at most one holder, a release or a canary run. Every change is a conditional write.
+- Ownership is a fresh random token from each acquisition. Release, block, child reservation and run records all require
+  it, so an old process can never act on a newer lease with the same holder name.
+- Expiry is not completion. A lease past its expiry is stale: it still refuses everyone, and says it needs recovery.
+  Nothing takes it over; an operator clears it, with a reason, once it is stale or blocked.
+- A release reserves exactly one child canary (`reserveChild`), and exactly one execution adopts it (`adoptChild`).
+- `canary-runs/<execution>`: the owner-permission baseline, written before anything narrows, and marked on the lock as its
+  open run. Only verified restoration (by the run, or by recovery) closes it, and an open run prevents releasing or
+  clearing the lock.
+- A failed completion blocks the lock: it refuses everything until cleared with a reason.
+- Contention is reported only when a re-read shows another owner; any other Firestore failure is an error.
 
-1. **The shared lock** (`packages/deploy/src/release-lock.js`, tests in `test/release-lock.test.js`). One Firestore
-   document, `locks/release-canary` in the `revisions` database. Every change is a conditional write
-   (`currentDocument.exists=false` to create; `currentDocument.updateTime` to replace an expired lease, release, block or
-   clear), so two holders can never both hold it. Leases: 3 h for a release, 30 min for a canary. A release whose
-   completion fails leaves the lock `blocked`: it never expires and refuses every release and canary until an operator
-   clears it with a reason.
-2. **Canary result record and child mode** (`scripts/canary.js`):
-   - It prints one machine-readable `canary-result {...}` line with the Cloud Run execution (`CLOUD_RUN_EXECUTION`), its
-     run id, the verdict, every check's name and result, and a hash of the connection's owner permissions read at the
-     start and again at the end.
-   - It adds a final check, "owner permissions at end equal start", independent of the two `finally` restores.
-   - On start it takes the lock as `canary:<execution>`. With `CANARY_RELEASE_HOLDER` set (by a release), it instead
-     confirms the lock is held by that release and runs as its child.
-   - When the lock is held by anyone else it exits without running, logging `canary skipped: lock held by ...`.
-3. **`gc-deploy promote` takes the lock** as `release:<service>:<release id>` before changing traffic, and keeps it.
-   `rollback` takes it too.
-4. **`gc-deploy complete <service> --release <id>`** (new):
-   - it requires the receipt to be `released` and the lock to be held by that release;
-   - it executes the job (`gcloud run jobs execute canary --wait --update-env-vars CANARY_RELEASE_HOLDER=...`) and reads
-     that execution's `canary-result` line from Cloud Logging;
-   - it requires the verdict passed, both restore checks and the end-equals-start check passed, and the start and end
-     permission hashes equal;
-   - it then writes `canary: { execution, runId, result, checks, permissionsStart, permissionsEnd, completedAt }` to the
-     receipt and releases the lock;
-   - on any failure it records the failure on the receipt and blocks the lock.
-5. **`gc-deploy lock status | clear --holder <h> --reason <text>`**, for operators.
-6. **Monitoring**: count `canary skipped` lines and keep the 13-hour no-pass alert (a run skipped while a release holds
-   the lock does not pass, so long holds stay visible).
+**Canary** (`scripts/lib/canary-coordination.js`; `scripts/canary.js --coordinated`):
+- Scheduled or manual: takes the lock as `canary:<execution>`. If it is held, the run is **SKIPPED**: no checks, exit 0,
+  `canary SKIPPED (lock held by ...)`. Monitoring counts SKIPPED under its own result: it is not a pass, does not reset the
+  13-hour no-pass alert, and does not fire the failure alert. A coordination failure is `canary FAILED (coordination: ...)`,
+  exit 1, never SKIPPED.
+- A release's child (`CANARY_RELEASE_HOLDER`, `CANARY_CHILD_RESERVATION`): adopts the reservation and runs under the
+  release's lease, recording its outcome on it.
+- `runCanary` reads the baseline and persists it (`onBaseline`) before the first narrowing; if that fails, neither
+  narrowing check runs and the run fails. At the end it reads the permissions again: "owner permissions at end equal
+  start".
+- It prints one `canary-result {...}` line: execution, run id, mode, parent and reservation, verdict, every check, whether
+  it narrowed, whether restoration was verified, and hashes of the start and end permissions.
+- A run that cannot verify restoration leaves its run open. A scheduled run also blocks the lock.
+  `scripts/canary.js --recover <execution>` restores the persisted baseline, reads it back, and closes the run; the lock is
+  then cleared with a reason.
 
-Activation needs separate approvals, after review of the code:
-- `canary-run@` needs read and write access to the lock document (Firestore in the `revisions` database; an IAM grant
-  to be scoped and reviewed);
-- the canary image must be rebuilt and the job redeployed;
-- the scheduler is resumed only after a release-triggered run and a scheduled run have both been seen to take the lock.
+**Deploy CLI** (`packages/deploy/src/completion.js`), active only with deploy.json `releaseCompletion { project, region,
+job }`:
+- A release must be staged (`--stage`), then promoted. `promote` takes the lock before traffic changes and keeps the token
+  on the receipt (`releaseLock`).
+- `rollback` runs under the release's own lock in any state (a failed completion never prevents rolling back), or takes
+  the lock; someone else's lock refuses it.
+- `complete <service> --release <id>`:
+  - reserves the child and executes the job (`--async`) with the child variables;
+  - waits for the execution and reads its single `canary-result` line from Cloud Logging;
+  - requires the execution to succeed, the verdict passed, every check passed, and the narrowing exercised with
+    restoration verified;
+  - requires the start and end hashes to be equal, and equal to the hash of the baseline persisted in `canary-runs`;
+  - requires the lock to record this execution as its passed child, with no open run;
+  - then writes `canary { execution, runId, result, checks, permissionsStart, permissionsEnd, restoration }` to the receipt
+    and releases the lock.
+
+  Any failure records the problems on the receipt and blocks the lock. A second child for the same lease is never
+  started.
+- `lock status` (never prints the token) and `lock clear --holder <h> --reason <text>`. Clears are appended to
+  `.gc-deploy/lock-clears.jsonl`.
+
+Activation, each a separate owner approval after review:
+1. Create the `coordination` Firestore database.
+2. Grant `canary-run@` read/write on that database only (IAM condition on the database). Operators already have access.
+3. Rebuild the canary image; redeploy the job with `--coordinated` added to its arguments.
+4. Apply the monitoring change (the SKIPPED result).
+5. Add `releaseCompletion` to deploy.json's production environment.
+6. Resume the scheduler, after a release-triggered run and a scheduled run have both been seen to use the lock.
 
 ## Not in this plan
 

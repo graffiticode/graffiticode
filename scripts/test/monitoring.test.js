@@ -269,6 +269,13 @@ test("the canary alerts: a FAILED line, a failed execution, and no passing run i
   assert.equal(matches(runs.filter, failed), true);
   assert.equal(matches(runs.filter, passed), true);
   assert.equal(matches(runs.filter, line("  PASS token replay: first use: 200 succeeded")), false);
+  // #634: a SKIPPED run is counted under its own result, alerts nothing, and is never "passed".
+  const skipped = line("canary SKIPPED (lock held by release:l0180r:rmx1)");
+  assert.equal(matches(runs.filter, skipped), true);
+  assert.deepEqual(logAlerts.filter(a => matches(a.filter, skipped)).map(a => a.id), []);
+  const extract = text => text.match(new RegExp(JSON.parse(`"${runs.extractors.result.match(/^REGEXP_EXTRACT\(textPayload, "(.*)"\)$/)[1]}"`)))?.[1] ?? null;
+  assert.deepEqual([extract(skipped.textPayload), extract(passed.textPayload), extract(failed.textPayload)], ["SKIPPED", "passed", "FAILED"]);
+  assert.equal(matches(runs.filter, line("canary-result {\"verdict\":\"passed\"}")), false);
   // A failed execution: Cloud Run's own count, so a crash or timeout without a verdict line counts.
   const exec = desiredPolicy(alerts["canary-execution-failed"], "ch").conditions[0].conditionThreshold;
   assert.equal(exec.filter, "metric.type=\"run.googleapis.com/job/completed_execution_count\" AND resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"canary\" AND metric.labels.result=\"failed\"");

@@ -14,7 +14,7 @@ import {
 import {
   createBroker, buildOperations, createMemoryOnceStore, createMemoryReceiptStore, createMemorySecretStore, createMemoryActivityStore, BrokerRefused, localAuthorizer
 } from "@graffiticode/broker";
-import { runCanary, snapTask, signatureProblems, hasSignedRequest, savedItemReferences, providerChecks, signedPreviewRequest, keyFingerprint, learnosityMs } from "../lib/canary.js";
+import { runCanary, snapTask, signatureProblems, hasSignedRequest, savedItemReferences, providerChecks, signedPreviewRequest, keyFingerprint, learnosityMs, BASELINE_CHECK, END_EQUALS_START, RESTORE_CHECKS } from "../lib/canary.js";
 import { createDraftArchiver } from "../lib/canary-archive.js";
 
 const CANARY = "0xcanary";
@@ -477,14 +477,15 @@ const memoryRetryState = () => {
   const state = { value: null };
   return { state, load: async () => state.value, save: async v => { state.value = v; }, clear: async () => { state.value = null; } };
 };
-const run = async (w, over = {}, { retryState = null, runId = "t1", servingRevision = async lang => w.serving[lang], archiveDrafts = null, auditEvents = w.auditEvents, snapReads = w.snapReads } = {}) => runCanary({
+const run = async (w, over = {}, { retryState = null, runId = "t1", servingRevision = async lang => w.serving[lang], archiveDrafts = null, auditEvents = w.auditEvents, snapReads = w.snapReads, onBaseline = null, http = w.http } = {}) => runCanary({
   archiveDrafts,
   auditEvents,
   snapReads,
   // A clock the canary's waits advance, so nothing really sleeps.
   now: () => w.clock.now,
   sleep: async ms => { w.clock.slept.push(ms); w.clock.now += ms; },
-  http: w.http,
+  http,
+  onBaseline,
   idToken: w.idToken,
   accessToken: async () => "user-token",
   parse: async src => ({ src, code: src }),
@@ -517,6 +518,60 @@ test("restores owner permissions the canary connection already had, exactly", as
   const { ok, results } = await run(w);
   assert.equal(ok, true, JSON.stringify(results));
   assert.deepEqual((await w.connections.get(CONN)).ownerPermissions, initial);
+});
+
+// #634: the baseline is persisted before anything narrows, and checked again at the end.
+const tracing = w => {
+  const events = [];
+  const http = async request => {
+    if (request.method === "PUT" && /owner-permissions$/.test(request.url)) events.push("narrow-or-restore");
+    return w.http(request);
+  };
+  return { events, http };
+};
+
+test("#634: persists the owner-permission baseline before the first narrowing, and checks end equals start", async () => {
+  const initial = [{ lang: "0176", fn: "init" }, { lang: "0176", fn: "save-to-itembank" }];
+  const w = await world({ tweak: { initialPermissions: initial } });
+  const { events, http } = tracing(w);
+  const baselines = [];
+  const out = await run(w, {}, { http, onBaseline: async b => { events.push("baseline"); baselines.push(b); } });
+  assert.equal(out.ok, true, JSON.stringify(out.results.filter(r => !r.ok)));
+  assert.equal(events[0], "baseline");
+  assert.ok(events.filter(e => e === "narrow-or-restore").length >= 3);
+  assert.deepEqual(baselines, [initial]);
+  assert.equal(byName(out.results)[BASELINE_CHECK], true);
+  assert.equal(byName(out.results)[END_EQUALS_START], true);
+  assert.deepEqual(out.permissionsStart, initial);
+  assert.deepEqual(out.permissionsEnd, initial);
+  assert.equal(byName(out.results)[RESTORE_CHECKS[1]], true);
+});
+
+test("#634: under chain admission, both narrowings follow the baseline and both restores pass", async () => {
+  const w = await world({ tweak: { chain: true } });
+  const { events, http } = tracing(w);
+  const out = await run(w, { chainAdmission: true }, { http, onBaseline: async () => { events.push("baseline"); } });
+  assert.equal(out.ok, true, JSON.stringify(out.results.filter(r => !r.ok)));
+  assert.equal(events[0], "baseline");
+  for (const name of [BASELINE_CHECK, END_EQUALS_START, ...RESTORE_CHECKS]) assert.equal(byName(out.results)[name], true, name);
+});
+
+test("#634: when the baseline cannot be persisted, nothing narrows and the run fails", async () => {
+  const w = await world();
+  const { events, http } = tracing(w);
+  const out = await run(w, { chainAdmission: true }, { http, onBaseline: async () => { throw new Error("coordination write failed: 503"); } });
+  assert.equal(out.ok, false);
+  assert.deepEqual(events, []);
+  assert.equal(byName(out.results)[BASELINE_CHECK], false);
+  assert.equal(out.results.some(r => r.name.startsWith("revocation probe") || r.name.startsWith("denied final stage")), false);
+  assert.equal(out.permissionsStart, null);
+});
+
+test("#634: a restore that does not put the baseline back fails end equals start", async () => {
+  const w = await world({ tweak: { brokenRestore: true } });
+  const out = await run(w, {}, { onBaseline: async () => {} });
+  assert.equal(out.ok, false);
+  assert.equal(byName(out.results)[END_EQUALS_START], false);
 });
 
 test("fails the revocation probe against a Broker without live authorization", async () => {

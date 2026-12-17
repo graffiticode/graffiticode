@@ -1,107 +1,197 @@
-// The shared release/canary lock (docs/i4-language-release-plan.md, "Canary as part of release completion").
+// The shared release/canary lock and canary run records (docs/i4-language-release-plan.md, "Canary as part of release
+// completion"). They live in their own Firestore database, `coordination`, so the canary's write access can be granted
+// for that database alone (not for the revisions database, which holds compiler-admission records).
 //
-// One Firestore document, `locks/release-canary` in the `revisions` database, held by at most one release or one
-// canary execution at a time, across machines. A release holds it from promotion until its release-triggered canary
-// has passed and restoration has been verified (gc-deploy complete). A scheduled or manual canary takes it for its
-// own run; a canary started by a release runs as that release's child and takes nothing.
+//   locks/release-canary      at most one holder: a release (from promotion until `gc-deploy complete`) or a canary run
+//   canary-runs/<execution>   a canary run's owner-permission baseline, written BEFORE it narrows anything
 //
-// Every change is a conditional write, so two holders can never both believe they hold it:
-// - acquire creates the document only if it does not exist (currentDocument.exists=false), or replaces an expired
-//   `held` lock only if it is unchanged since it was read (currentDocument.updateTime);
-// - release, block and clear delete or update only the version that was read, and only for the named holder.
-// A lock whose release completion failed is `blocked`: it never expires, and nothing can take it until an operator
-// clears it with a reason (gc-deploy lock clear). That is how "the next release only after those checks pass" holds.
-import { decodeFields, encodeFields, REVISIONS_DATABASE } from "./revisions.js";
+// Rules (owner review 2026-12-17):
+// - Every change is a conditional write (create only if absent; update or delete only the version that was read).
+// - Ownership is a fresh random token returned by acquire; every ownership-sensitive operation must present it, so an old
+//   process can never act on a newer lease that happens to have the same holder name.
+// - Expiry is not completion. A lease past its expiry is still held; it reports itself stale and needs recovery. Nothing
+//   takes it over automatically.
+// - A release reserves exactly one child canary execution atomically (reserveChild); only the execution that adopts that
+//   reservation (adoptChild) runs as the child. A second reservation, or a second adoption, is refused.
+// - While a canary run has narrowed permissions that are not yet verified restored (lock.openRun is set), the lock cannot
+//   be released or cleared; only a recovery run that restores and verifies the persisted baseline closes it.
+// - A failed completion blocks the lock; it refuses everything until an operator clears it with a reason.
+// - Contention (LockHeldError) is reported only when a re-read shows a different owner. Any other Firestore failure is an
+//   Error, never mistaken for contention.
+import { createHash, randomBytes } from "node:crypto";
 
+// Firestore's REST value encoding for coordination records (maps included; the revisions encoder has none).
+const encode = value => {
+  if (value === null) return { nullValue: null };
+  if (Array.isArray(value)) return { arrayValue: { values: value.map(encode) } };
+  if (Number.isInteger(value)) return { integerValue: String(value) };
+  if (typeof value === "string") return { stringValue: value };
+  if (typeof value === "boolean") return { booleanValue: value };
+  if (typeof value === "object") return { mapValue: { fields: encodeFields(value) } };
+  throw new Error(`cannot store ${typeof value} in a coordination record`);
+};
+const decode = value => {
+  if ("stringValue" in value) return value.stringValue;
+  if ("integerValue" in value) return Number(value.integerValue);
+  if ("timestampValue" in value) return value.timestampValue;
+  if ("booleanValue" in value) return value.booleanValue;
+  if ("nullValue" in value) return null;
+  if ("arrayValue" in value) return (value.arrayValue.values ?? []).map(decode);
+  if ("mapValue" in value) return decodeFields(value.mapValue.fields);
+  throw new Error("unexpected value in a coordination record");
+};
+export const encodeFields = record => Object.fromEntries(Object.entries(record).filter(([, v]) => v !== undefined).map(([k, v]) => [k, encode(v)]));
+export const decodeFields = fields => Object.fromEntries(Object.entries(fields ?? {}).map(([k, v]) => [k, decode(v)]));
+
+export const COORDINATION_DATABASE = "coordination";
 export const LOCK_DOCUMENT = "locks/release-canary";
+export const RUNS_COLLECTION = "canary-runs";
 export const KINDS = ["release", "canary"];
 export const TTL_MS = { release: 3 * 60 * 60 * 1000, canary: 30 * 60 * 1000 };
 
 export class LockHeldError extends Error {
-  constructor(record) {
+  constructor(record, now = Date.now()) {
     super(record.state === "blocked"
       ? `The release/canary lock is blocked by ${record.holder} (${record.reason ?? "no reason recorded"}); an operator must clear it with a reason.`
-      : `The release/canary lock is held by ${record.holder} until ${new Date(record.expiresAt).toISOString()}.`);
+      : Number(record.expiresAt) <= now
+        ? `The release/canary lock held by ${record.holder} is stale (lease expired ${new Date(Number(record.expiresAt)).toISOString()} without completion); it needs recovery.`
+        : `The release/canary lock is held by ${record.holder} until ${new Date(Number(record.expiresAt)).toISOString()}.`);
     this.record = record;
   }
 }
+export class NotOwnerError extends Error {}
 
+// A short digest of owner permissions, as the canary reports them (canary-result) and completion compares them.
+export const permissionsHash = permissions => createHash("sha256").update(JSON.stringify(permissions ?? null)).digest("hex").slice(0, 16);
 export const releaseHolder = (service, releaseId) => `release:${service}:${releaseId}`;
 export const canaryHolder = execution => `canary:${execution}`;
-const lockPath = project => `projects/${project}/databases/${REVISIONS_DATABASE}/documents/${LOCK_DOCUMENT}`;
+const newToken = () => randomBytes(16).toString("hex");
 const ok = status => status >= 200 && status < 300;
-// A lost race: the document was created or changed (or deleted) after it was read.
-const RACE = ["ALREADY_EXISTS", "FAILED_PRECONDITION", "ABORTED", "NOT_FOUND"];
-const raced = res => res.status === 409 || res.status === 412 || RACE.includes(res.json?.error?.status);
+const describe = res => `${res.status}${res.json?.error?.status ? ` ${res.json.error.status}` : ""}`;
 
 // `firestore(method, resource, body)` -> { status, json }, as createFirestoreRest returns.
-export function createReleaseLock({ project, firestore, now = () => Date.now() }) {
-  const path = lockPath(project);
-  const read = async () => {
+export function createCoordination({ project, firestore, now = () => Date.now(), token = newToken }) {
+  const root = `projects/${project}/databases/${COORDINATION_DATABASE}/documents`;
+  const lockPath = `${root}/${LOCK_DOCUMENT}`;
+  const runPath = execution => `${root}/${RUNS_COLLECTION}/${encodeURIComponent(execution)}`;
+  const get = async path => {
     const res = await firestore("GET", path);
     if (res.status === 404) return null;
-    if (!ok(res.status)) throw new Error(`Reading the release/canary lock failed: ${res.status}`);
+    if (!ok(res.status)) throw new Error(`Reading ${path.slice(root.length + 1)} failed: ${describe(res)}`);
     return { record: decodeFields(res.json.fields), updateTime: res.json.updateTime };
   };
-  const write = (query, record) => firestore("PATCH", `${path}?${query}`, { fields: encodeFields(record) });
-  const expired = record => record.state === "held" && Number(record.expiresAt) <= now();
+  const readLock = () => get(lockPath);
+  const at = current => `currentDocument.updateTime=${encodeURIComponent(current.updateTime)}`;
+  // A conditional write that did not apply: contention only if the document now has another owner (or another version
+  // that is not ours); otherwise a plain failure.
+  const failed = async (res, what, ours) => {
+    if (res.status === 409 || res.status === 412 || ["ALREADY_EXISTS", "FAILED_PRECONDITION", "ABORTED"].includes(res.json?.error?.status)) {
+      const now_ = await readLock();
+      if (now_ && now_.record.token !== ours) throw new LockHeldError(now_.record, now());
+    }
+    throw new Error(`${what} failed: ${describe(res)}`);
+  };
+  const owned = async lockToken => {
+    const current = await readLock();
+    if (!current) throw new NotOwnerError("The release/canary lock is not held.");
+    if (current.record.token !== lockToken) throw new NotOwnerError(`The release/canary lock is held by ${current.record.holder} under another acquisition.`);
+    return current;
+  };
+  const update = async (current, record, what) => {
+    const res = await firestore("PATCH", `${lockPath}?${at(current)}`, { fields: encodeFields(record) });
+    if (!ok(res.status)) await failed(res, what, current.record.token);
+    return { record, updateTime: res.json.updateTime };
+  };
 
   return {
-    read,
-    // -> { record, updateTime }. Throws LockHeldError when someone else holds it (or it is blocked).
+    readLock,
+    readRun: execution => get(runPath(execution)),
+    // -> { token, record }. Refuses (LockHeldError) whenever the document exists: held, stale or blocked.
     async acquire({ holder, kind, ttlMs = TTL_MS[kind], note }) {
       if (!KINDS.includes(kind)) throw new Error(`Unknown lock kind ${kind}`);
       if (!holder || !holder.startsWith(`${kind}:`)) throw new Error(`Lock holder ${holder} does not name a ${kind}`);
-      const record = { holder, kind, state: "held", acquiredAt: now(), expiresAt: now() + ttlMs, ...(note ? { note } : {}) };
-      const current = await read();
-      if (!current) {
-        const res = await write("currentDocument.exists=false", record);
-        if (ok(res.status)) return { record, updateTime: res.json.updateTime };
-        if (raced(res)) throw new LockHeldError((await read())?.record ?? { holder: "(unknown)", state: "held", expiresAt: now() });
-        throw new Error(`Taking the release/canary lock failed: ${res.status}`);
-      }
-      if (!expired(current.record)) throw new LockHeldError(current.record);
-      // An expired lease is replaced only if nobody changed it since it was read; the takeover is recorded.
-      const takeover = { ...record, tookOverFrom: current.record.holder, tookOverExpiredAt: current.record.expiresAt };
-      const res = await write(`currentDocument.updateTime=${encodeURIComponent(current.updateTime)}`, takeover);
-      if (ok(res.status)) return { record: takeover, updateTime: res.json.updateTime };
-      if (raced(res)) throw new LockHeldError((await read())?.record ?? current.record);
-      throw new Error(`Taking the expired release/canary lock failed: ${res.status}`);
+      const current = await readLock();
+      if (current) throw new LockHeldError(current.record, now());
+      const record = { holder, kind, token: token(), state: "held", acquiredAt: now(), expiresAt: now() + ttlMs, ...(note ? { note } : {}) };
+      const res = await firestore("PATCH", `${lockPath}?currentDocument.exists=false`, { fields: encodeFields(record) });
+      if (!ok(res.status)) await failed(res, "Taking the release/canary lock", record.token);
+      return { token: record.token, record };
     },
-    // True only if `holder` holds it now (held, unexpired) — the check a child canary makes.
-    async heldBy(holder) {
-      const current = await read();
-      return Boolean(current && current.record.holder === holder && current.record.state === "held" && !expired(current.record));
+    // True only for the current acquisition, held and not blocked (stale counts: the holder may still finish).
+    async holds(lockToken) {
+      const current = await readLock();
+      return Boolean(current && current.record.token === lockToken && current.record.state === "held");
     },
-    // Releases the holder's lock. Refuses if someone else holds it or it is blocked.
-    async release({ holder }) {
-      const current = await read();
-      if (!current) throw new Error(`The release/canary lock is not held (expected ${holder}).`);
-      if (current.record.holder !== holder) throw new LockHeldError(current.record);
-      if (current.record.state !== "held") throw new LockHeldError(current.record);
-      const res = await firestore("DELETE", `${path}?currentDocument.updateTime=${encodeURIComponent(current.updateTime)}`);
-      if (!ok(res.status)) throw new Error(`Releasing the release/canary lock failed: ${res.status}`);
+    async release({ token: lockToken }) {
+      const current = await owned(lockToken);
+      if (current.record.state !== "held") throw new LockHeldError(current.record, now());
+      if (current.record.openRun) throw new Error(`Canary run ${current.record.openRun} has not verified its permissions restored; recover it first.`);
+      const res = await firestore("DELETE", `${lockPath}?${at(current)}`);
+      if (!ok(res.status)) await failed(res, "Releasing the release/canary lock", lockToken);
       return current.record;
     },
-    // Release completion failed: keep the lock, blocked, so no release or canary can start until it is cleared.
-    async block({ holder, reason }) {
-      const current = await read();
-      if (!current || current.record.holder !== holder) throw new Error(`Cannot block the release/canary lock: not held by ${holder}.`);
-      const record = { ...current.record, state: "blocked", reason, blockedAt: now() };
-      const res = await write(`currentDocument.updateTime=${encodeURIComponent(current.updateTime)}`, record);
-      if (!ok(res.status)) throw new Error(`Blocking the release/canary lock failed: ${res.status}`);
-      return record;
+    async block({ token: lockToken, reason }) {
+      const current = await owned(lockToken);
+      return (await update(current, { ...current.record, state: "blocked", reason, blockedAt: now() }, "Blocking the release/canary lock")).record;
     },
-    // Operator action after a failed completion has been resolved: removes the named holder's lock, with a reason.
-    // Returns the cleared record so the caller can record it.
+    // Operator: clear a blocked or stale lock, naming its holder, with a reason. Refused while a run is unrestored.
     async clear({ holder, reason }) {
       if (!reason) throw new Error("Clearing the release/canary lock needs a reason.");
-      const current = await read();
+      const current = await readLock();
       if (!current) throw new Error("The release/canary lock is not held.");
       if (current.record.holder !== holder) throw new Error(`The lock is held by ${current.record.holder}, not ${holder}.`);
-      const res = await firestore("DELETE", `${path}?currentDocument.updateTime=${encodeURIComponent(current.updateTime)}`);
-      if (!ok(res.status)) throw new Error(`Clearing the release/canary lock failed: ${res.status}`);
+      if (current.record.state === "held" && Number(current.record.expiresAt) > now()) throw new Error(`The lock held by ${holder} is live until ${new Date(Number(current.record.expiresAt)).toISOString()}; it can be cleared only once blocked or stale.`);
+      if (current.record.openRun) throw new Error(`Canary run ${current.record.openRun} has not verified its permissions restored; recover it first.`);
+      const res = await firestore("DELETE", `${lockPath}?${at(current)}`);
+      if (!ok(res.status)) throw new Error(`Clearing the release/canary lock failed: ${describe(res)}`);
       return { ...current.record, clearedAt: now(), clearReason: reason };
+    },
+    // Release: reserve the one child canary execution of this lease. -> reservation id.
+    async reserveChild({ token: lockToken }) {
+      const current = await owned(lockToken);
+      if (current.record.state !== "held") throw new LockHeldError(current.record, now());
+      if (current.record.kind !== "release") throw new Error("Only a release reserves a child canary.");
+      if (current.record.child) throw new Error(`This release already reserved child canary ${current.record.child.reservation} (${current.record.child.state}).`);
+      const reservation = token();
+      await update(current, { ...current.record, child: { reservation, state: "reserved", reservedAt: now() } }, "Reserving the child canary");
+      return reservation;
+    },
+    // Canary started by a release: adopt the reservation, exactly once. -> the parent's lock token (for run records).
+    async adoptChild({ holder, reservation, execution }) {
+      const current = await readLock();
+      if (!current || current.record.holder !== holder || current.record.state !== "held") throw new Error(`The lock is not held by ${holder}; nothing to adopt.`);
+      const child = current.record.child;
+      if (!child || child.reservation !== reservation) throw new Error("No matching child canary reservation.");
+      if (child.execution) throw new Error(`The child canary reservation was already adopted by ${child.execution}.`);
+      await update(current, { ...current.record, child: { ...child, execution, state: "running", adoptedAt: now() } }, "Adopting the child canary");
+      return current.record.token;
+    },
+    async finishChild({ reservation, execution, outcome, summary }) {
+      const current = await readLock();
+      const child = current?.record.child;
+      if (!child || child.reservation !== reservation || child.execution !== execution) throw new Error("This execution does not own the child canary reservation.");
+      await update(current, { ...current.record, child: { ...child, state: outcome, summary, finishedAt: now() } }, "Recording the child canary");
+    },
+    // Canary: persist the baseline BEFORE narrowing, and mark the lock's open run. Both must succeed, or nothing narrows.
+    async openRun({ token: lockToken, execution, baseline, parent }) {
+      const current = await owned(lockToken);
+      if (current.record.openRun && current.record.openRun !== execution) throw new Error(`Canary run ${current.record.openRun} is still open.`);
+      const runRes = await firestore("PATCH", `${runPath(execution)}?currentDocument.exists=false`, { fields: encodeFields({ execution, parent: parent ?? null, baseline: JSON.stringify(baseline), state: "narrowing", openedAt: now() }) });
+      if (!ok(runRes.status) && !(runRes.json?.error?.status === "ALREADY_EXISTS" && current.record.openRun === execution)) throw new Error(`Recording the canary baseline failed: ${describe(runRes)}`);
+      if (current.record.openRun !== execution) await update(current, { ...current.record, openRun: execution }, "Marking the open canary run");
+    },
+    // Canary or recovery: the baseline is back and was read back equal. Closes the run and the lock's open run.
+    async closeRun({ execution, restoredBy, verified }) {
+      if (verified !== true) throw new Error("A run closes only with verified restoration.");
+      const run = await get(runPath(execution));
+      if (!run) throw new Error(`No canary run record ${execution}.`);
+      const runRes = await firestore("PATCH", `${runPath(execution)}?${at(run)}`, { fields: encodeFields({ ...run.record, state: "restored-verified", restoredBy, restoredAt: now() }) });
+      if (!ok(runRes.status)) throw new Error(`Recording the restoration failed: ${describe(runRes)}`);
+      const current = await readLock();
+      if (current?.record.openRun === execution) {
+        const { openRun, ...rest } = current.record;
+        await update(current, rest, "Closing the open canary run");
+      }
     },
   };
 }

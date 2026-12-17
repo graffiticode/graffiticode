@@ -338,7 +338,31 @@ const hasSavedItem = value => {
 //   reservations(commandId) -> Policy's reservation records of the command
 //   itemCaptures(item)      -> Policy's item-captures record, or null
 //   object(bucket, name)    -> { generation, metadata } of the object, or null
-export const runCanary = async ({ http: send, archiveDrafts = null, auditEvents = null, snapReads = null, idToken, accessToken, parse, config, servingRevision = null, retryState = null, runId = randomBytes(4).toString("hex"), log = () => {}, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), now = Date.now }) => {
+// The canary's own owner permissions on its connection, through Policy's console
+// routes, as the console caller with the canary's user token. Shared by the run
+// (managing) and by recovery (scripts/canary.js --recover).
+export const ownerPermissions = async ({ http, idToken, userToken, policyUrl, consoleAccount, connectionId }) => {
+  const asConsole = {
+    "X-Serverless-Authorization": `Bearer ${await idToken(consoleAccount, policyUrl)}`,
+    "X-Caller-Identity": await idToken(consoleAccount, "urn:graffiticode:policy"),
+  };
+  const manage = (method, path, body) => http({ method, url: `${policyUrl}${path}`, headers: { ...asConsole, Authorization: userToken }, body });
+  const current = async () => {
+    const listed = await manage("GET", "/v1/connections");
+    const mine = Array.isArray(listed.json?.data) ? listed.json.data.find(c => c.connectionId === connectionId) : null;
+    if (!mine) throw new Error(`GET /v1/connections: ${listed.status}, ${connectionId} not listed`);
+    return mine.ownerPermissions ?? null;
+  };
+  const setPermissions = async permissions => {
+    const res = await manage("PUT", `/v1/connections/${encodeURIComponent(connectionId)}/owner-permissions`, { permissions });
+    if (res.status !== 200) throw new Error(`PUT owner-permissions: ${res.status} ${JSON.stringify(res.json?.error ?? null)}`);
+  };
+  return { current, setPermissions };
+};
+export const BASELINE_CHECK = "owner permissions baseline recorded";
+export const END_EQUALS_START = "owner permissions at end equal start";
+export const RESTORE_CHECKS = ["denied final stage: permissions restored", "revocation probe: permissions restored"];
+export const runCanary = async ({ http: send, archiveDrafts = null, auditEvents = null, snapReads = null, idToken, accessToken, parse, config, servingRevision = null, retryState = null, onBaseline = null, runId = randomBytes(4).toString("hex"), log = () => {}, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), now = Date.now }) => {
   const {
     apiUrl, policyUrl, brokerUrl, gatewayAccount, compilerAccount, consoleAccount, connectionId, revocationProbe = true,
     chainAdmission = false, afterCutover = false, languageUrl = null, reconcile = false, provider = null,
@@ -858,18 +882,7 @@ export const runCanary = async ({ http: send, archiveDrafts = null, auditEvents 
   // routes, as the console caller with the canary's user token. The denied
   // final stage and the revocation probe narrow them to `init` and back.
   const managing = async () => {
-    const asConsole = await asService(consoleAccount, policyUrl, "urn:graffiticode:policy");
-    const manage = (method, path, body) => http({ method, url: policy(path), headers: { ...asConsole, ...asUser }, body });
-    const current = async () => {
-      const listed = await manage("GET", "/v1/connections");
-      const mine = Array.isArray(listed.json?.data) ? listed.json.data.find(c => c.connectionId === connectionId) : null;
-      if (!mine) throw new Error(`GET /v1/connections: ${listed.status}, ${connectionId} not listed`);
-      return mine.ownerPermissions ?? null;
-    };
-    const setPermissions = async permissions => {
-      const res = await manage("PUT", `/v1/connections/${encodeURIComponent(connectionId)}/owner-permissions`, { permissions });
-      if (res.status !== 200) throw new Error(`PUT owner-permissions: ${res.status} ${JSON.stringify(res.json?.error ?? null)}`);
-    };
+    const { current, setPermissions } = await ownerPermissions({ http, idToken, userToken, policyUrl, consoleAccount, connectionId });
     const narrow = () => setPermissions([{ lang: "0176", fn: "init" }]);
     // Restore exactly what was there, and prove it.
     const restore = async (name, saved) => attempt(name, async () => {
@@ -880,9 +893,27 @@ export const runCanary = async ({ http: send, archiveDrafts = null, auditEvents 
     return { current, setPermissions, narrow, restore };
   };
 
+  // The owner-permission baseline (#634): read before anything narrows them, and
+  // persisted through `onBaseline` (the coordination run record) first. If it
+  // can't be read or persisted, nothing narrows: both narrowing checks are skipped
+  // and the run fails.
+  let permissionsStart = null;
+  let baselineRead = false;
+  let narrowingAllowed = true;
+  if (onBaseline && (chainAdmission || revocationProbe)) {
+    narrowingAllowed = false;
+    await attempt(BASELINE_CHECK, async () => {
+      const start = await (await managing()).current();
+      await onBaseline(start);
+      permissionsStart = start;
+      baselineRead = true;
+      narrowingAllowed = record(BASELINE_CHECK, true, `owner permissions ${JSON.stringify(start)} recorded before narrowing`);
+    });
+  }
+
   // W4, AT-03 live: the final stage is refused at admission, so the stage
   // before it, which only previews and is granted, never runs either.
-  if (chainAdmission) {
+  if (chainAdmission && narrowingAllowed) {
     // Set once the permissions have been read: only then is there anything to restore.
     let owner = null;
     let saved = null;
@@ -1040,7 +1071,7 @@ export const runCanary = async ({ http: send, archiveDrafts = null, auditEvents 
         `fresh token for the same operation answered ${second.status} ${second.json?.data?.status} replayed=${second.json?.data?.replayed}`);
     });
 
-    if (!revocationProbe) return;
+    if (!revocationProbe || !narrowingAllowed) return;
     const { current, setPermissions, narrow, restore } = await managing();
     const saved = await current();
     const op = "learnosity.write-items";
@@ -1106,6 +1137,16 @@ export const runCanary = async ({ http: send, archiveDrafts = null, auditEvents 
     if (command) await reconcileKey("reconcile: command", commandKey, "command write");
   }
 
+  // Independent of the two restores: the permissions now equal the baseline.
+  let permissionsEnd = null;
+  if (baselineRead) {
+    await attempt(END_EQUALS_START, async () => {
+      permissionsEnd = await (await managing()).current();
+      record(END_EQUALS_START, JSON.stringify(permissionsEnd) === JSON.stringify(permissionsStart),
+        `owner permissions ${JSON.stringify(permissionsEnd)}, at start ${JSON.stringify(permissionsStart)}`);
+    });
+  }
+
   // Cleanup, not a check: the drafts this run saved.
   let cleanup = { saved: saved.size, archived: 0, failed: 0, skipped: null };
   if (saved.size && archiveDrafts) {
@@ -1118,5 +1159,5 @@ export const runCanary = async ({ http: send, archiveDrafts = null, auditEvents 
     cleanup.skipped = "no Data API credential (LRN_SANDBOX_KEY, LRN_SANDBOX_SECRET)";
   }
   log(`drafts saved this run: ${cleanup.saved}; archived ${cleanup.archived}, not archived ${cleanup.failed}${cleanup.skipped ? ` (skipped: ${cleanup.skipped})` : ""}${cleanup.reason ? ` (${cleanup.reason})` : ""}${cleanup.failed || cleanup.skipped ? `: ${[...saved].join(" ")}` : ""}`);
-  return { ok: results.length > 0 && results.every(r => r.ok), results, cleanup };
+  return { ok: results.length > 0 && results.every(r => r.ok), results, cleanup, permissionsStart, permissionsEnd };
 };
