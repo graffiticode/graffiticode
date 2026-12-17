@@ -24,6 +24,10 @@ describe("URLs", () => {
     "http://example.org/x.json", "ftp://example.org/x", "https://user:pw@example.org/x", "https://example.org:8443/x",
     "https://localhost/x", "https://db.internal/x", "https://printer.local/x", "https://metadata.google.internal/x",
     "https://127.0.0.1/x", "https://2130706433/x", "https://0x7f.1/x", "https://[::1]/x", "https://169.254.169.254/latest",
+    // A trailing dot names the same host (DNS's absolute form), so it must not slip past the names above.
+    "https://metadata.google.internal./x", "https://METADATA.GOOGLE.INTERNAL./x", "https://metadata.google.internal../x",
+    "https://localhost./x", "https://db.internal./x", "https://printer.local./x", "https://a.localhost./x",
+    "https://169.254.169.254./latest",
   ];
   for (const u of bad) {
     it(`refuses ${u} before connecting`, () => expect(() => checkUrl(u)).toThrow(/cannot be fetched|is not a URL/));
@@ -32,6 +36,7 @@ describe("URLs", () => {
     expect(() => checkUrl("https://2130706433/x")).toThrow(/^fetch: "https:\/\/2130706433\/x" cannot be fetched/);
   });
   it("allows a public https URL", () => expect(checkUrl("https://example.org/data.json").hostname).toBe("example.org"));
+  it("allows a public host written with a trailing dot", () => expect(checkUrl("https://example.org./data.json").hostname).toBe("example.org."));
 });
 
 describe("requests (stub server)", () => {
