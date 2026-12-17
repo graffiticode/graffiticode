@@ -2,6 +2,7 @@ import { InvalidArgumentError, UnauthorizedError } from "@graffiticode/common/er
 import { isNonEmptyString } from "@graffiticode/common/utils";
 import { buildHttpHandler, sendSuccessResponse } from "@graffiticode/common/http";
 import { Router } from "express";
+import { verifyGoogleIdToken } from "./google-id-token.js";
 
 const buildCreate = ({ firebaseAuth, oauthService }) => buildHttpHandler(async (req, res) => {
   if (!req.auth) {
@@ -21,8 +22,9 @@ const buildCreate = ({ firebaseAuth, oauthService }) => buildHttpHandler(async (
   let email;
 
   if (isNonEmptyString(idToken)) {
-    // Verify the Google ID token
-    const decodedToken = await firebaseAuth.verifyIdToken(idToken);
+    // Verify the Google ID token, checking revocation (google-id-token.js): a revoked or otherwise refused token
+    // stops here, before any OAuth link or linked-email record is written.
+    const decodedToken = await verifyGoogleIdToken(firebaseAuth, idToken);
     providerId = decodedToken.uid;
     email = decodedToken.email || null;
   } else if (isNonEmptyString(rawEmail)) {

@@ -5,6 +5,7 @@ import { isNonEmptyString } from "@graffiticode/common/utils";
 import { Router } from "express";
 
 import { defaultInternalAuth } from "../middleware/internal-auth.js";
+import { verifyGoogleIdToken } from "./google-id-token.js";
 
 const buildApiKeyAuthenticate = ({ apiKeyService, authService }) => buildHttpHandler(async (req, res) => {
   const { token } = req.body;
@@ -99,13 +100,8 @@ const buildGoogleAuthenticate = ({ firebaseAuth, authService, oauthLinkStorer, l
     throw new InvalidArgumentError("must provide idToken");
   }
 
-  // Verify the Google ID token
-  let decodedToken;
-  try {
-    decodedToken = await firebaseAuth.verifyIdToken(idToken);
-  } catch (err) {
-    throw new UnauthenticatedError("Invalid Google ID token");
-  }
+  // Verify the Google ID token, checking revocation (google-id-token.js): token errors are 401, backend errors 500.
+  const decodedToken = await verifyGoogleIdToken(firebaseAuth, idToken);
 
   const sub = decodedToken.uid;
   const email = decodedToken.email;
