@@ -9,7 +9,7 @@ import { snapshot } from "./snapshot.js";
 import { run, streamOutput } from "./process.js";
 import { release, rollback, readReceipt, retireTags, staleTags, releaseCheck, approveReleased, promote, evidenceProblems } from "./release.js";
 import { createFirestoreRest, createRevisionClient, retainedTags } from "./revisions.js";
-import { coordinationFor, takeReleaseLock, lockForRollback, completeRelease, stoppedExecutions } from "./completion.js";
+import { coordinationFor, takeReleaseLock, lockForRollback, finishRollback, completeRelease, stoppedExecutions } from "./completion.js";
 import { fetchProfile, profileAware, selectedProfile, validateProfile, writeProfile } from "./profile.js";
 
 // gcloud, scoped to a project (and, for Cloud Build and Cloud Run, its region).
@@ -250,7 +250,10 @@ Requires Node 22+, git, tar, gcloud, and an existing provisioned Cloud Run servi
     if (options.command === "rollback") {
       let receipt = await readReceipt(root, options.release);
       if (completion) receipt = await lockForRollback({ coordination: completion.coordination, config, receipt, save, cloud: completion.cloud, log: console.log });
-      await save(await rollback(context, receipt, { cloud, log: console.log, git, switchState, allowBelowBaseline: Boolean(options["below-baseline"]) }));
+      const rolledBack = await rollback(context, receipt, { cloud, log: console.log, git, switchState, allowBelowBaseline: Boolean(options["below-baseline"]) });
+      await save(rolledBack);
+      // The traffic is restored: lift the freeze so the rolled-back release can be completed (or the lock cleared).
+      if (completion) await finishRollback({ coordination: completion.coordination, receipt: rolledBack });
       console.log(`Restored the traffic preceding ${receipt.id}.`);
       return;
     }

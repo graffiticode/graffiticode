@@ -172,6 +172,7 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
       const current = await owned(lockToken);
       if (current.record.state !== "held") throw new LockHeldError(current.record, now());
       if (current.record.kind !== "release") throw new Error("Only a release reserves a child canary.");
+      if (current.record.rollback) throw new Error("This release is rolling back; no child canary is reserved under its lease.");
       if (current.record.child) throw new Error(`This release already reserved child canary ${current.record.child.reservation} (${current.record.child.state}).`);
       const reservation = token();
       await update(current, { ...current.record, child: { reservation, state: "reserved", reservedAt: now() } }, "Reserving the child canary");
@@ -185,17 +186,38 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
       if (!child || child.reservation !== reservation) throw new Error("No matching child canary reservation.");
       if (child.execution) throw new Error(`The child canary reservation was already adopted by ${child.execution}.`);
       if (child.state !== "reserved") throw new Error(`The child canary reservation is ${child.state}.`);
+      if (current.record.rollback) throw new Error("The release is rolling back; the child canary reservation cannot be adopted.");
       await update(current, { ...current.record, child: { ...child, execution, state: "running", adoptedAt: now() } }, "Adopting the child canary");
       return current.record.token;
     },
-    // Release (rollback): revoke a reservation no execution has adopted, so none can adopt it later. -> the child, or null.
-    async revokeChild({ token: lockToken }) {
+    // Release (rollback): one conditional write that freezes the lease, so no child canary can be reserved, adopted,
+    // opened or narrowed under it any more, and revokes a reservation no execution has adopted. If any other write lands
+    // between the read and this write (an adoption, say), the write fails its precondition and the freeze is retried
+    // from a fresh read. -> the record as frozen: its child is exactly what may still run (see activeExecutions).
+    async freezeForRollback({ token: lockToken, attempts = 5 }) {
+      for (let i = 0; i < attempts; i += 1) {
+        const current = await owned(lockToken);
+        if (current.record.rollback) return current.record;
+        const child = current.record.child;
+        const frozen = {
+          ...current.record,
+          rollback: { frozenAt: now() },
+          ...(child?.state === "reserved" ? { child: { ...child, state: "revoked", revokedAt: now() } } : {}),
+        };
+        const res = await firestore("PATCH", `${lockPath}?${at(current)}`, { fields: encodeFields(frozen) });
+        if (ok(res.status)) return frozen;
+        if (!(res.status === 409 || res.status === 412 || ["FAILED_PRECONDITION", "ABORTED"].includes(res.json?.error?.status))) throw new Error(`Freezing the lock for rollback failed: ${describe(res)}`);
+      }
+      throw new Error(`Freezing the lock for rollback lost ${attempts} races; try again.`);
+    },
+    // Release (after a successful rollback): lift the freeze, so the rolled-back release can be completed. Only the owner.
+    async endRollback({ token: lockToken }) {
       const current = await owned(lockToken);
-      const child = current.record.child;
-      if (!child || child.state !== "reserved") return child ?? null;
-      const revoked = { ...child, state: "revoked", revokedAt: now() };
-      await update(current, { ...current.record, child: revoked }, "Revoking the child canary reservation");
-      return revoked;
+      if (!current.record.rollback) return current.record;
+      const { rollback, ...rest } = current.record;
+      const record = { ...rest, rolledBack: { ...rollback, endedAt: now() } };
+      await update(current, record, "Ending the rollback freeze");
+      return record;
     },
     async finishChild({ reservation, execution, outcome, summary }) {
       const current = await readLock();
@@ -207,6 +229,7 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
     async openRun({ token: lockToken, execution, connectionId, baseline, parent }) {
       if (!connectionId) throw new Error("A canary run record names its connection.");
       const current = await owned(lockToken);
+      if (current.record.rollback) throw new Error("The release is rolling back; nothing narrows under its lease.");
       if (current.record.openRun && current.record.openRun !== execution) throw new Error(`Canary run ${current.record.openRun} is still open.`);
       const runRes = await firestore("PATCH", `${runPath(execution)}?currentDocument.exists=false`, { fields: encodeFields({ execution, connectionId, acquisition: acquisitionDigest(lockToken), parent: parent ?? null, baseline: JSON.stringify(baseline), state: "narrowing", openedAt: now() }) });
       if (!ok(runRes.status) && !(runRes.json?.error?.status === "ALREADY_EXISTS" && current.record.openRun === execution)) throw new Error(`Recording the canary baseline failed: ${describe(runRes)}`);
@@ -217,6 +240,7 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
     async assertNarrowAllowed({ token: lockToken, execution }) {
       const current = await owned(lockToken);
       if (current.record.state !== "held") throw new Error(`The release/canary lock is ${current.record.state}; not narrowing.`);
+      if (current.record.rollback) throw new Error("The release is rolling back; not narrowing.");
       if (current.record.openRun !== execution) throw new Error(`Run ${execution} is not the lock's open run; not narrowing.`);
       const child = current.record.child;
       if (current.record.kind === "release" && (child?.execution !== execution || child.state !== "running")) throw new Error(`Run ${execution} is not this release's running child; not narrowing.`);

@@ -251,6 +251,11 @@ job }`:
   - it waits for an adopted child to stop;
   - it leaves an open run for recovery.
 
+  It first freezes the lease in one conditional write, retried from a fresh read if anything else changed the lock.
+  From then on no child can be reserved, adopted, opened or narrowed, and an unadopted reservation is revoked in that
+  same write. Only the executions the frozen record names are then checked; the freeze is lifted after the traffic
+  change succeeds (third review, 2026-12-17).
+
   Otherwise it takes the lock; someone else's lock refuses it. It moves the receipt's earlier canary evidence to
   `canaryHistory`. A rolled-back release whose lock was cleared takes a fresh lock in `complete`.
 - `complete <service> --release <id>`:
@@ -266,7 +271,9 @@ job }`:
     and releases the lock.
 
   Any failure records the problems on the receipt and blocks the lock. A second child for the same lease is never
-  started.
+  started. If "passed" is saved but the unlock fails, running `complete` again finishes the unlock: the lock must still
+  be this acquisition's and record that execution as its passed child with no open run. A lock already gone is recorded
+  as found done; no second canary runs.
 - `lock status` (never prints the token) and `lock clear --holder <h> --reason <text>`. Clears are appended to
   `.gc-deploy/lock-clears.jsonl`.
 

@@ -258,3 +258,117 @@ test("the CLI's complete and lock commands parse, and refuse misplaced options",
   assert.throws(() => parseArgs(["lock", "status", "api"]), /takes no service/);
   assert.throws(() => parseArgs(["promote", "api", "--release", "r1", "--evidence", "e", "--reason", "x"]), /only to lock clear/);
 });
+
+// Review 3, finding 1: rollback cannot overlap a child that adopts while rollback is deciding.
+test("review 3: an adoption landing between rollback's read and its freeze is seen; rollback waits for that child", async () => {
+  const w = world();
+  const receipt = await promoted(w);
+  const reservation = await w.coordination.reserveChild({ token: receipt.releaseLock.token });
+  let adopted = false;
+  // The rollback's coordination: the first freeze write is preceded by the child's adoption (another process).
+  const racing = createCoordination({
+    project: "graffiticode",
+    now: w.now,
+    firestore: async (method, resource, body) => {
+      if (method === "PATCH" && resource.includes("/locks/") && !adopted) {
+        adopted = true;
+        await w.coordination.adoptChild({ holder: receipt.releaseLock.holder, reservation, execution: "canary-late" });
+      }
+      return w.firestore(method, resource, body);
+    }
+  });
+  const cloud = async args => (args[2] === "executions" ? { status: {} } : w.cloud(args)); // canary-late is still running
+  await assert.rejects(lockForRollback({ coordination: racing, config, receipt, save: w.save, cloud }), /canary-late is still running/);
+  const lock = (await w.coordination.readLock()).record;
+  assert.deepEqual([lock.child.execution, lock.child.state, Boolean(lock.rollback)], ["canary-late", "running", true]);
+});
+
+test("review 3: after the freeze, no reservation, adoption, run or narrowing can start under the lease", async () => {
+  const w = world();
+  const receipt = await promoted(w);
+  const { token, holder } = receipt.releaseLock;
+  const reservation = await w.coordination.reserveChild({ token });
+  // A child adopted just before the freeze, that has not opened its run yet.
+  const r2 = await w.coordination.acquire({ holder: releaseHolder("l0180r", "x"), kind: "release" }).catch(e => e);
+  assert.ok(r2 instanceof LockHeldError);
+  const frozen = await w.coordination.freezeForRollback({ token });
+  assert.equal(frozen.child.state, "revoked", "the unadopted reservation is revoked in the same write");
+  await assert.rejects(w.coordination.adoptChild({ holder, reservation, execution: "canary-late" }), /revoked|rolling back/);
+  await assert.rejects(w.coordination.reserveChild({ token }), /rolling back|already reserved/);
+  // A lease frozen with a running child: that child can neither open a run nor narrow again.
+  const w2 = world({ running: true });
+  const rc2 = await promoted(w2);
+  await assert.rejects(complete(w2, rc2, { timeoutMs: 1 }), /did not finish/);
+  const t2 = rc2.releaseLock.token;
+  const lock2 = (await w2.coordination.readLock()).record;
+  // complete blocked it; the freeze still applies to a blocked lock (rollback under a blocked own lock).
+  await w2.coordination.freezeForRollback({ token: t2 });
+  await assert.rejects(w2.coordination.assertNarrowAllowed({ token: t2, execution: lock2.child.execution }), /blocked|rolling back/);
+  await assert.rejects(w2.coordination.openRun({ token: t2, execution: "canary-x9", connectionId: CONN, baseline: [] }), /rolling back/);
+});
+
+test("review 3: a held, frozen lease refuses narrowing because of the freeze itself", async () => {
+  const w = world();
+  const receipt = await promoted(w);
+  const { token, holder } = receipt.releaseLock;
+  const reservation = await w.coordination.reserveChild({ token });
+  const parent = await w.coordination.adoptChild({ holder, reservation, execution: "canary-c1" });
+  await w.coordination.openRun({ token: parent, execution: "canary-c1", connectionId: CONN, baseline: [] });
+  await w.coordination.assertNarrowAllowed({ token: parent, execution: "canary-c1" });
+  await w.coordination.freezeForRollback({ token });
+  await assert.rejects(w.coordination.assertNarrowAllowed({ token: parent, execution: "canary-c1" }), /rolling back; not narrowing/);
+});
+
+test("review 3: a successful rollback lifts the freeze, and the rolled-back release then completes", async () => {
+  const { finishRollback } = await import("../src/completion.js");
+  const w = world();
+  const receipt = await promoted(w);
+  const rolled = await lockForRollback({ coordination: w.coordination, config, receipt, save: w.save, cloud: w.cloud });
+  assert.ok((await w.coordination.readLock()).record.rollback);
+  await assert.rejects(w.coordination.reserveChild({ token: rolled.releaseLock.token }), /rolling back/);
+  rolled.status = "rolled-back";
+  await finishRollback({ coordination: w.coordination, receipt: rolled });
+  assert.equal((await w.coordination.readLock()).record.rollback, undefined);
+  const done = await complete(w, rolled);
+  assert.equal(done.canary.result, "passed");
+});
+
+// Review 3, finding 2: a failed unlock after "passed" is resumed, never re-run.
+test("review 3: a failed unlock is finished by completing again, without another canary", async () => {
+  const w = world();
+  const receipt = await promoted(w);
+  w.inject((method, path) => (method === "DELETE" && path.endsWith("/locks/release-canary") ? { status: 503, json: null } : null));
+  await assert.rejects(complete(w, receipt), /passed and is recorded on the receipt, but releasing the lock failed .*run complete again/);
+  w.inject(null);
+  const saved = w.saved.at(-1);
+  assert.equal(saved.canary.result, "passed");
+  assert.equal(saved.releaseLock.releasedAt, undefined);
+  assert.equal((await w.coordination.readLock()).record.state, "held", "the held lock is what blocked later releases");
+  const executes = w.calls.filter(a => a[2] === "execute").length;
+  const done = await complete(w, saved);
+  assert.equal(done.releaseLock.unlockResumed, true);
+  assert.ok(done.releaseLock.releasedAt);
+  assert.equal(w.calls.filter(a => a[2] === "execute").length, executes, "no second canary");
+  assert.equal(await w.coordination.readLock(), null);
+  await assert.rejects(complete(w, done), /already complete/);
+  await takeReleaseLock({ coordination: w.coordination, config: { ...config, service: "l0180r" }, receipt: { id: "rmx3" }, save: w.save });
+});
+
+test("review 3: an unlock that did happen (lock gone) is recorded as found done", async () => {
+  const w = world();
+  const receipt = await promoted(w);
+  const done = await complete(w, receipt);
+  const unsaved = { ...done, releaseLock: { ...done.releaseLock, releasedAt: undefined } };
+  const again = await complete(w, unsaved);
+  assert.equal(again.releaseLock.unlockFound, "lock already gone");
+  assert.equal(w.calls.filter(a => a[2] === "execute").length, 1);
+});
+
+test("review 3: resuming an unlock refuses a lock that does not record this passed child", async () => {
+  const w = world();
+  const receipt = await promoted(w);
+  const forged = { ...receipt, canary: { result: "passed", execution: "canary-x1" } };
+  await assert.rejects(complete(w, forged), /does not record canary-x1 as this release's passed child/);
+  assert.equal((await w.coordination.readLock()).record.state, "held");
+  assert.equal(w.calls.filter(a => a[2] === "execute").length, 0);
+});
