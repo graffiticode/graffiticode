@@ -193,6 +193,124 @@ This replaces "the next scheduled canary passes" as the closing check after each
 - **Canaries remain paused** until that change and its execution are approved.
 - Closeouts already recorded as deferred and unpassed stay so. This section neither waives nor passes them.
 
+### Implementation (draft, 2026-12-17; revised after owner review)
+
+What exists today: the scheduled canary is the Cloud Run job `canary` (`scripts/canary.js`, `scripts/lib/canary.js`),
+run by Cloud Scheduler every 6 h as `canary-run@`. Its "temporary permission changes" are not IAM changes: it narrows its
+own sandbox connection's owner permissions in Policy (`PUT /v1/connections/:id/owner-permissions`) twice per run, for the
+"denied final stage" check and the revocation probe, and restores them in `finally` blocks. Before this change,
+restoration was recorded only as two PASS/FAIL stdout lines, nothing tied a run to its Cloud Run execution, and the deploy
+CLI's locks were local files, one per service.
+
+**Coordination records** (`packages/deploy/src/release-lock.js`). A separate Firestore database, `coordination`, so the
+canary's write access is granted for that database alone and never for `revisions` (compiler-admission records).
+- `locks/release-canary`: at most one holder, a release or a canary run. Every change is a conditional write.
+- Ownership is a fresh random token from each acquisition. Release, block, child reservation and run records all require
+  it, so an old process can never act on a newer lease with the same holder name.
+- Expiry is not completion. A lease past its expiry is stale: it still refuses everyone, and says it needs recovery.
+  Nothing takes it over; an operator clears it, with a reason, once it is stale or blocked.
+- A release reserves exactly one child canary (`reserveChild`), and exactly one execution adopts it (`adoptChild`).
+- `canary-runs/<execution>`: the owner-permission baseline, written before anything narrows, and marked on the lock as its
+  open run. Only verified restoration (by the run, or by recovery) closes it, and an open run prevents releasing or
+  clearing the lock.
+- A failed completion blocks the lock: it refuses everything until cleared with a reason.
+- Contention is reported only when a re-read shows another owner; any other Firestore failure is an error.
+- Second review (2026-12-17):
+  - A run record names its connection and a digest of the acquisition it ran under. Closing or recovering it for
+    another connection is refused.
+  - Closing is idempotent, so an interrupted close is finished by closing again, without rewriting its evidence.
+  - Before each narrowing the canary confirms that its acquisition still holds the lock, unblocked, and that its run is
+    the lock's open run (and, for a child, the running child). Otherwise it doesn't narrow.
+  - A clear requires every execution that may still run under the lock (a canary's own, or an adopted, unfinished
+    child) to be confirmed stopped. An audit record `lock-clears/<id>`, without the token, is written before the
+    delete and updated with the outcome.
+
+**Canary** (`scripts/lib/canary-coordination.js`; `scripts/canary.js --coordinated`):
+- Scheduled or manual: takes the lock as `canary:<execution>`. If it is held, the run is **SKIPPED**: no checks, exit 0,
+  `canary SKIPPED (lock held by ...)`. Monitoring counts SKIPPED under its own result: it is not a pass, does not reset the
+  13-hour no-pass alert, and does not fire the failure alert. A coordination failure is `canary FAILED (coordination: ...)`,
+  exit 1, never SKIPPED.
+- A release's child (`CANARY_RELEASE_HOLDER`, `CANARY_CHILD_RESERVATION`): adopts the reservation and runs under the
+  release's lease, recording its outcome on it.
+- `runCanary` reads the baseline and persists it (`onBaseline`) before the first narrowing; if that fails, neither
+  narrowing check runs and the run fails. At the end it reads the permissions again: "owner permissions at end equal
+  start".
+- It prints one `canary-result {...}` line: execution, run id, mode, parent and reservation, verdict, every check, whether
+  it narrowed, whether restoration was verified, and hashes of the start and end permissions.
+- A run that cannot verify restoration leaves its run open. A scheduled run also blocks the lock.
+  `scripts/canary.js --recover <execution>` waits for that execution to have stopped and refuses any other connection. It
+  then restores the persisted baseline, reads it back, and closes the run (or finishes an interrupted close); the lock
+  is then cleared with a reason.
+
+**Deploy CLI** (`packages/deploy/src/completion.js`), active only with deploy.json `releaseCompletion { project, region,
+job }`:
+- A release must be staged (`--stage`), then promoted. `promote` takes the lock before traffic changes and keeps the token
+  on the receipt (`releaseLock`).
+- `rollback` runs under the release's own lock in any state, so a failed completion never prevents rolling back:
+  - it revokes an unadopted child reservation;
+  - it waits for an adopted child to stop;
+  - it leaves an open run for recovery.
+
+  It first freezes the lease in one conditional write, retried from a fresh read if anything else changed the lock.
+  From then on no child can be reserved, adopted, opened or narrowed, and an unadopted reservation is revoked in that
+  same write. Only the executions the frozen record names are then checked; the freeze is lifted after the traffic
+  change succeeds (third review, 2026-12-17).
+
+  Fourth review (2026-12-17):
+  - A rollback that has to take a fresh lock creates it already frozen, in the same conditional create.
+  - Every lease has an epoch. Each freeze advances it, and a child reservation and the receipt's passed canary record the
+    epoch they were made under. A frozen lease is never released. An unlock must name the current epoch, so completion
+    evidence from before a rollback never unlocks, during or after the freeze. Lifting the freeze retires the earlier
+    epoch's child.
+  - If the traffic change succeeded but lifting the freeze failed, `rollback` again on the rolled-back receipt changes no
+    traffic: it lifts the freeze only once the live traffic equals the receipt's restored traffic.
+
+  Fifth review (2026-12-17):
+  - Each freeze records its epoch and its durable intent (the release, and the traffic it restores) in the lock, before
+    any traffic changes; the receipt records the rollback's epoch. Lifting a freeze names that exact epoch, so an
+    older rollback's receipt never lifts a newer freeze or retires the child it waits on.
+  - A completion fences every write to the lease epoch it started under: reservation, receipt saves, block and unlock.
+    One superseded by a rollback stops without blocking the later epoch's lease or changing the receipt.
+  - A rollback whose receipt save failed after the traffic change is recovered by running `rollback` again. It checks
+    the live traffic against the lock's intent, at the receipt's rollback epoch, then records the receipt rolled back
+    and lifts the freeze. If the traffic has not changed yet, the rollback runs normally.
+
+  Sixth review (2026-12-17):
+  - A receipt from before coordination has no `releaseLock`. It passes the resume step, and rolls back under a fresh,
+    frozen lock.
+  - Resume checks the traffic before the rollback epoch. If the freeze succeeded but the receipt save before the
+    traffic change failed, retrying takes the normal path: it reuses the same freeze and saves its epoch.
+
+  Otherwise it takes the lock; someone else's lock refuses it. It moves the receipt's earlier canary evidence to
+  `canaryHistory`. A rolled-back release whose lock was cleared takes a fresh lock in `complete`.
+- `complete <service> --release <id>`:
+  - reserves the child and executes the job (`--async`) with the child variables;
+  - waits for the execution and reads its single `canary-result` line from Cloud Logging;
+  - requires the execution to succeed, the verdict passed, and every check passed, including each named required check:
+    baseline, both narrowings, both restores, and end equals start;
+  - requires the run record to name the result's connection, carry the release's acquisition digest, and record both
+    restores and end equals start as passed;
+  - requires the start and end hashes to be equal, and equal to the hash of the baseline persisted in `canary-runs`;
+  - requires the lock to record this execution as its passed child, with no open run;
+  - then writes `canary { execution, runId, result, checks, permissionsStart, permissionsEnd, restoration }` to the receipt
+    and releases the lock.
+
+  Any failure records the problems on the receipt and blocks the lock. A second child for the same lease is never
+  started. If "passed" is saved but the unlock fails, running `complete` again finishes the unlock: the lock must still
+  be this acquisition's and record that execution as its passed child with no open run. A lock already gone is recorded
+  as found done; no second canary runs.
+- `lock status` (never prints the token) and `lock clear --holder <h> --reason <text>`. Clears are appended to
+  `.gc-deploy/lock-clears.jsonl`.
+
+Activation, each a separate owner approval after review (commands: docs/protected-execution.md, "Scheduled canary",
+"Release completion"):
+1. Create the `coordination` Firestore database.
+2. Grant `canary-run@` read/write on that database only (IAM condition on the database). Operators already have access.
+3. Rebuild the canary image; redeploy the job with `--coordinated` added to its arguments.
+4. Apply the monitoring change (the SKIPPED result).
+5. Add `releaseCompletion` to deploy.json's production environment.
+6. Resume the scheduler, after a release-triggered run and a scheduled run have both been seen to use the lock.
+
 ## Not in this plan
 
 - Override writes, the tester account, connection setup, grants.

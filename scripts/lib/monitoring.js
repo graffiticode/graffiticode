@@ -169,15 +169,18 @@ export const metricSpecs = project => {
     },
     {
       // The scheduled canary's verdicts (P1 #2, B): its last line is "canary
-      // passed (N checks)" or "canary FAILED (n of N checks)". Plain text on
-      // the job's stdout, so the result comes from the text.
+      // passed (N checks)" or "canary FAILED (n of N checks)", or (#634) "canary
+      // SKIPPED (lock held by ...)" when a coordinated run found the release/canary
+      // lock held. Plain text on the job's stdout, so the result comes from the
+      // text. SKIPPED is its own result: never a pass (the no-pass alert counts
+      // only "passed"), never a failure.
       id: "canary_runs",
       labels: ["result"],
-      extractors: { result: "REGEXP_EXTRACT(textPayload, \"^canary (passed|FAILED) \")" },
+      extractors: { result: "REGEXP_EXTRACT(textPayload, \"^canary (passed|FAILED|SKIPPED) \")" },
       expected: true,
-      description: "The scheduled canary's runs, by result (passed or FAILED).",
+      description: "The scheduled canary's runs, by result (passed, FAILED, or SKIPPED while the release/canary lock was held).",
       base: CANARY_JOB(project),
-      match: "textPayload=~\"^canary (passed|FAILED) \"",
+      match: "textPayload=~\"^canary (passed|FAILED|SKIPPED) \"",
     },
     {
       id: "receipt_replays",

@@ -7,8 +7,9 @@ import { planImageTags, applyImageTags } from "./image-tags.js";
 import { createGit } from "./git.js";
 import { snapshot } from "./snapshot.js";
 import { run, streamOutput } from "./process.js";
-import { release, rollback, readReceipt, retireTags, staleTags, releaseCheck, approveReleased, promote, evidenceProblems } from "./release.js";
+import { release, rollback, readReceipt, retireTags, staleTags, releaseCheck, approveReleased, promote, evidenceProblems, traffic } from "./release.js";
 import { createFirestoreRest, createRevisionClient, retainedTags } from "./revisions.js";
+import { coordinationFor, takeReleaseLock, lockForRollback, finishRollback, resumeRollback, completeRelease, stoppedExecutions } from "./completion.js";
 import { fetchProfile, profileAware, selectedProfile, validateProfile, writeProfile } from "./profile.js";
 
 // gcloud, scoped to a project (and, for Cloud Build and Cloud Run, its region).
@@ -31,8 +32,9 @@ function gcloud({ project, region, root }) {
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   if (options.help) {
-    console.log(`gc-deploy [deploy|rollback|retire-tags|release-check|approve|promote] [service] [--env production] [--config deploy.json]
+    console.log(`gc-deploy [deploy|rollback|retire-tags|release-check|approve|promote|complete] [service] [--env production] [--config deploy.json]
 gc-deploy reconcile-image-tags [--env production] [--plan]
+gc-deploy lock status | lock clear --holder <holder> --reason <text> [--env production]
   --plan                 Preview locally; no cloud calls or mutations (retire-tags --plan
                          reads the service to list its stale tags, and reconcile-image-tags
                          --plan reads the project to list its changes; neither changes anything)
@@ -64,7 +66,41 @@ A service with a pinned profile (deploy.json "profile") fetches it from its Git
 host on every release and --plan, so both need access to that repository (SSH
 access for an SSH URL).
 
+With deploy.json releaseCompletion { project, region, job } (#634), a release is
+complete only after its release-triggered canary: release with --stage, then
+promote (which takes the shared release/canary lock and keeps it), then
+complete --release <id> (which runs the canary job as the release's one child,
+verifies its result and the restoration of its permission changes, records them
+on the receipt and releases the lock). A failed completion blocks the lock until
+lock clear, with a reason. rollback runs under the release's own lock, or takes it.
+
 Requires Node 22+, git, tar, gcloud, and an existing provisioned Cloud Run service.`);
+    return;
+  }
+  if (options.command === "lock") {
+    const target = await loadEnvironment(options);
+    requireValue(target.releaseCompletion, `Environment ${options.env} has no releaseCompletion; there is no shared lock`);
+    const coordination = coordinationFor({ releaseCompletion: target.releaseCompletion }, createFirestoreRest({ project: target.releaseCompletion.project, accessToken: async () => String(await run("gcloud", ["auth", "print-access-token"])).trim() }));
+    if (options.action === "status") {
+      const current = await coordination.readLock();
+      // The acquisition token is ownership: never printed.
+      const { token, ...shown } = current?.record ?? {};
+      console.log(current ? JSON.stringify({ ...shown, stale: shown.state === "held" && Number(shown.expiresAt) <= Date.now() }, null, 2) : "The release/canary lock is free.");
+      return;
+    }
+    // Every execution that may still run under the lock must have finished; the shared audit record (lock-clears/<id>)
+    // is written before the delete. The local line is a convenience copy, appended before and after.
+    const current = await coordination.readLock();
+    requireValue(current, "The release/canary lock is not held.");
+    const jobCloud = gcloud({ project: target.releaseCompletion.project, region: target.releaseCompletion.region, root: target.root }).cloud;
+    const stopped = await stoppedExecutions(current.record, { cloud: jobCloud });
+    const by = String(await run("gcloud", ["config", "get-value", "account"])).trim() || null;
+    const record = path.join(target.root, ".gc-deploy", "lock-clears.jsonl");
+    await mkdir(path.dirname(record), { recursive: true });
+    await writeFile(record, `${JSON.stringify({ holder: options.holder, reason: options.reason, stopped, outcome: "attempting", at: Date.now() })}\n`, { flag: "a", mode: 0o600 });
+    const cleared = await coordination.clear({ holder: options.holder, reason: options.reason, by, stopped });
+    await writeFile(record, `${JSON.stringify({ ...cleared, outcome: "cleared" })}\n`, { flag: "a", mode: 0o600 });
+    console.log(`Cleared the release/canary lock held by ${cleared.holder} (${cleared.state}): ${options.reason}\nAudit: lock-clears/${cleared.audit}${cleared.auditOutcomeRecorded ? "" : " (outcome update failed; the record says pending)"}; local copy ${record}.`);
     return;
   }
   if (options.command === "reconcile-image-tags") {
@@ -97,6 +133,15 @@ Requires Node 22+, git, tar, gcloud, and an existing provisioned Cloud Run servi
   // API as the operator.
   const firestore = createFirestoreRest({ project: config.project, accessToken: async () => String(await run("gcloud", ["auth", "print-access-token"])).trim() });
   const revisions = config.pinnable ? createRevisionClient(config, firestore) : undefined;
+  // #634: the shared release/canary lock (its own database) and the canary job's gcloud.
+  const completion = config.releaseCompletion
+    ? {
+        coordination: coordinationFor(config, createFirestoreRest({ project: config.releaseCompletion.project, accessToken: async () => String(await run("gcloud", ["auth", "print-access-token"])).trim() })),
+        cloud: gcloud({ project: config.releaseCompletion.project, region: config.releaseCompletion.region, root }).cloud,
+      }
+    : null;
+  requireValue(!completion || options.command !== "deploy" || options.stage || options.plan,
+    `${config.service} completes releases with a canary (releaseCompletion): release with --stage, then promote, then complete`);
   // Policy's and Broker's own report of the switch (GET /v1/protected-execution),
   // with the operator's identity for Cloud Run IAM. true means on.
   const switchState = async () => {
@@ -188,14 +233,33 @@ Requires Node 22+, git, tar, gcloud, and an existing provisioned Cloud Run servi
     }
     if (options.command === "promote") {
       const evidence = JSON.parse(await readFile(path.resolve(options.evidence), "utf8"));
-      const receipt = await promote(context, await readReceipt(root, options.release), evidence, { cloud, log: console.log, save, git, revisions });
+      let staged = await readReceipt(root, options.release);
+      // Taken before traffic changes, and kept until complete (or cleared): expiry is not completion.
+      if (completion) staged = await takeReleaseLock({ coordination: completion.coordination, config, receipt: staged, save, log: console.log });
+      const receipt = await promote(context, staged, evidence, { cloud, log: console.log, save, git, revisions });
       console.log(`Released ${receipt.revision}: ${receipt.url}\nReceipt: ${path.join(receiptDir, `${receipt.id}.json`)}\nRollback: npm run rollback -- ${context.service} --env ${context.environment} --release ${receipt.id}`);
+      if (completion) console.log(`Not complete until its canary passes: npm run deploy -- complete ${context.service} --env ${context.environment} --release ${receipt.id}`);
       if (receipt.tagRetirementError) process.exitCode = 1;
       return;
     }
+    if (options.command === "complete") {
+      const receipt = await completeRelease({ config, receipt: await readReceipt(root, options.release), coordination: completion?.coordination, cloud: completion?.cloud, save, log: console.log, sleep: ms => new Promise(resolve => setTimeout(resolve, ms)) });
+      console.log(`Complete: ${receipt.id}, canary ${receipt.canary.execution} passed; the release/canary lock is released.`);
+      return;
+    }
     if (options.command === "rollback") {
-      const receipt = await readReceipt(root, options.release);
-      await save(await rollback(context, receipt, { cloud, log: console.log, git, switchState, allowBelowBaseline: Boolean(options["below-baseline"]) }));
+      let receipt = await readReceipt(root, options.release);
+      // A rollback interrupted after its traffic change (unfreeze failed, or the receipt save after it): verify the live
+      // traffic against the lock's durable rollback intent, record the receipt, lift the freeze. Changes no traffic.
+      if (completion) {
+        const resumed = await resumeRollback({ coordination: completion.coordination, receipt, save, liveTraffic: async () => traffic(await cloud(["run", "services", "describe", config.service])), log: console.log });
+        if (resumed) return;
+      }
+      if (completion) receipt = await lockForRollback({ coordination: completion.coordination, config, receipt, save, cloud: completion.cloud, log: console.log });
+      const rolledBack = await rollback(context, receipt, { cloud, log: console.log, git, switchState, allowBelowBaseline: Boolean(options["below-baseline"]) });
+      await save(rolledBack);
+      // The traffic is restored: lift the freeze so the rolled-back release can be completed (or the lock cleared).
+      if (completion) await finishRollback({ coordination: completion.coordination, receipt: rolledBack });
       console.log(`Restored the traffic preceding ${receipt.id}.`);
       return;
     }

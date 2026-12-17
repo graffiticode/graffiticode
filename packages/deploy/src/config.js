@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { PROFILE_ENV, profileConfigProblems } from "./profile.js";
+import { completionConfigProblems } from "./completion.js";
 
 // ISOLATE-01 (W5 stage 4): a compiler's egress. Every revision runs on the
 // compiler network with all traffic through its VPC, reaches the outside only
@@ -35,23 +36,28 @@ export const SETTINGS = Object.freeze([
   "service", "project", "region", "image", "dockerfile", "port", "access", "runtimeServiceAccount", "buildServiceAccount",
   "smokeServiceAccount", "steps", "smoke", "verify", "env", "secrets", "removeSecrets", "removeEnv", "forbiddenEnv",
   "minInstances", "maxInstances", "concurrency", "retireTags", "pinnable", "baselines", "enforcesSwitch", "contractMinimum", "network",
-  "protectedExecution", "requires", "exclude", "include", "blocked", "profile", "profileHealth", "profileValidate",
+  "protectedExecution", "requires", "exclude", "include", "blocked", "profile", "profileHealth", "profileValidate", "releaseCompletion",
 ]);
 
 export function parseArgs(args) {
   const options = { command: "deploy", env: "production", config: "deploy.json" };
-  if (["deploy", "rollback", "retire-tags", "release-check", "approve", "promote", "reconcile-image-tags"].includes(args[0])) options.command = args.shift();
+  if (["deploy", "rollback", "retire-tags", "release-check", "approve", "promote", "reconcile-image-tags", "complete", "lock"].includes(args[0])) options.command = args.shift();
+  // #634: gc-deploy lock status | lock clear --holder <holder> --reason <text>
+  if (options.command === "lock") {
+    options.action = args.shift();
+    requireValue(["status", "clear"].includes(options.action), "lock needs status or clear");
+  }
   while (args.length) {
     const arg = args.shift();
     if (["--plan", "--allow-dirty", "--help", "--below-baseline", "--json", "--stage", "--staged"].includes(arg)) options[arg.slice(2)] = true;
-    else if (["--env", "--config", "--release", "--evidence"].includes(arg)) {
+    else if (["--env", "--config", "--release", "--evidence", "--holder", "--reason"].includes(arg)) {
       const value = args.shift();
       requireValue(value && !value.startsWith("--"), `${arg} requires a value`);
       options[arg.slice(2)] = value;
     } else if (!arg.startsWith("-") && !options.service) options.service = arg;
     else throw new Error(`Unknown argument: ${arg}`);
   }
-  if (["rollback", "approve", "promote"].includes(options.command) && !options.help) {
+  if (["rollback", "approve", "promote", "complete"].includes(options.command) && !options.help) {
     requireValue(options.release && /^[a-z0-9-]+$/.test(options.release), `${options.command} requires --release <release-id>`);
   }
   if (options.command === "promote" && !options.help) requireValue(options.evidence, "promote requires --evidence <file>");
@@ -59,6 +65,10 @@ export function parseArgs(args) {
   requireValue(!options.staged || options.command === "approve", "--staged applies only to approve");
   requireValue(!options.evidence || options.command === "promote", "--evidence applies only to promote");
   requireValue(!(options.command === "reconcile-image-tags" && options.service), "reconcile-image-tags covers the whole project; it takes no service");
+  requireValue(!(options.command === "lock" && options.service), "lock covers every release and canary; it takes no service");
+  requireValue(!options.holder || (options.command === "lock" && options.action === "clear"), "--holder applies only to lock clear");
+  requireValue(!options.reason || (options.command === "lock" && options.action === "clear"), "--reason applies only to lock clear");
+  if (options.command === "lock" && options.action === "clear") requireValue(options.holder && options.reason, "lock clear needs --holder <holder> and --reason <text>");
   return options;
 }
 
@@ -71,7 +81,7 @@ export async function loadEnvironment(options, cwd = process.cwd()) {
   const environment = raw.environments?.[options.env];
   requireValue(object(environment) && typeof environment.project === "string" && typeof environment.region === "string",
     `Environment ${options.env} needs a project and region`);
-  return { root: path.dirname(filename), project: environment.project, region: environment.region };
+  return { root: path.dirname(filename), project: environment.project, region: environment.region, releaseCompletion: environment.releaseCompletion };
 }
 
 export async function loadConfig(options, cwd = process.cwd(), env = process.env) {
@@ -136,6 +146,8 @@ export async function loadConfig(options, cwd = process.cwd(), env = process.env
     config.baselines.every(b => object(b) && typeof b.milestone === "string" && b.milestone.length > 0 && typeof b.commit === "string" && /^[0-9a-f]{40}$/.test(b.commit) &&
       (b.floor === undefined || b.floor === true)) &&
     new Set(config.baselines.map(b => b.milestone)).size === config.baselines.length), "baselines must be a non-empty list of { milestone, commit: <40-hex commit>, floor?: true }, oldest first");
+  const completion = completionConfigProblems(config.releaseCompletion);
+  requireValue(completion.length === 0, completion.join("; "));
   requireValue(config.enforcesSwitch === undefined || typeof config.enforcesSwitch === "boolean", "enforcesSwitch must be a boolean");
   // The contract minimum (W4): the variable Policy or Broker reads, and from
   // the cutover its floor, which this file's own value must then keep (a
