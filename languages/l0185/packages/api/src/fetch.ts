@@ -79,7 +79,10 @@ export function checkUrl(raw: string, opts: GuardOptions = {}): URL {
   if (!protocols.includes(url.protocol) || url.username || url.password) throw blocked(raw);
   if (url.protocol === "https:" && url.port && url.port !== "443") throw blocked(raw);
   const host = url.hostname.replace(/^\[|\]$/g, "");
-  if (DENIED_HOSTS.some((re) => re.test(host))) throw blocked(raw);
+  // A trailing dot is DNS's absolute form of the same name (`localhost.` is localhost), so
+  // match the names without it.
+  const name = host.replace(/\.+$/, "");
+  if (DENIED_HOSTS.some((re) => re.test(name))) throw blocked(raw);
   if (ipaddr.isValid(host) && !allowed(host)) throw blocked(raw);
   return url;
 }

@@ -159,7 +159,9 @@ fn blocked(url: &str) -> String {
 }
 
 fn denied_host(host: &str) -> bool {
-    let host = host.to_ascii_lowercase();
+    // A trailing dot is DNS's absolute form of the same name (`localhost.` is localhost), so
+    // strip every one before matching the names.
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
     host == "localhost"
         || host.ends_with(".localhost")
         || host.ends_with(".local")
@@ -444,6 +446,7 @@ mod tests {
         let opts = GuardOptions::default();
         assert!(check_url("https://example.org/data.json", &opts).is_ok());
         assert!(check_url("https://example.org:443/data.json", &opts).is_ok());
+        assert!(check_url("https://example.org./data.json", &opts).is_ok());
         for bad in [
             "http://example.org/",
             "https://example.org:8443/",
@@ -457,6 +460,15 @@ mod tests {
             "https://0x7f.1/",
             "https://169.254.169.254/latest",
             "file:///etc/passwd",
+            // A trailing dot names the same host (DNS's absolute form).
+            "https://metadata.google.internal./",
+            "https://METADATA.GOOGLE.INTERNAL./",
+            "https://metadata.google.internal../",
+            "https://localhost./",
+            "https://db.internal./",
+            "https://printer.local./",
+            "https://a.localhost./",
+            "https://169.254.169.254./latest",
         ] {
             assert_eq!(check_url(bad, &opts).unwrap_err(), blocked(bad), "{bad}");
         }
