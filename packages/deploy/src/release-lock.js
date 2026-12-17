@@ -60,6 +60,13 @@ export class LockHeldError extends Error {
     this.record = record;
   }
 }
+// A write from an older lease epoch (superseded by a rollback), or under a frozen lease.
+export class EpochError extends Error {}
+const fenced = (current, epoch) => {
+  if (current.record.rollback) throw new EpochError("The release is rolling back; writes from its earlier completion are refused.");
+  if ((current.record.epoch ?? 0) !== epoch) throw new EpochError(`Lease epoch ${epoch} was superseded by epoch ${current.record.epoch ?? 0} (a rollback came between); its writes are refused.`);
+};
+
 export class NotOwnerError extends Error {}
 
 // A short digest of owner permissions, as the canary reports them (canary-result) and completion compares them.
@@ -124,7 +131,7 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
       const current = await readLock();
       if (current) throw new LockHeldError(current.record, now());
       if (frozen && kind !== "release") throw new Error("Only a release lock is taken frozen for rollback.");
-      const record = { holder, kind, token: token(), state: "held", epoch: 0, acquiredAt: now(), expiresAt: now() + ttlMs, ...(note ? { note } : {}), ...(frozen ? { rollback: { frozenAt: now(), fresh: true } } : {}) };
+      const record = { holder, kind, token: token(), state: "held", epoch: 0, acquiredAt: now(), expiresAt: now() + ttlMs, ...(note ? { note } : {}), ...(frozen ? { rollback: { ...(typeof frozen === "object" ? frozen : {}), frozenAt: now(), fresh: true, epoch: 0 } } : {}) };
       const res = await firestore("PATCH", `${lockPath}?currentDocument.exists=false`, { fields: encodeFields(record) });
       if (!ok(res.status)) await failed(res, "Taking the release/canary lock", record.token);
       return { token: record.token, record };
@@ -146,8 +153,17 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
       if (!ok(res.status)) await failed(res, "Releasing the release/canary lock", lockToken);
       return current.record;
     },
-    async block({ token: lockToken, reason }) {
+    // The caller's lease epoch is still current and not frozen: an older completion's writes stop here.
+    async assertEpoch({ token: lockToken, epoch }) {
       const current = await owned(lockToken);
+      fenced(current, epoch);
+      return current.record;
+    },
+    // `epoch`, when given, fences the block to that lease epoch: a completion from before a rollback never blocks a
+    // later epoch's lease, nor a frozen one.
+    async block({ token: lockToken, reason, epoch }) {
+      const current = await owned(lockToken);
+      if (epoch !== undefined) fenced(current, epoch);
       return (await update(current, { ...current.record, state: "blocked", reason, blockedAt: now() }, "Blocking the release/canary lock")).record;
     },
     // Operator: clear a blocked or stale lock, naming its holder, with a reason. Refused while a run is unrestored, and
@@ -175,8 +191,9 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
     },
     readClear: id => get(clearPath(id)),
     // Release: reserve the one child canary execution of this lease. -> reservation id.
-    async reserveChild({ token: lockToken }) {
+    async reserveChild({ token: lockToken, epoch }) {
       const current = await owned(lockToken);
+      if (epoch !== undefined) fenced(current, epoch);
       if (current.record.state !== "held") throw new LockHeldError(current.record, now());
       if (current.record.kind !== "release") throw new Error("Only a release reserves a child canary.");
       if (current.record.rollback) throw new Error("This release is rolling back; no child canary is reserved under its lease.");
@@ -201,7 +218,7 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
     // opened or narrowed under it any more, and revokes a reservation no execution has adopted. If any other write lands
     // between the read and this write (an adoption, say), the write fails its precondition and the freeze is retried
     // from a fresh read. -> the record as frozen: its child is exactly what may still run (see activeExecutions).
-    async freezeForRollback({ token: lockToken, attempts = 5 }) {
+    async freezeForRollback({ token: lockToken, intent = {}, attempts = 5 }) {
       for (let i = 0; i < attempts; i += 1) {
         const current = await owned(lockToken);
         if (current.record.rollback) return current.record;
@@ -209,7 +226,7 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
         const frozen = {
           ...current.record,
           epoch: (current.record.epoch ?? 0) + 1,
-          rollback: { frozenAt: now() },
+          rollback: { ...intent, frozenAt: now(), epoch: (current.record.epoch ?? 0) + 1 },
           ...(child?.state === "reserved" ? { child: { ...child, state: "revoked", revokedAt: now() } } : {}),
         };
         const res = await firestore("PATCH", `${lockPath}?${at(current)}`, { fields: encodeFields(frozen) });
@@ -219,9 +236,16 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
       throw new Error(`Freezing the lock for rollback lost ${attempts} races; try again.`);
     },
     // Release (after a successful rollback): lift the freeze, so the rolled-back release can be completed. Only the owner.
-    async endRollback({ token: lockToken }) {
+    // Only the finalizer of this exact freeze (its epoch) lifts it: an older rollback's receipt never lifts a newer
+    // freeze, nor retires the child that freeze is waiting on.
+    async endRollback({ token: lockToken, epoch }) {
+      if (!Number.isInteger(epoch)) throw new Error("Ending a rollback freeze names its epoch.");
       const current = await owned(lockToken);
-      if (!current.record.rollback) return current.record;
+      if (!current.record.rollback) {
+        if (current.record.rolledBack?.epoch === epoch && (current.record.epoch ?? 0) === epoch) return current.record;
+        throw new Error(`The lease is not frozen at epoch ${epoch}; nothing to lift.`);
+      }
+      if ((current.record.epoch ?? 0) !== epoch || current.record.rollback.epoch !== epoch) throw new EpochError(`The rollback freeze is at epoch ${current.record.epoch ?? 0}, not ${epoch}; an older rollback does not lift it.`);
       const { rollback, child, ...rest } = current.record;
       const record = { ...rest, rolledBack: { ...rollback, endedAt: now() }, ...(child ? { retiredChildren: [...(rest.retiredChildren ?? []), { ...child, retiredBy: "rollback" }] } : {}) };
       await update(current, record, "Ending the rollback freeze");

@@ -249,10 +249,11 @@ Requires Node 22+, git, tar, gcloud, and an existing provisioned Cloud Run servi
     }
     if (options.command === "rollback") {
       let receipt = await readReceipt(root, options.release);
-      // Already rolled back (the unfreeze failed after the traffic change): verify the live traffic and lift the freeze.
-      if (completion && receipt.status === "rolled-back") {
-        await resumeRollback({ coordination: completion.coordination, receipt, liveTraffic: async () => traffic(await cloud(["run", "services", "describe", config.service])), log: console.log });
-        return;
+      // A rollback interrupted after its traffic change (unfreeze failed, or the receipt save after it): verify the live
+      // traffic against the lock's durable rollback intent, record the receipt, lift the freeze. Changes no traffic.
+      if (completion) {
+        const resumed = await resumeRollback({ coordination: completion.coordination, receipt, save, liveTraffic: async () => traffic(await cloud(["run", "services", "describe", config.service])), log: console.log });
+        if (resumed) return;
       }
       if (completion) receipt = await lockForRollback({ coordination: completion.coordination, config, receipt, save, cloud: completion.cloud, log: console.log });
       const rolledBack = await rollback(context, receipt, { cloud, log: console.log, git, switchState, allowBelowBaseline: Boolean(options["below-baseline"]) });

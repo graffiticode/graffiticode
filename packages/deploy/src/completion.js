@@ -11,7 +11,7 @@
 //      it with a reason (gc-deploy lock clear).
 // Without `releaseCompletion` nothing here runs and releases behave as before. `cloud` here is gcloud for
 // releaseCompletion's project and region (the canary job's), not the service's.
-import { createCoordination, releaseHolder, permissionsHash, acquisitionDigest, activeExecutions, LockHeldError } from "./release-lock.js";
+import { EpochError, createCoordination, releaseHolder, permissionsHash, acquisitionDigest, activeExecutions, LockHeldError } from "./release-lock.js";
 import { REQUIRED_CHECKS, RESTORE_CHECKS, END_EQUALS_START } from "./canary-checks.js";
 import { requireValue } from "./config.js";
 
@@ -68,7 +68,10 @@ const retireCanaryEvidence = receipt => {
 export async function lockForRollback({ coordination, config, receipt, save, cloud, log = quiet }) {
   const current = await coordination.readLock();
   if (current && receipt.releaseLock && current.record.token === receipt.releaseLock.token) {
-    const frozen = await coordination.freezeForRollback({ token: receipt.releaseLock.token });
+    // The durable intent (this release, the traffic it restores, the freeze's epoch) is in the lock before any traffic
+    // changes, so a rollback whose receipt save fails can be recovered (resumeRollback).
+    const frozen = await coordination.freezeForRollback({ token: receipt.releaseLock.token, intent: rollbackIntent(receipt) });
+    requireValue(frozen.rollback.release === receipt.id, `The lease is frozen for a rollback of ${frozen.rollback.release}, not ${receipt.id}`);
     if (frozen.child?.state === "revoked") log("Revoked this release's unadopted child canary reservation.");
     const live = activeExecutions(frozen);
     const stopped = live.length ? await stoppedExecutions(frozen, { cloud }) : [];
@@ -76,33 +79,60 @@ export async function lockForRollback({ coordination, config, receipt, save, clo
     requireValue(running.length === 0, `Child canary ${running.join(", ")} is still running under this release's lock; rollback waits for it to stop (the lock stays frozen: nothing new starts).`);
     log(`Rolling back under this release's own lock (${frozen.state}${frozen.openRun ? `; run ${frozen.openRun} still needs recovery` : ""}).`);
     retireCanaryEvidence(receipt);
+    receipt.rollbackEpoch = frozen.epoch;
     await save(receipt);
     return receipt;
   }
   if (current) throw new LockHeldError(current.record);
   retireCanaryEvidence(receipt);
-  // Taken frozen in the same create: no completion can reserve a child or release it before the traffic change.
-  return takeReleaseLock({ coordination, config, receipt, save, log, frozen: true });
+  receipt.rollbackEpoch = 0;
+  // Taken frozen in the same create, with the intent: no completion can reserve a child or release it before the
+  // traffic change.
+  return takeReleaseLock({ coordination, config, receipt, save, log, frozen: rollbackIntent(receipt) });
 }
 
-// After rollback's traffic change: lift the freeze, so the rolled-back release can be completed.
+const rollbackIntent = receipt => ({ release: receipt.id, restoreTraffic: receipt.previousTraffic });
+
+// After rollback's traffic change: lift exactly this rollback's freeze (its epoch), so the release can be completed.
 export async function finishRollback({ coordination, receipt }) {
-  if (receipt.releaseLock?.token) await coordination.endRollback({ token: receipt.releaseLock.token });
+  if (receipt.releaseLock?.token) await coordination.endRollback({ token: receipt.releaseLock.token, epoch: receipt.rollbackEpoch });
 }
 
-// A rollback whose traffic change succeeded but whose unfreeze did not: lift the freeze once the live traffic is
-// confirmed to be exactly the receipt's restored traffic. Never changes traffic. `liveTraffic` reads the service.
-export async function resumeRollback({ coordination, receipt, liveTraffic, log = quiet }) {
-  requireValue(receipt.status === "rolled-back", `Release ${receipt.id} is ${receipt.status}, not rolled back; nothing to resume`);
+// A rollback interrupted after its traffic change: the unfreeze failed, or the rolled-back receipt was never saved.
+// Its own lease must still be frozen for this release at the receipt's rollback epoch, with the intent recorded before
+// the traffic change; the live traffic must be exactly that intent's restored traffic. Then the receipt is marked
+// rolled back (if it was not) and the freeze lifted. Never changes traffic. -> the receipt, or null when there is
+// nothing to resume (the rollback has not changed traffic yet: run it normally). `liveTraffic` reads the service.
+export async function resumeRollback({ coordination, receipt, liveTraffic, save, now = () => Date.now(), log = quiet }) {
   const token = requireValue(receipt.releaseLock?.token, `Release ${receipt.id} holds no release/canary lock`);
   const current = await coordination.readLock();
-  requireValue(current?.record.token === token, "The release/canary lock is not this rollback's acquisition; nothing to unfreeze");
-  if (!current.record.rollback) { log("The rollback freeze was already lifted."); return receipt; }
+  const mine = current?.record.token === token;
+  if (receipt.status !== "rolled-back" && !(mine && current.record.rollback)) return null;
+  requireValue(mine, "The release/canary lock is not this rollback's acquisition; nothing to unfreeze");
+  const record = current.record;
+  if (!record.rollback) {
+    requireValue(record.rolledBack?.epoch === receipt.rollbackEpoch, `The lease's last rollback is epoch ${record.rolledBack?.epoch}, not this receipt's ${receipt.rollbackEpoch}`);
+    log("The rollback freeze was already lifted.");
+    return receipt;
+  }
+  requireValue(Number.isInteger(receipt.rollbackEpoch) && record.epoch === receipt.rollbackEpoch && record.rollback.epoch === receipt.rollbackEpoch,
+    `The lease is frozen at epoch ${record.epoch}, not this receipt's rollback epoch ${receipt.rollbackEpoch}; an older rollback does not finish it`);
+  requireValue(record.rollback.release === receipt.id, `The freeze is for a rollback of ${record.rollback.release}, not ${receipt.id}`);
+  const target = record.rollback.restoreTraffic;
   const live = await liveTraffic();
-  requireValue(JSON.stringify(sortKeys(live)) === JSON.stringify(sortKeys(receipt.previousTraffic)),
-    `Live traffic ${JSON.stringify(live)} is not the restored traffic ${JSON.stringify(receipt.previousTraffic)}; not lifting the freeze`);
-  await coordination.endRollback({ token });
-  log(`Live traffic is the restored traffic; lifted the rollback freeze on ${receipt.releaseLock.holder}.`);
+  const restored = JSON.stringify(sortKeys(live)) === JSON.stringify(sortKeys(target));
+  if (receipt.status !== "rolled-back") {
+    if (!restored) return null; // the traffic was not changed yet: the rollback runs normally
+  } else {
+    requireValue(restored, `Live traffic ${JSON.stringify(live)} is not the restored traffic ${JSON.stringify(target)}; not lifting the freeze`);
+  }
+  if (receipt.status !== "rolled-back") {
+    Object.assign(receipt, { status: "rolled-back", rolledBackAt: new Date(now()).toISOString(), rolledBackRecovered: "receipt save after the traffic change did not finish; traffic verified against the lock's rollback intent" });
+    await save(receipt);
+    log(`Live traffic is the rollback's restored traffic; recorded ${receipt.id} as rolled back.`);
+  }
+  await coordination.endRollback({ token, epoch: receipt.rollbackEpoch });
+  log(`Lifted the rollback freeze (epoch ${receipt.rollbackEpoch}) on ${receipt.releaseLock.holder}.`);
   return receipt;
 }
 const sortKeys = o => Object.fromEntries(Object.entries(o ?? {}).sort(([a], [b]) => a.localeCompare(b)));
@@ -184,16 +214,27 @@ export async function completeRelease({ config, receipt, coordination, cloud, sa
   requireValue(current?.record.token === lockRef.token, `The release/canary lock is not held by ${lockRef.holder} under this release's acquisition`);
   requireValue(current.record.state === "held", `The release/canary lock is ${current.record.state} (${current.record.reason ?? ""}); clear it with a reason before completing again`);
   requireValue(!current.record.rollback, `Release ${receipt.id} is rolling back; complete it after the rollback has finished`);
+  // Every write below is fenced to this lease epoch: if a rollback comes between, this completion's writes (the
+  // receipt included) stop, and it never blocks, unlocks or records against the later epoch.
+  const leaseEpoch = current.record.epoch ?? 0;
+  const fence = () => coordination.assertEpoch({ token: lockRef.token, epoch: leaseEpoch });
   requireValue(!current.record.child, `This release already started child canary ${current.record.child?.execution ?? "(not adopted)"}; a second one is never started. Inspect it, then block or clear the lock.`);
 
   const fail = async problems => {
+    try {
+      await coordination.block({ token: lockRef.token, epoch: leaseEpoch, reason: `release completion failed: ${problems.slice(0, 3).join("; ")}` });
+    } catch (e) {
+      if (e instanceof EpochError) throw new Error(`Release completion superseded (${e.message}); not blocking the lock or changing the receipt. Problems seen: ${problems.join("; ")}`);
+      receipt.canary = { ...(receipt.canary ?? {}), result: "FAILED", problems, at: new Date(now()).toISOString() };
+      await save(receipt);
+      throw new Error(`Release completion failed, and blocking the lock failed too (${e.message}): ${problems.join("; ")}`);
+    }
     receipt.canary = { ...(receipt.canary ?? {}), result: "FAILED", problems, at: new Date(now()).toISOString() };
     await save(receipt);
-    await coordination.block({ token: lockRef.token, reason: `release completion failed: ${problems.slice(0, 3).join("; ")}` });
     throw new Error(`Release completion failed (lock blocked): ${problems.join("; ")}`);
   };
 
-  const reservation = await coordination.reserveChild({ token: lockRef.token });
+  const reservation = await coordination.reserveChild({ token: lockRef.token, epoch: leaseEpoch });
   // The execution is identified by the lock: the child records its CLOUD_RUN_EXECUTION when it adopts the reservation.
   // gcloud's --async output is used only as a cross-check when it names an execution; the two must agree.
   let started;
@@ -214,6 +255,7 @@ export async function completeRelease({ config, receipt, coordination, cloud, sa
   }
   if (reported && reported !== execution) return fail([`gcloud reported execution ${reported}, but ${execution} adopted the child reservation`]);
   receipt.canary = { execution, reservation, epoch, startedAt: new Date(now()).toISOString() };
+  await fence();
   await save(receipt);
   log(`Canary execution ${execution} started as ${lockRef.holder}'s child.`);
 
@@ -271,6 +313,7 @@ export async function completeRelease({ config, receipt, coordination, cloud, sa
     startedAt: receipt.canary.startedAt,
     completedAt: new Date(now()).toISOString(),
   };
+  await fence();
   await save(receipt);
   try {
     await coordination.release({ token: lockRef.token, epoch });

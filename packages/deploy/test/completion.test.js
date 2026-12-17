@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fakeFirestore } from "./fake-firestore.js";
-import { createCoordination, releaseHolder, canaryHolder, permissionsHash, acquisitionDigest, LockHeldError } from "../src/release-lock.js";
+import { EpochError, createCoordination, releaseHolder, canaryHolder, permissionsHash, acquisitionDigest, LockHeldError } from "../src/release-lock.js";
 import { takeReleaseLock, lockForRollback, finishRollback, resumeRollback, completeRelease, completionProblems, completionConfigProblems, RESULT_PREFIX } from "../src/completion.js";
 import { REQUIRED_CHECKS, RESTORE_CHECKS, END_EQUALS_START } from "../src/canary-checks.js";
 
@@ -424,7 +424,132 @@ test("review 4: a failed unfreeze is resumed by verifying the live traffic, with
   assert.ok((await w.coordination.readLock()).record.rollback);
   await resumeRollback({ coordination: w.coordination, receipt: rolled, liveTraffic: async () => ({ "l0179r-old": 100 }) });
   assert.equal((await w.coordination.readLock()).record.rollback, undefined);
-  await assert.rejects(resumeRollback({ coordination: w.coordination, receipt: { ...rolled, status: "released" }, liveTraffic: async () => ({}) }), /not rolled back/);
+  assert.equal(await resumeRollback({ coordination: w.coordination, receipt: { ...rolled, status: "released" }, liveTraffic: async () => ({}) }), null, "nothing to resume");
   const done = await complete(w, rolled);
   assert.equal(done.canary.result, "passed");
+});
+
+// Review 5, gap 1: a stale rollback finalizer cannot lift a newer freeze.
+test("review 5: an older rollback receipt cannot lift a newer freeze, retire its running child, or let another start", async () => {
+  const w = world({ running: true });
+  const receipt = { ...(await promoted(w)), previousTraffic: { "l0179r-old": 100 } };
+  // Rollback 1 (epoch 1), finished; its receipt copy is kept.
+  const r1 = await lockForRollback({ coordination: w.coordination, config, receipt: structuredClone(receipt), save: w.save, cloud: w.cloud });
+  r1.status = "rolled-back";
+  await finishRollback({ coordination: w.coordination, receipt: r1 });
+  const stale = structuredClone(r1);
+  // Completion starts a child at epoch 1 that keeps running; a second rollback freezes epoch 2 and waits for it.
+  await assert.rejects(complete(w, structuredClone(r1), { timeoutMs: 1 }), /did not finish|superseded/);
+  const lockBefore = (await w.coordination.readLock()).record;
+  const runningChild = lockBefore.child.execution;
+  // (complete blocked the lock on its timeout; a second rollback still freezes its own lock)
+  const frozen2 = await w.coordination.freezeForRollback({ token: r1.releaseLock.token, intent: { release: r1.id, restoreTraffic: r1.previousTraffic } });
+  assert.equal(frozen2.epoch, 2);
+  await assert.rejects(finishRollback({ coordination: w.coordination, receipt: stale }), /freeze is at epoch 2, not 1/);
+  await assert.rejects(resumeRollback({ coordination: w.coordination, receipt: stale, save: w.save, liveTraffic: async () => ({ "l0179r-old": 100 }) }), /frozen at epoch 2, not this receipt's rollback epoch 1/);
+  const lock = (await w.coordination.readLock()).record;
+  assert.ok(lock.rollback, "still frozen");
+  assert.equal(lock.child.execution, runningChild, "its running child is not retired");
+  await assert.rejects(w.coordination.reserveChild({ token: r1.releaseLock.token }), /blocked|rolling back/);
+  await assert.rejects(w.coordination.endRollback({ token: r1.releaseLock.token }), /names its epoch/);
+});
+
+// Review 5, gap 2: an old completion's failure cannot block the newer epoch's lease.
+test("review 5: a completion superseded by a rollback neither blocks the new epoch's lease nor changes the receipt", async () => {
+  const w = world({ logs: false });
+  const receipt = { ...(await promoted(w)), previousTraffic: { "l0179r-old": 100 } };
+  let rolled;
+  // While the completion waits for its result line, the release is rolled back and its freeze lifted.
+  const sleep = async ms => {
+    await w.sleep(ms);
+    if (rolled) return;
+    const lock = (await w.coordination.readLock()).record;
+    if (!lock.child?.execution) return;
+    const ex = lock.child.execution;
+    rolled = await lockForRollback({ coordination: w.coordination, config, receipt: structuredClone(receipt), save: async () => {}, cloud: async a => (a[2] === "executions" ? { status: { completionTime: "z" } } : w.cloud(a)) });
+    rolled.status = "rolled-back";
+    await finishRollback({ coordination: w.coordination, receipt: rolled });
+  };
+  const savedBefore = w.saved.length;
+  await assert.rejects(completeRelease({ config, receipt, coordination: w.coordination, cloud: w.cloud, save: w.save, sleep, now: w.now, pollMs: 1000, timeoutMs: 60_000, logWaitMs: 60_000 }), /superseded/);
+  const lock = (await w.coordination.readLock()).record;
+  assert.deepEqual([lock.state, lock.epoch], ["held", 1], "the newer epoch's lease is not blocked");
+  assert.ok(w.saved.slice(savedBefore).every(r => r.canary?.result !== "FAILED"), "no FAILED written by the superseded completion");
+  await assert.rejects(w.coordination.block({ token: rolled.releaseLock.token, epoch: 0, reason: "x" }), EpochError);
+});
+
+// Review 5, gap 3: traffic restored, receipt save failed: recovered from the lock's durable intent.
+test("review 5: a rollback whose receipt save failed after the traffic change is recovered from the durable intent", async () => {
+  const w = world();
+  const receipt = { ...(await promoted(w)), previousTraffic: { "l0179r-old": 100 } };
+  const onDisk = await lockForRollback({ coordination: w.coordination, config, receipt, save: w.save, cloud: w.cloud });
+  const lock = (await w.coordination.readLock()).record;
+  assert.deepEqual(lock.rollback.restoreTraffic, { "l0179r-old": 100 });
+  assert.equal(lock.rollback.release, receipt.id);
+  // Traffic changed; the rolled-back receipt was never saved: the receipt on disk still says released.
+  assert.equal(onDisk.status, "released");
+  await assert.rejects(complete(w, structuredClone(onDisk)), /rolling back/);
+  // Before the traffic change, resume has nothing to do: the rollback runs normally.
+  assert.equal(await resumeRollback({ coordination: w.coordination, receipt: structuredClone(onDisk), save: w.save, liveTraffic: async () => ({ [receipt.revision]: 100 }) }), null);
+  const recovered = await resumeRollback({ coordination: w.coordination, receipt: structuredClone(onDisk), save: w.save, now: w.now, liveTraffic: async () => ({ "l0179r-old": 100 }) });
+  assert.equal(recovered.status, "rolled-back");
+  assert.match(recovered.rolledBackRecovered, /rollback intent/);
+  assert.equal(w.saved.at(-1).status, "rolled-back");
+  assert.equal((await w.coordination.readLock()).record.rollback, undefined);
+  const done = await complete(w, recovered);
+  assert.equal(done.canary.result, "passed");
+});
+
+// Review 5 interleavings, each at the write it fences.
+const interposed = (coordination, method, before) => {
+  let done = false;
+  return new Proxy(coordination, {
+    get(target, prop) {
+      const real = target[prop];
+      if (prop !== method || typeof real !== "function") return typeof real === "function" ? real.bind(target) : real;
+      return async (...args) => { if (!done) { done = true; await before(); } return real.apply(target, args); };
+    }
+  });
+};
+
+test("review 5: a rollback (freeze and unfreeze) between completion's read and its reservation stops the reservation", async () => {
+  const w = world();
+  const receipt = { ...(await promoted(w)), previousTraffic: { "l0179r-old": 100 } };
+  const coordination = interposed(w.coordination, "reserveChild", async () => {
+    const r = await lockForRollback({ coordination: w.coordination, config, receipt: structuredClone(receipt), save: async () => {}, cloud: w.cloud });
+    await w.coordination.endRollback({ token: r.releaseLock.token, epoch: r.rollbackEpoch });
+  });
+  await assert.rejects(completeRelease({ config, receipt, coordination, cloud: w.cloud, save: w.save, sleep: w.sleep, now: w.now }), /superseded by epoch 1/);
+  const lock = (await w.coordination.readLock()).record;
+  assert.equal(lock.child, undefined, "no child reserved under the newer epoch");
+  assert.equal(w.calls.filter(a => a[2] === "execute").length, 0);
+});
+
+test("review 5: a freeze after adoption stops the completion before it writes the receipt", async () => {
+  const w = world();
+  const receipt = { ...(await promoted(w)), previousTraffic: { "l0179r-old": 100 } };
+  const coordination = interposed(w.coordination, "assertEpoch", async () => {
+    await w.coordination.freezeForRollback({ token: receipt.releaseLock.token, intent: { release: receipt.id, restoreTraffic: receipt.previousTraffic } });
+  });
+  const before = w.saved.length;
+  await assert.rejects(completeRelease({ config, receipt: structuredClone(receipt), coordination, cloud: w.cloud, save: w.save, sleep: w.sleep, now: w.now }), EpochError);
+  assert.equal(w.saved.length, before, "the receipt is not written");
+});
+
+test("review 5: a lease frozen at the caller's own epoch still refuses its fenced writes", async () => {
+  const w = world();
+  const rolled = await lockForRollback({ coordination: w.coordination, config, receipt: released(), save: w.save, cloud: w.cloud }); // fresh, frozen, epoch 0
+  const lock = (await w.coordination.readLock()).record;
+  assert.equal(lock.epoch, 0);
+  await assert.rejects(w.coordination.assertEpoch({ token: rolled.releaseLock.token, epoch: 0 }), /rolling back/);
+  await assert.rejects(w.coordination.block({ token: rolled.releaseLock.token, epoch: 0, reason: "x" }), /rolling back/);
+});
+
+test("review 5: the rollback intent must name the receipt's own release", async () => {
+  const w = world();
+  const receipt = { ...(await promoted(w)), previousTraffic: { "l0179r-old": 100 } };
+  const r = await lockForRollback({ coordination: w.coordination, config, receipt, save: w.save, cloud: w.cloud });
+  const other = { ...structuredClone(r), id: "rmx9", status: "rolled-back" };
+  await assert.rejects(resumeRollback({ coordination: w.coordination, receipt: other, save: w.save, liveTraffic: async () => ({ "l0179r-old": 100 }) }), /freeze is for a rollback of rmx2, not rmx9/);
+  assert.ok((await w.coordination.readLock()).record.rollback);
 });

@@ -265,6 +265,16 @@ job }`:
   - If the traffic change succeeded but lifting the freeze failed, `rollback` again on the rolled-back receipt changes no
     traffic: it lifts the freeze only once the live traffic equals the receipt's restored traffic.
 
+  Fifth review (2026-12-17):
+  - Each freeze records its epoch and its durable intent (the release, and the traffic it restores) in the lock, before
+    any traffic changes; the receipt records the rollback's epoch. Lifting a freeze names that exact epoch, so an
+    older rollback's receipt never lifts a newer freeze or retires the child it waits on.
+  - A completion fences every write to the lease epoch it started under: reservation, receipt saves, block and unlock.
+    One superseded by a rollback stops without blocking the later epoch's lease or changing the receipt.
+  - A rollback whose receipt save failed after the traffic change is recovered by running `rollback` again. It checks
+    the live traffic against the lock's intent, at the receipt's rollback epoch, then records the receipt rolled back
+    and lifts the freeze. If the traffic has not changed yet, the rollback runs normally.
+
   Otherwise it takes the lock; someone else's lock refuses it. It moves the receipt's earlier canary evidence to
   `canaryHistory`. A rolled-back release whose lock was cleared takes a fresh lock in `complete`.
 - `complete <service> --release <id>`:
