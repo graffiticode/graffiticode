@@ -107,7 +107,7 @@ Every remaining service’s receipt must show #632’s exact reviewed merge comm
 3. **l0185r** next, with its pinnable-service checks.
 4. **The remaining 13:** l0003r, l0010r, l0014r, l0174r, l0177r, l0178r, l0179r, l0180r, l0181r, l0182r, l0183r, l0184 and l0186r. Group into separately approved waves after fresh seven-day request counts and serving-to-pin comparisons.
 
-Coordinate releases with the actual canary and the :23 scheduled windows (±15 min), including restoration of shared permissions. After promotion verify the actual public `/form` assets. Purge Cloudflare only where it fronts a host; verify direct Google Frontend responses at their actual origin.
+Coordinate releases with the canary under the shared release/canary lock (see "Canary as part of release completion" below), including restoration of shared permissions. After promotion verify the actual public `/form` assets. Purge Cloudflare only where it fronts a host; verify direct Google Frontend responses at their actual origin.
 
 ## Wave status and View `^0.6.3` in the remaining waves (2026-12-15)
 
@@ -169,7 +169,29 @@ These are the merged rollout plan's L-a to L-e (§7 L, §6). **All of them gate 
 - one api compile of a pure public program in that language;
 - no ERROR lines in 10 minutes;
 - one live console preview of that language's item;
-- the next scheduled canary passes.
+- the release-triggered canary passes and restoration of its temporary permission changes is verified (see "Canary as part of release completion").
+
+## Canary as part of release completion (owner, 2026-12-17)
+
+This replaces "the next scheduled canary passes" as the closing check after each promotion.
+
+**Release completion**, for each service, in order:
+1. Promote and finish the service-specific checks: bundle, compile and browser, unchanged.
+2. Trigger the canary and wait for its result.
+3. Verify that its temporary permission changes were restored.
+4. Attach the canary's execution ID and result to the release receipt.
+5. Allow the next release only after those checks pass.
+
+**A shared lock across releases and canary executions,** including scheduled and manual runs:
+- the canary temporarily narrows permissions on its sandbox connection and performs sandbox writes, so a release and a canary run must not overlap;
+- today's local, per-service deploy locks don't prevent overlapping executions across machines.
+
+**Scheduled runs are kept,** occasionally, to detect problems between releases, and they take the same lock.
+
+**Status:**
+- The rule is amended, but the lock and the release-triggered canary step are not yet built.
+- **Canaries remain paused** until that change and its execution are approved.
+- Closeouts already recorded as deferred and unpassed stay so. This section neither waives nor passes them.
 
 ## Not in this plan
 
