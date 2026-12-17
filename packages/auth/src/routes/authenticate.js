@@ -99,12 +99,19 @@ const buildGoogleAuthenticate = ({ firebaseAuth, authService, oauthLinkStorer, l
     throw new InvalidArgumentError("must provide idToken");
   }
 
-  // Verify the Google ID token
+  // Verify the Google ID token, checking revocation (checkRevoked): a token issued before the account's refresh
+  // sessions were revoked, or for a disabled account, is refused even while its signature and expiry are still valid.
+  // Signing out does not revoke a copied ID token; revoking the account's refresh tokens does, and only if every entry
+  // point that accepts the ID token checks it. A failure of the revocation lookup itself is not a bad token: it fails
+  // closed as a server error, rather than being reported as an invalid token.
   let decodedToken;
   try {
-    decodedToken = await firebaseAuth.verifyIdToken(idToken);
+    decodedToken = await firebaseAuth.verifyIdToken(idToken, true);
   } catch (err) {
-    throw new UnauthenticatedError("Invalid Google ID token");
+    if (err?.code === "auth/id-token-revoked") throw new UnauthenticatedError("Google ID token revoked; sign in again");
+    if (err?.code === "auth/user-disabled") throw new UnauthenticatedError("Account disabled");
+    if (typeof err?.code === "string" && err.code.startsWith("auth/") && err.code !== "auth/internal-error") throw new UnauthenticatedError("Invalid Google ID token");
+    throw err;
   }
 
   const sub = decodedToken.uid;
