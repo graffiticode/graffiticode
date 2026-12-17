@@ -33,7 +33,7 @@ export const completionConfigProblems = rc => {
 export const coordinationFor = (config, firestore) => createCoordination({ project: config.releaseCompletion.project, firestore });
 
 // promote: before traffic changes. Refuses if anyone holds the lock (held, stale or blocked).
-export async function takeReleaseLock({ coordination, config, receipt, save, log = quiet, frozen = false }) {
+export async function takeReleaseLock({ coordination, config, receipt, save, log = quiet, frozen = /** @type {false | { release: string, restoreTraffic: object }} */ (false) }) {
   const holder = releaseHolder(config.service, receipt.id);
   const { token, record } = await coordination.acquire({ holder, kind: "release", note: `${frozen ? "rollback" : "promote"} ${receipt.revision ?? receipt.id}`, frozen });
   receipt.releaseLock = { holder, token, acquiredAt: record.acquiredAt };

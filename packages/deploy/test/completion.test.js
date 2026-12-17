@@ -465,7 +465,6 @@ test("review 5: a completion superseded by a rollback neither blocks the new epo
     if (rolled) return;
     const lock = (await w.coordination.readLock()).record;
     if (!lock.child?.execution) return;
-    const ex = lock.child.execution;
     rolled = await lockForRollback({ coordination: w.coordination, config, receipt: structuredClone(receipt), save: async () => {}, cloud: async a => (a[2] === "executions" ? { status: { completionTime: "z" } } : w.cloud(a)) });
     rolled.status = "rolled-back";
     await finishRollback({ coordination: w.coordination, receipt: rolled });

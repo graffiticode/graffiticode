@@ -125,7 +125,7 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
     // -> { token, record }. Refuses (LockHeldError) whenever the document exists: held, stale or blocked.
     // A rollback's fresh acquisition is created frozen (`frozen`), in the same conditional create: nothing can complete
     // under it before the traffic change. Every lease starts at epoch 0; each freeze advances it (see freezeForRollback).
-    async acquire({ holder, kind, ttlMs = TTL_MS[kind], note, frozen = false }) {
+    async acquire({ holder, kind, ttlMs = TTL_MS[kind], note, frozen = /** @type {false | { release: string, restoreTraffic: object }} */ (false) }) {
       if (!KINDS.includes(kind)) throw new Error(`Unknown lock kind ${kind}`);
       if (!holder || !holder.startsWith(`${kind}:`)) throw new Error(`Lock holder ${holder} does not name a ${kind}`);
       const current = await readLock();
