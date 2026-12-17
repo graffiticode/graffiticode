@@ -126,7 +126,7 @@ export function completionProblems({ result, execution, executionSucceeded, hold
 const succeeded = described => (described?.status?.conditions ?? []).some(c => c.type === "Completed" && c.status === "True");
 const finished = described => Boolean(described?.status?.completionTime);
 
-export async function completeRelease({ config, receipt, coordination, cloud, save, log = quiet, sleep, now = () => Date.now(), pollMs = 15_000, timeoutMs = 25 * 60_000, logWaitMs = 3 * 60_000 }) {
+export async function completeRelease({ config, receipt, coordination, cloud, save, log = quiet, sleep, now = () => Date.now(), pollMs = 15_000, timeoutMs = 25 * 60_000, logWaitMs = 3 * 60_000, adoptWaitMs = 5 * 60_000 }) {
   const rc = requireValue(config.releaseCompletion, "deploy.json has no releaseCompletion; nothing to complete");
   requireValue(["released", "rolled-back"].includes(receipt.status), `Release ${receipt.id} is ${receipt.status}; only a released or rolled-back release is completed`);
   requireValue(receipt.canary?.result !== "passed", `Release ${receipt.id} is already complete (canary ${receipt.canary?.execution})`);
@@ -149,13 +149,24 @@ export async function completeRelease({ config, receipt, coordination, cloud, sa
   };
 
   const reservation = await coordination.reserveChild({ token: lockRef.token });
-  let execution;
+  // The execution is identified by the lock: the child records its CLOUD_RUN_EXECUTION when it adopts the reservation.
+  // gcloud's --async output is used only as a cross-check when it names an execution; the two must agree.
+  let started;
   try {
-    const started = await cloud(["run", "jobs", "execute", rc.job, "--async", `--update-env-vars=CANARY_RELEASE_HOLDER=${lockRef.holder},CANARY_CHILD_RESERVATION=${reservation}`]);
-    execution = requireValue(started?.metadata?.name, "the job execution has no name");
+    started = await cloud(["run", "jobs", "execute", rc.job, "--async", `--update-env-vars=CANARY_RELEASE_HOLDER=${lockRef.holder},CANARY_CHILD_RESERVATION=${reservation}`]);
   } catch (e) {
     return fail([`starting the canary job failed: ${e.message}`]);
   }
+  const reported = typeof started?.metadata?.name === "string" ? started.metadata.name : null;
+  let execution = null;
+  const adoptDeadline = now() + adoptWaitMs;
+  for (;;) {
+    const child = (await coordination.readLock())?.record.child;
+    if (child?.reservation === reservation && child.execution) { execution = child.execution; break; }
+    if (now() > adoptDeadline) return fail([`no execution adopted the child reservation within ${Math.round(adoptWaitMs / 60000)} min${reported ? ` (gcloud reported ${reported})` : ""}`]);
+    await sleep(pollMs);
+  }
+  if (reported && reported !== execution) return fail([`gcloud reported execution ${reported}, but ${execution} adopted the child reservation`]);
   receipt.canary = { execution, reservation, startedAt: new Date(now()).toISOString() };
   await save(receipt);
   log(`Canary execution ${execution} started as ${lockRef.holder}'s child.`);
@@ -174,6 +185,7 @@ export async function completeRelease({ config, receipt, coordination, cloud, sa
     "resource.type=\"cloud_run_job\"",
     `resource.labels.job_name="${rc.job}"`,
     `labels."run.googleapis.com/execution_name"="${execution}"`,
+    `logName="projects/${rc.project}/logs/run.googleapis.com%2Fstdout"`,
     `textPayload:"${RESULT_PREFIX.trim()}"`,
   ].join(" AND ");
   let lines = [];

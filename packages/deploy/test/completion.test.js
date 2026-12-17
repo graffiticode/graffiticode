@@ -12,7 +12,7 @@ const allChecks = (ok = true) => REQUIRED_CHECKS.map(name => ({ name, ok }));
 
 // A canary job that, when executed, behaves as a coordinated child run would: adopt, open, close, finish, print.
 // `running: true` leaves the child adopted and narrowing, its execution unfinished.
-function world({ canary = "pass", logs = true, startFails = false, adoptAs = null, duplicate = false, checks = null, running = false } = {}) {
+function world({ canary = "pass", logs = true, startFails = false, adoptAs = null, duplicate = false, checks = null, running = false, noName = false, noAdopt = false } = {}) {
   const fs = fakeFirestore();
   let t = 1_000_000;
   const now = () => t;
@@ -26,6 +26,7 @@ function world({ canary = "pass", logs = true, startFails = false, adoptAs = nul
       const env = Object.fromEntries(args.find(a => a.startsWith("--update-env-vars=")).slice(18).split(",").map(kv => kv.split("=")));
       const name = `canary-x${executions.size + 1}`;
       const execution = adoptAs ?? name;
+      if (noAdopt) return { metadata: { name } };
       const parentToken = await coordination.adoptChild({ holder: env.CANARY_RELEASE_HOLDER, reservation: env.CANARY_CHILD_RESERVATION, execution });
       await coordination.openRun({ token: parentToken, execution, connectionId: CONN, baseline: BASE, parent: env.CANARY_RELEASE_HOLDER });
       if (running) {
@@ -51,8 +52,8 @@ function world({ canary = "pass", logs = true, startFails = false, adoptAs = nul
         permissionsStart: permissionsHash(BASE),
         permissionsEnd: permissionsHash(restored ? BASE : []),
       };
-      executions.set(name, { result, polls: 0, ok: canary !== "crash" });
-      return { metadata: { name } };
+      executions.set(execution, { result, polls: 0, ok: canary !== "crash" });
+      return noName ? {} : { metadata: { name } };
     }
     if (args[0] === "run" && args[2] === "executions") {
       const e = executions.get(args[4]);
@@ -108,7 +109,8 @@ for (const [name, opts, pattern] of [
   ["a crashed execution", { canary: "crash" }, /did not succeed/],
   ["a missing result line", { logs: false }, /no canary-result line/],
   ["a job that cannot start", { startFails: true }, /starting the canary job failed/],
-  ["a result from another execution", { adoptAs: "canary-other" }, /result names execution canary-other/],
+  ["gcloud naming another execution than the one that adopted", { adoptAs: "canary-other" }, /gcloud reported execution canary-x1, but canary-other adopted/],
+  ["no execution adopting the reservation", { noAdopt: true }, /no execution adopted the child reservation within 5 min \(gcloud reported canary-x1\)/],
   ["two result lines for one execution", { duplicate: true }, /2 canary-result lines/],
   // Review gap 3: a "passed" result with only an unrelated check, and none of the restoration checks.
   ["a result with only an unrelated passing check", { checks: [{ name: "token replay", ok: true }] }, /required checks missing or failed: owner permissions baseline recorded, denied final stage, revocation probe/],
@@ -124,6 +126,15 @@ for (const [name, opts, pattern] of [
     await assert.rejects(complete(w, receipt), /blocked|already complete/);
   });
 }
+
+test("complete: identifies the execution by its adoption when gcloud's --async output names none", async () => {
+  const w = world({ noName: true });
+  const done = await complete(w, await promoted(w));
+  assert.equal(done.canary.result, "passed");
+  assert.equal(done.canary.execution, "canary-x1");
+  const logRead = w.calls.find(a => a[0] === "logging");
+  assert.match(logRead[2], /logName="projects\/graffiticode\/logs\/run.googleapis.com%2Fstdout"/);
+});
 
 test("complete: never starts a second child for the same lease", async () => {
   const w = world();
