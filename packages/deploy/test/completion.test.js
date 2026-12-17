@@ -35,7 +35,7 @@ function world({ canary = "pass", logs = true, startFails = false, adoptAs = nul
       }
       const restored = canary !== "unrestored";
       const passed = canary === "pass";
-      const reported = checks ?? allChecks().map(c => ({ ...c, ok: c.ok && (passed || c.name !== "revocation probe") && (restored || !RESTORE_CHECKS.includes(c.name)) }));
+      const reported = checks ?? allChecks().map(c => ({ ...c, ok: c.ok && (passed || !c.name.startsWith("revocation probe: ")) && (restored || !RESTORE_CHECKS.includes(c.name)) }));
       if (restored) await coordination.closeRun({ execution, connectionId: CONN, restoredBy: execution, verified: true, restoreChecks: Object.fromEntries([...RESTORE_CHECKS, END_EQUALS_START].map(n => [n, true])) });
       await coordination.finishChild({ reservation: env.CANARY_CHILD_RESERVATION, execution, outcome: passed && restored ? "passed" : "failed" });
       const result = {
@@ -113,7 +113,7 @@ for (const [name, opts, pattern] of [
   ["no execution adopting the reservation", { noAdopt: true }, /no execution adopted the child reservation within 5 min \(gcloud reported canary-x1\)/],
   ["two result lines for one execution", { duplicate: true }, /2 canary-result lines/],
   // Review gap 3: a "passed" result with only an unrelated check, and none of the restoration checks.
-  ["a result with only an unrelated passing check", { checks: [{ name: "token replay", ok: true }] }, /required checks missing or failed: owner permissions baseline recorded, denied final stage, revocation probe/],
+  ["a result with only an unrelated passing check", { checks: [{ name: "token replay", ok: true }] }, /required checks missing or failed: owner permissions baseline recorded, denied final stage, revocation probe: replay after narrowing/],
 ]) {
   test(`complete: ${name} fails, is recorded on the receipt, and blocks the lock`, async () => {
     const w = world(opts);

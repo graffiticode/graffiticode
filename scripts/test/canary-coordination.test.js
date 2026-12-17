@@ -21,7 +21,7 @@ const narrowingRun = ({ restore = true, checksOk = true } = {}) => async ({ onBa
   return {
     ok: checksOk && restore,
     results: [
-      { name: BASELINE_CHECK, ok: true }, { name: "denied final stage", ok: checksOk }, { name: "revocation probe", ok: checksOk },
+      { name: BASELINE_CHECK, ok: true }, { name: "denied final stage", ok: checksOk }, { name: "revocation probe: replay after narrowing", ok: checksOk }, { name: "revocation probe: minted, then narrowed", ok: checksOk },
       { name: RESTORE_CHECKS[0], ok: restore }, { name: RESTORE_CHECKS[1], ok: restore }, { name: END_EQUALS_START, ok: restore },
     ],
     permissionsStart: BASE,
@@ -40,7 +40,7 @@ test("scheduled: takes the lock, persists the baseline, closes the run and relea
   assert.equal(result.restorationVerified, true);
   assert.equal(result.permissionsStart, permissionsHash(BASE));
   assert.equal(result.permissionsEnd, result.permissionsStart);
-  assert.match(lines.at(-1), /^canary passed \(6 checks\)$/);
+  assert.match(lines.at(-1), /^canary passed \(7 checks\)$/);
   assert.equal((await c.readRun("canary-e1")).record.state, "restored-verified");
   assert.equal(await c.readLock(), null);
 });

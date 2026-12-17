@@ -14,6 +14,7 @@ import {
 import {
   createBroker, buildOperations, createMemoryOnceStore, createMemoryReceiptStore, createMemorySecretStore, createMemoryActivityStore, BrokerRefused, localAuthorizer
 } from "@graffiticode/broker";
+import { REQUIRED_CHECKS } from "../../packages/deploy/src/canary-checks.js";
 import { runCanary, snapTask, signatureProblems, hasSignedRequest, savedItemReferences, providerChecks, signedPreviewRequest, keyFingerprint, learnosityMs, BASELINE_CHECK, END_EQUALS_START, RESTORE_CHECKS } from "../lib/canary.js";
 import { createDraftArchiver } from "../lib/canary-archive.js";
 
@@ -564,6 +565,15 @@ test("#634: a narrowing the coordination guard refuses never reaches Policy, and
   assert.equal(out.ok, false);
   assert.equal(events.filter(e => e === "narrow-or-restore").length, 1, "only the restore in finally, back to the baseline");
   assert.equal(byName(out.results)[END_EQUALS_START], true);
+});
+
+test("#634: a passing chain-admission run reports every check release completion requires, by name", async () => {
+  const w = await world({ tweak: { chain: true } });
+  const out = await run(w, { chainAdmission: true }, { onBaseline: async () => {} });
+  assert.equal(out.ok, true, JSON.stringify(out.results.filter(r => !r.ok)));
+  const passed = new Set(out.results.filter(r => r.ok).map(r => r.name));
+  const missing = REQUIRED_CHECKS.filter(n => !passed.has(n));
+  assert.deepEqual(missing, [], `names the canary never reports: ${missing.join(", ")}`);
 });
 
 test("#634: when the baseline cannot be persisted, nothing narrows and the run fails", async () => {
