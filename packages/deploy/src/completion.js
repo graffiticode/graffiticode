@@ -104,7 +104,13 @@ export async function finishRollback({ coordination, receipt }) {
 // rolled back (if it was not) and the freeze lifted. Never changes traffic. -> the receipt, or null when there is
 // nothing to resume (the rollback has not changed traffic yet: run it normally). `liveTraffic` reads the service.
 export async function resumeRollback({ coordination, receipt, liveTraffic, save, now = () => Date.now(), log = quiet }) {
-  const token = requireValue(receipt.releaseLock?.token, `Release ${receipt.id} holds no release/canary lock`);
+  const token = receipt.releaseLock?.token;
+  // A receipt from before coordination (no lock of its own) has no rollback to resume: a released one rolls back
+  // normally (under a fresh, frozen lock); a rolled-back one has nothing left to do here.
+  if (!token) {
+    requireValue(receipt.status !== "rolled-back", `Release ${receipt.id} is already rolled back and holds no release/canary lock; nothing to resume`);
+    return null;
+  }
   const current = await coordination.readLock();
   const mine = current?.record.token === token;
   if (receipt.status !== "rolled-back" && !(mine && current.record.rollback)) return null;
@@ -115,17 +121,16 @@ export async function resumeRollback({ coordination, receipt, liveTraffic, save,
     log("The rollback freeze was already lifted.");
     return receipt;
   }
-  requireValue(Number.isInteger(receipt.rollbackEpoch) && record.epoch === receipt.rollbackEpoch && record.rollback.epoch === receipt.rollbackEpoch,
-    `The lease is frozen at epoch ${record.epoch}, not this receipt's rollback epoch ${receipt.rollbackEpoch}; an older rollback does not finish it`);
   requireValue(record.rollback.release === receipt.id, `The freeze is for a rollback of ${record.rollback.release}, not ${receipt.id}`);
   const target = record.rollback.restoreTraffic;
   const live = await liveTraffic();
   const restored = JSON.stringify(sortKeys(live)) === JSON.stringify(sortKeys(target));
-  if (receipt.status !== "rolled-back") {
-    if (!restored) return null; // the traffic was not changed yet: the rollback runs normally
-  } else {
-    requireValue(restored, `Live traffic ${JSON.stringify(live)} is not the restored traffic ${JSON.stringify(target)}; not lifting the freeze`);
-  }
+  // Traffic not changed yet (e.g. the receipt save before the traffic change failed, so it may lack rollbackEpoch):
+  // the rollback runs normally; lockForRollback returns this same freeze and saves its epoch.
+  if (receipt.status !== "rolled-back" && !restored) return null;
+  requireValue(Number.isInteger(receipt.rollbackEpoch) && record.epoch === receipt.rollbackEpoch && record.rollback.epoch === receipt.rollbackEpoch,
+    `The lease is frozen at epoch ${record.epoch}, not this receipt's rollback epoch ${receipt.rollbackEpoch}; an older rollback does not finish it`);
+  requireValue(restored, `Live traffic ${JSON.stringify(live)} is not the restored traffic ${JSON.stringify(target)}; not lifting the freeze`);
   if (receipt.status !== "rolled-back") {
     Object.assign(receipt, { status: "rolled-back", rolledBackAt: new Date(now()).toISOString(), rolledBackRecovered: "receipt save after the traffic change did not finish; traffic verified against the lock's rollback intent" });
     await save(receipt);

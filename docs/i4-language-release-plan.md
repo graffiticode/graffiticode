@@ -275,6 +275,12 @@ job }`:
     the live traffic against the lock's intent, at the receipt's rollback epoch, then records the receipt rolled back
     and lifts the freeze. If the traffic has not changed yet, the rollback runs normally.
 
+  Sixth review (2026-12-17):
+  - A receipt from before coordination has no `releaseLock`. It passes the resume step, and rolls back under a fresh,
+    frozen lock.
+  - Resume checks the traffic before the rollback epoch. If the freeze succeeded but the receipt save before the
+    traffic change failed, retrying takes the normal path: it reuses the same freeze and saves its epoch.
+
   Otherwise it takes the lock; someone else's lock refuses it. It moves the receipt's earlier canary evidence to
   `canaryHistory`. A rolled-back release whose lock was cleared takes a fresh lock in `complete`.
 - `complete <service> --release <id>`:

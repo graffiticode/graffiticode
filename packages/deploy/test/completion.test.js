@@ -552,3 +552,32 @@ test("review 5: the rollback intent must name the receipt's own release", async 
   await assert.rejects(resumeRollback({ coordination: w.coordination, receipt: other, save: w.save, liveTraffic: async () => ({ "l0179r-old": 100 }) }), /freeze is for a rollback of rmx2, not rmx9/);
   assert.ok((await w.coordination.readLock()).record.rollback);
 });
+
+// Review 6, gap 1: receipts from before coordination (no releaseLock) still roll back, under a fresh frozen lock.
+test("review 6: a receipt without releaseLock passes the resume preflight and rolls back under a fresh frozen lock", async () => {
+  const w = world();
+  const legacy = { ...released(), previousTraffic: { "l0179r-old": 100 } };
+  assert.equal(await resumeRollback({ coordination: w.coordination, receipt: legacy, save: w.save, liveTraffic: async () => { throw new Error("not read"); } }), null);
+  const rolled = await lockForRollback({ coordination: w.coordination, config, receipt: legacy, save: w.save, cloud: w.cloud });
+  const lock = (await w.coordination.readLock()).record;
+  assert.deepEqual([lock.rollback?.release, lock.rollback?.epoch, rolled.rollbackEpoch], [legacy.id, 0, 0]);
+  await assert.rejects(resumeRollback({ coordination: w.coordination, receipt: { ...released(), status: "rolled-back" }, save: w.save, liveTraffic: async () => ({}) }), /already rolled back and holds no release\/canary lock/);
+});
+
+// Review 6, gap 2: the freeze succeeded but the receipt save of rollbackEpoch failed; traffic unchanged: retry rolls back.
+test("review 6: a failed pre-traffic receipt save is retried through the normal rollback path", async () => {
+  const w = world();
+  const receipt = { ...(await promoted(w)), previousTraffic: { "l0179r-old": 100 } };
+  const onDisk = structuredClone(receipt);
+  await assert.rejects(lockForRollback({ coordination: w.coordination, config, receipt: structuredClone(receipt), save: async () => { throw new Error("disk full"); }, cloud: w.cloud }), /disk full/);
+  assert.ok((await w.coordination.readLock()).record.rollback, "frozen");
+  assert.equal(onDisk.rollbackEpoch, undefined);
+  // Retry: traffic still on the release, so resume steps aside even without rollbackEpoch ...
+  assert.equal(await resumeRollback({ coordination: w.coordination, receipt: onDisk, save: w.save, liveTraffic: async () => ({ [receipt.revision]: 100 }) }), null);
+  // ... and the normal path reuses the same freeze and saves its epoch.
+  const again = await lockForRollback({ coordination: w.coordination, config, receipt: onDisk, save: w.save, cloud: w.cloud });
+  assert.equal(again.rollbackEpoch, 1);
+  assert.equal(w.saved.at(-1).rollbackEpoch, 1);
+  // If traffic had changed with no epoch on the receipt, resume still refuses to finish someone's freeze.
+  await assert.rejects(resumeRollback({ coordination: w.coordination, receipt: { ...onDisk, rollbackEpoch: undefined }, save: w.save, liveTraffic: async () => ({ "l0179r-old": 100 }) }), /not this receipt's rollback epoch undefined/);
+});
