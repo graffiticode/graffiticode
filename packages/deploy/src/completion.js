@@ -103,6 +103,7 @@ export async function finishRollback({ coordination, receipt }) {
 // the traffic change; the live traffic must be exactly that intent's restored traffic. Then the receipt is marked
 // rolled back (if it was not) and the freeze lifted. Never changes traffic. -> the receipt, or null when there is
 // nothing to resume (the rollback has not changed traffic yet: run it normally). `liveTraffic` reads the service.
+/** @param {{ coordination: any, receipt: any, liveTraffic: () => Promise<Record<string, number>>, save?: (receipt: any) => Promise<void>, now?: () => number, log?: (line: string) => void }} args */
 export async function resumeRollback({ coordination, receipt, liveTraffic, save, now = () => Date.now(), log = quiet }) {
   const token = receipt.releaseLock?.token;
   // A receipt from before coordination (no lock of its own) has no rollback to resume: a released one rolls back
@@ -184,6 +185,7 @@ export function completionProblems({ result, execution, executionSucceeded, hold
 const succeeded = described => (described?.status?.conditions ?? []).some(c => c.type === "Completed" && c.status === "True");
 const finished = described => Boolean(described?.status?.completionTime);
 
+/** @param {{ config: any, receipt: any, coordination: any, cloud?: (args: string[]) => Promise<any>, save?: (receipt: any) => Promise<void>, log?: (line: string) => void, sleep?: (ms: number) => Promise<void>, now?: () => number, pollMs?: number, timeoutMs?: number, logWaitMs?: number, adoptWaitMs?: number }} args */
 export async function completeRelease({ config, receipt, coordination, cloud, save, log = quiet, sleep, now = () => Date.now(), pollMs = 15_000, timeoutMs = 25 * 60_000, logWaitMs = 3 * 60_000, adoptWaitMs = 5 * 60_000 }) {
   const rc = requireValue(config.releaseCompletion, "deploy.json has no releaseCompletion; nothing to complete");
   requireValue(["released", "rolled-back"].includes(receipt.status), `Release ${receipt.id} is ${receipt.status}; only a released or rolled-back release is completed`);

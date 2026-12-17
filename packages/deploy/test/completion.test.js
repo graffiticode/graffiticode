@@ -12,6 +12,7 @@ const allChecks = (ok = true) => REQUIRED_CHECKS.map(name => ({ name, ok }));
 
 // A canary job that, when executed, behaves as a coordinated child run would: adopt, open, close, finish, print.
 // `running: true` leaves the child adopted and narrowing, its execution unfinished.
+/** @param {{ canary?: string, logs?: boolean, startFails?: boolean, adoptAs?: string | null, duplicate?: boolean, checks?: Array<{ name: string, ok: boolean }> | null, running?: boolean, noName?: boolean, noAdopt?: boolean }} [options] */
 function world({ canary = "pass", logs = true, startFails = false, adoptAs = null, duplicate = false, checks = null, running = false, noName = false, noAdopt = false } = {}) {
   const fs = fakeFirestore();
   let t = 1_000_000;
@@ -103,7 +104,8 @@ test("complete: runs exactly one child canary, verifies it, records it on the re
   await takeReleaseLock({ coordination: w.coordination, config: { ...config, service: "l0180r" }, receipt: { id: "rmx3" }, save: w.save });
 });
 
-for (const [name, opts, pattern] of [
+/** @type {Array<[string, Parameters<typeof world>[0], RegExp]>} */
+const failureCases = [
   ["a FAILED canary", { canary: "fail" }, /verdict FAILED/],
   ["an unrestored canary", { canary: "unrestored" }, /restoration not verified/],
   ["a crashed execution", { canary: "crash" }, /did not succeed/],
@@ -114,7 +116,8 @@ for (const [name, opts, pattern] of [
   ["two result lines for one execution", { duplicate: true }, /2 canary-result lines/],
   // Review gap 3: a "passed" result with only an unrelated check, and none of the restoration checks.
   ["a result with only an unrelated passing check", { checks: [{ name: "token replay", ok: true }] }, /required checks missing or failed: owner permissions baseline recorded, denied final stage, revocation probe: replay after narrowing/],
-]) {
+];
+for (const [name, opts, pattern] of failureCases) {
   test(`complete: ${name} fails, is recorded on the receipt, and blocks the lock`, async () => {
     const w = world(opts);
     const receipt = await promoted(w);
@@ -458,6 +461,7 @@ test("review 5: an older rollback receipt cannot lift a newer freeze, retire its
 test("review 5: a completion superseded by a rollback neither blocks the new epoch's lease nor changes the receipt", async () => {
   const w = world({ logs: false });
   const receipt = { ...(await promoted(w)), previousTraffic: { "l0179r-old": 100 } };
+  /** @type {any} */
   let rolled;
   // While the completion waits for its result line, the release is rolled back and its freeze lifted.
   const sleep = async ms => {
@@ -474,6 +478,7 @@ test("review 5: a completion superseded by a rollback neither blocks the new epo
   const lock = (await w.coordination.readLock()).record;
   assert.deepEqual([lock.state, lock.epoch], ["held", 1], "the newer epoch's lease is not blocked");
   assert.ok(w.saved.slice(savedBefore).every(r => r.canary?.result !== "FAILED"), "no FAILED written by the superseded completion");
+  assert.ok(rolled, "the rollback ran while the completion waited");
   await assert.rejects(w.coordination.block({ token: rolled.releaseLock.token, epoch: 0, reason: "x" }), EpochError);
 });
 

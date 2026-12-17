@@ -125,7 +125,8 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
     // -> { token, record }. Refuses (LockHeldError) whenever the document exists: held, stale or blocked.
     // A rollback's fresh acquisition is created frozen (`frozen`), in the same conditional create: nothing can complete
     // under it before the traffic change. Every lease starts at epoch 0; each freeze advances it (see freezeForRollback).
-    async acquire({ holder, kind, ttlMs = TTL_MS[kind], note, frozen = /** @type {false | { release: string, restoreTraffic: object }} */ (false) }) {
+    /** @param {{ holder: string, kind: string, ttlMs?: number, note?: string, frozen?: false | { release: string, restoreTraffic: object } }} args */
+    async acquire({ holder, kind, ttlMs = TTL_MS[kind], note, frozen = false }) {
       if (!KINDS.includes(kind)) throw new Error(`Unknown lock kind ${kind}`);
       if (!holder || !holder.startsWith(`${kind}:`)) throw new Error(`Lock holder ${holder} does not name a ${kind}`);
       const current = await readLock();
@@ -143,6 +144,7 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
     },
     // `epoch`, when given, is the lease epoch the caller's completion evidence was made under: evidence from before a
     // rollback (an older epoch) never unlocks. A frozen lease is never released here (only cleared, with a reason).
+    /** @param {{ token: string, epoch?: number }} args */
     async release({ token: lockToken, epoch }) {
       const current = await owned(lockToken);
       if (current.record.state !== "held") throw new LockHeldError(current.record, now());
@@ -154,6 +156,7 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
       return current.record;
     },
     // The caller's lease epoch is still current and not frozen: an older completion's writes stop here.
+    /** @param {{ token: string, epoch: number }} args */
     async assertEpoch({ token: lockToken, epoch }) {
       const current = await owned(lockToken);
       fenced(current, epoch);
@@ -161,6 +164,7 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
     },
     // `epoch`, when given, fences the block to that lease epoch: a completion from before a rollback never blocks a
     // later epoch's lease, nor a frozen one.
+    /** @param {{ token: string, reason: string, epoch?: number }} args */
     async block({ token: lockToken, reason, epoch }) {
       const current = await owned(lockToken);
       if (epoch !== undefined) fenced(current, epoch);
@@ -169,6 +173,7 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
     // Operator: clear a blocked or stale lock, naming its holder, with a reason. Refused while a run is unrestored, and
     // unless every execution that may still run under it (activeExecutions) is in `stopped` (confirmed finished by the
     // caller). The audit record (lock-clears/<id>) is written before the lock is deleted, and updated with the outcome.
+    /** @param {{ holder: string, reason?: string, by?: string | null, stopped?: string[] }} args (reason is required: checked at run time) */
     async clear({ holder, reason, by = null, stopped = [] }) {
       if (!reason) throw new Error("Clearing the release/canary lock needs a reason.");
       const current = await readLock();
@@ -191,6 +196,7 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
     },
     readClear: id => get(clearPath(id)),
     // Release: reserve the one child canary execution of this lease. -> reservation id.
+    /** @param {{ token: string, epoch?: number }} args */
     async reserveChild({ token: lockToken, epoch }) {
       const current = await owned(lockToken);
       if (epoch !== undefined) fenced(current, epoch);
@@ -218,6 +224,7 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
     // opened or narrowed under it any more, and revokes a reservation no execution has adopted. If any other write lands
     // between the read and this write (an adoption, say), the write fails its precondition and the freeze is retried
     // from a fresh read. -> the record as frozen: its child is exactly what may still run (see activeExecutions).
+    /** @param {{ token: string, intent?: object, attempts?: number }} args */
     async freezeForRollback({ token: lockToken, intent = {}, attempts = 5 }) {
       for (let i = 0; i < attempts; i += 1) {
         const current = await owned(lockToken);
@@ -238,6 +245,7 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
     // Release (after a successful rollback): lift the freeze, so the rolled-back release can be completed. Only the owner.
     // Only the finalizer of this exact freeze (its epoch) lifts it: an older rollback's receipt never lifts a newer
     // freeze, nor retires the child that freeze is waiting on.
+    /** @param {{ token: string, epoch?: number }} args */
     async endRollback({ token: lockToken, epoch }) {
       if (!Number.isInteger(epoch)) throw new Error("Ending a rollback freeze names its epoch.");
       const current = await owned(lockToken);
@@ -251,6 +259,7 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
       await update(current, record, "Ending the rollback freeze");
       return record;
     },
+    /** @param {{ reservation: string, execution: string, outcome: string, summary?: string }} args */
     async finishChild({ reservation, execution, outcome, summary }) {
       const current = await readLock();
       const child = current?.record.child;
@@ -258,6 +267,7 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
       await update(current, { ...current.record, child: { ...child, state: outcome, summary, finishedAt: now() } }, "Recording the child canary");
     },
     // Canary: persist the baseline BEFORE narrowing, and mark the lock's open run. Both must succeed, or nothing narrows.
+    /** @param {{ token: string, execution: string, connectionId?: string, baseline: unknown[], parent?: string }} args (connectionId is required: checked at run time) */
     async openRun({ token: lockToken, execution, connectionId, baseline, parent }) {
       if (!connectionId) throw new Error("A canary run record names its connection.");
       const current = await owned(lockToken);

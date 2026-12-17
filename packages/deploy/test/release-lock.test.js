@@ -70,7 +70,8 @@ test("review repro 3: one child canary per release, reserved and adopted exactly
   const second = make();
   const [a, b] = await Promise.allSettled([c.reserveChild({ token }), second.reserveChild({ token })]);
   assert.equal([a, b].filter(x => x.status === "fulfilled").length, 1, "exactly one completion reserves");
-  const reservation = (a.status === "fulfilled" ? a : b).value;
+  const won = /** @type {PromiseFulfilledResult<string>} */ (a.status === "fulfilled" ? a : b);
+  const reservation = won.value;
   await assert.rejects(c.reserveChild({ token }), /already reserved/);
   const [x, y] = await Promise.allSettled([
     c.adoptChild({ holder: R1, reservation, execution: "canary-e1" }),
@@ -123,14 +124,14 @@ test("a failed baseline write is an error, and nothing is marked open", async ()
 test("Firestore failures are errors, never contention", async () => {
   const { c, inject } = setup();
   inject(() => ({ status: 503, json: null }));
-  await assert.rejects(c.acquire({ holder: R1, kind: "release" }), e => !(e instanceof LockHeldError) && /503/.test(e.message));
+  await assert.rejects(c.acquire({ holder: R1, kind: "release" }), e => !(e instanceof LockHeldError) && /503/.test(/** @type {Error} */ (e).message));
   inject((method) => (method === "PATCH" ? { status: 403, json: { error: { status: "PERMISSION_DENIED" } } } : null));
-  await assert.rejects(c.acquire({ holder: R1, kind: "release" }), e => !(e instanceof LockHeldError) && /403 PERMISSION_DENIED/.test(e.message));
+  await assert.rejects(c.acquire({ holder: R1, kind: "release" }), e => !(e instanceof LockHeldError) && /403 PERMISSION_DENIED/.test(/** @type {Error} */ (e).message));
   inject(null);
   const { token } = await c.acquire({ holder: R1, kind: "release" });
   // A precondition failure while the lock is still ours (nobody else's token) is an error, not someone else holding it.
   inject((method) => (method === "DELETE" ? { status: 400, json: { error: { status: "FAILED_PRECONDITION" } } } : null));
-  await assert.rejects(c.release({ token }), e => !(e instanceof LockHeldError) && /FAILED_PRECONDITION/.test(e.message));
+  await assert.rejects(c.release({ token }), e => !(e instanceof LockHeldError) && /FAILED_PRECONDITION/.test(/** @type {Error} */ (e).message));
 });
 
 test("a lost create race is contention, named by the winner", async () => {
