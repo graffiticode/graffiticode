@@ -64,6 +64,9 @@ export function parseArgs(args) {
   requireValue(!options.stage || options.command === "deploy", "--stage applies only to a release (deploy)");
   requireValue(!options.staged || options.command === "approve", "--staged applies only to approve");
   requireValue(!options.evidence || options.command === "promote", "--evidence applies only to promote");
+  // These commands have no preview implementation: never dispatch a requested dry run to a mutating handler.
+  requireValue(!(options.plan && (options.command === "complete" || (options.command === "lock" && options.action === "clear"))),
+    "--plan is not supported for complete or lock clear; no action performed");
   requireValue(!(options.command === "reconcile-image-tags" && options.service), "reconcile-image-tags covers the whole project; it takes no service");
   requireValue(!(options.command === "lock" && options.service), "lock covers every release and canary; it takes no service");
   requireValue(!options.holder || (options.command === "lock" && options.action === "clear"), "--holder applies only to lock clear");

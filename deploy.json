@@ -4,6 +4,11 @@
     "production": {
       "project": "graffiticode",
       "region": "us-central1",
+      "releaseCompletion": {
+        "project": "graffiticode",
+        "region": "us-central1",
+        "job": "canary"
+      },
       "buildServiceAccount": "deploy-build@graffiticode.iam.gserviceaccount.com",
       "exclude": [
         "docs",
