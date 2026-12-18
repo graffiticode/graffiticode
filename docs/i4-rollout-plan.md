@@ -296,6 +296,14 @@ Rollback target: `app-rmxi5x0p7-cfeaf7`.
 **F-web: candidate checks for app and console** (the `/api/view/*` routes, against the tag, the real api, and the then-serving languages):
 - **Data.**
   - `GET <tag>/api/view/form?lang=…&id=…` redirects to the api's `/form` with `?url=<tag>/api/view/data…`.
+  - **Gap in `cca6de55` (found 2026-12-18; owner decision: option C).** The relay named the frontend's *public* origin (`installationHosts().console` / `.app`), not the tag.
+    - At a tag, the console page and the app harness name the tag as the View's parent (`window.location.origin`).
+    - The View (l0000-view `dataSourceFor`) refuses a relay URL that isn't on its parent's origin, and does so before keeping generation values.
+    - So a modern View at a tag falls back to the api, with generations lost, and never reaches the candidate's attested routes.
+    - The fix is graffiticode-app#212. When a request arrives at a revision's own tag host, the relay names that tag. The alias is derived from Cloud Run's `K_SERVICE`/`K_REVISION` plus `GC_CANDIDATE_TAG_DOMAIN`, and never from `X-Forwarded-Host`, `Origin` or query values.
+  - **Requirement, unchanged:** modern browser requests at the tag must actually reach the candidate's own `<tag>/api/view/{data,compile,sign}`, as the network log shows.
+    - Server-side requests to the tag, together with browser evidence that went through the serving frontend or straight to the api, are diagnostic only. They don't close F1.
+    - Candidates are staged only from a source that includes the fix. The stage-only configuration is graffiticode-app#213, which is never merged or promoted.
   - `GET <tag>/api/view/data?id=…` returns the same data as the api's direct `/data`.
   - T1 shows a `verified` line with this frontend's `caller`.
 - **Generations.** For each language in §5.2's list whose `/form` sets `generation` or `generations`, the relayed data URL keeps them, and the data matches the direct read.
