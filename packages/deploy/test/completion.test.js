@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fakeFirestore } from "./fake-firestore.js";
+import { fakeFirestore, failFreeWrite } from "./fake-firestore.js";
 import { EpochError, createCoordination, releaseHolder, canaryHolder, permissionsHash, acquisitionDigest, LockHeldError } from "../src/release-lock.js";
 import { takeReleaseLock, lockForRollback, finishRollback, resumeRollback, completeRelease, completionProblems, completionConfigProblems, RESULT_PREFIX } from "../src/completion.js";
 import { REQUIRED_CHECKS, RESTORE_CHECKS, END_EQUALS_START } from "../src/canary-checks.js";
@@ -340,7 +340,7 @@ test("review 3: a successful rollback lifts the freeze, and the rolled-back rele
 test("review 3: a failed unlock is finished by completing again, without another canary", async () => {
   const w = world();
   const receipt = await promoted(w);
-  w.inject((method, path) => (method === "DELETE" && path.endsWith("/locks/release-canary") ? { status: 503, json: null } : null));
+  w.inject(failFreeWrite({ status: 503, json: null }));
   await assert.rejects(complete(w, receipt), /passed and is recorded on the receipt, but releasing the lock failed .*run complete again/);
   w.inject(null);
   const saved = w.saved.at(-1);
@@ -357,13 +357,13 @@ test("review 3: a failed unlock is finished by completing again, without another
   await takeReleaseLock({ coordination: w.coordination, config: { ...config, service: "l0180r" }, receipt: { id: "rmx3" }, save: w.save });
 });
 
-test("review 3: an unlock that did happen (lock gone) is recorded as found done", async () => {
+test("review 3: an unlock that did happen (lock free) is recorded as found done", async () => {
   const w = world();
   const receipt = await promoted(w);
   const done = await complete(w, receipt);
   const unsaved = { ...done, releaseLock: { ...done.releaseLock, releasedAt: undefined } };
   const again = await complete(w, unsaved);
-  assert.equal(again.releaseLock.unlockFound, "lock already gone");
+  assert.equal(again.releaseLock.unlockFound, "lock already free");
   assert.equal(w.calls.filter(a => a[2] === "execute").length, 1);
 });
 
@@ -396,7 +396,7 @@ test("review 4: rollback's fresh lock is created frozen; completion cannot reser
 test("review 4: a saved passed receipt from before the rollback cannot release the frozen lease, nor unlock after the unfreeze", async () => {
   const w = world();
   const receipt = await promoted(w);
-  w.inject((method, path) => (method === "DELETE" && path.endsWith("/locks/release-canary") ? { status: 503, json: null } : null));
+  w.inject(failFreeWrite({ status: 503, json: null }));
   await assert.rejects(complete(w, receipt), /releasing the lock failed/);
   w.inject(null);
   const stale = structuredClone(w.saved.at(-1)); // passed at epoch 0, unlock unfinished
@@ -585,4 +585,29 @@ test("review 6: a failed pre-traffic receipt save is retried through the normal 
   assert.equal(w.saved.at(-1).rollbackEpoch, 1);
   // If traffic had changed with no epoch on the receipt, resume still refuses to finish someone's freeze.
   await assert.rejects(resumeRollback({ coordination: w.coordination, receipt: { ...onDisk, rollbackEpoch: undefined }, save: w.save, liveTraffic: async () => ({ "l0179r-old": 100 }) }), /not this receipt's rollback epoch undefined/);
+});
+
+// 6a (2026-12-18): the IAM deny policy refuses every document DELETE. Completion and its unlock retry free the lock
+// with a conditional free-record write, and the next release takes it from that record.
+test("deny policy: a release-child completion, and a failed unlock's retry, free the lock without any DELETE", async () => {
+  const w = world();
+  let deletes = 0;
+  const spy = extra => (method, path, body) => { if (method === "DELETE") deletes += 1; return extra?.(method, path, body) ?? null; };
+  w.inject(spy());
+  const done = await complete(w, await promoted(w));
+  assert.equal(done.canary.result, "passed");
+  assert.ok(done.releaseLock.releasedAt);
+  assert.equal(await w.coordination.readLock(), null);
+  assert.equal((await w.coordination.readLockDocument()).record.state, "free");
+  // The next release reacquires the free record; its completion's unlock fails once, and the retry finishes it.
+  const next = await takeReleaseLock({ coordination: w.coordination, config: { ...config, service: "l0180r" }, receipt: { ...released(), id: "rmx3" }, save: w.save });
+  w.inject(spy(failFreeWrite({ status: 503, json: null })));
+  await assert.rejects(complete(w, next), /releasing the lock failed .*run complete again/);
+  w.inject(spy());
+  const executes = w.calls.filter(a => a[2] === "execute").length;
+  const resumed = await complete(w, w.saved.at(-1));
+  assert.equal(resumed.releaseLock.unlockResumed, true);
+  assert.equal(w.calls.filter(a => a[2] === "execute").length, executes, "no second canary");
+  assert.equal((await w.coordination.readLockDocument()).record.previous.how, "released");
+  assert.equal(deletes, 0);
 });

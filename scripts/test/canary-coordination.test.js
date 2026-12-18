@@ -182,3 +182,19 @@ test("review gap 4: recovery finishes an interrupted close instead of reporting 
   assert.equal((await c.readLock()).record.openRun, undefined);
   await c.clear({ holder: canaryHolder("canary-e9"), reason: "recovered", stopped: ["canary-e9"] });
 });
+
+// 6a (2026-12-18): canary-qkb5v passed every check and then failed releasing the lock, because the IAM deny policy
+// refuses document deletes. A coordinated run frees the lock with a conditional free-record write, never a DELETE,
+// and the next run takes the lock from that record.
+test("deny policy: a scheduled run releases without DELETE, and the next run reacquires the free record", async () => {
+  const { c, lines, print, inject } = setup();
+  let deletes = 0;
+  inject(method => { if (method === "DELETE") deletes += 1; return null; });
+  for (const execution of ["canary-e1", "canary-e2"]) {
+    const { verdict } = await coordinatedRun({ coordination: c, connectionId: "conn-A", execution, runId: "r1", run: narrowingRun(), print });
+    assert.equal(verdict, "passed", lines.at(-1));
+    assert.equal(await c.readLock(), null);
+    assert.equal((await c.readLockDocument()).record.previous.holder, canaryHolder(execution));
+  }
+  assert.equal(deletes, 0);
+});

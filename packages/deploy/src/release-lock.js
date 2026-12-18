@@ -6,7 +6,12 @@
 //   canary-runs/<execution>   a canary run's owner-permission baseline, written BEFORE it narrows anything
 //
 // Rules (owner review 2026-12-17):
-// - Every change is a conditional write (create only if absent; update or delete only the version that was read).
+// - Every change is a conditional write (create only if absent; update only the version that was read). Nothing is ever
+//   deleted: the project's IAM deny policy firestore-no-deletes (configs/iam/firestore-no-deletes.json) refuses document
+//   deletes to every principal but the runtime services. An unlocked lock is a free record ({ state: "free" }); release
+//   and clear replace the lease with one, and acquisition replaces a free record only at the version it read.
+// - The lock document's raw version (readLockDocument) is kept apart from its logical state (readLock): a missing
+//   document or a free record is free (null); a held or blocked lease is a lease; anything else fails closed.
 // - Ownership is a fresh random token returned by acquire; every ownership-sensitive operation must present it, so an old
 //   process can never act on a newer lease that happens to have the same holder name.
 // - Expiry is not completion. A lease past its expiry is still held; it reports itself stale and needs recovery. Nothing
@@ -49,6 +54,41 @@ export const RUNS_COLLECTION = "canary-runs";
 export const CLEARS_COLLECTION = "lock-clears";
 export const KINDS = ["release", "canary"];
 export const TTL_MS = { release: 3 * 60 * 60 * 1000, canary: 30 * 60 * 1000 };
+export const FREE = "free";
+export const LEASE_STATES = ["held", "blocked"];
+export const CHILD_STATES = ["reserved", "running", "passed", "failed", "revoked"];
+
+// Validating the stored lock record (#640 review). Any shape not written by this module fails closed, before any write:
+// a record is never read as free, as contention, or overwritten unless it is exactly a free record or a well-formed lease.
+const isInt = v => Number.isInteger(v) && v >= 0;
+const isTime = v => Number.isFinite(v) && v > 0;
+const isText = v => typeof v === "string" && v.length > 0;
+const isObject = v => v !== null && typeof v === "object" && !Array.isArray(v);
+const onlyKeys = (record, allowed) => Object.keys(record).every(k => allowed.includes(k));
+const validChild = c => isObject(c) && isText(c.reservation) && CHILD_STATES.includes(c.state) && isInt(c.epoch) && (c.execution === undefined || isText(c.execution));
+const FREE_KEYS = ["state", "freedAt", "previous"];
+const PREVIOUS_KEYS = ["holder", "kind", "acquisition", "epoch", "how", "audit"];
+const LEASE_KEYS = ["holder", "kind", "token", "state", "epoch", "acquiredAt", "expiresAt", "note", "reason", "blockedAt", "openRun", "child", "rollback", "rolledBack", "retiredChildren"];
+const validFree = r => onlyKeys(r, FREE_KEYS) && r.state === FREE && isTime(r.freedAt) && isObject(r.previous) && onlyKeys(r.previous, PREVIOUS_KEYS) &&
+  isText(r.previous.holder) && KINDS.includes(r.previous.kind) && /^[0-9a-f]{32}$/.test(r.previous.acquisition ?? "") && isInt(r.previous.epoch) &&
+  ["released", "cleared"].includes(r.previous.how) && (r.previous.how === "cleared" ? isText(r.previous.audit) : r.previous.audit === undefined);
+const validLease = r => onlyKeys(r, LEASE_KEYS) && LEASE_STATES.includes(r.state) && KINDS.includes(r.kind) && isText(r.holder) && r.holder.startsWith(`${r.kind}:`) &&
+  isText(r.token) && isInt(r.epoch) && isTime(r.acquiredAt) && isTime(r.expiresAt) &&
+  (r.state === "blocked" ? isText(r.reason) : r.reason === undefined) &&
+  (r.openRun === undefined || isText(r.openRun)) &&
+  (r.child === undefined || (r.kind === "release" && validChild(r.child))) &&
+  (r.rollback === undefined || (r.kind === "release" && isObject(r.rollback) && isInt(r.rollback.epoch) && r.rollback.epoch === r.epoch)) &&
+  (r.rolledBack === undefined || (isObject(r.rolledBack) && isInt(r.rolledBack.epoch))) &&
+  (r.retiredChildren === undefined || (Array.isArray(r.retiredChildren) && r.retiredChildren.every(validChild)));
+// The logical state of one lock document snapshot ({ record, updateTime } or null): null when free (never written, or a
+// valid free record); the snapshot itself when it is a valid lease. Anything else throws, so nothing writes over it.
+export const lockState = doc => {
+  if (!doc) return null;
+  const r = doc.record;
+  if (isObject(r) && r.state === FREE && validFree(r)) return null;
+  if (isObject(r) && validLease(r)) return doc;
+  throw new Error(`Unrecognized release/canary lock record (state ${JSON.stringify(r?.state ?? null)}); refusing to act on it.`);
+};
 
 export class LockHeldError extends Error {
   constructor(record, now = Date.now()) {
@@ -85,6 +125,18 @@ const ok = status => status >= 200 && status < 300;
 const describe = res => `${res.status}${res.json?.error?.status ? ` ${res.json.error.status}` : ""}`;
 
 // `firestore(method, resource, body)` -> { status, json }, as createFirestoreRest returns.
+// `lock status` output from ONE validated snapshot of the lock document (#640 review: never a second read). The
+// acquisition token is ownership: never printed; its digest identifies the lease (lock clear --acquisition).
+export function lockStatusText(doc, now = Date.now()) {
+  const lease = lockState(doc);
+  if (!lease) {
+    const previous = doc?.record.previous;
+    return `The release/canary lock is free.${previous ? ` Last: ${previous.holder} (acquisition ${previous.acquisition}), ${previous.how}.` : ""}`;
+  }
+  const { token, ...shown } = lease.record;
+  return JSON.stringify({ ...shown, acquisition: acquisitionDigest(token), stale: shown.state === "held" && shown.expiresAt <= now }, null, 2);
+}
+
 export function createCoordination({ project, firestore, now = () => Date.now(), token = newToken }) {
   const root = `projects/${project}/databases/${COORDINATION_DATABASE}/documents`;
   const lockPath = `${root}/${LOCK_DOCUMENT}`;
@@ -96,7 +148,17 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
     if (!ok(res.status)) throw new Error(`Reading ${path.slice(root.length + 1)} failed: ${describe(res)}`);
     return { record: decodeFields(res.json.fields), updateTime: res.json.updateTime };
   };
-  const readLock = () => get(lockPath);
+  // Raw: the lock document as stored, with its version (null if it was never written).
+  const readLockDocument = () => get(lockPath);
+  // Logical: null when free (no document, or a free record); the lease otherwise. An unrecognized record fails closed.
+  const leaseOf = lockState;
+  const readLock = async () => leaseOf(await readLockDocument());
+  // What a free record keeps of the lease it replaced: who held it and how it ended, never the token or its child.
+  const freeRecord = (current, how, extra = {}) => ({
+    state: FREE,
+    freedAt: now(),
+    previous: { holder: current.record.holder, kind: current.record.kind, acquisition: acquisitionDigest(current.record.token), epoch: current.record.epoch ?? 0, how, ...extra },
+  });
   const at = current => `currentDocument.updateTime=${encodeURIComponent(current.updateTime)}`;
   // A conditional write that did not apply: contention only if the document now has another owner (or another version
   // that is not ours); otherwise a plain failure.
@@ -121,19 +183,24 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
 
   return {
     readLock,
+    readLockDocument,
     readRun: execution => get(runPath(execution)),
-    // -> { token, record }. Refuses (LockHeldError) whenever the document exists: held, stale or blocked.
+    // -> { token, record }. Refuses (LockHeldError) whenever a lease exists: held, stale or blocked. A free lock is taken
+    // by creating the document if there is none, or by replacing the free record at exactly the version read: of two
+    // contenders, one write applies and the other fails its precondition. The new lease is a fresh record (fresh token,
+    // epoch 0, no child, open run or freeze): nothing of an earlier lease carries over.
     // A rollback's fresh acquisition is created frozen (`frozen`), in the same conditional create: nothing can complete
     // under it before the traffic change. Every lease starts at epoch 0; each freeze advances it (see freezeForRollback).
     /** @param {{ holder: string, kind: string, ttlMs?: number, note?: string, frozen?: false | { release: string, restoreTraffic: object } }} args */
     async acquire({ holder, kind, ttlMs = TTL_MS[kind], note, frozen = false }) {
       if (!KINDS.includes(kind)) throw new Error(`Unknown lock kind ${kind}`);
       if (!holder || !holder.startsWith(`${kind}:`)) throw new Error(`Lock holder ${holder} does not name a ${kind}`);
-      const current = await readLock();
-      if (current) throw new LockHeldError(current.record, now());
+      const doc = await readLockDocument();
+      const lease = leaseOf(doc);
+      if (lease) throw new LockHeldError(lease.record, now());
       if (frozen && kind !== "release") throw new Error("Only a release lock is taken frozen for rollback.");
       const record = { holder, kind, token: token(), state: "held", epoch: 0, acquiredAt: now(), expiresAt: now() + ttlMs, ...(note ? { note } : {}), ...(frozen ? { rollback: { ...(typeof frozen === "object" ? frozen : {}), frozenAt: now(), fresh: true, epoch: 0 } } : {}) };
-      const res = await firestore("PATCH", `${lockPath}?currentDocument.exists=false`, { fields: encodeFields(record) });
+      const res = await firestore("PATCH", `${lockPath}?${doc ? at(doc) : "currentDocument.exists=false"}`, { fields: encodeFields(record) });
       if (!ok(res.status)) await failed(res, "Taking the release/canary lock", record.token);
       return { token: record.token, record };
     },
@@ -151,8 +218,7 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
       if (current.record.rollback) throw new Error("The release is rolling back; its lock is not released until the rollback has finished.");
       if (epoch !== undefined && (current.record.epoch ?? 0) !== epoch) throw new Error(`Completion evidence from lease epoch ${epoch} does not unlock epoch ${current.record.epoch ?? 0} (a rollback came between).`);
       if (current.record.openRun) throw new Error(`Canary run ${current.record.openRun} has not verified its permissions restored; recover it first.`);
-      const res = await firestore("DELETE", `${lockPath}?${at(current)}`);
-      if (!ok(res.status)) await failed(res, "Releasing the release/canary lock", lockToken);
+      await update(current, freeRecord(current, "released"), "Releasing the release/canary lock");
       return current.record;
     },
     // The caller's lease epoch is still current and not frozen: an older completion's writes stop here.
@@ -172,13 +238,16 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
     },
     // Operator: clear a blocked or stale lock, naming its holder, with a reason. Refused while a run is unrestored, and
     // unless every execution that may still run under it (activeExecutions) is in `stopped` (confirmed finished by the
-    // caller). The audit record (lock-clears/<id>) is written before the lock is deleted, and updated with the outcome.
-    /** @param {{ holder: string, reason?: string, by?: string | null, stopped?: string[] }} args (reason is required: checked at run time) */
-    async clear({ holder, reason, by = null, stopped = [] }) {
+    // caller). `acquisition`, when given, pins the clear to that exact lease (acquisitionDigest, as `lock status` shows
+    // it): a newer lease under the same holder name is refused. The audit record (lock-clears/<id>) is written before the
+    // lease is replaced by a free record (at the version read), and updated with the outcome.
+    /** @param {{ holder: string, reason?: string, by?: string | null, stopped?: string[], acquisition?: string }} args (reason is required: checked at run time) */
+    async clear({ holder, reason, by = null, stopped = [], acquisition }) {
       if (!reason) throw new Error("Clearing the release/canary lock needs a reason.");
       const current = await readLock();
       if (!current) throw new Error("The release/canary lock is not held.");
       if (current.record.holder !== holder) throw new Error(`The lock is held by ${current.record.holder}, not ${holder}.`);
+      if (acquisition !== undefined && acquisitionDigest(current.record.token) !== acquisition) throw new Error(`The lock held by ${holder} is acquisition ${acquisitionDigest(current.record.token)}, not ${acquisition}; not cleared.`);
       if (current.record.state === "held" && Number(current.record.expiresAt) > now()) throw new Error(`The lock held by ${holder} is live until ${new Date(Number(current.record.expiresAt)).toISOString()}; it can be cleared only once blocked or stale.`);
       if (current.record.openRun) throw new Error(`Canary run ${current.record.openRun} has not verified its permissions restored; recover it first.`);
       const running = activeExecutions(current.record).filter(e => !stopped.includes(e));
@@ -188,7 +257,7 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
       const audit = { lock: shown, acquisition: acquisitionDigest(current.record.token), reason, by, stopped, outcome: "pending", at: now() };
       const created = await firestore("PATCH", `${clearPath(id)}?currentDocument.exists=false`, { fields: encodeFields(audit) });
       if (!ok(created.status)) throw new Error(`Recording the lock clear failed: ${describe(created)}; the lock was not cleared.`);
-      const res = await firestore("DELETE", `${lockPath}?${at(current)}`);
+      const res = await firestore("PATCH", `${lockPath}?${at(current)}`, { fields: encodeFields(freeRecord(current, "cleared", { audit: id })) });
       const outcome = ok(res.status) ? "cleared" : `failed: ${describe(res)}`;
       const recorded = await firestore("PATCH", clearPath(id), { fields: encodeFields({ ...audit, outcome, finishedAt: now() }) });
       if (!ok(res.status)) throw new Error(`Clearing the release/canary lock failed: ${describe(res)} (audit ${id})`);

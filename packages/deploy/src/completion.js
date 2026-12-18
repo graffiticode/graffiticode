@@ -190,9 +190,10 @@ export async function completeRelease({ config, receipt, coordination, cloud, sa
   const rc = requireValue(config.releaseCompletion, "deploy.json has no releaseCompletion; nothing to complete");
   requireValue(["released", "rolled-back"].includes(receipt.status), `Release ${receipt.id} is ${receipt.status}; only a released or rolled-back release is completed`);
   let current = await coordination.readLock();
-  // A passed canary whose unlock did not finish (the lock delete failed after "passed" was saved): finish the unlock,
+  // A passed canary whose unlock did not finish (the free-record write failed after "passed" was saved): finish the unlock,
   // never start another canary. The lock must still be this acquisition's, recording that execution as its passed child
-  // with no open run; if it is already gone, the unlock is recorded as found done.
+  // with no open run; if it is already free (or another lease's), the unlock is recorded as found done and nothing
+  // touches that other lease.
   if (receipt.canary?.result === "passed") {
     if (receipt.releaseLock?.releasedAt) throw new Error(`Release ${receipt.id} is already complete (canary ${receipt.canary.execution})`);
     if (current && current.record.token === receipt.releaseLock?.token) {
@@ -206,7 +207,7 @@ export async function completeRelease({ config, receipt, coordination, cloud, sa
       await coordination.release({ token: receipt.releaseLock.token, epoch });
       receipt.releaseLock = { ...receipt.releaseLock, releasedAt: now(), unlockResumed: true };
     } else {
-      receipt.releaseLock = { ...receipt.releaseLock, releasedAt: now(), unlockFound: current ? `lock now held by ${current.record.holder}` : "lock already gone" };
+      receipt.releaseLock = { ...receipt.releaseLock, releasedAt: now(), unlockFound: current ? `lock now held by ${current.record.holder}` : "lock already free" };
     }
     await save(receipt);
     log(`Release ${receipt.id} complete: canary ${receipt.canary.execution} passed earlier; unlock finished now.`);

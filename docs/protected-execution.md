@@ -460,17 +460,21 @@ unattended: every connection read of a saved L0176 item failed for days, and not
   6. **Resume the scheduler** (`gcloud scheduler jobs resume canary --location=us-central1 --project=graffiticode`),
      only after both of these have been seen:
      - a release-triggered run: `complete` passes and the receipt has `canary`;
-     - a scheduled-mode run: a manual `gcloud run jobs execute canary` takes and releases the lock, or prints
+     - a scheduled-mode run: a manual `gcloud run jobs execute canary` takes and releases the lock (the lock is
+       logically free afterwards: `lock status` says free; the document stays, as a free record), or prints
        `canary SKIPPED` while a release holds it.
 
   Operating it:
-  - `npm run deploy -- lock status` shows the holder, state, child and open run (never the token).
+  - `npm run deploy -- lock status` shows the holder, state, child, open run and acquisition digest (never the
+    token). When free, it names the last lease and how it ended. The lock is never deleted (the deny policy
+    `firestore-no-deletes` refuses document deletes): a free lock is a free record.
   - A failed completion blocks the lock. Inspect the receipt's `canary.problems` and the execution's output.
   - If a run's permissions were not verified restored (`openRun` is set), recover it, with the run's own connection,
     once its execution has stopped: `node scripts/canary.js --uid <uid> --connection <conn> --recover <execution>
     --execution <recovery name>`.
-  - Then clear the lock: `npm run deploy -- lock clear --holder <holder> --reason <text>`. It refuses while any
-    execution under the lock may still be running. It writes `coordination/lock-clears/<id>` before deleting.
+  - Then clear the lock: `npm run deploy -- lock clear --holder <holder> --acquisition <digest> --reason <text>`. It
+    refuses while any execution under the lock may still be running, and `--acquisition` refuses any lease but that
+    one. It writes `coordination/lock-clears/<id>` before replacing the lease with a free record.
 
 ## Retention and restore (RETAIN-01)
 
