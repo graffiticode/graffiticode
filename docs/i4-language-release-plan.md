@@ -173,7 +173,8 @@ These are the merged rollout plan's L-a to L-e (§7 L, §6). **All of them gate 
 
 ## Canaries stopped (owner, 2026-12-18)
 
-The owner stopped all canaries on 2026-12-18: scheduled, manual and release-triggered.
+The owner stopped all canaries on 2026-12-18: scheduled, manual and release-triggered. **We are in dev mode:** canaries don't
+matter until production reaches a usable status quo, and they don't gate releases or closeouts until the owner says it has.
 - The scheduler `canary` is paused.
 - `releaseCompletion` is removed from deploy.json's production environment. Releases and rollbacks no longer take the shared release/canary lock, and nothing starts a child canary; promotion is again the end of a release.
 - The coordination code, the `coordination` database, the job and the canary-run@ binding stay as they are, inactive. Restoring canaries means adding `releaseCompletion` back in a reviewed PR and resuming the scheduler, each with owner approval.
