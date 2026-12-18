@@ -10,7 +10,7 @@ import { run, streamOutput } from "./process.js";
 import { release, rollback, readReceipt, retireTags, staleTags, releaseCheck, approveReleased, promote, evidenceProblems, traffic } from "./release.js";
 import { createFirestoreRest, createRevisionClient, retainedTags } from "./revisions.js";
 import { coordinationFor, takeReleaseLock, lockForRollback, finishRollback, resumeRollback, completeRelease, stoppedExecutions } from "./completion.js";
-import { acquisitionDigest } from "./release-lock.js";
+import { lockStatusText } from "./release-lock.js";
 import { fetchProfile, profileAware, selectedProfile, validateProfile, writeProfile } from "./profile.js";
 
 // gcloud, scoped to a project (and, for Cloud Build and Cloud Run, its region).
@@ -83,14 +83,7 @@ Requires Node 22+, git, tar, gcloud, and an existing provisioned Cloud Run servi
     requireValue(target.releaseCompletion, `Environment ${options.env} has no releaseCompletion; there is no shared lock`);
     const coordination = coordinationFor({ releaseCompletion: target.releaseCompletion }, createFirestoreRest({ project: target.releaseCompletion.project, accessToken: async () => String(await run("gcloud", ["auth", "print-access-token"])).trim() }));
     if (options.action === "status") {
-      const current = await coordination.readLock();
-      // The acquisition token is ownership: never printed. Its digest identifies the lease (lock clear --acquisition).
-      const { token, ...shown } = current?.record ?? {};
-      if (current) console.log(JSON.stringify({ ...shown, acquisition: acquisitionDigest(token), stale: shown.state === "held" && Number(shown.expiresAt) <= Date.now() }, null, 2));
-      else {
-        const previous = (await coordination.readLockDocument())?.record.previous;
-        console.log(`The release/canary lock is free.${previous ? ` Last: ${previous.holder} (acquisition ${previous.acquisition}), ${previous.how}.` : ""}`);
-      }
+      console.log(lockStatusText(await coordination.readLockDocument()));
       return;
     }
     // Every execution that may still run under the lock must have finished; the shared audit record (lock-clears/<id>)

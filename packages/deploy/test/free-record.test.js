@@ -3,7 +3,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fakeFirestore, failFreeWrite } from "./fake-firestore.js";
-import { createCoordination, LockHeldError, NotOwnerError, releaseHolder, canaryHolder, acquisitionDigest, encodeFields, TTL_MS, FREE } from "../src/release-lock.js";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import { createCoordination, LockHeldError, NotOwnerError, releaseHolder, canaryHolder, acquisitionDigest, encodeFields, TTL_MS, FREE, lockStatusText } from "../src/release-lock.js";
 
 const LOCK = "projects/graffiticode/databases/coordination/documents/locks/release-canary";
 const R1 = releaseHolder("l0187", "rmx1");
@@ -199,4 +201,86 @@ test("lock clear takes --acquisition; nothing else does", async () => {
   assert.equal(parsed.acquisition, "a".repeat(32));
   assert.throws(() => parseArgs(["lock", "status", "--acquisition", "a".repeat(32)]), /--acquisition applies only to lock clear/);
   assert.throws(() => parseArgs(["l0187", "--acquisition", "a".repeat(32)]), /--acquisition applies only to lock clear/);
+});
+
+// #640 review, P2 1: contradictory or incomplete records fail closed before any write. Never free, never contention.
+const LEASE = { holder: R1, kind: "release", token: "t".repeat(32), state: "held", epoch: 0, acquiredAt: 1_000_000, expiresAt: 1_000_000 + TTL_MS.release };
+const FREED = { state: FREE, freedAt: 1_000_000, previous: { holder: C1, kind: "canary", acquisition: "a".repeat(32), epoch: 0, how: "released" } };
+const malformed = {
+  "free with an unrestored run": { ...FREED, openRun: "canary-unrestored" },
+  "free with a running child": { ...FREED, child: { reservation: "r", state: "running", execution: "canary-child", epoch: 0 } },
+  "free with a rollback freeze": { ...FREED, rollback: { epoch: 2 } },
+  "free with a token": { ...FREED, token: "t" },
+  "free without previous": { state: FREE, freedAt: 1_000_000 },
+  "free without freedAt": { state: FREE, previous: FREED.previous },
+  "free with a bad acquisition": { ...FREED, previous: { ...FREED.previous, acquisition: "not-a-digest" } },
+  "free cleared without its audit": { ...FREED, previous: { ...FREED.previous, how: "cleared" } },
+  "lease without expiresAt": (({ expiresAt: _e, ...r }) => r)(LEASE),
+  "lease with a text expiresAt": { ...LEASE, expiresAt: "later" },
+  "lease without epoch": (({ epoch: _e, ...r }) => r)(LEASE),
+  "lease without acquiredAt": (({ acquiredAt: _a, ...r }) => r)(LEASE),
+  "blocked without a reason": { ...LEASE, state: "blocked" },
+  "held with a block reason": { ...LEASE, reason: "x" },
+  "lease with an unknown field": { ...LEASE, takeover: true },
+  "canary lease with a child": { ...LEASE, holder: C1, kind: "canary", child: { reservation: "r", state: "running", execution: "e", epoch: 0 } },
+  "lease with an unknown child state": { ...LEASE, child: { reservation: "r", state: "adopting", epoch: 0 } },
+  "freeze at another epoch": { ...LEASE, epoch: 1, rollback: { epoch: 2 } },
+  "lease with a blank open run": { ...LEASE, openRun: "" },
+};
+for (const [name, stored] of Object.entries(malformed)) {
+  /** @type {Record<string, any>} */
+  const shape = stored;
+  test(`fails closed before any write: ${name}`, async () => {
+    const { c, make, docs, calls, clock } = setup();
+    docs.set(LOCK, { fields: encodeFields(shape), updateTime: "v1" });
+    clock.advance(TTL_MS.release * 2);
+    const writes = () => calls.filter(([m]) => m !== "GET").length;
+    const closed = e => !(e instanceof LockHeldError) && /Unrecognized release\/canary lock record/.test(/** @type {Error} */ (e).message);
+    await assert.rejects(c.readLock(), closed);
+    await assert.rejects(make().acquire({ holder: releaseHolder("l0187", "rmx9"), kind: "release" }), closed);
+    await assert.rejects(c.clear({ holder: shape.holder ?? R1, reason: "offline", stopped: ["canary-unrestored", "canary-child", "e"] }), closed);
+    await assert.rejects(c.release({ token: shape.token ?? "t".repeat(32) }), closed);
+    assert.throws(() => lockStatusText({ record: decode(shape), updateTime: "v1" }), /Unrecognized/);
+    assert.equal(writes(), 0);
+    assert.deepEqual(docs.get(LOCK).fields, encodeFields(shape), "the record is untouched");
+  });
+}
+const decode = shape => JSON.parse(JSON.stringify(shape));
+
+test("valid records still pass: the 6a legacy lease, a blocked lease, a frozen release with a child, and both free forms", () => {
+  const ok = [
+    { holder: canaryHolder("canary-qkb5v"), kind: "canary", token: "f".repeat(32), state: "held", epoch: 0, acquiredAt: 1, expiresAt: 2 },
+    { ...LEASE, state: "blocked", reason: "canary FAILED", blockedAt: 3 },
+    { ...LEASE, epoch: 1, child: { reservation: "r", state: "revoked", epoch: 0, revokedAt: 2 }, rollback: { epoch: 1, frozenAt: 2, release: "rmx1" } },
+    FREED,
+    { ...FREED, previous: { ...FREED.previous, how: "cleared", audit: "123-abcd" } },
+  ];
+  for (const record of ok) assert.doesNotThrow(() => lockStatusText({ record, updateTime: "v" }), JSON.stringify(record));
+});
+
+// #640 review, P2 2: status comes from one snapshot. An acquisition between two reads must never print "free".
+test("lock status reads the lock once and reports what that one read saw", async () => {
+  const source = readFileSync(new URL("../src/cli.js", import.meta.url), "utf8");
+  const start = source.indexOf("    if (options.action === \"status\") {");
+  const end = source.indexOf("\n      return;", start);
+  assert.ok(start > 0 && end > start);
+  const held = { record: { ...LEASE }, updateTime: "v2" };
+  let reads = 0;
+  const lines = [];
+  // First read free, every later read held: the race the review reproduced.
+  const coordination = {
+    readLock: async () => (reads++ === 0 ? null : held),
+    readLockDocument: async () => (reads++ === 0 ? null : held),
+  };
+  const context = vm.createContext({ console: { log: x => lines.push(x) }, coordination, options: { action: "status" }, lockStatusText, Date, JSON });
+  await vm.runInContext(`(async () => {${source.slice(start, end).replace("    if (options.action === \"status\") {", "")}\n})()`, context);
+  assert.equal(reads, 1, "one read");
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0], "The release/canary lock is free.", "what the one read saw");
+  // And when that one read sees the lease, it reports the lease (never the token).
+  reads = 1;
+  lines.length = 0;
+  await vm.runInContext(`(async () => {${source.slice(start, end).replace("    if (options.action === \"status\") {", "")}\n})()`, context);
+  const shown = JSON.parse(lines[0]);
+  assert.deepEqual([shown.holder, shown.acquisition, shown.token], [R1, acquisitionDigest(LEASE.token), undefined]);
 });

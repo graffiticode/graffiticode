@@ -56,6 +56,39 @@ export const KINDS = ["release", "canary"];
 export const TTL_MS = { release: 3 * 60 * 60 * 1000, canary: 30 * 60 * 1000 };
 export const FREE = "free";
 export const LEASE_STATES = ["held", "blocked"];
+export const CHILD_STATES = ["reserved", "running", "passed", "failed", "revoked"];
+
+// Validating the stored lock record (#640 review). Any shape not written by this module fails closed, before any write:
+// a record is never read as free, as contention, or overwritten unless it is exactly a free record or a well-formed lease.
+const isInt = v => Number.isInteger(v) && v >= 0;
+const isTime = v => Number.isFinite(v) && v > 0;
+const isText = v => typeof v === "string" && v.length > 0;
+const isObject = v => v !== null && typeof v === "object" && !Array.isArray(v);
+const onlyKeys = (record, allowed) => Object.keys(record).every(k => allowed.includes(k));
+const validChild = c => isObject(c) && isText(c.reservation) && CHILD_STATES.includes(c.state) && isInt(c.epoch) && (c.execution === undefined || isText(c.execution));
+const FREE_KEYS = ["state", "freedAt", "previous"];
+const PREVIOUS_KEYS = ["holder", "kind", "acquisition", "epoch", "how", "audit"];
+const LEASE_KEYS = ["holder", "kind", "token", "state", "epoch", "acquiredAt", "expiresAt", "note", "reason", "blockedAt", "openRun", "child", "rollback", "rolledBack", "retiredChildren"];
+const validFree = r => onlyKeys(r, FREE_KEYS) && r.state === FREE && isTime(r.freedAt) && isObject(r.previous) && onlyKeys(r.previous, PREVIOUS_KEYS) &&
+  isText(r.previous.holder) && KINDS.includes(r.previous.kind) && /^[0-9a-f]{32}$/.test(r.previous.acquisition ?? "") && isInt(r.previous.epoch) &&
+  ["released", "cleared"].includes(r.previous.how) && (r.previous.how === "cleared" ? isText(r.previous.audit) : r.previous.audit === undefined);
+const validLease = r => onlyKeys(r, LEASE_KEYS) && LEASE_STATES.includes(r.state) && KINDS.includes(r.kind) && isText(r.holder) && r.holder.startsWith(`${r.kind}:`) &&
+  isText(r.token) && isInt(r.epoch) && isTime(r.acquiredAt) && isTime(r.expiresAt) &&
+  (r.state === "blocked" ? isText(r.reason) : r.reason === undefined) &&
+  (r.openRun === undefined || isText(r.openRun)) &&
+  (r.child === undefined || (r.kind === "release" && validChild(r.child))) &&
+  (r.rollback === undefined || (r.kind === "release" && isObject(r.rollback) && isInt(r.rollback.epoch) && r.rollback.epoch === r.epoch)) &&
+  (r.rolledBack === undefined || (isObject(r.rolledBack) && isInt(r.rolledBack.epoch))) &&
+  (r.retiredChildren === undefined || (Array.isArray(r.retiredChildren) && r.retiredChildren.every(validChild)));
+// The logical state of one lock document snapshot ({ record, updateTime } or null): null when free (never written, or a
+// valid free record); the snapshot itself when it is a valid lease. Anything else throws, so nothing writes over it.
+export const lockState = doc => {
+  if (!doc) return null;
+  const r = doc.record;
+  if (isObject(r) && r.state === FREE && validFree(r)) return null;
+  if (isObject(r) && validLease(r)) return doc;
+  throw new Error(`Unrecognized release/canary lock record (state ${JSON.stringify(r?.state ?? null)}); refusing to act on it.`);
+};
 
 export class LockHeldError extends Error {
   constructor(record, now = Date.now()) {
@@ -92,6 +125,18 @@ const ok = status => status >= 200 && status < 300;
 const describe = res => `${res.status}${res.json?.error?.status ? ` ${res.json.error.status}` : ""}`;
 
 // `firestore(method, resource, body)` -> { status, json }, as createFirestoreRest returns.
+// `lock status` output from ONE validated snapshot of the lock document (#640 review: never a second read). The
+// acquisition token is ownership: never printed; its digest identifies the lease (lock clear --acquisition).
+export function lockStatusText(doc, now = Date.now()) {
+  const lease = lockState(doc);
+  if (!lease) {
+    const previous = doc?.record.previous;
+    return `The release/canary lock is free.${previous ? ` Last: ${previous.holder} (acquisition ${previous.acquisition}), ${previous.how}.` : ""}`;
+  }
+  const { token, ...shown } = lease.record;
+  return JSON.stringify({ ...shown, acquisition: acquisitionDigest(token), stale: shown.state === "held" && shown.expiresAt <= now }, null, 2);
+}
+
 export function createCoordination({ project, firestore, now = () => Date.now(), token = newToken }) {
   const root = `projects/${project}/databases/${COORDINATION_DATABASE}/documents`;
   const lockPath = `${root}/${LOCK_DOCUMENT}`;
@@ -106,15 +151,7 @@ export function createCoordination({ project, firestore, now = () => Date.now(),
   // Raw: the lock document as stored, with its version (null if it was never written).
   const readLockDocument = () => get(lockPath);
   // Logical: null when free (no document, or a free record); the lease otherwise. An unrecognized record fails closed.
-  const leaseOf = doc => {
-    if (!doc) return null;
-    const r = doc.record;
-    if (r.state === FREE && r.token === undefined) return null;
-    if (!LEASE_STATES.includes(r.state) || typeof r.holder !== "string" || !KINDS.includes(r.kind) || !r.holder.startsWith(`${r.kind}:`) || typeof r.token !== "string" || !r.token) {
-      throw new Error(`Unrecognized release/canary lock record (state ${JSON.stringify(r.state ?? null)}); refusing to act on it.`);
-    }
-    return doc;
-  };
+  const leaseOf = lockState;
   const readLock = async () => leaseOf(await readLockDocument());
   // What a free record keeps of the lease it replaced: who held it and how it ended, never the token or its child.
   const freeRecord = (current, how, extra = {}) => ({
