@@ -169,9 +169,19 @@ These are the merged rollout plan's L-a to L-e (§7 L, §6). **All of them gate 
 - one api compile of a pure public program in that language;
 - no ERROR lines in 10 minutes;
 - one live console preview of that language's item;
-- the release-triggered canary passes and restoration of its temporary permission changes is verified (see "Canary as part of release completion").
+- ~~the release-triggered canary passes and restoration of its temporary permission changes is verified~~: suspended. The owner stopped all canaries on 2026-12-18 (see "Canaries stopped" below), so no closing check depends on a canary.
 
-## Canary as part of release completion (owner, 2026-12-17)
+## Canaries stopped (owner, 2026-12-18)
+
+The owner stopped all canaries on 2026-12-18: scheduled, manual and release-triggered. **We are in dev mode:** canaries don't
+matter until production reaches a usable status quo, and they don't gate releases or closeouts until the owner says it has.
+- The scheduler `canary` is paused.
+- `releaseCompletion` is removed from deploy.json's production environment. Releases and rollbacks no longer take the shared release/canary lock, and nothing starts a child canary; promotion is again the end of a release.
+- The coordination code, the `coordination` database, the job and the canary-run@ binding stay as they are, inactive. Restoring canaries means adding `releaseCompletion` back in a reviewed PR and resuming the scheduler, each with owner approval.
+- What was done before the stop: activation steps 1-5, the free-record lock repair (#640), 6a (canary-tvrq9 passed) and 6b (L0187 rmxsbrhvb-576a2a, child canary-xvh7h passed). The scheduler was resumed at 03:11Z and paused again at 03:30Z, before its first scheduled run.
+- The closeouts recorded as deferred on the canary are not passed or waived by this; deciding them is the owner's.
+
+## Canary as part of release completion (owner, 2026-12-17; suspended 2026-12-18)
 
 This replaces "the next scheduled canary passes" as the closing check after each promotion.
 

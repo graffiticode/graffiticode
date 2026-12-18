@@ -427,8 +427,11 @@ unattended: every connection read of a saved L0176 item failed for days, and not
   ```
 - **Pausing:** `gcloud scheduler jobs pause canary --location=us-central1 --project=graffiticode`.
   The missing-run alert fires after 13 h; that's the reminder to resume.
-- **Release completion (#634; docs/i4-language-release-plan.md, "Canary as part of release completion").** Not active
-  until all six steps below are done, each with its own owner approval, in order. Until then the job runs as before and
+- **Release completion (#634; docs/i4-language-release-plan.md, "Canary as part of release completion").**
+  **Suspended 2026-12-18:** the owner stopped all canaries. `releaseCompletion` is removed from deploy.json and the
+  scheduler is paused, so releases don't take the shared lock and nothing runs a canary (docs/i4-language-release-plan.md,
+  "Canaries stopped"). The steps below record how it was activated; re-enabling needs owner approval.
+  Originally not active until all six steps below were done, each with its own owner approval, in order. Until then the job runs as before and
   releases don't take the shared lock.
   1. **Coordination database**, configured like the others (nam5, delete protection, point-in-time recovery):
      ```bash
