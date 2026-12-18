@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fakeFirestore } from "./fake-firestore.js";
+import { fakeFirestore, failFreeWrite } from "./fake-firestore.js";
 import { createCoordination, LockHeldError, NotOwnerError, releaseHolder, canaryHolder, TTL_MS } from "../src/release-lock.js";
 
 function setup() {
@@ -130,7 +130,7 @@ test("Firestore failures are errors, never contention", async () => {
   inject(null);
   const { token } = await c.acquire({ holder: R1, kind: "release" });
   // A precondition failure while the lock is still ours (nobody else's token) is an error, not someone else holding it.
-  inject((method) => (method === "DELETE" ? { status: 400, json: { error: { status: "FAILED_PRECONDITION" } } } : null));
+  inject(failFreeWrite({ status: 400, json: { error: { status: "FAILED_PRECONDITION" } } }));
   await assert.rejects(c.release({ token }), e => !(e instanceof LockHeldError) && /FAILED_PRECONDITION/.test(/** @type {Error} */ (e).message));
 });
 
@@ -215,7 +215,7 @@ test("review gap 4: an interrupted close (run recorded, open run not cleared) is
   await c.release({ token });
 });
 
-test("review gap 6: the clear is audited in the shared store before the lock is deleted", async () => {
+test("review gap 6: the clear is audited in the shared store before the lease is freed", async () => {
   const { c, clock, inject, calls } = setup();
   const { token } = await c.acquire({ holder: R1, kind: "release" });
   await c.block({ token, reason: "canary FAILED" });
@@ -228,7 +228,8 @@ test("review gap 6: the clear is audited in the shared store before the lock is 
   const before = calls.length;
   const cleared = await c.clear({ holder: R1, reason: "owner approved", by: "operator" });
   const order = calls.slice(before).filter(([m]) => m !== "GET").map(([m, r]) => `${m} ${r.includes("/lock-clears/") ? "audit" : "lock"}`);
-  assert.deepEqual(order, ["PATCH audit", "DELETE lock", "PATCH audit"]);
+  assert.deepEqual(order, ["PATCH audit", "PATCH lock", "PATCH audit"]);
+  assert.equal((await c.readLockDocument()).record.state, "free");
   const audit = (await c.readClear(cleared.audit)).record;
   assert.equal(audit.outcome, "cleared");
   assert.equal(audit.reason, "owner approved");
@@ -236,11 +237,11 @@ test("review gap 6: the clear is audited in the shared store before the lock is 
   assert.equal(audit.lock.token, undefined, "the audit never holds the token");
 });
 
-test("review gap 6: a delete that fails after the audit leaves the audit recording the failure", async () => {
+test("review gap 6: a free-record write that fails after the audit leaves the audit recording the failure", async () => {
   const { c, inject } = setup();
   const { token } = await c.acquire({ holder: R1, kind: "release" });
   await c.block({ token, reason: "x" });
-  inject((method, path) => (method === "DELETE" && path.endsWith("/locks/release-canary") ? { status: 503, json: null } : null));
+  inject(failFreeWrite({ status: 503, json: null }));
   const error = await c.clear({ holder: R1, reason: "r" }).then(() => null, e => e);
   assert.match(error.message, /failed: 503 \(audit /);
   inject(null);

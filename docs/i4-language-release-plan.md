@@ -223,7 +223,21 @@ canary's write access is granted for that database alone and never for `revision
     the lock's open run (and, for a child, the running child). Otherwise it doesn't narrow.
   - A clear requires every execution that may still run under the lock (a canary's own, or an adopted, unfinished
     child) to be confirmed stopped. An audit record `lock-clears/<id>`, without the token, is written before the
-    delete and updated with the outcome.
+    lease is freed and updated with the outcome.
+- No deletes (6a failure, 2026-12-18). The project's IAM deny policy `firestore-no-deletes`
+  (`configs/iam/firestore-no-deletes.json`) refuses document deletes to every principal except the four runtime
+  services, so canary execution `canary-qkb5v` passed every check, then could not release the lock. The lock is now never
+  deleted:
+  - An unlocked lock is a free record, `{ state: "free", freedAt, previous: { holder, kind, acquisition, epoch, how } }`.
+    `previous` keeps the acquisition digest, never the token.
+  - Release and clear replace the lease with a free record, at the version they read.
+  - A missing document (first use) is taken with a create. A free record is taken by replacing it at exactly the version
+    read, so of two contenders one write applies and the other sees contention. A new lease is a fresh record: no
+    child, open run, freeze or epoch from an earlier lease carries over.
+  - `readLock` is the logical state (free is null); `readLockDocument` is the raw document and version. Any record that
+    is neither free nor a well-formed held or blocked lease fails closed.
+  - `lock clear --acquisition <digest>` (shown by `lock status`) pins a clear to one exact lease, so a newer lease under
+    the same holder name is refused.
 
 **Canary** (`scripts/lib/canary-coordination.js`; `scripts/canary.js --coordinated`):
 - Scheduled or manual: takes the lock as `canary:<execution>`. If it is held, the run is **SKIPPED**: no checks, exit 0,
@@ -297,9 +311,10 @@ job }`:
 
   Any failure records the problems on the receipt and blocks the lock. A second child for the same lease is never
   started. If "passed" is saved but the unlock fails, running `complete` again finishes the unlock: the lock must still
-  be this acquisition's and record that execution as its passed child with no open run. A lock already gone is recorded
-  as found done; no second canary runs.
-- `lock status` (never prints the token) and `lock clear --holder <h> --reason <text>`. Clears are appended to
+  be this acquisition's and record that execution as its passed child with no open run. A lock already free (or held
+  by another lease, which is left alone) is recorded as found done; no second canary runs.
+- `lock status` (never prints the token; prints the acquisition digest) and
+  `lock clear --holder <h> [--acquisition <digest>] --reason <text>`. Clears are appended to
   `.gc-deploy/lock-clears.jsonl`.
 
 Activation, each a separate owner approval after review (commands: docs/protected-execution.md, "Scheduled canary",
@@ -310,6 +325,10 @@ Activation, each a separate owner approval after review (commands: docs/protecte
 4. Apply the monitoring change (the SKIPPED result).
 5. Add `releaseCompletion` to deploy.json's production environment.
 6. Resume the scheduler, after a release-triggered run and a scheduled run have both been seen to use the lock.
+
+Step 6a (2026-12-18) failed at the lock release (deny policy, above); its restoration was verified. Before controlled
+testing resumes, every participating operator uses the corrected CLI, and the canary job runs the corrected image. The
+scheduler stays paused.
 
 ## Not in this plan
 

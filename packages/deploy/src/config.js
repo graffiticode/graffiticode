@@ -42,7 +42,7 @@ export const SETTINGS = Object.freeze([
 export function parseArgs(args) {
   const options = { command: "deploy", env: "production", config: "deploy.json" };
   if (["deploy", "rollback", "retire-tags", "release-check", "approve", "promote", "reconcile-image-tags", "complete", "lock"].includes(args[0])) options.command = args.shift();
-  // #634: gc-deploy lock status | lock clear --holder <holder> --reason <text>
+  // #634: gc-deploy lock status | lock clear --holder <holder> [--acquisition <digest>] --reason <text>
   if (options.command === "lock") {
     options.action = args.shift();
     requireValue(["status", "clear"].includes(options.action), "lock needs status or clear");
@@ -50,7 +50,7 @@ export function parseArgs(args) {
   while (args.length) {
     const arg = args.shift();
     if (["--plan", "--allow-dirty", "--help", "--below-baseline", "--json", "--stage", "--staged"].includes(arg)) options[arg.slice(2)] = true;
-    else if (["--env", "--config", "--release", "--evidence", "--holder", "--reason"].includes(arg)) {
+    else if (["--env", "--config", "--release", "--evidence", "--holder", "--reason", "--acquisition"].includes(arg)) {
       const value = args.shift();
       requireValue(value && !value.startsWith("--"), `${arg} requires a value`);
       options[arg.slice(2)] = value;
@@ -71,6 +71,7 @@ export function parseArgs(args) {
   requireValue(!(options.command === "lock" && options.service), "lock covers every release and canary; it takes no service");
   requireValue(!options.holder || (options.command === "lock" && options.action === "clear"), "--holder applies only to lock clear");
   requireValue(!options.reason || (options.command === "lock" && options.action === "clear"), "--reason applies only to lock clear");
+  requireValue(!options.acquisition || (options.command === "lock" && options.action === "clear"), "--acquisition applies only to lock clear");
   if (options.command === "lock" && options.action === "clear") requireValue(options.holder && options.reason, "lock clear needs --holder <holder> and --reason <text>");
   return options;
 }

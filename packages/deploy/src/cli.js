@@ -10,6 +10,7 @@ import { run, streamOutput } from "./process.js";
 import { release, rollback, readReceipt, retireTags, staleTags, releaseCheck, approveReleased, promote, evidenceProblems, traffic } from "./release.js";
 import { createFirestoreRest, createRevisionClient, retainedTags } from "./revisions.js";
 import { coordinationFor, takeReleaseLock, lockForRollback, finishRollback, resumeRollback, completeRelease, stoppedExecutions } from "./completion.js";
+import { acquisitionDigest } from "./release-lock.js";
 import { fetchProfile, profileAware, selectedProfile, validateProfile, writeProfile } from "./profile.js";
 
 // gcloud, scoped to a project (and, for Cloud Build and Cloud Run, its region).
@@ -34,7 +35,7 @@ async function main() {
   if (options.help) {
     console.log(`gc-deploy [deploy|rollback|retire-tags|release-check|approve|promote|complete] [service] [--env production] [--config deploy.json]
 gc-deploy reconcile-image-tags [--env production] [--plan]
-gc-deploy lock status | lock clear --holder <holder> --reason <text> [--env production]
+gc-deploy lock status | lock clear --holder <holder> [--acquisition <digest>] --reason <text> [--env production]
   --plan                 Preview locally; no cloud calls or mutations (retire-tags --plan
                          reads the service to list its stale tags, and reconcile-image-tags
                          --plan reads the project to list its changes; neither changes anything)
@@ -83,13 +84,17 @@ Requires Node 22+, git, tar, gcloud, and an existing provisioned Cloud Run servi
     const coordination = coordinationFor({ releaseCompletion: target.releaseCompletion }, createFirestoreRest({ project: target.releaseCompletion.project, accessToken: async () => String(await run("gcloud", ["auth", "print-access-token"])).trim() }));
     if (options.action === "status") {
       const current = await coordination.readLock();
-      // The acquisition token is ownership: never printed.
+      // The acquisition token is ownership: never printed. Its digest identifies the lease (lock clear --acquisition).
       const { token, ...shown } = current?.record ?? {};
-      console.log(current ? JSON.stringify({ ...shown, stale: shown.state === "held" && Number(shown.expiresAt) <= Date.now() }, null, 2) : "The release/canary lock is free.");
+      if (current) console.log(JSON.stringify({ ...shown, acquisition: acquisitionDigest(token), stale: shown.state === "held" && Number(shown.expiresAt) <= Date.now() }, null, 2));
+      else {
+        const previous = (await coordination.readLockDocument())?.record.previous;
+        console.log(`The release/canary lock is free.${previous ? ` Last: ${previous.holder} (acquisition ${previous.acquisition}), ${previous.how}.` : ""}`);
+      }
       return;
     }
     // Every execution that may still run under the lock must have finished; the shared audit record (lock-clears/<id>)
-    // is written before the delete. The local line is a convenience copy, appended before and after.
+    // is written before the lease is replaced by a free record. The local line is a convenience copy, appended before and after.
     const current = await coordination.readLock();
     requireValue(current, "The release/canary lock is not held.");
     const jobCloud = gcloud({ project: target.releaseCompletion.project, region: target.releaseCompletion.region, root: target.root }).cloud;
@@ -97,8 +102,8 @@ Requires Node 22+, git, tar, gcloud, and an existing provisioned Cloud Run servi
     const by = String(await run("gcloud", ["config", "get-value", "account"])).trim() || null;
     const record = path.join(target.root, ".gc-deploy", "lock-clears.jsonl");
     await mkdir(path.dirname(record), { recursive: true });
-    await writeFile(record, `${JSON.stringify({ holder: options.holder, reason: options.reason, stopped, outcome: "attempting", at: Date.now() })}\n`, { flag: "a", mode: 0o600 });
-    const cleared = await coordination.clear({ holder: options.holder, reason: options.reason, by, stopped });
+    await writeFile(record, `${JSON.stringify({ holder: options.holder, acquisition: options.acquisition, reason: options.reason, stopped, outcome: "attempting", at: Date.now() })}\n`, { flag: "a", mode: 0o600 });
+    const cleared = await coordination.clear({ holder: options.holder, reason: options.reason, by, stopped, acquisition: options.acquisition });
     await writeFile(record, `${JSON.stringify({ ...cleared, outcome: "cleared" })}\n`, { flag: "a", mode: 0o600 });
     console.log(`Cleared the release/canary lock held by ${cleared.holder} (${cleared.state}): ${options.reason}\nAudit: lock-clears/${cleared.audit}${cleared.auditOutcomeRecorded ? "" : " (outcome update failed; the record says pending)"}; local copy ${record}.`);
     return;
