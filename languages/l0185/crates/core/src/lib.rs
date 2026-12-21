@@ -235,14 +235,8 @@ fn json_value(js: &Js) -> Value {
 }
 
 /// A node with its parentheses removed.
-fn unparen(ast: &Ast, mut id: NodeId) -> NodeId {
-    while let Some(Node::Form { op: Op::Paren, elts }) = ast.get(id) {
-        match elts.as_slice() {
-            [inner] => id = *inner,
-            _ => break,
-        }
-    }
-    id
+fn unparen(ast: &Ast, id: NodeId) -> NodeId {
+    ast.unparenthesized(id)
 }
 
 fn tag_of_node(ast: &Ast, id: NodeId) -> Option<&str> {

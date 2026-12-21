@@ -44,6 +44,14 @@ impl Number {
         Decimal::parse(text).map_or(Self::NAN, Decimal::into_number)
     }
 
+    /// About how many bytes the number takes beyond its own size.
+    pub(crate) fn weigh(&self) -> usize {
+        match self {
+            Number::Float(_) => 0,
+            Number::Exact(d) => d.as_bigint_and_scale().0.bits() as usize / 8 + 8,
+        }
+    }
+
     /// The nearest `f64`.
     pub fn to_f64(&self) -> f64 {
         match self {

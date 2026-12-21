@@ -400,6 +400,35 @@ mod tests {
         assert!(word("BAR").is_none() && word("ADD").is_none());
     }
 
+    /// `charts [chart [plots [plot kind HISTOGRAM values [1 2 9] bin-count COUNT {}] {}] {}] {}..`
+    async fn histogram(count: &str) -> Result<Value, Vec<Diagnostic>> {
+        let code = json!({
+            "1": { "tag": "NUM", "elts": ["1"] }, "2": { "tag": "NUM", "elts": ["2"] },
+            "3": { "tag": "NUM", "elts": ["9"] }, "4": { "tag": "LIST", "elts": [1, 2, 3] },
+            "5": { "tag": "RECORD", "elts": [] }, "6": { "tag": "NUM", "elts": [count] },
+            "7": { "tag": "BIN_COUNT", "elts": [6, 5] }, "8": { "tag": "VALUES", "elts": [4, 7] },
+            "9": { "tag": "TAG", "elts": ["HISTOGRAM"] }, "10": { "tag": "KIND", "elts": [9, 8] },
+            "11": { "tag": "PLOT", "elts": [10] }, "12": { "tag": "LIST", "elts": [11] },
+            "13": { "tag": "PLOTS", "elts": [12, 5] }, "14": { "tag": "LIST", "elts": [13] },
+            "15": { "tag": "CHART", "elts": [14, 5] }, "16": { "tag": "LIST", "elts": [15] },
+            "17": { "tag": "CHARTS", "elts": [16, 5] }, "18": { "tag": "EXPRS", "elts": [17] },
+            "19": { "tag": "PROG", "elts": [18] }, "root": 19,
+        });
+        Compiler::new(L0184).compile(&code, &json!({}), &json!({}), Identity::default()).await.result
+    }
+
+    #[tokio::test]
+    async fn a_histogram_has_at_most_a_thousand_bins() {
+        for count in ["1", "1000"] {
+            assert!(histogram(count).await.is_ok(), "{count}");
+        }
+        for count in ["1001", "1e15"] {
+            let errors = histogram(count).await.unwrap_err();
+            assert!(errors[0].message.contains("bin-count must be at most 1000, got 1"), "{errors:?}");
+        }
+        assert!(histogram("0").await.unwrap_err()[0].message.contains("a whole number above 0"));
+    }
+
     /// `{} 42..` — a stray `{}` before the program's last expression.
     #[tokio::test]
     async fn an_early_closing_record_is_reported_before_anything_runs() {

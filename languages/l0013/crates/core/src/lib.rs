@@ -163,13 +163,17 @@ pub fn snap_intent_id(site: &str) -> String {
     format!("snap:{site}")
 }
 
+/// The most modifiers [`literal_item`] looks through.
+const MAX_OPTIONS: usize = 10_000;
+
 /// The item a `snap` names as a literal, if it does: the outermost `item` modifier of its
 /// options, as evaluation lets the outermost win. `None` when that modifier's value is computed,
 /// or there is none: the item then arrives as data.
 pub fn literal_item(ast: &Ast, snap: NodeId) -> Option<String> {
     let mut at = ast.get(snap)?.elts().first().copied();
-    while let Some(id) = at {
-        let Node::Form { op, elts } = ast.get(id)? else { return None };
+    // Bounded, so options that contain themselves cannot spin.
+    for _ in 0..MAX_OPTIONS {
+        let Node::Form { op, elts } = ast.get(at?)? else { return None };
         match op.tag() {
             "ITEM" => {
                 return match elts.first().and_then(|&value| ast.get(value)) {

@@ -755,6 +755,162 @@ mod checks {
         assert_eq!(messages(&compiled.result.unwrap_err()), ["Expressions are nested too deeply."]);
     }
 
+    async fn errors_of(code: Json) -> Vec<Diagnostic> {
+        Compiler::new(L0000).compile(&code, &json!({}), &json!({}), Identity::default()).await.result.unwrap_err()
+    }
+
+    fn node(tag: &str, elts: Json) -> Json {
+        json!({ "tag": tag, "elts": elts })
+    }
+
+    /// `reduce (<a x: BODY>) INIT (range 0 COUNT 1)`, where node 1 is `a`, 2 is `x`, and `body`
+    /// adds the nodes of BODY, whose root is 3.
+    fn reduce(init: Json, count: u32, body: &[(&str, Json)]) -> Json {
+        let mut pool = json!({
+            "1": node("IDENT", json!(["a"])), "2": node("IDENT", json!(["x"])),
+            "10": node("LIST", json!([1, 2])), "11": node("LAMBDA", json!([10, 3])),
+            "12": init, "13": node("NUM", json!(["0"])), "14": node("NUM", json!([count.to_string()])),
+            "15": node("NUM", json!(["1"])), "16": node("RANGE", json!([13, 14, 15])),
+            "17": node("REDUCE", json!([11, 12, 16])), "18": node("PROG", json!([17])), "root": 18,
+        });
+        for (id, node) in body {
+            pool[*id] = node.clone();
+        }
+        pool
+    }
+
+    const TOO_MUCH_WORK: &str = "The program takes too much work to compile.";
+    const TOO_MUCH_MEMORY: &str = "The program's values take too much memory.";
+    const TOO_DEEP: &str = "The program's values are nested too deeply.";
+
+    #[tokio::test]
+    async fn a_program_that_evaluates_itself_ends() {
+        let code = json!({ "root": 1, "1": node("LIST", json!([2, 2])), "2": node("PAREN", json!([1])) });
+        let errors = errors_of(code).await;
+        assert_eq!(errors.len(), 1001);
+        assert_eq!(errors[0].message, "Expressions are nested too deeply.");
+        // A cycle that isn't evaluated is no problem.
+        let code = json!({
+            "root": 1, "1": node("IF", json!([2, 3, 4])), "2": node("BOOL", json!([false])),
+            "3": node("LIST", json!([3])), "4": node("NUM", json!(["7"])),
+        });
+        let compiled = Compiler::new(L0000).compile(&code, &json!({}), &json!({}), Identity::default()).await;
+        assert_eq!(compiled.result.unwrap().to_json(), Some(json!(7)));
+    }
+
+    #[test]
+    fn parentheses_end_even_around_themselves() {
+        let pool = json!({ "root": 3, "1": node("NULL", json!([])), "2": node("PAREN", json!([1])),
+            "3": node("PAREN", json!([2])), "4": node("PAREN", json!([4])) });
+        let ast = graffiticode_l0000::Ast::from_json(&pool).unwrap();
+        let id = graffiticode_l0000::NodeId;
+        assert_eq!(ast.unparenthesized(id(3)), id(1));
+        assert_eq!(ast.unparenthesized(id(4)), id(4));
+    }
+
+    #[tokio::test]
+    async fn values_that_double_run_out_of_room() {
+        // A list, and a string.
+        for init in [node("LIST", json!([13])), node("STR", json!(["aaaaaaaa"]))] {
+            let errors = errors_of(reduce(init, 64, &[("3", node("CONCAT", json!([1, 1])))])).await;
+            assert_eq!(messages(&errors), [TOO_MUCH_MEMORY]);
+        }
+        // Held by variables rather than by the expression.
+        let mut pool = serde_json::Map::new();
+        pool.insert("1".into(), node("STR", json!(["x".repeat(1 << 20)])));
+        let sets = (0..400).map(|i| {
+            pool.insert((1000 + i).to_string(), node("STR", json!([format!("v{i}")])));
+            pool.insert((2000 + i).to_string(), node("SET_VAR", json!([1000 + i, 1])));
+            2000 + i
+        });
+        let sets: Vec<_> = sets.collect();
+        pool.insert("2".into(), node("EXPRS", json!(sets)));
+        pool.insert("root".into(), json!(2));
+        assert_eq!(messages(&errors_of(pool.into()).await), [TOO_MUCH_MEMORY]);
+    }
+
+    #[tokio::test]
+    async fn values_that_nest_without_end_are_an_error_not_a_crash() {
+        let nest = [("3", node("LIST", json!([1])))];
+        let errors = errors_of(reduce(node("NULL", json!([])), 100_000, &nest)).await;
+        assert_eq!(messages(&errors), [TOO_DEEP]);
+        let fields = [
+            ("3", node("RECORD", json!([4]))),
+            ("4", node("BINDING", json!([5, 1]))),
+            ("5", node("TAG", json!(["next"]))),
+        ];
+        assert_eq!(messages(&errors_of(reduce(node("NULL", json!([])), 100_000, &fields)).await), [TOO_DEEP]);
+        // The deepest value there can be still prints, compares and compiles.
+        let compiled = Compiler::new(L0000)
+            .compile(&reduce(node("NULL", json!([])), 500, &nest), &json!({}), &json!({}), Identity::default())
+            .await;
+        assert!(compiled.result.unwrap().to_json().is_some());
+    }
+
+    #[tokio::test]
+    async fn work_is_bounded_however_small_the_program() {
+        // Each level evaluates the next one twice.
+        let mut pool = serde_json::Map::new();
+        pool.insert("1".into(), node("BOOL", json!([true])));
+        for id in 2..=64 {
+            pool.insert(id.to_string(), node("AND", json!([id - 1, id - 1])));
+        }
+        pool.insert("root".into(), json!(64));
+        assert_eq!(messages(&errors_of(pool.into()).await), [TOO_MUCH_WORK]);
+    }
+
+    #[tokio::test]
+    async fn matching_a_pattern_counts_as_work() {
+        // Each level of the pattern names the same field twice, each level of the value once.
+        let mut pool = serde_json::Map::new();
+        pool.insert("1".into(), node("TAG", json!(["a"])));
+        pool.insert("100".into(), node("NUM", json!(["1"])));
+        pool.insert("200".into(), node("NUM", json!(["1"])));
+        for i in 1..=60 {
+            pool.insert((300 + i).to_string(), node("BINDING", json!([1, 100 + i - 1])));
+            pool.insert((100 + i).to_string(), node("RECORD", json!([300 + i, 300 + i])));
+            pool.insert((400 + i).to_string(), node("BINDING", json!([1, 200 + i - 1])));
+            pool.insert((200 + i).to_string(), node("RECORD", json!([400 + i])));
+        }
+        pool.insert("2".into(), node("OF", json!([160, 100])));
+        pool.insert("3".into(), node("CASE", json!([260, 2])));
+        pool.insert("root".into(), json!(3));
+        assert_eq!(messages(&errors_of(pool.into()).await), [TOO_MUCH_WORK]);
+    }
+
+    #[tokio::test]
+    async fn errors_past_the_most_reported_stop_the_program() {
+        let errors = errors_of(reduce(
+            node("NULL", json!([])),
+            100_000,
+            &[("3", node("HD", json!([4]))), ("4", node("LIST", json!([])))],
+        ))
+        .await;
+        assert_eq!(errors.len(), 1001);
+        assert_eq!(errors[1000].message, "The program has too many errors to report the rest.");
+    }
+
+    #[tokio::test]
+    async fn a_message_quotes_only_so_much_of_a_value() {
+        let code = json!({
+            "root": 1, "1": node("ADD", json!([2, 2])), "2": node("STR", json!(["é".repeat(1 << 20)])),
+        });
+        let errors = errors_of(code).await;
+        assert!(errors[0].message.starts_with("Error in ADD operation: expected a number, got"));
+        assert!(errors[0].message.len() < 10_010 && errors[0].message.ends_with('…'));
+    }
+
+    #[tokio::test]
+    async fn replaced_values_are_not_held() {
+        // Every accumulator is a new list as long as the turns so far: 100 MB in all, never
+        // more than a few hundred KB at once.
+        let append = [("3", node("APPEND", json!([2, 1])))];
+        let compiled = Compiler::new(L0000)
+            .compile(&reduce(node("LIST", json!([])), 3_000, &append), &json!({}), &json!({}), Identity::default())
+            .await;
+        assert_eq!(compiled.result.unwrap().to_json().unwrap().as_array().unwrap().len(), 3_000);
+    }
+
     #[tokio::test]
     async fn a_malformed_pool_is_a_compile_error() {
         for (pool, message) in [

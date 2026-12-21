@@ -245,38 +245,91 @@ fn checked<'a>(op: &Op, elts: &'a [NodeId]) -> &'a [NodeId] {
     &elts[..n.min(elts.len())]
 }
 
+/// The most nodes the check visits. A node is visited once for each place that uses it, and a
+/// small pool whose nodes share theirs can have any number of those.
+const MAX_CHECKED: usize = 1_000_000;
+
 /// Walks the tree as the TypeScript Checker does, reporting a `theme` that is not given the
 /// tag `DARK` or `LIGHT`. A `theme`'s error follows the errors of the chain it wraps.
-fn check_node(ast: &Ast, id: NodeId, errors: &mut Vec<Diagnostic>) {
-    let Some(Node::Form { op, elts }) = ast.get(id) else { return };
-    if op.tag() == "THEME" {
-        // The Checker drops whatever its first argument reports, and walks the rest.
-        if let Some(&rest) = elts.get(1) {
-            check_node(ast, rest, errors);
-        }
-        let Some(&given) = elts.first() else { return };
-        let got = match ast.get(given) {
-            Some(Node::Tag(name)) if name == "DARK" || name == "LIGHT" => return,
-            Some(Node::Tag(name)) => format!("tag {name}"),
-            Some(Node::Str(text)) => serde_json::to_string(text).expect("a string serializes"),
-            Some(Node::Num(n)) => n.display().to_lowercase(),
-            Some(Node::Bool(_)) => "bool".to_owned(),
-            Some(Node::Null) => "null".to_owned(),
-            Some(Node::Ident(_)) => "ident".to_owned(),
-            Some(Node::Form { op, .. }) => op.tag().to_lowercase(),
-            None => "undefined".to_owned(),
+fn check_node(ast: &Ast, root: NodeId, errors: &mut Vec<Diagnostic>) {
+    enum Step {
+        Walk(NodeId),
+        /// What `theme` was given, once the chain it wraps has been walked.
+        Theme(NodeId),
+    }
+    // Its own stack, not the thread's: a program nests as deeply as its author likes.
+    let mut steps = vec![Step::Walk(root)];
+    let mut visited = 0;
+    while let Some(step) = steps.pop() {
+        let id = match step {
+            Step::Walk(id) => id,
+            Step::Theme(given) => {
+                errors.extend(theme_error(ast, given));
+                continue;
+            }
         };
-        errors.push(Diagnostic::at(format!("theme: expected the tag DARK or LIGHT. Got {got}."), ast.span(given)));
-        return;
+        visited += 1;
+        if visited > MAX_CHECKED {
+            errors.push(Diagnostic::new("The program is too large to check."));
+            return;
+        }
+        let Some(Node::Form { op, elts }) = ast.get(id) else { continue };
+        if op.tag() == "THEME" {
+            // The Checker drops whatever its first argument reports, and walks the rest.
+            steps.extend(elts.first().map(|&given| Step::Theme(given)));
+            steps.extend(elts.get(1).map(|&rest| Step::Walk(rest)));
+        } else {
+            steps.extend(checked(op, elts).iter().rev().map(|&elt| Step::Walk(elt)));
+        }
     }
-    for &elt in checked(op, elts) {
-        check_node(ast, elt, errors);
-    }
+}
+
+fn theme_error(ast: &Ast, given: NodeId) -> Option<Diagnostic> {
+    let got = match ast.get(given) {
+        Some(Node::Tag(name)) if name == "DARK" || name == "LIGHT" => return None,
+        Some(Node::Tag(name)) => format!("tag {name}"),
+        Some(Node::Str(text)) => serde_json::to_string(text).expect("a string serializes"),
+        Some(Node::Num(n)) => n.display().to_lowercase(),
+        Some(Node::Bool(_)) => "bool".to_owned(),
+        Some(Node::Null) => "null".to_owned(),
+        Some(Node::Ident(_)) => "ident".to_owned(),
+        Some(Node::Form { op, .. }) => op.tag().to_lowercase(),
+        None => "undefined".to_owned(),
+    };
+    Some(Diagnostic::at(format!("theme: expected the tag DARK or LIGHT. Got {got}."), ast.span(given)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    fn checked_pool(pool: serde_json::Value) -> Vec<Diagnostic> {
+        let mut errors = Vec::new();
+        let ast = Ast::from_json(&pool).unwrap();
+        check_node(&ast, ast.root(), &mut errors);
+        errors
+    }
+
+    #[test]
+    fn the_check_survives_any_nesting() {
+        let mut pool = serde_json::Map::from_iter([("1".to_owned(), json!({ "tag": "NULL", "elts": [] }))]);
+        for id in 2..=100_000 {
+            pool.insert(id.to_string(), json!({ "tag": "HD", "elts": [id - 1] }));
+        }
+        pool.insert("root".to_owned(), json!(100_000));
+        assert!(checked_pool(pool.into()).is_empty());
+    }
+
+    #[test]
+    fn the_check_gives_up_on_a_program_that_shares_without_end() {
+        let mut pool = serde_json::Map::from_iter([("1".to_owned(), json!({ "tag": "NULL", "elts": [] }))]);
+        for id in 2..=64 {
+            pool.insert(id.to_string(), json!({ "tag": "AND", "elts": [id - 1, id - 1] }));
+        }
+        pool.insert("root".to_owned(), json!(64));
+        assert_eq!(checked_pool(pool.into()).len(), 1);
+    }
 
     fn list(items: Vec<Value>) -> Value {
         Value::List(items)

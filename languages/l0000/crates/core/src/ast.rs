@@ -15,6 +15,9 @@ use serde_json::Value as Json;
 
 use crate::number::Number;
 
+/// The most parentheses [`Ast::unparenthesized`] looks through: as many as evaluation does.
+const MAX_PARENS: usize = 10_000;
+
 /// A node id within an [`Ast`]. The parser uses `0` for "no node".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NodeId(pub u32);
@@ -208,6 +211,18 @@ impl Ast {
 
     pub fn span(&self, id: NodeId) -> Option<Span> {
         self.spans.get(&id).copied()
+    }
+
+    /// The node inside any parentheses around `id`.
+    pub fn unparenthesized(&self, mut id: NodeId) -> NodeId {
+        // Bounded, so a PAREN that contains itself cannot spin.
+        for _ in 0..MAX_PARENS {
+            match self.get(id) {
+                Some(Node::Form { op: Op::Paren, elts }) if !elts.is_empty() => id = elts[0],
+                _ => break,
+            }
+        }
+        id
     }
 
     /// The nodes a program can evaluate: those reachable from the root, each once, parents

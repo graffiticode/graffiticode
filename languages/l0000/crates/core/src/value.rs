@@ -189,6 +189,33 @@ impl Value {
         }
     }
 
+    /// About how many bytes the value takes, or `None` if it nests deeper than `depth`.
+    pub(crate) fn weigh(&self, depth: usize) -> Option<usize> {
+        let own = match self {
+            Value::Undefined | Value::Null | Value::Bool(_) => 0,
+            Value::Num(n) => n.weigh(),
+            Value::Str(s) | Value::Tag(s) => s.len(),
+            Value::Lambda(lambda) => lambda.params.iter().map(|param| size_of::<String>() + param.len()).sum(),
+            Value::List(items) => {
+                let depth = depth.checked_sub(1)?;
+                items.iter().map(|item| item.weigh(depth)).sum::<Option<usize>>()?
+            }
+            Value::Record(record) => {
+                let depth = depth.checked_sub(1)?;
+                let entry = |(key, value): (&Key, &Value)| {
+                    let key = match key {
+                        Key::Tag(name) | Key::Str(name) => name.len(),
+                        Key::Num(n) => n.get().weigh(),
+                    };
+                    // The key, its hash, and its place in the index.
+                    Some(size_of::<Key>() + 2 * size_of::<usize>() + key + value.weigh(depth)?)
+                };
+                record.iter().map(entry).sum::<Option<usize>>()?
+            }
+        };
+        Some(size_of::<Self>() + own)
+    }
+
     /// The kind of value, phrased for an error message ("expected a list, got a number").
     pub fn kind(&self) -> &'static str {
         match self {

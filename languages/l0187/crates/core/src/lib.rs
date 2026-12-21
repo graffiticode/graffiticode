@@ -458,9 +458,5 @@ async fn top_level(cx: &mut Evaluator<'_>, id: NodeId, elts: &[NodeId]) -> Vec<V
 
 /// A `LAMBDA`, or one in parentheses.
 fn is_function(ast: &Ast, id: NodeId) -> bool {
-    match ast.get(id) {
-        Some(Node::Form { op: Op::Lambda, .. }) => true,
-        Some(Node::Form { op: Op::Paren, elts }) => elts.first().is_some_and(|&inner| is_function(ast, inner)),
-        _ => false,
-    }
+    matches!(ast.get(ast.unparenthesized(id)), Some(Node::Form { op: Op::Lambda, .. }))
 }
