@@ -17,7 +17,13 @@ pub(crate) enum ReadError {
 }
 
 /// What `Value::from_json(&serde_json::from_str(text)?)` gives, if it takes at most `room` bytes.
+///
+/// Nothing is allocated before it is counted. A string with escapes in it is decoded into the
+/// JSON reader's own buffer before it is seen, so when the text has any, room for a buffer as
+/// long as the text is set aside first.
 pub(crate) fn read_json(text: &str, room: usize) -> Result<Value, ReadError> {
+    let buffer = if text.contains('\\') { text.len() } else { 0 };
+    let Some(room) = room.checked_sub(buffer) else { return Err(ReadError::TooLarge) };
     let (left, over) = (Cell::new(room), Cell::new(false));
     let mut reader = serde_json::Deserializer::from_str(text);
     Reader { left: &left, over: &over }
@@ -106,19 +112,41 @@ impl<'de> Visitor<'de> for Reader<'_> {
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
         let mut record = Record::new();
-        while let Some(key) = map.next_key::<String>()? {
-            self.take(key.capacity(), 0)?;
+        while let Some(key) = map.next_key_seed(KeyReader(self))? {
             let value = map.next_value_seed(self)?;
             record.reserve_exact(self.grow(record.len(), record.capacity(), ENTRY)?);
-            record.insert(Key::Tag(key), value);
+            record.insert(key, value);
         }
-        // `{"tag": "red"}` is how a tag is written.
-        if record.len() == 1
-            && let Some(Value::Str(name)) = record.get(&Key::tag("tag"))
-        {
-            return Ok(Value::Tag(name.clone()));
+        // `{"tag": "red"}` is how a tag is written. The name is moved, not copied.
+        if record.len() == 1 && matches!(record.get(&Key::tag("tag")), Some(Value::Str(_))) {
+            let Some(Value::Str(name)) = record.remove(&Key::tag("tag")) else { unreachable!() };
+            return Ok(Value::Tag(name));
         }
         Ok(Value::Record(record))
+    }
+}
+
+/// An object's key, counted before it is copied.
+struct KeyReader<'a>(Reader<'a>);
+
+impl<'de> DeserializeSeed<'de> for KeyReader<'_> {
+    type Value = Key;
+
+    fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> Result<Key, D::Error> {
+        deserializer.deserialize_str(self)
+    }
+}
+
+impl<'de> Visitor<'de> for KeyReader<'_> {
+    type Value = Key;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a string key")
+    }
+
+    fn visit_str<E: Error>(self, key: &str) -> Result<Key, E> {
+        self.0.take(key.len(), 0)?;
+        Ok(Key::Tag(key.to_owned()))
     }
 }
 
@@ -163,6 +191,37 @@ mod tests {
                 }
                 _ => panic!("{text}"),
             }
+        }
+    }
+
+    /// What the reader allocates, measured by the allocator: never more than its room, whether
+    /// it reads the value or refuses it.
+    #[test]
+    fn allocates_no_more_than_its_room() {
+        let long = "x".repeat(64 * 1024);
+        let escaped = "\\n".repeat(32 * 1024);
+        for (text, room) in [
+            (format!("{{\"field\":\"{long}\"}}"), 72 * 1024),
+            (format!("{{\"field\":\"{long}\"}}"), 200 * 1024),
+            (format!("{{\"tag\":\"{long}\"}}"), 72 * 1024),
+            (format!("{{\"tag\":\"{long}\"}}"), 200 * 1024),
+            (format!("{{\"{long}\":1}}"), 8 * 1024),
+            (format!("{{\"{long}\":1}}"), 200 * 1024),
+            (format!("{{\"{escaped}\":1}}"), 8 * 1024),
+            (format!("{{\"{escaped}\":1}}"), 400 * 1024),
+            (format!("[\"{escaped}\",\"{long}\"]"), 200 * 1024),
+            (format!("[{}0]", "0,".repeat(10_000)), 64 * 1024),
+            (format!("[{}0]", "0,".repeat(10_000)), 4 * 1024 * 1024),
+            (format!("{{{}\"z\":0}}", (0..2_000).map(|i| format!("\"k{i}\":[],")).collect::<String>()), 64 * 1024),
+        ] {
+            let (read, peak) = crate::testing::peak(|| read_json(&text, room));
+            let read = match read {
+                Ok(value) => format!("read, {} bytes", value.weigh(usize::MAX).unwrap()),
+                Err(ReadError::TooLarge) => "too large".to_owned(),
+                Err(ReadError::Syntax(err)) => panic!("{err}"),
+            };
+            // Beside what is counted, the reader's state: a few small allocations.
+            assert!(peak <= room + 1024, "{} bytes of text in {room}: {read}, peaked at {peak}", text.len());
         }
     }
 

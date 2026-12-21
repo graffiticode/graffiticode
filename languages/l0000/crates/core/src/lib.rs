@@ -51,6 +51,9 @@ pub mod schema;
 pub mod secret;
 pub mod value;
 
+#[cfg(test)]
+mod testing;
+
 pub use ast::{Ast, AstError, Node, NodeId, Op, Span};
 pub use compiler::{Compilation, Compiler};
 pub use dialect::{Dialect, L0000};
