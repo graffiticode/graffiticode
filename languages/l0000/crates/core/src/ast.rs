@@ -13,7 +13,7 @@ use std::fmt;
 
 use serde_json::Value as Json;
 
-use crate::number::Number;
+use crate::number::{MAX_WRITTEN, Number};
 
 /// The most parentheses [`Ast::unparenthesized`] looks through: as many as evaluation does.
 const MAX_PARENS: usize = 10_000;
@@ -165,6 +165,8 @@ pub enum AstError {
     BadId(String),
     #[error("1002: Invalid tag in node with Node ID {0}.")]
     BadNode(NodeId),
+    #[error("1002: The number in Node ID {0} is longer than {MAX_WRITTEN} characters.")]
+    LongNumber(NodeId),
     #[error("node {id} ({tag}) has an element that is neither a literal nor a node id")]
     BadElt { id: NodeId, tag: String },
 }
@@ -301,6 +303,7 @@ fn node(id: NodeId, tag: &str, elts: &[Json]) -> Result<Node, AstError> {
         // The parser stores a number as its lexeme.
         "NUM" => Node::Num(match head {
             Some(Json::Number(n)) => Number::Float(n.as_f64().unwrap_or(f64::NAN)),
+            Some(Json::String(s)) if s.len() > MAX_WRITTEN => return Err(AstError::LongNumber(id)),
             Some(Json::String(s)) => Number::parse(s),
             _ => Number::NAN,
         }),

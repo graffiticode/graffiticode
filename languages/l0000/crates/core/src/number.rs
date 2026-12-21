@@ -18,12 +18,16 @@ use bigdecimal::num_bigint::BigInt;
 use bigdecimal::num_traits::{Signed, ToPrimitive, Zero};
 use bigdecimal::{BigDecimal, RoundingMode};
 
+use crate::error::excerpt;
 use crate::value::{Value, format_number};
 
 const PRECISION: NonZeroU64 = NonZeroU64::new(20).unwrap();
 /// A numeric string's exponent may have this many digits. Anything longer is far outside what a
 /// number can hold, and would only make the arithmetic allocate.
 const MAX_EXPONENT_DIGITS: usize = 4;
+/// The most characters a number is written in. No `f64` needs more than about 1,100, and
+/// reading digits takes time in the square of how many there are.
+pub(crate) const MAX_WRITTEN: usize = 10_000;
 /// Integer powers up to this exponent are computed exactly; larger ones in floating point.
 const MAX_EXACT_EXPONENT: i64 = 1024;
 
@@ -116,7 +120,7 @@ impl Decimal {
     pub fn from_value(value: &Value) -> Result<Self, NotANumber> {
         match value {
             Value::Num(n) => Ok(Self::from(n)),
-            Value::Str(s) => Self::parse(s).ok_or_else(|| NotANumber(format!("{s:?}"))),
+            Value::Str(s) => Self::parse(s).ok_or_else(|| NotANumber(format!("{:?}", excerpt(s)))),
             other => Err(NotANumber(other.kind().to_owned())),
         }
     }
@@ -126,6 +130,7 @@ impl Decimal {
             "NaN" => return Some(Self::Special(f64::NAN)),
             "Infinity" | "+Infinity" => return Some(Self::Special(f64::INFINITY)),
             "-Infinity" => return Some(Self::Special(f64::NEG_INFINITY)),
+            _ if s.len() > MAX_WRITTEN => return None,
             _ => {}
         }
         let unsigned = s.strip_prefix(['+', '-']).unwrap_or(s);

@@ -15,7 +15,7 @@
 use std::sync::LazyLock;
 
 use async_trait::async_trait;
-use graffiticode_l0000::{Ast, Diagnostic, Dialect, Evaluator, Key, Lexicon, Node, NodeId, Op, Record, Value};
+use graffiticode_l0000::{Ast, Diagnostic, Dialect, Evaluator, Key, Lexicon, Node, NodeId, Op, Record, Value, excerpt};
 
 /// The words L0003 adds to the base lexicon. Generated from the TypeScript package by
 /// `tests/conformance/generate.mjs`.
@@ -95,8 +95,10 @@ impl Dialect for L0003 {
                 }
                 _ => None,
             };
-            if let Some(problem) = problem {
-                errors.push(Diagnostic::at(problem, ast.span(first)));
+            if let Some(problem) = problem
+                && !Diagnostic::at(problem, ast.span(first)).report_to(errors)
+            {
+                return;
             }
         }
     }
@@ -105,13 +107,13 @@ impl Dialect for L0003 {
 /// An argument as its author wrote it, for an error message.
 fn written(node: Option<&Node>) -> String {
     match node {
-        Some(Node::Tag(name)) => format!("tag {name}"),
-        Some(Node::Str(text)) => format!("the string {text:?}"),
+        Some(Node::Tag(name)) => format!("tag {}", excerpt(name)),
+        Some(Node::Str(text)) => format!("the string {:?}", excerpt(text)),
         Some(Node::Num(n)) => format!("the number {}", n.display()),
         Some(Node::Bool(b)) => format!("{b}"),
         Some(Node::Null) => "null".to_owned(),
-        Some(Node::Ident(name)) => name.clone(),
-        Some(Node::Form { op, .. }) => format!("an expression ({})", op.tag().to_lowercase()),
+        Some(Node::Ident(name)) => excerpt(name).to_owned(),
+        Some(Node::Form { op, .. }) => format!("an expression ({})", excerpt(op.tag()).to_lowercase()),
         None => "nothing".to_owned(),
     }
 }

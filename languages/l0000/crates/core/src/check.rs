@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 
 use crate::ast::{Ast, Node, NodeId, Op};
-use crate::error::Diagnostic;
+use crate::error::{Diagnostic, excerpt};
 use crate::format::Pattern;
 
 pub fn check(ast: &Ast) -> Vec<Diagnostic> {
@@ -20,26 +20,34 @@ pub fn check(ast: &Ast) -> Vec<Diagnostic> {
             continue;
         }
         let Some(Node::Form { op, elts }) = ast.get(id) else { continue };
-        match op {
-            Op::Error => errors.push(parse_error(ast, id, elts)),
+        let more = match op {
+            Op::Error => parse_error(ast, id, elts).report_to(&mut errors),
             // The console resolves the named value when the program is saved and stores it as
             // the second element; without it there is nothing to return.
             Op::GetValPrivate | Op::GetValPublic if elts.len() < 2 => {
                 let word = if *op == Op::GetValPrivate { "get-val-private" } else { "get-val-public" };
-                errors.push(Diagnostic::at(format!("{word} requires a resolved value."), ast.span(id)));
+                Diagnostic::at(format!("{word} requires a resolved value."), ast.span(id)).report_to(&mut errors)
             }
             // A literal pattern is checked here, so a bad one fails before anything runs and
             // points at the pattern; a computed one is checked when it is used.
             Op::FormatNumber => {
+                pending.extend(elts.iter().rev());
                 if let Some((&pattern, Some(Node::Str(text)))) = elts.first().map(|id| (id, ast.get(*id)))
                     && let Err(err) = Pattern::parse(text)
                 {
-                    errors.push(Diagnostic::at(format!("format-number: {err}"), ast.span(pattern)));
+                    Diagnostic::at(format!("format-number: {err}"), ast.span(pattern)).report_to(&mut errors)
+                } else {
+                    true
                 }
-                pending.extend(elts.iter().rev());
             }
             // Pushed in reverse so errors come out in source order.
-            _ => pending.extend(elts.iter().rev()),
+            _ => {
+                pending.extend(elts.iter().rev());
+                true
+            }
+        };
+        if !more {
+            break;
         }
     }
     errors
@@ -48,7 +56,10 @@ pub fn check(ast: &Ast) -> Vec<Diagnostic> {
 /// `ERROR(message, from, to)`.
 fn parse_error(ast: &Ast, id: NodeId, elts: &[NodeId]) -> Diagnostic {
     let message = match elts.first().and_then(|&elt| ast.get(elt)) {
-        Some(Node::Str(message)) => message.clone(),
+        Some(Node::Str(message)) => match excerpt(message) {
+            whole if whole.len() == message.len() => message.clone(),
+            part => format!("{part}…"),
+        },
         _ => "Syntax error.".to_owned(),
     };
     let offset = |i: usize| match elts.get(i).and_then(|&elt| ast.get(elt)) {

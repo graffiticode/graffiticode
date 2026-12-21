@@ -20,7 +20,9 @@ pub mod js;
 use std::sync::LazyLock;
 
 use async_trait::async_trait;
-use graffiticode_l0000::{Ast, Diagnostic, Dialect, Evaluator, Key, Lexicon, Node, NodeId, Number, Op, Record, Value};
+use graffiticode_l0000::{
+    Ast, Diagnostic, Dialect, Evaluator, Key, Lexicon, Node, NodeId, Number, Op, Record, Value, excerpt,
+};
 
 /// The words L0181 adds to the base lexicon. Generated from the TypeScript package by
 /// `tests/conformance/generate.mjs`.
@@ -252,48 +254,54 @@ const MAX_CHECKED: usize = 1_000_000;
 /// Walks the tree as the TypeScript Checker does, reporting a `theme` that is not given the
 /// tag `DARK` or `LIGHT`. A `theme`'s error follows the errors of the chain it wraps.
 fn check_node(ast: &Ast, root: NodeId, errors: &mut Vec<Diagnostic>) {
-    enum Step {
-        Walk(NodeId),
-        /// What `theme` was given, once the chain it wraps has been walked.
-        Theme(NodeId),
+    /// A node being walked: its children still to come, and what `theme` was given, to report
+    /// after them. The children are the AST's own, so what is pending is one of these for each
+    /// node on the way down, however many children they have.
+    struct Walk<'a> {
+        rest: std::slice::Iter<'a, NodeId>,
+        theme: Option<NodeId>,
     }
+    let root = [root];
     // Its own stack, not the thread's: a program nests as deeply as its author likes.
-    let mut steps = vec![Step::Walk(root)];
+    let mut path = vec![Walk { rest: root.iter(), theme: None }];
     let mut visited = 0;
-    while let Some(step) = steps.pop() {
-        let id = match step {
-            Step::Walk(id) => id,
-            Step::Theme(given) => {
-                errors.extend(theme_error(ast, given));
-                continue;
+    while let Some(walk) = path.last_mut() {
+        let Some(&id) = walk.rest.next() else {
+            let theme = walk.theme;
+            path.pop();
+            if let Some(error) = theme.and_then(|given| theme_error(ast, given))
+                && !error.report_to(errors)
+            {
+                return;
             }
+            continue;
         };
         visited += 1;
+        // This bounds the path as well: it grows by one a visit.
         if visited > MAX_CHECKED {
-            errors.push(Diagnostic::new("The program is too large to check."));
+            let _ = Diagnostic::new("The program is too large to check.").report_to(errors);
             return;
         }
         let Some(Node::Form { op, elts }) = ast.get(id) else { continue };
-        if op.tag() == "THEME" {
+        path.push(if op.tag() == "THEME" {
             // The Checker drops whatever its first argument reports, and walks the rest.
-            steps.extend(elts.first().map(|&given| Step::Theme(given)));
-            steps.extend(elts.get(1).map(|&rest| Step::Walk(rest)));
+            Walk { rest: elts.get(1..2).unwrap_or_default().iter(), theme: elts.first().copied() }
         } else {
-            steps.extend(checked(op, elts).iter().rev().map(|&elt| Step::Walk(elt)));
-        }
+            Walk { rest: checked(op, elts).iter(), theme: None }
+        });
     }
 }
 
 fn theme_error(ast: &Ast, given: NodeId) -> Option<Diagnostic> {
     let got = match ast.get(given) {
         Some(Node::Tag(name)) if name == "DARK" || name == "LIGHT" => return None,
-        Some(Node::Tag(name)) => format!("tag {name}"),
-        Some(Node::Str(text)) => serde_json::to_string(text).expect("a string serializes"),
+        Some(Node::Tag(name)) => format!("tag {}", excerpt(name)),
+        Some(Node::Str(text)) => serde_json::to_string(excerpt(text)).expect("a string serializes"),
         Some(Node::Num(n)) => n.display().to_lowercase(),
         Some(Node::Bool(_)) => "bool".to_owned(),
         Some(Node::Null) => "null".to_owned(),
         Some(Node::Ident(_)) => "ident".to_owned(),
-        Some(Node::Form { op, .. }) => op.tag().to_lowercase(),
+        Some(Node::Form { op, .. }) => excerpt(op.tag()).to_lowercase(),
         None => "undefined".to_owned(),
     };
     Some(Diagnostic::at(format!("theme: expected the tag DARK or LIGHT. Got {got}."), ast.span(given)))
@@ -302,6 +310,7 @@ fn theme_error(ast: &Ast, given: NodeId) -> Option<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use graffiticode_l0000::MAX_DIAGNOSTICS;
     use serde_json::json;
 
     fn checked_pool(pool: serde_json::Value) -> Vec<Diagnostic> {
@@ -329,6 +338,46 @@ mod tests {
         }
         pool.insert("root".to_owned(), json!(64));
         assert_eq!(checked_pool(pool.into()).len(), 1);
+    }
+
+    /// `theme "…"` around the next, `count` times, each given the same long string.
+    #[test]
+    fn the_check_reports_only_so_much() {
+        let mut pool = serde_json::Map::from_iter([
+            ("1".to_owned(), json!({ "tag": "STR", "elts": ["é".repeat(500_000)] })),
+            ("2".to_owned(), json!({ "tag": "NULL", "elts": [] })),
+        ]);
+        for id in 3..=5_000 {
+            pool.insert(id.to_string(), json!({ "tag": "THEME", "elts": [1, id - 1] }));
+        }
+        pool.insert("root".to_owned(), json!(5_000));
+        let errors = checked_pool(pool.into());
+        assert_eq!(errors.len(), MAX_DIAGNOSTICS + 1);
+        assert!(errors.iter().map(|error| error.message.len()).sum::<usize>() < 11_000_000);
+        assert!(errors[0].message.starts_with("theme: expected the tag DARK or LIGHT. Got \"éé"));
+    }
+
+    #[test]
+    fn the_errors_of_a_chain_come_before_those_of_the_theme_around_it() {
+        let errors = checked_pool(json!({
+            "1": { "tag": "STR", "elts": ["outer"] }, "2": { "tag": "STR", "elts": ["inner"] },
+            "3": { "tag": "NULL", "elts": [] }, "4": { "tag": "THEME", "elts": [2, 3] },
+            "5": { "tag": "THEME", "elts": [1, 4] }, "root": 5,
+        }));
+        let got: Vec<_> = errors.iter().map(|error| error.message.rsplit("Got ").next().unwrap()).collect();
+        assert_eq!(got, ["\"inner\".", "\"outer\"."]);
+    }
+
+    /// Sequences of 1,000 that each hold the next one 1,000 times: a million visits, and at no
+    /// time more pending than the nodes on the way down.
+    #[test]
+    fn wide_sharing_ends_too() {
+        let mut pool = serde_json::Map::from_iter([("1".to_owned(), json!({ "tag": "NULL", "elts": [] }))]);
+        for id in 2..=50 {
+            pool.insert(id.to_string(), json!({ "tag": "EXPRS", "elts": vec![id - 1; 1_000] }));
+        }
+        pool.insert("root".to_owned(), json!(50));
+        assert_eq!(checked_pool(pool.into())[0].message, "The program is too large to check.");
     }
 
     fn list(items: Vec<Value>) -> Value {

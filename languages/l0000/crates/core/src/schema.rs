@@ -3,10 +3,13 @@
 //! Schemas for the `data use "<lang>"` form: `use` resolves the upstream language's published
 //! `schema.json`, and `data` checks the chained upstream value against it before merging.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::Value as Json;
+
+use crate::error::{Excerpt, MAX_DIAGNOSTICS};
 
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 #[error("{0}")]
@@ -35,10 +38,15 @@ impl LanguageSchema {
     pub fn validate(&self, value: &Json) -> Vec<String> {
         self.validator
             .iter_errors(value)
+            // Enough to stop at; each may quote a large part of the data.
+            .take(MAX_DIAGNOSTICS)
             .map(|err| {
                 let path = err.instance_path().as_str();
                 let path = if path.is_empty() { "(root)" } else { path };
-                format!("upstream data does not match {}: {path} {err}", self.title)
+                let mut message = Excerpt(String::new());
+                // Fails only once there is more than a message keeps.
+                let _ = write!(message, "upstream data does not match {}: {path} {err}", self.title);
+                message.0
             })
             .collect()
     }

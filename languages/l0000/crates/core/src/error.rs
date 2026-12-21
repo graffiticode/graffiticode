@@ -49,7 +49,53 @@ pub struct Diagnostic {
     pub recovery: Option<Recovery>,
 }
 
+/// The most diagnostics one compile reports before it stops looking for more.
+pub const MAX_DIAGNOSTICS: usize = 1_000;
+/// The most of a message that is kept, in bytes. Some quote the program, or a value.
+const MAX_MESSAGE: usize = 10_000;
+
+/// As much of `text` as a message would keep, to quote in one.
+pub fn excerpt(text: &str) -> &str {
+    &text[..text.floor_char_boundary(MAX_MESSAGE)]
+}
+
+/// Collects text up to [`MAX_MESSAGE`], then stops whoever is writing it.
+pub(crate) struct Excerpt(pub String);
+
+impl std::fmt::Write for Excerpt {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        let kept = &text[..text.floor_char_boundary((MAX_MESSAGE + 1).saturating_sub(self.0.len()))];
+        self.0.push_str(kept);
+        if kept.len() < text.len() { Err(std::fmt::Error) } else { Ok(()) }
+    }
+}
+
 impl Diagnostic {
+    /// Cuts a message too long to keep.
+    pub(crate) fn trim(&mut self) {
+        if self.message.len() > MAX_MESSAGE {
+            let mut kept = String::with_capacity(MAX_MESSAGE + '…'.len_utf8());
+            kept.push_str(excerpt(&self.message));
+            kept.push('…');
+            self.message = kept;
+        }
+    }
+
+    /// Adds this to a check's findings, or not once there are [`MAX_DIAGNOSTICS`]: the last then
+    /// says so. False when the check should stop. A program can hold the same long text, or the
+    /// same mistake, any number of times, so a check reports through this and never by `push`.
+    #[must_use]
+    pub fn report_to(mut self, found: &mut Vec<Self>) -> bool {
+        if found.len() < MAX_DIAGNOSTICS {
+            self.trim();
+            found.push(self);
+            if found.len() == MAX_DIAGNOSTICS {
+                found.push(Self::new("The program has too many errors to report the rest."));
+            }
+        }
+        found.len() < MAX_DIAGNOSTICS
+    }
+
     pub fn new(message: impl Into<String>) -> Self {
         Self::spanning(message, -1, -1)
     }
@@ -93,6 +139,18 @@ impl std::fmt::Display for Diagnostic {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn findings_are_bounded_in_number_and_length() {
+        let mut found = Vec::new();
+        let reported = (0..5_000).take_while(|_| Diagnostic::new("é".repeat(20_000)).report_to(&mut found)).count();
+        assert_eq!((reported, found.len()), (MAX_DIAGNOSTICS - 1, MAX_DIAGNOSTICS + 1));
+        assert!(found.iter().all(|d| d.message.len() <= MAX_MESSAGE + 3 && d.message.capacity() <= MAX_MESSAGE + 3));
+        assert!(found[MAX_DIAGNOSTICS].message.contains("too many errors"));
+        let mut one = Vec::new();
+        assert!(Diagnostic::new("short").report_to(&mut one));
+        assert_eq!(one, [Diagnostic::new("short")]);
+    }
 
     #[test]
     fn structured_fields_appear_only_when_set() {

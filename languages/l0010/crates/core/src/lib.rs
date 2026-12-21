@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use async_trait::async_trait;
-use graffiticode_l0000::{Ast, Diagnostic, Dialect, Evaluator, Key, Lexicon, Node, NodeId, Op, Value};
+use graffiticode_l0000::{Ast, Diagnostic, Dialect, Evaluator, Key, Lexicon, Node, NodeId, Op, Value, excerpt};
 
 /// The most languages a plan may chain.
 pub const MAX_STAGES: usize = 4;
@@ -64,24 +64,31 @@ impl Dialect for L0010 {
             let arg = elts.first().and_then(|&arg| ast.get(arg));
             let Some(Node::Form { elts: stages, .. }) = arg else {
                 let at = elts.first().and_then(|&arg| ast.span(arg)).or(ast.span(id));
-                errors.push(Diagnostic::at("plan: each element must be a language id string.", at));
+                if !Diagnostic::at("plan: each element must be a language id string.", at).report_to(errors) {
+                    return;
+                }
                 continue;
             };
             let mut seen = HashSet::new();
             for &stage in stages {
                 let at = ast.span(stage).or(ast.span(id));
                 let problem = match ast.get(stage) {
-                    Some(Node::Str(lang)) if !is_language_id(lang) => format!("plan: \"{lang}\" is not a language id."),
+                    Some(Node::Str(lang)) if !is_language_id(lang) => {
+                        format!("plan: \"{}\" is not a language id.", excerpt(lang))
+                    }
                     Some(Node::Str(lang)) if !seen.insert(lang.as_str()) => {
                         format!("plan: duplicate language \"{lang}\".")
                     }
                     Some(Node::Str(_)) => continue,
                     _ => "plan: each element must be a language id string.".to_owned(),
                 };
-                errors.push(Diagnostic::at(problem, at));
+                if !Diagnostic::at(problem, at).report_to(errors) {
+                    return;
+                }
             }
-            if stages.len() > MAX_STAGES {
-                errors.push(Diagnostic::at(format!("plan: at most {MAX_STAGES} stages."), ast.span(id)));
+            let most = Diagnostic::at(format!("plan: at most {MAX_STAGES} stages."), ast.span(id));
+            if stages.len() > MAX_STAGES && !most.report_to(errors) {
+                return;
             }
         }
     }

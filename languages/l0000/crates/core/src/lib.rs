@@ -46,6 +46,7 @@ pub mod policy_client;
 pub mod preflight;
 pub mod protected;
 pub mod public_error;
+mod read;
 pub mod schema;
 pub mod secret;
 pub mod value;
@@ -53,7 +54,7 @@ pub mod value;
 pub use ast::{Ast, AstError, Node, NodeId, Op, Span};
 pub use compiler::{Compilation, Compiler};
 pub use dialect::{Dialect, L0000};
-pub use error::Diagnostic;
+pub use error::{Diagnostic, MAX_DIAGNOSTICS, excerpt};
 pub use eval::{Eval, Evaluator};
 pub use exec::{CacheClass, Restriction};
 pub use exec::{
