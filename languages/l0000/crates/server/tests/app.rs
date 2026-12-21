@@ -1314,8 +1314,9 @@ fn model_of(kind: graffiticode_l0000::ModelKind) -> Value {
     graffiticode_l0000::Model::new("0000", kind).to_json()
 }
 
-/// Each route, given as much as it admits within a small room, takes no more than that room
-/// beside its body's bytes. The largest request it admits is found by halving.
+/// Each route, given as much as it admits within a small room, takes no more than that room. Its
+/// body's bytes are made before the measure starts, and are not counted. The largest request
+/// it admits is found by halving.
 #[tokio::test]
 async fn the_largest_request_a_route_admits_takes_no_more_than_its_room() {
     const ROOM: usize = 4 * 1024 * 1024;
@@ -1371,6 +1372,30 @@ async fn the_largest_request_a_route_admits_takes_no_more_than_its_room() {
                 ("/interpret", body)
             }),
         ),
+        (
+            "long metadata",
+            Box::new(|n| {
+                let long = "x".repeat(n);
+                let body = json!({
+                    "code": add_1_2(), "data": {}, "connectionId": long, "invocationToken": long,
+                    "stage": long, "admissionToken": long,
+                });
+                ("/compile", body)
+            }),
+        ),
+        (
+            "a long command session",
+            Box::new(|n| {
+                let model = model_of(graffiticode_l0000::ModelKind::Plan(add_1_2()));
+                let body =
+                    json!({ "model": model, "input": {}, "operation": "start", "commandSession": "x".repeat(n) });
+                ("/interpret", body)
+            }),
+        ),
+        (
+            "preflight lang",
+            Box::new(|n| ("/preflight", json!({ "stage": "s0", "code": add_1_2(), "lang": "0".repeat(n) }))),
+        ),
         ("preflight code", Box::new(|n| ("/preflight", json!({ "stage": "s0", "code": pool(n) })))),
         (
             "preflight config",
@@ -1406,6 +1431,6 @@ async fn the_largest_request_a_route_admits_takes_no_more_than_its_room() {
         let (reply, peak) = peak_of(&server.app, request).await;
         assert_ne!(reply.status, StatusCode::PAYLOAD_TOO_LARGE);
         eprintln!("{case}: {low} admitted, {wire} bytes, took {peak}");
-        assert!(peak <= ROOM + wire + BESIDES, "{case}: {low} admitted, took {peak} beside {wire} bytes of body");
+        assert!(peak <= ROOM + BESIDES, "{case}: {low} admitted ({wire} bytes), took {peak}");
     }
 }

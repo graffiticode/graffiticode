@@ -313,7 +313,9 @@ async fn compile(
     headers: HeaderMap,
     body: JsonBody,
 ) -> Response {
-    let body = match body.read_within(state.request_room, &[("code", CODE), ("data", DATA), ("config", CONFIG)]) {
+    let body = match body
+        .read_within(state.request_room, &[&[("code", CODE), ("data", DATA), ("config", CONFIG)], IDENTITY].concat())
+    {
         Ok(body) => body,
         Err(BodyError::TooLarge) => return too_large(),
         Err(BodyError::NotJson) => return bad_request(MISSING_PARAMETERS),
@@ -356,7 +358,7 @@ async fn interpret(
     headers: HeaderMap,
     body: JsonBody,
 ) -> Response {
-    let parts = [("model", MODEL), ("input", DATA), ("config", CONFIG), ("recorded", RECORDED)];
+    let parts = [&[("model", MODEL), ("input", DATA), ("config", CONFIG), ("recorded", RECORDED)], IDENTITY].concat();
     let body = match body.read_within(state.request_room, &parts) {
         Ok(body) => body,
         Err(BodyError::TooLarge) => return too_large(),
@@ -439,7 +441,8 @@ async fn preflight(State(state): State<AppState>, headers: HeaderMap, request: R
         }
         // Taken, and read, only once the caller is known to be the gateway.
         let Ok(body) = JsonBody::from_request(request, &state).await;
-        let body = match body.read_within(state.request_room, &[("code", CODE), ("config", CONFIG)]) {
+        let body = match body.read_within(state.request_room, &[("code", CODE), ("config", CONFIG), ("lang", METADATA)])
+        {
             Ok(body) => body,
             Err(BodyError::TooLarge) => {
                 let message = "the request is too large to read".to_owned();
@@ -537,6 +540,19 @@ pub const CONFIG: Conversion = Conversion { weights: 2, texts: 3 };
 pub const MODEL: Conversion = Conversion { weights: 2 + CODE.weights, texts: 3 + CODE.texts };
 /// A stage's recorded occurrences: their copy and their index.
 pub const RECORDED: Conversion = Conversion { weights: 2, texts: 0 };
+/// A field the server copies into the caller's identity, or a token it verifies: its copy, the
+/// copies the compile keeps and hands on, and the text of a request that carries it.
+pub const METADATA: Conversion = Conversion { weights: 4, texts: 2 };
+/// The fields a compile or an interpretation copies out of the body for who is asking
+/// (`request_identity`, and `/interpret`'s `start`).
+const IDENTITY: &[(&str, Conversion)] = &[
+    ("auth", METADATA),
+    ("connectionId", METADATA),
+    ("invocationToken", METADATA),
+    ("stage", METADATA),
+    ("admissionToken", METADATA),
+    ("commandSession", METADATA),
+];
 
 impl JsonBody {
     /// The body, if it and what the kernel makes of its `parts` fit in `room`.
