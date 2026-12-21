@@ -11,6 +11,7 @@ import { useState, type FormEvent } from "react";
 import type { FormProps, CompileError } from "@graffiticode/l0000-view";
 import { ThemeToggle } from "./ThemeToggle";
 import { Field } from "./Field";
+import { safeRedirect } from "./redirect";
 import { validateAll, type FieldDef } from "./validate";
 
 function classNames(...classes: any[]) {
@@ -93,8 +94,9 @@ export const Form = ({ state }: FormProps) => {
       );
     }
 
-    if (submit.redirect) {
-      window.location.href = submit.redirect;
+    const redirect = safeRedirect(submit.redirect, window.location.href);
+    if (redirect) {
+      window.location.href = redirect;
       return;
     }
     setSubmitted(true);
