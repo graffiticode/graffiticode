@@ -13,27 +13,22 @@ const buildCreate = ({ firebaseAuth, oauthService }) => buildHttpHandler(async (
   }
   const { uid } = req.auth;
 
-  const { provider, idToken, email: rawEmail } = req.body;
+  // The linked-emails registry holds only addresses their owner proved: sign-in and connection sharing both trust it.
+  // So an address comes from a verified ID token and nowhere else; an `email` in the body is ignored.
+  const { provider, idToken } = req.body;
   if (!isNonEmptyString(provider)) {
     throw new InvalidArgumentError("must provide provider");
   }
-
-  let providerId;
-  let email;
-
-  if (isNonEmptyString(idToken)) {
-    // Verify the Google ID token, checking revocation (google-id-token.js): a revoked or otherwise refused token
-    // stops here, before any OAuth link or linked-email record is written.
-    const decodedToken = await verifyGoogleIdToken(firebaseAuth, idToken);
-    providerId = decodedToken.uid;
-    email = decodedToken.email || null;
-  } else if (isNonEmptyString(rawEmail)) {
-    // Accept email directly — authentication deferred to sign-in time
-    email = rawEmail.trim().toLowerCase();
-    providerId = email;
-  } else {
-    throw new InvalidArgumentError("must provide idToken or email");
+  if (!isNonEmptyString(idToken)) {
+    throw new InvalidArgumentError("must provide idToken");
   }
+
+  // Verify the Google ID token, checking revocation (google-id-token.js): a revoked or otherwise refused token
+  // stops here, before any OAuth link or linked-email record is written.
+  const decodedToken = await verifyGoogleIdToken(firebaseAuth, idToken);
+  const providerId = decodedToken.uid;
+  // An account can carry an address nobody verified (email_verified false): the link is made without it.
+  const email = decodedToken.email_verified === true && decodedToken.email ? decodedToken.email : null;
 
   const oauthLink = await oauthService.createLink({ uid, provider, providerId, email });
 

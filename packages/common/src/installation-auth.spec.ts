@@ -142,7 +142,7 @@ describe("internalKeyOwner", () => {
 
 describe("internal routes", () => {
   const ROUTES = Object.keys(INTERNAL_ROUTES);
-  const GRAFFITICODE_ONLY = ["oauth-tokens", "oauth-clients", "oauth-pending", "oauth-codes", "oauth-migration", "refresh-tokens-cleanup"];
+  const GRAFFITICODE_ONLY = ["oauth-tokens", "oauth-clients", "oauth-pending", "oauth-codes", "oauth-migration", "refresh-tokens-cleanup", "certs-rotate"];
 
   it("lists auth's internal-key routes once, and its grantable ones as the registry does", () => {
     expect(ROUTES.filter(r => INTERNAL_ROUTES[r] === "graffiticode-only").sort()).toEqual([...GRAFFITICODE_ONLY].sort());

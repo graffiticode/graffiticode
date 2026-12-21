@@ -147,6 +147,7 @@ export const INTERNAL_ROUTES = Object.freeze(Object.assign(Object.create(null), 
   "oauth-codes": "graffiticode-only", // /oauth-codes
   "oauth-migration": "graffiticode-only", // /oauth-migration/v1, inventory included
   "refresh-tokens-cleanup": "graffiticode-only", // /v1/refresh-tokens/clean-expired, the internal-key fallback
+  "certs-rotate": "graffiticode-only", // POST /certs and /v1/certs
   "linked-emails": "grantable", // /linked-emails/internal*
   "authenticate-exists": "grantable", // /authenticate/internal/exists/:address
 })) as Readonly<Record<string, "graffiticode-only" | "grantable">>;

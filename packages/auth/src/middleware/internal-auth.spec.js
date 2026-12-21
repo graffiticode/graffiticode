@@ -266,7 +266,7 @@ describe("middleware/internal-auth with the installation registry (I5)", () => {
   });
 
   it("another installation's key is refused by every Graffiticode-only route, as a wrong key is", async () => {
-    expect(GC_ONLY).toEqual(["oauth-tokens", "oauth-clients", "oauth-pending", "oauth-codes", "oauth-migration", "refresh-tokens-cleanup"]);
+    expect(GC_ONLY).toEqual(["oauth-tokens", "oauth-clients", "oauth-pending", "oauth-codes", "oauth-migration", "refresh-tokens-cleanup", "certs-rotate"]);
     for (const route of GC_ONLY) {
       const refused = await get(route, "b-key");
       const wrong = await get(route, "no-such-key");

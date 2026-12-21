@@ -1,3 +1,4 @@
+/* eslint-disable camelcase */
 import request from "supertest";
 import { createHttpApp } from "@graffiticode/common/http";
 import { buildOAuthLinksRouter } from "./oauth-links.js";
@@ -15,7 +16,7 @@ describe("POST /oauth-links: body ID-token revocation", () => {
   beforeEach(() => {
     calls = [];
     writes = [];
-    verify = async () => ({ uid: "google-sub-1", email: "a@example.com" });
+    verify = async () => ({ uid: "google-sub-1", email: "a@example.com", email_verified: true });
     const firebaseAuth = { verifyIdToken: async (...args) => { calls.push(args); return verify(...args); } };
     const oauthLinkStorer = {
       existsByProviderId: async () => false,
@@ -36,6 +37,26 @@ describe("POST /oauth-links: body ID-token revocation", () => {
     expect(res.status).toBe(200);
     expect(calls).toEqual([["id-token", true]]);
     expect(writes.map(([kind]) => kind)).toEqual(["oauth-link", "linked-email"]);
+  });
+
+  it("refuses an email with no ID token as 400 and writes neither record", async () => {
+    const res = await request(app).post("/oauth-links").send({ provider: "google", email: "someone@example.com" });
+    expect(res.status).toBe(400);
+    expect(writes).toEqual([]);
+  });
+
+  it("takes the address from the ID token, never from the body", async () => {
+    const res = await request(app).post("/oauth-links").send({ provider: "google", idToken: "id-token", email: "someone@example.com" });
+    expect(res.status).toBe(200);
+    expect(writes.map(([, rec]) => rec.email)).toEqual(["a@example.com", "a@example.com"]);
+  });
+
+  it.each([false, undefined])("links without the address when the ID token's email_verified is %s", async verified => {
+    verify = async () => ({ uid: "google-sub-1", email: "someone@example.com", email_verified: verified });
+    const res = await post();
+    expect(res.status).toBe(200);
+    expect(writes.map(([kind]) => kind)).toEqual(["oauth-link"]);
+    expect(writes[0][1].email).toBeNull();
   });
 
   it.each(["auth/id-token-revoked", "auth/user-disabled", "auth/id-token-expired", "auth/argument-error"])("refuses a token error (%s) as 401 and writes neither record", async code => {

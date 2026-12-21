@@ -62,7 +62,7 @@ npm run dev
 
 ```bash
 # Generate a signing key
-curl -i -X POST http://localhost:4100/certs
+curl -i -X POST -H "X-Internal-API-Key: $INTERNAL_API_KEY" http://localhost:4100/certs
 
 node tools/run-ethereum.js
 ```
