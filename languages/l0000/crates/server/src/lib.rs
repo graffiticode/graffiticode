@@ -22,8 +22,8 @@ pub mod gateway;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use axum::extract::rejection::JsonRejection;
-use axum::extract::{DefaultBodyLimit, RawQuery, Request, State};
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, FromRequest, RawQuery, Request, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, HOST, HeaderName, HeaderValue};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::middleware::{self, Next};
@@ -45,7 +45,12 @@ use tower_http::trace::TraceLayer;
 use crate::auth::{AuthService, TokenVerifier, token_from_request};
 use crate::gateway::{GatewayVerifier, GoogleGateways, canonical_lang};
 
+/// The most a request's body may be on the wire.
 const BODY_LIMIT: usize = 50 * 1024 * 1024;
+/// The most reading a request's JSON may allocate, apart from the body itself. JSON can take
+/// far more memory read than written (`[0,0,…]` takes 16 times its text), so this is kept as it
+/// is read: a body within the wire limit can still be refused for what its value would take.
+pub const REQUEST_ROOM: usize = 128 * 1024 * 1024;
 const MISSING_PARAMETERS: &str = "Missing required parameters: code and data";
 
 #[derive(Clone)]
@@ -304,10 +309,12 @@ async fn compile(
     uri: Uri,
     RawQuery(query): RawQuery,
     headers: HeaderMap,
-    body: Result<Json<Value>, JsonRejection>,
+    body: JsonBody,
 ) -> Response {
-    let Ok(Json(body)) = body else {
-        return bad_request(MISSING_PARAMETERS);
+    let body = match body.read() {
+        Ok(body) => body,
+        Err(BodyError::TooLarge) => return too_large(),
+        Err(BodyError::NotJson) => return bad_request(MISSING_PARAMETERS),
     };
     let identity = match request_identity(&state, &uri, query.as_deref(), &headers, &body).await {
         Ok(identity) => identity,
@@ -345,10 +352,12 @@ async fn interpret(
     uri: Uri,
     RawQuery(query): RawQuery,
     headers: HeaderMap,
-    body: Result<Json<Value>, JsonRejection>,
+    body: JsonBody,
 ) -> Response {
-    let Ok(Json(body)) = body else {
-        return bad_request("Missing required parameters: model and input");
+    let body = match body.read() {
+        Ok(body) => body,
+        Err(BodyError::TooLarge) => return too_large(),
+        Err(BodyError::NotJson) => return bad_request("Missing required parameters: model and input"),
     };
     let identity = match request_identity(&state, &uri, query.as_deref(), &headers, &body).await {
         Ok(identity) => identity,
@@ -416,11 +425,7 @@ fn envelope_response(state: &AppState, compiled: graffiticode_l0000::Compilation
 }
 
 /// Preflight is side-effect free: it reads no user token and runs nothing.
-async fn preflight(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    body: Result<Json<Value>, JsonRejection>,
-) -> Response {
+async fn preflight(State(state): State<AppState>, headers: HeaderMap, body: JsonBody) -> Response {
     let refused = |status: StatusCode, reason: &str, message: String| {
         let error = refusal_error(status.as_u16(), message, reason);
         (status, Json(json!({ "status": "error", "error": error, "data": null })))
@@ -429,7 +434,15 @@ async fn preflight(
         if let Err(caller) = state.gateways.verify(&headers).await {
             break 'answer refused(caller.status, caller.reason, "preflight is for the gateway only".to_owned());
         }
-        let body = body.map(|Json(body)| body).unwrap_or(Value::Null);
+        // Read only once the caller is known to be the gateway.
+        let body = match body.read() {
+            Ok(body) => body,
+            Err(BodyError::TooLarge) => {
+                let message = "the request is too large to read".to_owned();
+                break 'answer refused(StatusCode::PAYLOAD_TOO_LARGE, TOO_LARGE_REASON, message);
+            }
+            Err(BodyError::NotJson) => Value::Null,
+        };
         let stage = body["stage"].as_str().filter(|stage| is_stage(stage));
         let (Some(stage), code @ Value::Object(_)) = (stage, &body["code"]) else {
             let message = "preflight needs { stage, lang, code, config? }".to_owned();
@@ -470,6 +483,66 @@ fn bad_request(message: &str) -> Response {
 }
 
 const BAD_REQUEST_REASON: &str = "bad-request";
+const TOO_LARGE_REASON: &str = "input-too-large";
+
+/// A body whose JSON would take more than [`REQUEST_ROOM`] to read.
+fn too_large() -> Response {
+    let (category, _) = public_error::classify(Some(TOO_LARGE_REASON));
+    let body = json!({ "error": "the request is too large to read", "reason": TOO_LARGE_REASON, "category": category });
+    (StatusCode::PAYLOAD_TOO_LARGE, Json(body)).into_response()
+}
+
+/// A request's JSON body, read when the handler asks: within [`BODY_LIMIT`] on the wire and
+/// [`REQUEST_ROOM`] in memory. It takes what `axum::Json` takes (an `application/json` or
+/// `+json` content type), and reads the same value `serde_json` would.
+pub struct JsonBody(Option<Bytes>);
+
+/// Why a request's body was not read.
+#[derive(Debug, PartialEq, Eq)]
+pub enum BodyError {
+    /// It isn't JSON, isn't marked as JSON, or is longer than the wire limit; each is answered
+    /// as a missing body, as before.
+    NotJson,
+    /// Its value would take more than the room for it.
+    TooLarge,
+}
+
+impl JsonBody {
+    pub fn read(&self) -> Result<Value, BodyError> {
+        self.read_within(REQUEST_ROOM)
+    }
+
+    pub fn read_within(&self, room: usize) -> Result<Value, BodyError> {
+        let bytes = self.0.as_ref().ok_or(BodyError::NotJson)?;
+        graffiticode_l0000::read_request(bytes, room).map_err(|err| match err {
+            graffiticode_l0000::RequestError::TooLarge => BodyError::TooLarge,
+            graffiticode_l0000::RequestError::Syntax(_) => BodyError::NotJson,
+        })
+    }
+}
+
+impl<S: Send + Sync> FromRequest<S> for JsonBody {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        if !is_json(request.headers()) {
+            return Ok(JsonBody(None));
+        }
+        Ok(JsonBody(Bytes::from_request(request, state).await.ok()))
+    }
+}
+
+/// `application/json`, or any `application/…+json`, with or without parameters: what
+/// `axum::Json` accepts.
+fn is_json(headers: &HeaderMap) -> bool {
+    let Some(essence) = headers.get(CONTENT_TYPE).and_then(|value| value.to_str().ok()) else {
+        return false;
+    };
+    let essence = essence.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let Some(("application", subtype)) = essence.split_once('/') else { return false };
+    let token = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$&-^_.+".contains(&b));
+    token(subtype) && (subtype == "json" || subtype.rsplit_once('+').is_some_and(|(_, suffix)| suffix == "json"))
+}
 
 /// An error object's fields: its existing `code` and `message`, and its `reason` with that
 /// reason's category (error handling proposal, PR 2c; common's table, so an unregistered

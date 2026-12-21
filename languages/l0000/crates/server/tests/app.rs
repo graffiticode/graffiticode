@@ -1057,3 +1057,120 @@ async fn a_dialect_that_is_not_gateway_only_is_not_gated() {
     let app = server_for(Compiler::new(Permission { gated: false })).app;
     assert_eq!(permitted(&app, None, json!({ "code": add_1_2(), "data": {} })).await, json!(true));
 }
+
+// Request bodies: within the wire limit, and within the room their JSON takes once read.
+
+async fn post_with(app: &Router, path: &str, content_type: Option<&str>, body: impl Into<Body>) -> Reply {
+    let mut request = Request::post(path);
+    if let Some(content_type) = content_type {
+        request = request.header(header::CONTENT_TYPE, content_type);
+    }
+    send(app, request.body(body.into()).unwrap()).await
+}
+
+#[tokio::test]
+async fn a_body_is_taken_as_json_by_its_content_type_as_before() {
+    let server = server();
+    let body = json!({ "code": add_1_2(), "data": {} }).to_string();
+    for content_type in
+        ["application/json", "application/json; charset=utf-8", "Application/JSON", "application/vnd.api+json"]
+    {
+        let reply = post_with(&server.app, "/compile", Some(content_type), body.clone()).await;
+        assert_eq!(reply.json(), json!({ "data": 3, "errors": [] }), "{content_type}");
+    }
+    for content_type in [None, Some("text/json"), Some("text/plain"), Some("application/jsonx")] {
+        let reply = post_with(&server.app, "/compile", content_type, body.clone()).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{content_type:?}");
+        assert_eq!(reply.json()["error"], "Missing required parameters: code and data");
+    }
+    for text in ["", "{", "{} {}", "[1,]"] {
+        let reply = post_with(&server.app, "/compile", Some("application/json"), text).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{text}");
+    }
+}
+
+/// Tags, numbers and the order of fields come back as `serde_json` read them.
+#[tokio::test]
+async fn a_body_is_read_as_serde_json_reads_it() {
+    let text = r#"{"code":CODE,"data":{"t":{"tag":"red"},"u":{"tag":"red","x":1},"z":1,"a":[0.1,1e300,1.0,-0,
+        18446744073709551615,18446744073709551616,-9223372036854775809,2.5e-324,"\u00e9\n"]}}"#
+        .replace("CODE", &data_program().to_string());
+    let reply = post_with(&server().app, "/compile", Some("application/json"), text).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(
+        reply.text(),
+        concat!(
+            r#"{"data":{"t":{"tag":"red"},"u":{"tag":"red","x":1},"z":1,"a":[0.1,1e+300,1,0,"#,
+            r#"18446744073709552000,18446744073709552000,-9223372036854776000,5e-324,"é\n"]},"errors":[]}"#
+        )
+    );
+}
+
+/// `[0,0,…]`: each `0` is a whole `serde_json::Value` once read, dozens of times its text.
+fn dense(elements: usize) -> String {
+    let mut text = String::with_capacity(2 * elements + 64);
+    text.push('[');
+    for _ in 1..elements {
+        text.push_str("0,");
+    }
+    text.push_str("0]");
+    text
+}
+
+#[tokio::test]
+async fn a_body_whose_json_would_take_too_much_memory_is_refused() {
+    let server = server();
+    // 4 MiB of text.
+    let elements = 2 * 1024 * 1024;
+    let gateway = GOOGLE.id_token(json!({}));
+    let bodies = [
+        ("/compile", format!(r#"{{"code":{},"data":{}}}"#, add_1_2(), dense(elements))),
+        ("/interpret", format!(r#"{{"model":{},"input":{},"mode":"present"}}"#, add_1_2(), dense(elements))),
+    ];
+    for (path, body) in bodies {
+        assert!(body.len() < 50 * 1024 * 1024);
+        let reply = post_with(&server.app, path, Some("application/json"), body).await;
+        assert_eq!(reply.status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
+        assert_eq!(
+            reply.json(),
+            json!({ "error": "the request is too large to read", "reason": "input-too-large", "category": "malformed" })
+        );
+    }
+    // Preflight reads its body only for the gateway.
+    let body = format!(r#"{{"stage":"s0","code":{},"config":{}}}"#, add_1_2(), dense(elements));
+    let reply = send(
+        &server.app,
+        Request::post("/preflight")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.clone()))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+    let request = Request::post("/preflight")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-caller-identity", gateway)
+        .body(Body::from(body))
+        .unwrap();
+    let reply = send(&server.app, request).await;
+    assert_eq!(reply.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(reply.headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(
+        reply.json()["error"],
+        json!({ "code": 413, "message": "the request is too large to read", "reason": "input-too-large", "category": "malformed" })
+    );
+}
+
+#[tokio::test]
+async fn a_large_body_within_both_limits_is_read() {
+    let server = server();
+    // 40 MiB of text that takes about as much once read, and 256 Ki numbers (18 MiB read).
+    let long = "x".repeat(40 * 1024 * 1024);
+    let body = format!(r#"{{"code":{},"data":{{"s":"{long}","n":{}}}}}"#, add_1_2(), dense(256 * 1024));
+    let reply = post_with(&server.app, "/compile", Some("application/json"), body).await;
+    assert_eq!(reply.json(), json!({ "data": 3, "errors": [] }));
+    // Past the wire limit, as before: a missing body.
+    let body = format!(r#"{{"code":{},"data":"{}"}}"#, add_1_2(), "x".repeat(50 * 1024 * 1024));
+    let reply = post_with(&server.app, "/compile", Some("application/json"), body).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+}

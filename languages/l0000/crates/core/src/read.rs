@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MIT
 
-//! JSON text to a [`Value`], within a limit on what is allocated. Text can take a hundredth of
-//! the memory its value does (`[0,0,…]`), so the limit is kept as it is read, not after.
+//! JSON text to a [`Value`], or to the `serde_json::Value` a request is, within a limit on what
+//! is allocated. Text can take a hundredth of the memory its value does (`[0,0,…]`), so the limit
+//! is kept as it is read, not after.
 
 use std::cell::Cell;
 use std::fmt;
 
 use serde::de::{DeserializeSeed, Error, MapAccess, SeqAccess, Visitor};
+
+use serde_json::Value as Json;
 
 use crate::value::{CELL, ENTRY, Key, Record, Value};
 
@@ -56,6 +59,174 @@ fn decoding_room(text: &[u8]) -> usize {
         at = end + 1;
     }
     if longest == 0 { 0 } else { 3 * longest.max(8) }
+}
+
+/// Why a request's JSON wasn't read.
+#[derive(Debug)]
+pub enum RequestError {
+    /// Its value needs more than the room it was given.
+    TooLarge,
+    /// It isn't JSON, as `serde_json::from_slice` says.
+    Syntax(serde_json::Error),
+}
+
+/// What `serde_json::from_slice::<serde_json::Value>(text)` gives, exactly, if it allocates at
+/// most `room` bytes. Nothing is allocated before it is counted.
+pub fn read_request(text: &[u8], room: usize) -> Result<Json, RequestError> {
+    let (left, over) = (Cell::new(room), Cell::new(false));
+    read_document(text, Reader { left: &left, over: &over })
+        .map_err(|err| if over.get() { RequestError::TooLarge } else { RequestError::Syntax(err) })
+}
+
+/// One JSON document, in what is left of `reader`'s room.
+fn read_document(text: &[u8], reader: Reader<'_>) -> Result<Json, serde_json::Error> {
+    reader.take(decoding_room(text), 0)?;
+    let mut document = serde_json::Deserializer::from_slice(text);
+    let json = JsonReader(reader).deserialize(&mut document)?;
+    document.end()?;
+    Ok(json)
+}
+
+/// What a `serde_json::Value` takes where it is kept.
+const JSON_CELL: usize = size_of::<Json>();
+/// One field of an object while it is read, and once it is in the object (with its hash and the
+/// slots of the index).
+const JSON_PAIR: usize = size_of::<(String, Json)>();
+const JSON_ENTRY: usize = JSON_PAIR + 4 * size_of::<usize>();
+
+/// What `serde_json::Value`'s own `Deserialize` gives, counted. That includes its one special
+/// case: an object whose first key is serde_json's raw-value token is the JSON its string holds.
+#[derive(Clone, Copy)]
+struct JsonReader<'a>(Reader<'a>);
+
+impl<'de> DeserializeSeed<'de> for JsonReader<'_> {
+    type Value = Json;
+
+    fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> Result<Json, D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for JsonReader<'_> {
+    type Value = Json;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("any valid JSON value")
+    }
+
+    fn visit_unit<E: Error>(self) -> Result<Json, E> {
+        Ok(Json::Null)
+    }
+
+    fn visit_bool<E: Error>(self, b: bool) -> Result<Json, E> {
+        Ok(Json::Bool(b))
+    }
+
+    fn visit_i64<E: Error>(self, n: i64) -> Result<Json, E> {
+        Ok(Json::Number(n.into()))
+    }
+
+    fn visit_u64<E: Error>(self, n: u64) -> Result<Json, E> {
+        Ok(Json::Number(n.into()))
+    }
+
+    fn visit_f64<E: Error>(self, n: f64) -> Result<Json, E> {
+        Ok(serde_json::Number::from_f64(n).map_or(Json::Null, Json::Number))
+    }
+
+    fn visit_str<E: Error>(self, s: &str) -> Result<Json, E> {
+        self.0.take(s.len(), 0)?;
+        Ok(Json::String(s.to_owned()))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Json, A::Error> {
+        let mut items = Vec::new();
+        while let Some(item) = seq.next_element_seed(self)? {
+            items.reserve_exact(self.0.grow(items.len(), items.capacity(), JSON_CELL)?);
+            items.push(item);
+        }
+        Ok(Json::Array(items))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Json, A::Error> {
+        let mut fields: Vec<(String, Json)> = Vec::new();
+        let mut first = true;
+        while let Some(key) = map.next_key_seed(JsonKey(self.0))? {
+            if first && key == JsonKey::RAW {
+                let raw = map.next_value_seed(RawText(self.0))?;
+                return read_document(raw.as_bytes(), self.0).map_err(A::Error::custom);
+            }
+            let key = key.into_owned();
+            first = false;
+            let value = map.next_value_seed(self)?;
+            fields.reserve_exact(self.0.grow(fields.len(), fields.capacity(), JSON_PAIR)?);
+            fields.push((key, value));
+        }
+        // The object, made while the fields it is made from are still there.
+        self.0.take(fields.len() * JSON_ENTRY, fields.capacity() * JSON_PAIR)?;
+        Ok(Json::Object(fields.into_iter().collect()))
+    }
+}
+
+/// An object's key, counted before it is copied. It is handed on as it was read, so the
+/// raw-value token can be told apart.
+struct JsonKey<'a>(Reader<'a>);
+
+impl JsonKey<'_> {
+    const RAW: &'static str = "$serde_json::private::RawValue";
+}
+
+impl<'de> DeserializeSeed<'de> for JsonKey<'_> {
+    type Value = std::borrow::Cow<'de, str>;
+
+    fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_str(self)
+    }
+}
+
+impl<'de> Visitor<'de> for JsonKey<'_> {
+    type Value = std::borrow::Cow<'de, str>;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a string key")
+    }
+
+    fn visit_borrowed_str<E: Error>(self, key: &'de str) -> Result<Self::Value, E> {
+        // Copied by the caller, once it is known not to be the token.
+        if key != JsonKey::RAW {
+            self.0.take(key.len(), 0)?;
+        }
+        Ok(std::borrow::Cow::Borrowed(key))
+    }
+
+    fn visit_str<E: Error>(self, key: &str) -> Result<Self::Value, E> {
+        self.0.take(key.len(), 0)?;
+        Ok(std::borrow::Cow::Owned(key.to_owned()))
+    }
+}
+
+/// The string a raw value is written as, counted before it is copied.
+struct RawText<'a>(Reader<'a>);
+
+impl<'de> DeserializeSeed<'de> for RawText<'_> {
+    type Value = String;
+
+    fn deserialize<D: serde::Deserializer<'de>>(self, deserializer: D) -> Result<String, D::Error> {
+        deserializer.deserialize_str(self)
+    }
+}
+
+impl<'de> Visitor<'de> for RawText<'_> {
+    type Value = String;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("raw value")
+    }
+
+    fn visit_str<E: Error>(self, text: &str) -> Result<String, E> {
+        self.0.take(text.len(), 0)?;
+        Ok(text.to_owned())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -274,6 +445,112 @@ mod tests {
             };
             // Beside what is counted, the reader's state: a few small allocations.
             assert!(peak <= room + 1024, "{} bytes of text in {room}: {read}, peaked at {peak}", text.len());
+        }
+    }
+
+    /// Requests as `serde_json` reads them, compared by their text so the order of fields counts.
+    #[test]
+    fn reads_a_request_as_serde_json_does() {
+        let raw = JsonKey::RAW;
+        let texts = [
+            "null",
+            "true",
+            "0",
+            "-0",
+            "-1",
+            "18446744073709551615",
+            "18446744073709551616",
+            "-9223372036854775808",
+            "-9223372036854775809",
+            "1.0",
+            "1e300",
+            "1e-400",
+            "0.1",
+            "123456789012345678901234567890.5",
+            "2.2250738585072014e-308",
+            "\"a\\u00e9\\ud83d\\ude00\\n\"",
+            "[]",
+            "{}",
+            "[1,[2,[]],\"x\"]",
+            r#"{"b":1,"a":{"c":[null]},"b":2}"#,
+            r#"{"tag":"red"}"#,
+            r#"{"tag":"red","x":1}"#,
+            r#"{"root":3,"1":{"tag":"NUM","elts":["7"]}}"#,
+            " [ 1 , 2 ] ",
+            "\u{feff}{}",
+            &format!(r#"{{"{raw}":"[1,{{\"a\":2}}]"}}"#),
+            &format!(r#"{{"x":1,"{raw}":"[1]"}}"#),
+            &format!(r#"{{"{raw}":"[1]","x":1}}"#),
+            &format!(r#"{{"{raw}":7}}"#),
+            &format!(r#"{{"{raw}":"[1"}}"#),
+            &format!(r#"[{{"{raw}":"{{\"{raw}\":\"2\"}}"}}]"#),
+            "",
+            "[1,",
+            "[1] 2",
+            "{\"a\"}",
+            "nul",
+            "1e999",
+            "\"\\ud800\"",
+            &"[".repeat(200),
+            "{1:2}",
+        ];
+        let mut cases: Vec<Vec<u8>> = texts.iter().map(|text| text.as_bytes().to_vec()).collect();
+        cases.push(b"\"\xff\"".to_vec());
+        for text in cases {
+            let shown = String::from_utf8_lossy(&text).into_owned();
+            match (read_request(&text, usize::MAX), serde_json::from_slice::<Json>(&text)) {
+                (Ok(read), Ok(parsed)) => assert_eq!(read.to_string(), parsed.to_string(), "{shown}"),
+                (Err(RequestError::Syntax(read)), Err(parsed)) => {
+                    assert_eq!(read.to_string(), parsed.to_string(), "{shown}")
+                }
+                (read, parsed) => panic!("{shown}: {read:?} {parsed:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_request_allocates_no_more_than_its_room() {
+        let raw = JsonKey::RAW;
+        let long = "x".repeat(64 * 1024);
+        let escaped = "\\n".repeat(32 * 1024);
+        let fields = (0..2_000).map(|i| format!("\"k{i}\":[],")).collect::<String>();
+        let texts = [
+            format!(r#"{{"code":{{"1":{{"tag":"STR","elts":["{long}"]}}}},"data":{{}}}}"#),
+            format!(r#"{{"{long}":1}}"#),
+            format!(r#"{{"{escaped}":1}}"#),
+            format!(r#"["{escaped}","{long}"]"#),
+            format!("[{}0]", "0,".repeat(10_000)),
+            format!("{{{fields}\"z\":0}}"),
+            format!(r#"{{"{raw}":"[{}0]"}}"#, "0,".repeat(10_000)),
+            format!(r#"{{"{raw}":"{{\"{raw}\":\"[\\\"{long}\\\"]\"}}"}}"#),
+        ];
+        for text in texts {
+            let read = |room| crate::testing::peak(|| read_request(text.as_bytes(), room));
+            let check = |room| {
+                let (outcome, peak) = read(room);
+                let outcome = match outcome {
+                    Ok(_) => true,
+                    Err(RequestError::TooLarge) => false,
+                    Err(RequestError::Syntax(err)) => panic!("{err}"),
+                };
+                assert!(
+                    peak <= room + 1024,
+                    "{} bytes of text in {room}: read {outcome}, peaked at {peak}",
+                    text.len()
+                );
+                outcome
+            };
+            // The least room it is read in, found by halving: what is counted is what is taken,
+            // wherever it is refused, and an undercount shows as a read that takes more.
+            let (mut low, mut high) = (0, 1 << 26);
+            assert!(check(high), "{}", &text[..40]);
+            while high - low > 64 {
+                let mid = low + (high - low) / 2;
+                if check(mid) { high = mid } else { low = mid }
+            }
+            // Counted in full, but not by much more than it takes.
+            let needs = read(usize::MAX).1;
+            assert!(high <= 4 * needs + 4096, "{}: read in {high}, takes {needs}", &text[..40]);
         }
     }
 
