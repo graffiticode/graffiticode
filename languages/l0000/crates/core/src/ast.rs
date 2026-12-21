@@ -297,6 +297,12 @@ fn text(value: Option<&Json>) -> String {
     }
 }
 
+/// The most reading one number literal allocates while it parses, beside what [`json_weight`]
+/// counts for the pool (a lexeme is at most `MAX_WRITTEN` characters).
+///
+/// [`json_weight`]: crate::json_weight
+pub const PARSE_ROOM: usize = 8 * MAX_WRITTEN;
+
 fn node(id: NodeId, tag: &str, elts: &[Json]) -> Result<Node, AstError> {
     let head = elts.first();
     Ok(match tag {

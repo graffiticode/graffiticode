@@ -522,6 +522,24 @@ impl serde_json::ser::Formatter for JsNumbers {
 /// The kernel does not turn on `serde_json`'s `arbitrary_precision` to get the same result: the
 /// feature reaches every crate in a language's build, and it breaks `chromiumoxide`'s reading
 /// of Chrome's replies (`languages/l0013`'s capture hangs).
+/// How long [`json_text`] of `json` is, found without writing it.
+pub fn json_text_len(json: &Json) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    let mut serializer = serde_json::Serializer::with_formatter(&mut count, JsNumbers);
+    serde::Serialize::serialize(json, &mut serializer).expect("JSON serializes");
+    count.0
+}
+
 pub fn json_text(json: &Json) -> String {
     let mut out = Vec::new();
     let mut serializer = serde_json::Serializer::with_formatter(&mut out, JsNumbers);

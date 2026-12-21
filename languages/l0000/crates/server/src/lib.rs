@@ -65,6 +65,8 @@ pub struct AppState {
     pub system_preview_direct: bool,
     /// The Cloud Run revision this server runs as, reported to the gateway for a planned stage.
     pub revision: Option<String>,
+    /// The most a request's JSON, and what the kernel makes of it, may take: [`REQUEST_ROOM`].
+    pub request_room: usize,
     /// The language's lexicon, as the JSON document served at `/lexicon.json`.
     pub lexicon: Arc<str>,
 }
@@ -311,7 +313,7 @@ async fn compile(
     headers: HeaderMap,
     body: JsonBody,
 ) -> Response {
-    let body = match body.read() {
+    let body = match body.read_within(state.request_room, &[("code", CODE), ("data", DATA), ("config", CONFIG)]) {
         Ok(body) => body,
         Err(BodyError::TooLarge) => return too_large(),
         Err(BodyError::NotJson) => return bad_request(MISSING_PARAMETERS),
@@ -354,7 +356,8 @@ async fn interpret(
     headers: HeaderMap,
     body: JsonBody,
 ) -> Response {
-    let body = match body.read() {
+    let parts = [("model", MODEL), ("input", DATA), ("config", CONFIG), ("recorded", RECORDED)];
+    let body = match body.read_within(state.request_room, &parts) {
         Ok(body) => body,
         Err(BodyError::TooLarge) => return too_large(),
         Err(BodyError::NotJson) => return bad_request("Missing required parameters: model and input"),
@@ -425,7 +428,7 @@ fn envelope_response(state: &AppState, compiled: graffiticode_l0000::Compilation
 }
 
 /// Preflight is side-effect free: it reads no user token and runs nothing.
-async fn preflight(State(state): State<AppState>, headers: HeaderMap, body: JsonBody) -> Response {
+async fn preflight(State(state): State<AppState>, headers: HeaderMap, request: Request) -> Response {
     let refused = |status: StatusCode, reason: &str, message: String| {
         let error = refusal_error(status.as_u16(), message, reason);
         (status, Json(json!({ "status": "error", "error": error, "data": null })))
@@ -434,8 +437,9 @@ async fn preflight(State(state): State<AppState>, headers: HeaderMap, body: Json
         if let Err(caller) = state.gateways.verify(&headers).await {
             break 'answer refused(caller.status, caller.reason, "preflight is for the gateway only".to_owned());
         }
-        // Read only once the caller is known to be the gateway.
-        let body = match body.read() {
+        // Taken, and read, only once the caller is known to be the gateway.
+        let Ok(body) = JsonBody::from_request(request, &state).await;
+        let body = match body.read_within(state.request_room, &[("code", CODE), ("config", CONFIG)]) {
             Ok(body) => body,
             Err(BodyError::TooLarge) => {
                 let message = "the request is too large to read".to_owned();
@@ -485,7 +489,7 @@ fn bad_request(message: &str) -> Response {
 const BAD_REQUEST_REASON: &str = "bad-request";
 const TOO_LARGE_REASON: &str = "input-too-large";
 
-/// A body whose JSON would take more than [`REQUEST_ROOM`] to read.
+/// A body whose JSON, or what the kernel makes of it, would take more than the room for it.
 fn too_large() -> Response {
     let (category, _) = public_error::classify(Some(TOO_LARGE_REASON));
     let body = json!({ "error": "the request is too large to read", "reason": TOO_LARGE_REASON, "category": category });
@@ -493,8 +497,9 @@ fn too_large() -> Response {
 }
 
 /// A request's JSON body, read when the handler asks: within [`BODY_LIMIT`] on the wire and
-/// [`REQUEST_ROOM`] in memory. It takes what `axum::Json` takes (an `application/json` or
-/// `+json` content type), and reads the same value `serde_json` would.
+/// [`REQUEST_ROOM`] in memory, which covers both the value read and what the kernel makes of
+/// its parts. It takes what `axum::Json` takes (by content type), and reads the same value
+/// `serde_json` would.
 pub struct JsonBody(Option<Bytes>);
 
 /// Why a request's body was not read.
@@ -503,21 +508,57 @@ pub enum BodyError {
     /// It isn't JSON, isn't marked as JSON, or is longer than the wire limit; each is answered
     /// as a missing body, as before.
     NotJson,
-    /// Its value would take more than the room for it.
+    /// It would take more than the room for it.
     TooLarge,
 }
 
-impl JsonBody {
-    pub fn read(&self) -> Result<Value, BodyError> {
-        self.read_within(REQUEST_ROOM)
-    }
+/// What the kernel may make of one part of a request, as so many times its [`json_weight`] and
+/// its text's length ([`json_text_len`]). Each conversion the kernel makes takes no more than
+/// the part's weight (a copy, a `Value`, an AST), and each text no more than three times its
+/// length (the kernel's `read` tests); these add up what a route makes, where it all may be
+/// held at once.
+///
+/// [`json_weight`]: graffiticode_l0000::json_weight
+/// [`json_text_len`]: graffiticode_l0000::json_text_len
+#[derive(Clone, Copy, Debug)]
+pub struct Conversion {
+    weights: usize,
+    texts: usize,
+}
 
-    pub fn read_within(&self, room: usize) -> Result<Value, BodyError> {
+/// A program: normalized (a copy), its AST and a copy kept, a model's copy, and its digests
+/// and model text.
+pub const CODE: Conversion = Conversion { weights: 5, texts: 9 };
+/// Data, or an interpretation's input: one `Value`.
+pub const DATA: Conversion = Conversion { weights: 1, texts: 0 };
+/// A configuration: one `Value`, and its digest.
+pub const CONFIG: Conversion = Conversion { weights: 2, texts: 3 };
+/// A model: its copy, its digest's copy and text, and its program, if it is a plan.
+pub const MODEL: Conversion = Conversion { weights: 2 + CODE.weights, texts: 3 + CODE.texts };
+/// A stage's recorded occurrences: their copy and their index.
+pub const RECORDED: Conversion = Conversion { weights: 2, texts: 0 };
+
+impl JsonBody {
+    /// The body, if it and what the kernel makes of its `parts` fit in `room`.
+    pub fn read_within(&self, room: usize, parts: &[(&str, Conversion)]) -> Result<Value, BodyError> {
         let bytes = self.0.as_ref().ok_or(BodyError::NotJson)?;
-        graffiticode_l0000::read_request(bytes, room).map_err(|err| match err {
+        let (body, left) = graffiticode_l0000::read_request(bytes, room).map_err(|err| match err {
             graffiticode_l0000::RequestError::TooLarge => BodyError::TooLarge,
             graffiticode_l0000::RequestError::Syntax(_) => BodyError::NotJson,
-        })
+        })?;
+        let needs = parts
+            .iter()
+            .filter_map(|(name, conversion)| body.get(name).map(|part| (part, conversion)))
+            .map(|(part, conversion)| {
+                let weight = graffiticode_l0000::json_weight(part).saturating_mul(conversion.weights);
+                let text = graffiticode_l0000::json_text_len(part).saturating_mul(conversion.texts);
+                weight.saturating_add(text)
+            })
+            .fold(0, usize::saturating_add);
+        if needs > left {
+            return Err(BodyError::TooLarge);
+        }
+        Ok(body)
     }
 }
 
@@ -532,16 +573,16 @@ impl<S: Send + Sync> FromRequest<S> for JsonBody {
     }
 }
 
-/// `application/json`, or any `application/…+json`, with or without parameters: what
-/// `axum::Json` accepts.
+/// What `axum::Json` accepts (axum 0.8, `json_content_type`): a content type that parses as a
+/// MIME type, `application/json` or any `application/…+json`.
 fn is_json(headers: &HeaderMap) -> bool {
-    let Some(essence) = headers.get(CONTENT_TYPE).and_then(|value| value.to_str().ok()) else {
+    let Some(content_type) = headers.get(CONTENT_TYPE).and_then(|value| value.to_str().ok()) else {
         return false;
     };
-    let essence = essence.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
-    let Some(("application", subtype)) = essence.split_once('/') else { return false };
-    let token = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$&-^_.+".contains(&b));
-    token(subtype) && (subtype == "json" || subtype.rsplit_once('+').is_some_and(|(_, suffix)| suffix == "json"))
+    let Ok(mime) = content_type.parse::<mime::Mime>() else {
+        return false;
+    };
+    mime.type_() == "application" && (mime.subtype() == "json" || mime.suffix().is_some_and(|name| name == "json"))
 }
 
 /// An error object's fields: its existing `code` and `message`, and its `reason` with that
@@ -636,6 +677,7 @@ pub async fn serve_with(
             auth::CachingVerifier::<AuthService>::DEFAULT_MAX,
         )),
         revision: revision.revision,
+        request_room: REQUEST_ROOM,
         lexicon: serde_json::to_string(lexicon)?.into(),
         compiler,
     };

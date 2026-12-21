@@ -71,11 +71,14 @@ pub enum RequestError {
 }
 
 /// What `serde_json::from_slice::<serde_json::Value>(text)` gives, exactly, if it allocates at
-/// most `room` bytes. Nothing is allocated before it is counted.
-pub fn read_request(text: &[u8], room: usize) -> Result<Json, RequestError> {
+/// most `room` bytes, and how much of the room it leaves. Nothing is allocated before it is
+/// counted.
+pub fn read_request(text: &[u8], room: usize) -> Result<(Json, usize), RequestError> {
     let (left, over) = (Cell::new(room), Cell::new(false));
-    read_document(text, Reader { left: &left, over: &over })
-        .map_err(|err| if over.get() { RequestError::TooLarge } else { RequestError::Syntax(err) })
+    let json = read_document(text, Reader { left: &left, over: &over })
+        .map_err(|err| if over.get() { RequestError::TooLarge } else { RequestError::Syntax(err) })?;
+    // The decoding buffer is gone: only what the value takes is still used.
+    Ok((json, left.get().saturating_add(decoding_room(text))))
 }
 
 /// One JSON document, in what is left of `reader`'s room.
@@ -87,12 +90,30 @@ fn read_document(text: &[u8], reader: Reader<'_>) -> Result<Json, serde_json::Er
     Ok(json)
 }
 
+/// What `json` takes in memory, counted as [`read_request`] counts it: no more than a copy of it,
+/// the [`Value`] it reads as (`Value::from_json`), or the [`Ast`](crate::Ast) it is the pool of,
+/// each takes.
+pub fn json_weight(json: &Json) -> usize {
+    JSON_CELL.saturating_add(match json {
+        Json::String(s) => s.len(),
+        Json::Array(items) => items.iter().map(json_weight).fold(0, usize::saturating_add),
+        Json::Object(fields) if fields.is_empty() => 0,
+        Json::Object(fields) => fields
+            .iter()
+            .map(|(key, value)| JSON_ENTRY.saturating_add(key.len()).saturating_add(json_weight(value)))
+            .fold(JSON_OBJECT, usize::saturating_add),
+        _ => 0,
+    })
+}
+
 /// What a `serde_json::Value` takes where it is kept.
 const JSON_CELL: usize = size_of::<Json>();
 /// One field of an object while it is read, and once it is in the object (with its hash and the
 /// slots of the index).
 const JSON_PAIR: usize = size_of::<(String, Json)>();
 const JSON_ENTRY: usize = JSON_PAIR + 4 * size_of::<usize>();
+/// What any object with fields takes beside them: its index's smallest table.
+const JSON_OBJECT: usize = 128;
 
 /// What `serde_json::Value`'s own `Deserialize` gives, counted. That includes its one special
 /// case: an object whose first key is serde_json's raw-value token is the JSON its string holds.
@@ -163,7 +184,8 @@ impl<'de> Visitor<'de> for JsonReader<'_> {
             fields.push((key, value));
         }
         // The object, made while the fields it is made from are still there.
-        self.0.take(fields.len() * JSON_ENTRY, fields.capacity() * JSON_PAIR)?;
+        let object = if fields.is_empty() { 0 } else { JSON_OBJECT };
+        self.0.take(object + fields.len() * JSON_ENTRY, fields.capacity() * JSON_PAIR)?;
         Ok(Json::Object(fields.into_iter().collect()))
     }
 }
@@ -498,7 +520,7 @@ mod tests {
         cases.push(b"\"\xff\"".to_vec());
         for text in cases {
             let shown = String::from_utf8_lossy(&text).into_owned();
-            match (read_request(&text, usize::MAX), serde_json::from_slice::<Json>(&text)) {
+            match (read_request(&text, usize::MAX).map(|(json, _)| json), serde_json::from_slice::<Json>(&text)) {
                 (Ok(read), Ok(parsed)) => assert_eq!(read.to_string(), parsed.to_string(), "{shown}"),
                 (Err(RequestError::Syntax(read)), Err(parsed)) => {
                     assert_eq!(read.to_string(), parsed.to_string(), "{shown}")
@@ -521,6 +543,7 @@ mod tests {
             format!(r#"["{escaped}","{long}"]"#),
             format!("[{}0]", "0,".repeat(10_000)),
             format!("{{{fields}\"z\":0}}"),
+            format!("[{}{{}}]", r#"{"a":{"b":1}},"#.repeat(5_000)),
             format!(r#"{{"{raw}":"[{}0]"}}"#, "0,".repeat(10_000)),
             format!(r#"{{"{raw}":"{{\"{raw}\":\"[\\\"{long}\\\"]\"}}"}}"#),
         ];
@@ -551,6 +574,60 @@ mod tests {
             // Counted in full, but not by much more than it takes.
             let needs = read(usize::MAX).1;
             assert!(high <= 4 * needs + 4096, "{}: read in {high}, takes {needs}", &text[..40]);
+        }
+    }
+
+    /// The kernel's conversions of a request's parts take no more than [`json_weight`] says, and
+    /// writing one as text no more than three times its length (a string grows by doubling),
+    /// with, for canonical text, each object's sorted keys on the way down.
+    #[test]
+    fn a_requests_conversions_take_no_more_than_its_weight() {
+        use crate::value::{json_text, json_text_len};
+        use serde_json::json;
+        let pool = |nodes: usize| {
+            let mut pool = serde_json::Map::new();
+            for i in 1..nodes {
+                let node = match i % 5 {
+                    0 => json!({ "tag": "STR", "elts": ["text"], "coord": { "from": 1, "to": 2 } }),
+                    1 => {
+                        let lexeme = ["12.5", "1e999999999", "-9.9e-999999999"][i % 3];
+                        json!({ "tag": "NUM", "elts": [lexeme] })
+                    }
+                    2 => json!({ "tag": "IDENT", "elts": ["x"] }),
+                    3 => json!({ "tag": "LIST", "elts": [i - 1, i.saturating_sub(2).max(1)] }),
+                    _ => json!({ "tag": "ADD", "elts": [i - 1, i - 1] }),
+                };
+                pool.insert(i.to_string(), node);
+            }
+            pool.insert(nodes.to_string(), json!({ "tag": "NUM", "elts": ["9".repeat(10_000)] }));
+            pool.insert("root".to_owned(), json!(nodes));
+            Json::Object(pool)
+        };
+        let samples = [
+            read_request(format!("[{}0]", "0,".repeat(100_000)).as_bytes(), usize::MAX).unwrap().0,
+            json!(["x".repeat(100_000), "\u{1}".repeat(10_000), 1e300, -0.0, 18_446_744_073_709_551_615_u64]),
+            json!({ "tag": "red" }),
+            Json::Object((0..10_000).map(|i| (format!("k{i}"), json!({ "tag": i.to_string() }))).collect()),
+            json!({ "data": [[[{ "a": [] }]]], "errors": [] }),
+            pool(20_000),
+            pool(1),
+        ];
+        for json in samples {
+            let (weight, text) = (json_weight(&json), json_text_len(&json));
+            let shown = json_text(&json).chars().take(30).collect::<String>();
+            assert_eq!(text, json_text(&json).len());
+            let conversions: [(&str, usize, &dyn Fn()); 5] = [
+                ("a copy", weight, &|| drop(json.clone())),
+                ("a value", weight, &|| drop(Value::from_json(&json))),
+                // Beside one number's parse, which it frees.
+                ("an AST", weight + crate::ast::PARSE_ROOM, &|| drop(crate::Ast::from_json(&json))),
+                ("text", 3 * text, &|| drop(json_text(&json))),
+                ("canonical text", 3 * text + weight, &|| drop(crate::canonical::canonical_json(&json))),
+            ];
+            for (what, bound, convert) in conversions {
+                let ((), peak) = crate::testing::peak(convert);
+                assert!(peak <= bound, "{shown}: {what} took {peak}, more than {bound}");
+            }
         }
     }
 

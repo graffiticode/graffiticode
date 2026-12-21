@@ -97,6 +97,10 @@ fn server_with(compiler: Compiler, caching: HttpCaching) -> Server {
 }
 
 fn server_configured(compiler: Compiler, caching: HttpCaching, system_preview_direct: bool) -> Server {
+    server_built(compiler, caching, system_preview_direct, l0000r_server::REQUEST_ROOM)
+}
+
+fn server_built(compiler: Compiler, caching: HttpCaching, system_preview_direct: bool, request_room: usize) -> Server {
     let static_dir = tempfile::tempdir().unwrap();
     std::fs::write(static_dir.path().join("index.html"), "<!doctype html><title>form</title>").unwrap();
     std::fs::write(static_dir.path().join("schema.json"), r#"{"type":"object"}"#).unwrap();
@@ -114,6 +118,7 @@ fn server_configured(compiler: Compiler, caching: HttpCaching, system_preview_di
         gateways: Arc::new(GoogleGateways::with_keys("0000", &[GATEWAY.to_owned()], keys)),
         system_preview_direct,
         revision: Some(REVISION.to_owned()),
+        request_room,
         lexicon: graffiticode_l0000::Lexicon::base_json().into(),
     };
     Server { app: app_with(state, static_dir.path(), caching), verifier, _static_dir: static_dir }
@@ -1068,20 +1073,51 @@ async fn post_with(app: &Router, path: &str, content_type: Option<&str>, body: i
     send(app, request.body(body.into()).unwrap()).await
 }
 
+/// Exactly the content types `axum::Json` takes, malformed ones included.
 #[tokio::test]
-async fn a_body_is_taken_as_json_by_its_content_type_as_before() {
+async fn a_body_is_taken_as_json_by_its_content_type_as_axum_takes_it() {
     let server = server();
+    let axum = Router::new().route("/", axum::routing::post(|_: axum::Json<Value>| async {}));
     let body = json!({ "code": add_1_2(), "data": {} }).to_string();
-    for content_type in
-        ["application/json", "application/json; charset=utf-8", "Application/JSON", "application/vnd.api+json"]
-    {
-        let reply = post_with(&server.app, "/compile", Some(content_type), body.clone()).await;
-        assert_eq!(reply.json(), json!({ "data": 3, "errors": [] }), "{content_type}");
-    }
-    for content_type in [None, Some("text/json"), Some("text/plain"), Some("application/jsonx")] {
+    for content_type in [
+        None,
+        Some("application/json"),
+        Some("application/json; charset=utf-8"),
+        Some("application/json;charset=utf-8"),
+        Some("Application/JSON"),
+        Some("application/vnd.api+json"),
+        Some("application/cloudevents+json; v=1"),
+        Some("application/json; a=\"b c\""),
+        Some(" application/json"),
+        Some("application/json "),
+        Some("text/json"),
+        Some("text/plain"),
+        Some("application/jsonx"),
+        Some("application/json+"),
+        Some("application/+json"),
+        Some("application/x+json+xml"),
+        Some("application/json;"),
+        Some("application/json; charset"),
+        Some("application/json, text/plain"),
+        Some("application/ json"),
+        Some("application /json"),
+        Some("*/json"),
+        Some("application/*"),
+        Some("application/json; charset=\"utf-8"),
+        Some("application/json;;a=b"),
+        Some("application/json; a=b; a=c"),
+        Some("application"),
+        Some(""),
+        Some("application/json\t"),
+    ] {
         let reply = post_with(&server.app, "/compile", content_type, body.clone()).await;
-        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{content_type:?}");
-        assert_eq!(reply.json()["error"], "Missing required parameters: code and data");
+        let ours = reply.status == StatusCode::OK;
+        let theirs = post_with(&axum, "/", content_type, body.clone()).await.status == StatusCode::OK;
+        assert_eq!(ours, theirs, "{content_type:?}");
+        if !ours {
+            assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{content_type:?}");
+            assert_eq!(reply.json()["error"], "Missing required parameters: code and data");
+        }
     }
     for text in ["", "{", "{} {}", "[1,]"] {
         let reply = post_with(&server.app, "/compile", Some("application/json"), text).await;
@@ -1173,4 +1209,203 @@ async fn a_large_body_within_both_limits_is_read() {
     let body = format!(r#"{{"code":{},"data":"{}"}}"#, add_1_2(), "x".repeat(50 * 1024 * 1024));
     let reply = post_with(&server.app, "/compile", Some("application/json"), body).await;
     assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+}
+
+/// A body that records whether anything asked for it.
+struct Watched(Arc<std::sync::atomic::AtomicBool>);
+
+impl http_body::Body for Watched {
+    type Data = axum::body::Bytes;
+    type Error = std::convert::Infallible;
+
+    fn poll_frame(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        std::task::Poll::Ready(Some(Ok(http_body::Frame::data(r#"{"stage":"s0","code":{}}"#.into()))))
+    }
+}
+
+#[tokio::test]
+async fn preflight_takes_no_body_from_a_caller_that_isn_t_the_gateway() {
+    let server = server();
+    for caller in [None, Some("not-a-token".to_owned()), Some(GoogleKey::generate().id_token(json!({})))] {
+        let asked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut request = Request::post("/preflight").header(header::CONTENT_TYPE, "application/json");
+        if let Some(token) = &caller {
+            request = request.header("x-caller-identity", token);
+        }
+        let reply = send(&server.app, request.body(Body::new(Watched(asked.clone()))).unwrap()).await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{caller:?}");
+        assert!(!asked.load(std::sync::atomic::Ordering::SeqCst), "{caller:?}: its body was read");
+    }
+    // The gateway's is read.
+    let asked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let request = Request::post("/preflight")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-caller-identity", GOOGLE.id_token(json!({})))
+        .body(Body::new(Watched(asked.clone())))
+        .unwrap();
+    let _ = send(&server.app, request).await;
+    assert!(asked.load(std::sync::atomic::Ordering::SeqCst));
+}
+
+// What a request takes, measured by the allocator for this thread (each test runs on its own,
+// and a handler runs on the test's thread).
+
+thread_local! {
+    static NOW: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+    static PEAK: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+
+struct Counting;
+
+fn grew(bytes: usize) {
+    let _ = NOW.try_with(|now| {
+        now.set(now.get().wrapping_add(bytes as isize));
+        let _ = PEAK.try_with(|peak| peak.set(peak.get().max(now.get())));
+    });
+}
+
+fn shrank(bytes: usize) {
+    let _ = NOW.try_with(|now| now.set(now.get().wrapping_sub(bytes as isize)));
+}
+
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        grew(layout.size());
+        unsafe { std::alloc::System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, at: *mut u8, layout: std::alloc::Layout) {
+        shrank(layout.size());
+        unsafe { std::alloc::System.dealloc(at, layout) }
+    }
+
+    unsafe fn realloc(&self, at: *mut u8, layout: std::alloc::Layout, size: usize) -> *mut u8 {
+        grew(size);
+        shrank(layout.size());
+        unsafe { std::alloc::System.realloc(at, layout, size) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+/// The most a request took at once while the server answered it.
+async fn peak_of(app: &Router, request: Request<Body>) -> (Reply, usize) {
+    let start = NOW.with(std::cell::Cell::get);
+    PEAK.with(|peak| peak.set(start));
+    let reply = send(app, request).await;
+    (reply, PEAK.with(std::cell::Cell::get).wrapping_sub(start).max(0) as usize)
+}
+
+/// A program, `add 1 2..`, in a pool with `n` more nodes it never reaches.
+fn pool(n: usize) -> Value {
+    let mut pool = add_1_2();
+    for i in 0..n {
+        pool[(100 + i).to_string()] = json!({ "tag": "STR", "elts": ["some text"] });
+    }
+    pool
+}
+
+fn model_of(kind: graffiticode_l0000::ModelKind) -> Value {
+    graffiticode_l0000::Model::new("0000", kind).to_json()
+}
+
+/// Each route, given as much as it admits within a small room, takes no more than that room
+/// beside its body's bytes. The largest request it admits is found by halving.
+#[tokio::test]
+async fn the_largest_request_a_route_admits_takes_no_more_than_its_room() {
+    const ROOM: usize = 4 * 1024 * 1024;
+    // The router, the evaluation of `add 1 2..` and its answer.
+    const BESIDES: usize = 256 * 1024;
+    let server = server_built(Compiler::new(L0000), HttpCaching::default(), false, ROOM);
+    let gateway = GOOGLE.id_token(json!({}));
+    type Make = Box<dyn Fn(usize) -> (&'static str, Value)>;
+    let list = |n: usize| Value::Array(vec![json!(0); n]);
+    let record = |n: usize| Value::Object((0..n).map(|i| (format!("k{i}"), json!({ "tag": "v" }))).collect());
+    let recorded = |n: usize| {
+        let completed: serde_json::Map<String, Value> =
+            (0..n).map(|i| (format!("x:{i}"), json!({ "argd": "d", "result": { "a": [1] } }))).collect();
+        json!({ "completed": completed, "blocked": [] })
+    };
+    let cases: Vec<(&str, Make)> = vec![
+        ("long data", Box::new(|n| ("/compile", json!({ "code": add_1_2(), "data": "x".repeat(n) })))),
+        ("dense data", Box::new(move |n| ("/compile", json!({ "code": add_1_2(), "data": list(n) })))),
+        ("wide data", Box::new(move |n| ("/compile", json!({ "code": add_1_2(), "data": record(n) })))),
+        ("wide config", Box::new(move |n| ("/compile", json!({ "code": add_1_2(), "data": {}, "config": record(n) })))),
+        ("large code", Box::new(|n| ("/compile", json!({ "code": pool(n), "data": {} })))),
+        ("a model", Box::new(|n| ("/compile", json!({ "code": pool(n), "data": {}, "form": "model" })))),
+        (
+            "a planned stage",
+            Box::new(|n| ("/compile", json!({ "code": pool(n), "data": {}, "stage": "s0", "admissionToken": "adm" }))),
+        ),
+        (
+            "a value model",
+            Box::new(move |n| {
+                let model = model_of(graffiticode_l0000::ModelKind::Value(record(n)));
+                ("/interpret", json!({ "model": model, "input": {} }))
+            }),
+        ),
+        (
+            "a plan model",
+            Box::new(|n| {
+                let model = model_of(graffiticode_l0000::ModelKind::Plan(pool(n)));
+                ("/interpret", json!({ "model": model, "input": {} }))
+            }),
+        ),
+        (
+            "a large input",
+            Box::new(move |n| {
+                let model = model_of(graffiticode_l0000::ModelKind::Plan(data_program()));
+                ("/interpret", json!({ "model": model, "input": record(n) }))
+            }),
+        ),
+        (
+            "recorded occurrences",
+            Box::new(move |n| {
+                let model = model_of(graffiticode_l0000::ModelKind::Plan(add_1_2()));
+                let body = json!({ "model": model, "input": {}, "operation": "materialize", "recorded": recorded(n) });
+                ("/interpret", body)
+            }),
+        ),
+        ("preflight code", Box::new(|n| ("/preflight", json!({ "stage": "s0", "code": pool(n) })))),
+        (
+            "preflight config",
+            Box::new(move |n| ("/preflight", json!({ "stage": "s0", "code": add_1_2(), "config": record(n) }))),
+        ),
+    ];
+    for (case, make) in cases {
+        let request = |n: usize| {
+            let (path, body) = make(n);
+            let body = body.to_string();
+            let request = Request::post(path)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-caller-identity", &gateway)
+                .body(Body::from(body.clone()))
+                .unwrap();
+            (request, body.len())
+        };
+        let admitted = |n: usize| {
+            let (request, _) = request(n);
+            let app = server.app.clone();
+            async move { send(&app, request).await.status != StatusCode::PAYLOAD_TOO_LARGE }
+        };
+        let (mut low, mut high) = (1, 2);
+        assert!(admitted(low).await, "{case}");
+        while admitted(high).await {
+            (low, high) = (high, high * 2);
+        }
+        while high - low > 1 {
+            let mid = low + (high - low) / 2;
+            if admitted(mid).await { low = mid } else { high = mid }
+        }
+        let (request, wire) = request(low);
+        let (reply, peak) = peak_of(&server.app, request).await;
+        assert_ne!(reply.status, StatusCode::PAYLOAD_TOO_LARGE);
+        eprintln!("{case}: {low} admitted, {wire} bytes, took {peak}");
+        assert!(peak <= ROOM + wire + BESIDES, "{case}: {low} admitted, took {peak} beside {wire} bytes of body");
+    }
 }

@@ -72,7 +72,7 @@ pub use protected::{
     OccurrenceBinding, PolicyClient, PolicySnapshot, PreviewSession, ProtectedCall, ProtectedCallError,
     ProtectedFunction, ProtectedKind, RenderGrant, Reservation, ReserveRequest, SnapshotRequest, Staged, StagedDigest,
 };
-pub use read::{RequestError, read_request};
+pub use read::{RequestError, json_weight, read_request};
 pub use schema::{LanguageSchema, NoSchemas, SchemaError, SchemaSource};
 pub use secret::Keyring;
-pub use value::{Key, Lambda, Record, Value, json_text};
+pub use value::{Key, Lambda, Record, Value, json_text, json_text_len};
