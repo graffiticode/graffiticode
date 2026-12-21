@@ -18,18 +18,44 @@ pub(crate) enum ReadError {
 
 /// What `Value::from_json(&serde_json::from_str(text)?)` gives, if it takes at most `room` bytes.
 ///
-/// Nothing is allocated before it is counted. A string with escapes in it is decoded into the
-/// JSON reader's own buffer before it is seen, so when the text has any, room for a buffer as
-/// long as the text is set aside first.
+/// Nothing is allocated before it is counted ([`decoding_room`]).
 pub(crate) fn read_json(text: &str, room: usize) -> Result<Value, ReadError> {
-    let buffer = if text.contains('\\') { text.len() } else { 0 };
-    let Some(room) = room.checked_sub(buffer) else { return Err(ReadError::TooLarge) };
+    let Some(room) = room.checked_sub(decoding_room(text.as_bytes())) else { return Err(ReadError::TooLarge) };
     let (left, over) = (Cell::new(room), Cell::new(false));
     let mut reader = serde_json::Deserializer::from_str(text);
     Reader { left: &left, over: &over }
         .deserialize(&mut reader)
         .and_then(|value| reader.end().map(|()| value))
         .map_err(|err| if over.get() { ReadError::TooLarge } else { ReadError::Syntax(err) })
+}
+
+/// What the JSON reader allocates for itself. A string with escapes in it is decoded into one
+/// buffer before it is seen; the buffer is kept for the next such string, and grows by doubling,
+/// its old allocation there while it moves to the new one. So it takes up to three times the
+/// longest such string (a decoded string is never longer than its text), and a string without
+/// escapes takes nothing: it is read where it is.
+fn decoding_room(text: &[u8]) -> usize {
+    let mut longest = 0;
+    let mut at = 0;
+    while at < text.len() {
+        if text[at] != b'"' {
+            at += 1;
+            continue;
+        }
+        let start = at + 1;
+        let mut end = start;
+        let mut escaped = false;
+        while end < text.len() && text[end] != b'"' {
+            escaped |= text[end] == b'\\';
+            end += if text[end] == b'\\' { 2 } else { 1 };
+        }
+        let end = end.min(text.len());
+        if escaped {
+            longest = longest.max(end - start);
+        }
+        at = end + 1;
+    }
+    if longest == 0 { 0 } else { 3 * longest.max(8) }
 }
 
 #[derive(Clone, Copy)]
@@ -194,6 +220,20 @@ mod tests {
         }
     }
 
+    /// One long string with an escape, and as much room as its text and its value: the decoding
+    /// buffer, grown by doubling, takes more than the text while it moves.
+    fn just_enough() -> Vec<(String, usize)> {
+        [16_380, 20_000, 33_000]
+            .into_iter()
+            .map(|len| {
+                let text = format!("\"{}\\n\"", "a".repeat(len));
+                let Ok(value) = read_json(&text, usize::MAX) else { unreachable!() };
+                let room = text.len() + value.weigh(0).unwrap() + 64;
+                (text, room)
+            })
+            .collect()
+    }
+
     /// What the reader allocates, measured by the allocator: never more than its room, whether
     /// it reads the value or refuses it.
     #[test]
@@ -210,10 +250,22 @@ mod tests {
             (format!("{{\"{escaped}\":1}}"), 8 * 1024),
             (format!("{{\"{escaped}\":1}}"), 400 * 1024),
             (format!("[\"{escaped}\",\"{long}\"]"), 200 * 1024),
+            // Escapes of every length, and the longest last: the buffer grows each time.
+            (
+                format!(
+                    "[{}]",
+                    (0..12).map(|i| format!("\"{}\\n\"", "y".repeat(1 << i))).collect::<Vec<_>>().join(",")
+                ),
+                16_901,
+            ),
+            (format!("[\"a\\n\",\"{escaped}\",\"b\\u00e9\"]"), 300 * 1024),
             (format!("[{}0]", "0,".repeat(10_000)), 64 * 1024),
             (format!("[{}0]", "0,".repeat(10_000)), 4 * 1024 * 1024),
             (format!("{{{}\"z\":0}}", (0..2_000).map(|i| format!("\"k{i}\":[],")).collect::<String>()), 64 * 1024),
-        ] {
+        ]
+        .into_iter()
+        .chain(just_enough())
+        {
             let (read, peak) = crate::testing::peak(|| read_json(&text, room));
             let read = match read {
                 Ok(value) => format!("read, {} bytes", value.weigh(usize::MAX).unwrap()),
