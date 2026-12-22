@@ -56,10 +56,26 @@ jobs:
           json=$(echo "$langs" | jq -R . | jq -sc 'map(select(length > 0))')
           echo "languages: $json"
           echo "langs=$json" >> "$GITHUB_OUTPUT"
-          # Of those, the ones whose mirror is its own npm project: their release image is
-          # checked to build without it.
-          isolated=$(for l in $(echo "$json" | jq -r '.[]'); do [ -f "languages/$l/packages/core/package-lock.json" ] && echo "$l"; done | jq -R . | jq -sc 'map(select(length > 0))')
-          echo "isolated mirrors: $isolated"
+          # Languages whose mirror is its own npm project get their Rust release image checked
+          # to build without it, when the language, its release Dockerfile or deploy.json
+          # (which maps the service to the Dockerfile) changes. The Rust service's entry
+          # (lNNNNr) is preferred, so L0000's and L0176's legacy TypeScript images are never
+          # picked; an L0184-style rename (plain lNNNN, Rust image) is used when there's no r.
+          isolated=$(node -e '
+            const fs = require("fs"), { services } = require("./deploy.json");
+            const files = process.argv[1] === "ALL" ? null : process.argv[1].split("\n");
+            const touched = (f) => !files || files.includes(f) || files.includes("deploy.json");
+            const out = [];
+            for (const lang of fs.readdirSync("languages").filter((l) => /^l\d{4}$/.test(l)).sort()) {
+              if (!fs.existsSync(`languages/${lang}/packages/core/package-lock.json`)) continue;
+              const dockerfile = (services[`${lang}r`] ?? services[lang])?.dockerfile;
+              if (!dockerfile) { console.error(`${lang}: no Rust release Dockerfile in deploy.json`); process.exit(1); }
+              const all = !files || files.some((f) => /^(scripts\/lang-differential\.sh|\.github\/workflows\/languages\.yml)$/.test(f));
+              if (all || touched(dockerfile) || files.some((f) => f.startsWith(`languages/${lang}/`)))
+                out.push({ lang, dockerfile });
+            }
+            console.log(JSON.stringify(out));' "$files")
+          echo "release images to check: $isolated"
           echo "isolated=$isolated" >> "$GITHUB_OUTPUT"
 
   differential:
@@ -123,26 +139,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lang: ${{ fromJSON(needs.changed.outputs.isolated) }}
+        include: ${{ fromJSON(needs.changed.outputs.isolated) }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - name: The release Dockerfile (deploy.json)
-        id: image
-        run: |
-          file=$(node -e '
-            const { services } = require("./deploy.json"), l = process.argv[1];
-            const s = services[l] ?? services[l + "r"];
-            if (!s?.dockerfile) { console.error(`no deploy.json dockerfile for ${l}`); process.exit(1); }
-            console.log(s.dockerfile);' "${{ matrix.lang }}")
-          echo "dockerfile: $file"
-          echo "file=$file" >> "$GITHUB_OUTPUT"
       - name: Static stage installs no mirror
         run: |
-          docker build -f "${{ steps.image.outputs.file }}" --target static -t static .
+          echo "release Dockerfile: ${{ matrix.dockerfile }}"
+          docker build -f "${{ matrix.dockerfile }}" --target static -t static .
           docker run --rm static sh -c '
             set -e
             ! test -e "node_modules/@graffiticode/${{ matrix.lang }}" || { echo "the mirror @graffiticode/${{ matrix.lang }} is installed"; exit 1; }
             ! test -e packages/core/node_modules || { echo "packages/core has node_modules"; exit 1; }
             echo "no mirror in the release install"'
       - name: Release image builds
-        run: docker build -f "${{ steps.image.outputs.file }}" -t release .
+        run: docker build -f "${{ matrix.dockerfile }}" -t release .
