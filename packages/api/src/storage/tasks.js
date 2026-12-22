@@ -1,7 +1,7 @@
 import { createHash } from "crypto";
 import { NotFoundError, DecodeIdError, InvalidArgumentError } from "../errors/http.js";
 import { admin } from "./firebase.js";
-import { isNonEmptyString } from "../util.js";
+import { isLangId, isNonEmptyString } from "../util.js";
 
 // Recursively sort object keys so serialization is independent of key order.
 // Array order is preserved (it is semantically meaningful in the AST, e.g. an
@@ -95,6 +95,9 @@ const appendIds = (id, ...otherIds) => {
 const normalizeTask = task => {
   if (isNonEmptyString(task.code)) {
     throw new InvalidArgumentError("task.code must be a pre-parsed object, not a source string");
+  }
+  if (!isLangId(task.lang)) {
+    throw new InvalidArgumentError("task.lang must be a language id");
   }
   return task;
 };

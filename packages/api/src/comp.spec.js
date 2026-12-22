@@ -1,6 +1,11 @@
 import { jest } from "@jest/globals";
-import { buildCompile, buildInterpreter } from "./comp.js";
+import { buildCommandMaterialize, buildCommandStart, buildCompile, buildInterpreter } from "./comp.js";
+import { buildGetBaseUrlForLanguage } from "./lang/base-url.js";
+import { buildCompile as buildLangCompile } from "./lang/compile.js";
+import { buildTaskStorer } from "./storage/tasks.js";
 import { DATA1, TASK1 } from "./testing/fixture.js";
+import { clearFirestore } from "./testing/firestore.js";
+import { getCompilerHost, getCompilerPort, isNonEmptyString } from "./util.js";
 
 describe("comp", () => {
   describe("compile", () => {
@@ -55,6 +60,37 @@ describe("comp", () => {
         ["L0184", { code: TASK1.code, data: {}, auth: "tok", options: { o: 1 }, form: "model" }, { uid: "u1", path: "/compile", retryReset: true, headers: { "X-Caller-Identity": "id" } }],
         ["L0184", { model: { digest: "d" }, input: { data: 1, errors: [] }, mode: "present", auth: "tok", options: { o: 1 } }, { uid: "u1", path: "/interpret", retryReset: true, baseUrl: "https://pinned", headers: { "X-Caller-Identity": "id" } }],
       ]);
+    });
+  });
+
+  describe("a stored task's lang, however it is written", () => {
+    beforeEach(async () => {
+      await clearFirestore();
+    });
+
+    it.each(["0174", "L0174", "l0174"])("%s goes from the task store to L0174's compiler", async lang => {
+      const fetch = /** @type {any} */ (jest.fn()).mockResolvedValue(
+        /** @type {any} */ ({ status: 200, json: async () => ({ data: 1, errors: [] }) }));
+      const getBaseUrlForLanguage = buildGetBaseUrlForLanguage(
+        /** @type {any} */ ({ isNonEmptyString, env: {}, getConfig: () => ({}), getCompilerHost, getCompilerPort }));
+      const compile = buildCompile({ langCompile: buildLangCompile(/** @type {any} */ ({ getBaseUrlForLanguage, fetch })) });
+      const taskStorer = buildTaskStorer();
+
+      const id = await taskStorer.create({ task: { ...TASK1, lang }, auth: null });
+      const [task] = await taskStorer.get({ id, auth: null });
+      await expect(compile({ lang: task.lang, code: task.code })).resolves.toMatchObject({ data: 1 });
+
+      expect(fetch.mock.calls.map(([url]) => url)).toEqual(["https://l0174.graffiticode.org:443/compile"]);
+    });
+
+    it.each(["0174", "L0174", "l0174"])("%s names one language in every call", async lang => {
+      const langCompile = /** @type {any} */ (jest.fn()).mockResolvedValue({});
+      const call = /** @type {any} */ ({ lang, code: TASK1.code });
+      await buildInterpreter({ langCompile }).model(call);
+      await buildInterpreter({ langCompile }).interpret(call);
+      await buildCommandStart({ langCompile })(call);
+      await buildCommandMaterialize({ langCompile })(call);
+      expect(langCompile.mock.calls.map(([name]) => name)).toEqual(["L0174", "L0174", "L0174", "L0174"]);
     });
   });
 });

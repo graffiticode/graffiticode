@@ -1,6 +1,10 @@
-import { getCompilerHost, getCompilerPort, isNonEmptyString } from "./util.js";
+import { getCompilerHost, getCompilerPort, isLangId, isNonEmptyString } from "./util.js";
 
 describe("util", () => {
+  describe("isLangId", () => {
+    it.each(["0", "0002", "L0002", "l0176", "99999", 2, 0])("takes %j", lang => expect(isLangId(lang)).toBe(true));
+    it.each(["", "L", "LL0002", "0002.x", "0002\n", "123456", -1, 1.5, NaN, null, undefined, {}, ["0002"]])("refuses %j", lang => expect(isLangId(lang)).toBe(false));
+  });
   describe("getCompilerHost", () => {
     it("should return localhost if useLocalCompiles is true", () => {
       const config = { useLocalCompiles: true, hosts: {} };

@@ -1,3 +1,6 @@
+import { InvalidArgumentError } from "../errors/http.js";
+import { isLangId } from "../util.js";
+
 export const buildGetBaseUrlForLanguage = ({
   isNonEmptyString,
   env,
@@ -12,6 +15,11 @@ export const buildGetBaseUrlForLanguage = ({
   }
   if (!isNonEmptyString(lang)) {
     throw new Error("lang must be a non empty string");
+  }
+  // Before any lookup: tasks stored before the storer checked `lang`
+  // (storage/tasks.js) are refused here, whichever call resolves them.
+  if (!isLangId(lang)) {
+    throw new InvalidArgumentError("lang must be a language id");
   }
   // A per-user override wins over env and config so a tester can be pinned to a
   // specific language-server revision without affecting anyone else.

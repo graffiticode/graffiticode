@@ -1,3 +1,7 @@
+// The name a language is resolved by: one L, whichever way the task was stored
+// ("0174", "L0174" or "l0174"; util.js, isLangId).
+const langName = lang => `L${String(lang).replace(/^L/i, "")}`;
+
 // `callerIdentity(lang)`: the identity headers a compile to this language
 // carries (caller-identity.js), or null. It never fails a compile.
 export const buildCompile = ({ langCompile, callerIdentity = async _lang => null }) =>
@@ -17,7 +21,7 @@ export const buildCompile = ({ langCompile, callerIdentity = async _lang => null
     if (stage) req.stage = stage;
     if (admissionToken) req.admissionToken = admissionToken;
     const headers = await callerIdentity(lang);
-    return langCompile(`L${lang}`, req, { uid, ...(baseUrl ? { baseUrl } : {}), ...(headers ? { headers } : {}) });
+    return langCompile(langName(lang), req, { uid, ...(baseUrl ? { baseUrl } : {}), ...(headers ? { headers } : {}) });
   };
 
 // An interpreted stage's two calls to its language's service (interpreter plan
@@ -30,7 +34,7 @@ export const buildCompile = ({ langCompile, callerIdentity = async _lang => null
 export const buildInterpreter = ({ langCompile, callerIdentity = async _lang => null }) => {
   const post = async (lang, path, req, { uid, baseUrl }) => {
     const headers = await callerIdentity(lang);
-    return langCompile(`L${lang}`, req, { uid, path, retryReset: true, ...(baseUrl ? { baseUrl } : {}), ...(headers ? { headers } : {}) });
+    return langCompile(langName(lang), req, { uid, path, retryReset: true, ...(baseUrl ? { baseUrl } : {}), ...(headers ? { headers } : {}) });
   };
   return {
     model: ({ lang, code, auth = null, options = {}, uid = null, baseUrl = null }) =>
@@ -51,7 +55,7 @@ export const buildCommandStart = ({ langCompile, callerIdentity = async _lang =>
   async ({ lang, model, input, commandSession, stage, baseUrl, recorded = null }) => {
     const headers = await callerIdentity(lang);
     const req = { model, input, operation: "start", commandSession, stage, mode: "evaluate", ...(recorded ? { recorded } : {}) };
-    return langCompile(`L${lang}`, req, { path: "/interpret", baseUrl, ...(headers ? { headers } : {}) });
+    return langCompile(langName(lang), req, { path: "/interpret", baseUrl, ...(headers ? { headers } : {}) });
   };
 
 // A stage rebuilt from its records (B6, decision 6): POST /interpret with
@@ -63,5 +67,5 @@ export const buildCommandMaterialize = ({ langCompile, callerIdentity = async _l
   async ({ lang, model, input, recorded, baseUrl }) => {
     const headers = await callerIdentity(lang);
     const req = { model, input, operation: "materialize", recorded, mode: "evaluate" };
-    return langCompile(`L${lang}`, req, { path: "/interpret", baseUrl, retryReset: true, ...(headers ? { headers } : {}) });
+    return langCompile(langName(lang), req, { path: "/interpret", baseUrl, retryReset: true, ...(headers ? { headers } : {}) });
   };

@@ -3,6 +3,21 @@ import { buildGetBaseUrlForLanguage, buildGetPublicBaseUrlForLanguage } from "./
 import { isNonEmptyString } from "../util.js";
 
 describe("baseUrl", () => {
+  it.each([
+    ".attacker.example/x?", "0002.attacker.example/x?", "1@attacker.example/", "L1@attacker.example", "0002/", "0002#", "0002?x",
+    "0002:8443", "0002\n", " 0002", "../0002", "LTest", "000002",
+  ])("refuses %j, which isn't a language id, before any lookup", async lang => {
+    const getOverrideBaseUrl = jest.fn();
+    const getConfig = jest.fn();
+    // @ts-expect-error TS-MIGRATE: test double or fixture does not match the type checkJs infers for the real dependency
+    const getLanguageBaseUrl = buildGetBaseUrlForLanguage({ isNonEmptyString, env: {}, getConfig, getOverrideBaseUrl });
+    for (const name of [lang, `L${lang}`]) {
+      await expect(getLanguageBaseUrl(name, { uid: "u1" })).rejects.toMatchObject({ statusCode: 400 });
+    }
+    expect(getOverrideBaseUrl).not.toHaveBeenCalled();
+    expect(getConfig).not.toHaveBeenCalled();
+  });
+
   it("should throw if lang is not a string", async () => {
     // Arrange
     // @ts-expect-error TS-MIGRATE: test double or fixture does not match the type checkJs infers for the real dependency
@@ -29,7 +44,7 @@ describe("baseUrl", () => {
       getCompilerHost,
       getCompilerPort
     });
-    const lang = "LTest";
+    const lang = "L42";
 
     // Act
     const baseUrl = await getLanguageBaseUrl(lang);
@@ -68,7 +83,7 @@ describe("baseUrl", () => {
       getCompilerHost,
       getCompilerPort
     });
-    const lang = "LTest";
+    const lang = "L42";
 
     // Act
     const baseUrl = await getLanguageBaseUrl(lang);
@@ -94,7 +109,7 @@ describe("baseUrl", () => {
       getCompilerHost,
       getCompilerPort
     });
-    const lang = "LTest";
+    const lang = "L42";
 
     // Act
     const baseUrl = await getLanguageBaseUrl(lang);

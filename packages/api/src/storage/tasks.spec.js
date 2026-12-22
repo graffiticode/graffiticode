@@ -24,6 +24,12 @@ describe("storage/firestore", () => {
     await expect(taskStorer.get({ id })).resolves.toStrictEqual([TASK1]);
   });
 
+  it.each([
+    [".attacker.example/x?"], ["1@attacker.example/"], ["0002/"], [""], [undefined], [null], [["0002"]], [{}], [-1], [1.5],
+  ])("refuses a task whose lang is %j", async lang => {
+    await expect(taskStorer.create({ task: { ...TASK1, lang } })).rejects.toMatchObject({ statusCode: 400 });
+  });
+
   it("should create tasks", async () => {
     const id1 = await taskStorer.create({ task: TASK1 });
     const id2 = await taskStorer.create({ task: TASK2 });
