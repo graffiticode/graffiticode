@@ -118,6 +118,13 @@ pub trait Dialect: Send + Sync {
         false
     }
 
+    /// The memory the language's server takes outside what its requests lease
+    /// ([`crate::memory`]), at most: a browser it runs, say. The server's pool is that much
+    /// smaller. None by default.
+    fn untracked_memory(&self) -> usize {
+        0
+    }
+
     /// What this language reports about its own configuration on the server's `/egress`, for
     /// an operator or an evidence run to check before relying on it (L0013 names the bucket its
     /// captures go to). `None`, the default, reports nothing.

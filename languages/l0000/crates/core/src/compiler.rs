@@ -127,6 +127,11 @@ impl Compiler {
 
     /// Whether this language rebuilds a command stage from its records (B6, see
     /// [`Dialect::materializes`]).
+    /// See [`Dialect::untracked_memory`].
+    pub fn untracked_memory(&self) -> usize {
+        self.dialect.untracked_memory()
+    }
+
     pub fn materializes(&self) -> bool {
         self.dialect.materializes()
     }
@@ -281,6 +286,16 @@ impl Compiler {
     /// stored program. Nothing that could act runs here: a plan isn't evaluated, and a value
     /// model's program has no protected function to call.
     pub async fn model(&self, code: &Json, config: &Json) -> Result<Model, Vec<Diagnostic>> {
+        self.model_within(code, config, crate::memory::Memory::default()).await
+    }
+
+    /// [`Self::model`], evaluating, if it does, within the request's `memory`.
+    pub async fn model_within(
+        &self,
+        code: &Json,
+        config: &Json,
+        memory: crate::memory::Memory,
+    ) -> Result<Model, Vec<Diagnostic>> {
         let dialect = &*self.dialect;
         let (_program, ast) = self.program(code)?;
         self.check(&ast)?;
@@ -293,7 +308,7 @@ impl Compiler {
             return Ok(Model { lang, kind: ModelKind::Plan(code.clone()), intents });
         }
         // Input-independent: its value is the same for every input, so evaluate it once, with none.
-        let mut exec = ExecContext::new(Identity::default());
+        let mut exec = ExecContext::new(Identity { memory, ..Identity::default() });
         let value = self.run(code, &Json::Null, config, &mut exec, None).await?;
         // An undefined value has no JSON, and `/compile` answers it without `data`: as a value
         // it would come back `null`, so such a program stays a plan.

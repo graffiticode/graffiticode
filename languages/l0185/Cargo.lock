@@ -1314,6 +1314,8 @@ dependencies = [
  "async-trait",
  "axum",
  "graffiticode-l0000",
+ "http-body",
+ "http-body-util",
  "jsonwebtoken",
  "mime",
  "reqwest",

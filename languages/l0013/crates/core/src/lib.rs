@@ -127,6 +127,11 @@ pub trait Camera: Send + Sync {
     fn status(&self) -> Option<serde_json::Value> {
         None
     }
+
+    /// The memory the camera takes outside what requests lease, at most (a browser).
+    fn untracked_memory(&self) -> usize {
+        0
+    }
 }
 
 #[derive(Clone)]
@@ -196,6 +201,11 @@ struct SiteCounts(std::collections::HashMap<String, u32>);
 impl Dialect for L0013 {
     fn lang_id(&self) -> &str {
         "0013"
+    }
+
+    /// The camera's browsers.
+    fn untracked_memory(&self) -> usize {
+        self.camera.untracked_memory()
     }
 
     /// Where captures are stored (`thumbnailBucket`, null when none is configured), so an

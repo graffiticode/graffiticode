@@ -4,32 +4,30 @@
 //! is allocated. Text can take a hundredth of the memory its value does (`[0,0,…]`), so the limit
 //! is kept as it is read, not after.
 
-use std::cell::Cell;
 use std::fmt;
 
 use serde::de::{DeserializeSeed, Error, MapAccess, SeqAccess, Visitor};
 
 use serde_json::Value as Json;
 
+use crate::memory::{Allowance, Short};
 use crate::value::{CELL, ENTRY, Key, Record, Value};
 
 pub(crate) enum ReadError {
-    /// The value needs more than `room`.
-    TooLarge,
+    /// The value needs more than its allowance.
+    Short(Short),
     Syntax(serde_json::Error),
 }
 
-/// What `Value::from_json(&serde_json::from_str(text)?)` gives, if it takes at most `room` bytes.
+/// What `Value::from_json(&serde_json::from_str(text)?)` gives, if it fits in `room`.
 ///
 /// Nothing is allocated before it is counted ([`decoding_room`]).
-pub(crate) fn read_json(text: &str, room: usize) -> Result<Value, ReadError> {
-    let Some(room) = room.checked_sub(decoding_room(text.as_bytes())) else { return Err(ReadError::TooLarge) };
-    let (left, over) = (Cell::new(room), Cell::new(false));
-    let mut reader = serde_json::Deserializer::from_str(text);
-    Reader { left: &left, over: &over }
-        .deserialize(&mut reader)
-        .and_then(|value| reader.end().map(|()| value))
-        .map_err(|err| if over.get() { ReadError::TooLarge } else { ReadError::Syntax(err) })
+pub(crate) fn read_json(text: &str, room: &Allowance) -> Result<Value, ReadError> {
+    let reader = Reader(room);
+    let short = |err| room.short().map_or(ReadError::Syntax(err), ReadError::Short);
+    reader.take(decoding_room(text.as_bytes()), 0).map_err(short)?;
+    let mut document = serde_json::Deserializer::from_str(text);
+    reader.deserialize(&mut document).and_then(|value| document.end().map(|()| value)).map_err(short)
 }
 
 /// What the JSON reader allocates for itself. A string with escapes in it is decoded into one
@@ -64,21 +62,26 @@ fn decoding_room(text: &[u8]) -> usize {
 /// Why a request's JSON wasn't read.
 #[derive(Debug)]
 pub enum RequestError {
-    /// Its value needs more than the room it was given.
+    /// Its value needs more than its allowance.
     TooLarge,
+    /// Its instance's pool hasn't the memory now.
+    Busy,
     /// It isn't JSON, as `serde_json::from_slice` says.
     Syntax(serde_json::Error),
 }
 
-/// What `serde_json::from_slice::<serde_json::Value>(text)` gives, exactly, if it allocates at
-/// most `room` bytes, and how much of the room it leaves. Nothing is allocated before it is
-/// counted.
-pub fn read_request(text: &[u8], room: usize) -> Result<(Json, usize), RequestError> {
-    let (left, over) = (Cell::new(room), Cell::new(false));
-    let json = read_document(text, Reader { left: &left, over: &over })
-        .map_err(|err| if over.get() { RequestError::TooLarge } else { RequestError::Syntax(err) })?;
+/// What `serde_json::from_slice::<serde_json::Value>(text)` gives, exactly, if what it allocates
+/// fits in `room`. Nothing is allocated before it is counted. What it leaves in `room` is there
+/// for what is made of the value.
+pub fn read_request(text: &[u8], room: &Allowance) -> Result<Json, RequestError> {
+    let json = read_document(text, Reader(room)).map_err(|err| match room.short() {
+        Some(Short::TooLarge) => RequestError::TooLarge,
+        Some(Short::Busy) => RequestError::Busy,
+        None => RequestError::Syntax(err),
+    })?;
     // The decoding buffer is gone: only what the value takes is still used.
-    Ok((json, left.get().saturating_add(decoding_room(text))))
+    room.give(decoding_room(text));
+    Ok(json)
 }
 
 /// One JSON document, in what is left of `reader`'s room.
@@ -107,13 +110,13 @@ pub fn json_weight(json: &Json) -> usize {
 }
 
 /// What a `serde_json::Value` takes where it is kept.
-const JSON_CELL: usize = size_of::<Json>();
+pub(crate) const JSON_CELL: usize = size_of::<Json>();
 /// One field of an object while it is read, and once it is in the object (with its hash and the
 /// slots of the index).
 const JSON_PAIR: usize = size_of::<(String, Json)>();
-const JSON_ENTRY: usize = JSON_PAIR + 4 * size_of::<usize>();
+pub(crate) const JSON_ENTRY: usize = JSON_PAIR + 4 * size_of::<usize>();
 /// What any object with fields takes beside them: its index's smallest table.
-const JSON_OBJECT: usize = 128;
+pub(crate) const JSON_OBJECT: usize = 128;
 
 /// What `serde_json::Value`'s own `Deserialize` gives, counted. That includes its one special
 /// case: an object whose first key is serde_json's raw-value token is the JSON its string holds.
@@ -252,20 +255,12 @@ impl<'de> Visitor<'de> for RawText<'_> {
 }
 
 #[derive(Clone, Copy)]
-struct Reader<'a> {
-    left: &'a Cell<usize>,
-    over: &'a Cell<bool>,
-}
+struct Reader<'a>(&'a Allowance);
 
 impl Reader<'_> {
     /// Takes `bytes` of the room, of which there must be `spare` besides.
     fn take<E: Error>(self, bytes: usize, spare: usize) -> Result<(), E> {
-        if self.left.get() < bytes.saturating_add(spare) {
-            self.over.set(true);
-            return Err(E::custom("too large"));
-        }
-        self.left.set(self.left.get() - bytes);
-        Ok(())
+        self.0.take(bytes, spare).map_err(|_| E::custom("too large"))
     }
 
     /// Makes room for one more where `len` of `capacity` places of `size` bytes are used, and
@@ -372,6 +367,12 @@ impl<'de> Visitor<'de> for KeyReader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::memory::Memory;
+
+    /// An allowance of `limit` bytes, with no pool.
+    fn allowing(limit: usize) -> Allowance {
+        Allowance::new(&Memory::default(), limit)
+    }
 
     #[test]
     fn reads_what_parsing_then_converting_reads() {
@@ -403,7 +404,7 @@ mod tests {
             &"[".repeat(200),
         ] {
             let parsed = serde_json::from_str(text).map(|json| Value::from_json(&json));
-            match (read_json(text, usize::MAX), parsed) {
+            match (read_json(text, &allowing(usize::MAX)), parsed) {
                 (Ok(read), Ok(parsed)) => assert_eq!(read, parsed, "{text}"),
                 (Err(ReadError::Syntax(read)), Err(parsed)) => {
                     assert_eq!(read.to_string(), parsed.to_string(), "{text}")
@@ -420,7 +421,7 @@ mod tests {
             .into_iter()
             .map(|len| {
                 let text = format!("\"{}\\n\"", "a".repeat(len));
-                let Ok(value) = read_json(&text, usize::MAX) else { unreachable!() };
+                let Ok(value) = read_json(&text, &allowing(usize::MAX)) else { unreachable!() };
                 let room = text.len() + value.weigh(0).unwrap() + 64;
                 (text, room)
             })
@@ -459,10 +460,11 @@ mod tests {
         .into_iter()
         .chain(just_enough())
         {
-            let (read, peak) = crate::testing::peak(|| read_json(&text, room));
+            let (read, peak) = crate::testing::peak(|| read_json(&text, &allowing(room)));
             let read = match read {
                 Ok(value) => format!("read, {} bytes", value.weigh(usize::MAX).unwrap()),
-                Err(ReadError::TooLarge) => "too large".to_owned(),
+                Err(ReadError::Short(Short::TooLarge)) => "too large".to_owned(),
+                Err(ReadError::Short(Short::Busy)) => unreachable!("no pool"),
                 Err(ReadError::Syntax(err)) => panic!("{err}"),
             };
             // Beside what is counted, the reader's state: a few small allocations.
@@ -520,7 +522,7 @@ mod tests {
         cases.push(b"\"\xff\"".to_vec());
         for text in cases {
             let shown = String::from_utf8_lossy(&text).into_owned();
-            match (read_request(&text, usize::MAX).map(|(json, _)| json), serde_json::from_slice::<Json>(&text)) {
+            match (read_request(&text, &allowing(usize::MAX)), serde_json::from_slice::<Json>(&text)) {
                 (Ok(read), Ok(parsed)) => assert_eq!(read.to_string(), parsed.to_string(), "{shown}"),
                 (Err(RequestError::Syntax(read)), Err(parsed)) => {
                     assert_eq!(read.to_string(), parsed.to_string(), "{shown}")
@@ -548,12 +550,13 @@ mod tests {
             format!(r#"{{"{raw}":"{{\"{raw}\":\"[\\\"{long}\\\"]\"}}"}}"#),
         ];
         for text in texts {
-            let read = |room| crate::testing::peak(|| read_request(text.as_bytes(), room));
+            let read = |room| crate::testing::peak(|| read_request(text.as_bytes(), &allowing(room)));
             let check = |room| {
                 let (outcome, peak) = read(room);
                 let outcome = match outcome {
                     Ok(_) => true,
                     Err(RequestError::TooLarge) => false,
+                    Err(RequestError::Busy) => unreachable!("no pool"),
                     Err(RequestError::Syntax(err)) => panic!("{err}"),
                 };
                 assert!(
@@ -604,7 +607,7 @@ mod tests {
             Json::Object(pool)
         };
         let samples = [
-            read_request(format!("[{}0]", "0,".repeat(100_000)).as_bytes(), usize::MAX).unwrap().0,
+            read_request(format!("[{}0]", "0,".repeat(100_000)).as_bytes(), &allowing(usize::MAX)).unwrap(),
             json!(["x".repeat(100_000), "\u{1}".repeat(10_000), 1e300, -0.0, 18_446_744_073_709_551_615_u64]),
             json!({ "tag": "red" }),
             Json::Object((0..10_000).map(|i| (format!("k{i}"), json!({ "tag": i.to_string() }))).collect()),
@@ -638,11 +641,11 @@ mod tests {
             format!("[{}[]]", "[0],".repeat(1_000)),
             format!("{:?}", "x".repeat(100_000)),
         ] {
-            assert!(matches!(read_json(&text, 50_000), Err(ReadError::TooLarge)));
-            let value = read_json(&text, 10_000_000).ok().unwrap();
+            assert!(matches!(read_json(&text, &allowing(50_000)), Err(ReadError::Short(Short::TooLarge))));
+            let value = read_json(&text, &allowing(10_000_000)).ok().unwrap();
             // Whatever it takes is within the room it needed.
             let weight = value.weigh(9).unwrap();
-            assert!(matches!(read_json(&text, weight - CELL - 1), Err(ReadError::TooLarge)));
+            assert!(matches!(read_json(&text, &allowing(weight - CELL - 1)), Err(ReadError::Short(Short::TooLarge))));
         }
     }
 }

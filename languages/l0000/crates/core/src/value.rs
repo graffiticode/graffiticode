@@ -216,6 +216,11 @@ impl Value {
 
     /// About how many bytes the value takes, or `None` if it nests deeper than `depth`. What
     /// counts is what is allocated, not what is in use: a list cut short keeps the room it had.
+    /// What it takes in memory, as an evaluation counts it.
+    pub fn weight(&self) -> Option<usize> {
+        self.weigh(usize::MAX)
+    }
+
     pub(crate) fn weigh(&self, depth: usize) -> Option<usize> {
         Some(CELL + self.heap(depth)?)
     }
@@ -380,6 +385,35 @@ impl Value {
         })
     }
 
+    /// What [`Self::to_json`] of it takes, as [`json_weight`](crate::json_weight) counts it, found
+    /// without making it: at least what it takes, and exactly that unless two keys share a name.
+    /// `None` for a missing value.
+    pub fn json_size(&self) -> Option<usize> {
+        use crate::read::{JSON_CELL, JSON_ENTRY, JSON_OBJECT};
+        // An object of one field.
+        let field = |name: &str, value: usize| JSON_CELL + JSON_OBJECT + JSON_ENTRY + name.len() + value;
+        Some(match self {
+            Value::Undefined => return None,
+            Value::Null | Value::Bool(_) | Value::Num(_) => JSON_CELL,
+            Value::Str(s) => JSON_CELL.saturating_add(s.len()),
+            Value::Tag(name) => field("tag", JSON_CELL + name.len()),
+            Value::List(items) => {
+                items.iter().map(|item| item.json_size().unwrap_or(JSON_CELL)).fold(JSON_CELL, usize::saturating_add)
+            }
+            Value::Record(record) => {
+                let fields = record
+                    .iter()
+                    .filter_map(|(key, value)| Some(JSON_ENTRY + key.name().len() + value.json_size()?))
+                    .fold(0, usize::saturating_add);
+                JSON_CELL.saturating_add(if fields == 0 { 0 } else { JSON_OBJECT.saturating_add(fields) })
+            }
+            Value::Lambda(lambda) => {
+                let params = lambda.params.iter().map(|p| JSON_CELL + p.len()).fold(JSON_CELL, usize::saturating_add);
+                field("lambda", field("params", params))
+            }
+        })
+    }
+
     /// Reads a JSON value. An object becomes a record with tag keys, except `{"tag": "red"}`,
     /// which is how a tag is written on the wire and reads back as one.
     pub fn from_json(json: &Json) -> Self {
@@ -540,6 +574,15 @@ pub fn json_text_len(json: &Json) -> usize {
     count.0
 }
 
+/// [`json_text`], into a buffer of exactly `len` bytes, its [`json_text_len`]: nothing is
+/// allocated but the text.
+pub fn json_text_sized(json: &Json, len: usize) -> String {
+    let mut out = Vec::with_capacity(len);
+    let mut serializer = serde_json::Serializer::with_formatter(&mut out, JsNumbers);
+    serde::Serialize::serialize(json, &mut serializer).expect("JSON serializes to memory");
+    String::from_utf8(out).expect("JSON text is UTF-8")
+}
+
 pub fn json_text(json: &Json) -> String {
     let mut out = Vec::new();
     let mut serializer = serde_json::Serializer::with_formatter(&mut out, JsNumbers);
@@ -550,6 +593,40 @@ pub fn json_text(json: &Json) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a value's JSON takes is known before it is made.
+    #[test]
+    fn a_values_json_size_is_its_jsons_weight() {
+        use crate::json_weight;
+        let mut record = Record::new();
+        record.insert(Key::tag("a"), Value::List(vec![Value::Undefined, Value::from(1.5), Value::Null]));
+        record.insert(Key::tag("gone"), Value::Undefined);
+        record.insert(Key::Str("text".into()), Value::Str("é".repeat(100)));
+        record.insert(Key::num(Number::Float(2.0)), Value::Tag("red".into()));
+        let nested = Value::List(
+            (0..50)
+                .map(|i| {
+                    let mut record = record.clone();
+                    record.insert(Key::tag("i"), Value::from(f64::from(i)));
+                    Value::Record(record)
+                })
+                .collect(),
+        );
+        let values = [
+            Value::Null,
+            Value::Bool(true),
+            Value::Str(String::new()),
+            Value::List(Vec::new()),
+            Value::Record(Record::new()),
+            Value::Record(record.clone()),
+            nested,
+            Value::Lambda(Lambda { params: vec!["x".into(), "yy".into()] }),
+        ];
+        for value in values {
+            assert_eq!(value.json_size(), value.to_json().map(|json| json_weight(&json)), "{value:?}");
+        }
+        assert_eq!(Value::Undefined.json_size(), None);
+    }
 
     /// Room a value keeps but doesn't use counts: it is allocated all the same.
     #[test]

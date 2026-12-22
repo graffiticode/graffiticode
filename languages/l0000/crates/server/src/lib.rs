@@ -18,13 +18,16 @@
 
 pub mod auth;
 pub mod gateway;
+pub mod pool;
 
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, FromRequest, RawQuery, Request, State};
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, HOST, HeaderName, HeaderValue};
+use axum::http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, HOST, HeaderName, HeaderValue, RETRY_AFTER};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
@@ -32,10 +35,13 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 /// For a child language's own clients (ISOLATE-01): build them with `egress::client_builder()`.
 pub use graffiticode_l0000::egress;
+use graffiticode_l0000::memory::{Allowance, Grant, Memory, Short};
 use graffiticode_l0000::policy_client::{HttpPolicyClient, MetadataIdTokens, PREVIEW_CONTEXT_HEADER};
 use graffiticode_l0000::public_error;
 use graffiticode_l0000::schema::HttpSchemas;
-use graffiticode_l0000::{Compiler, Dialect, Identity, Keyring, Lexicon, Mode, Model, Recorded, RevisionIdentity};
+use graffiticode_l0000::{
+    Compiler, Diagnostic, Dialect, Identity, Keyring, Lexicon, Mode, Model, ModelKind, Recorded, RevisionIdentity,
+};
 use serde_json::{Value, json};
 use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
@@ -44,6 +50,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::auth::{AuthService, TokenVerifier, token_from_request};
 use crate::gateway::{GatewayVerifier, GoogleGateways, canonical_lang};
+use crate::pool::{Budget, Pool};
 
 /// The most a request's body may be on the wire.
 const BODY_LIMIT: usize = 50 * 1024 * 1024;
@@ -51,6 +58,14 @@ const BODY_LIMIT: usize = 50 * 1024 * 1024;
 /// far more memory read than written (`[0,0,…]` takes 16 times its text), so this is kept as it
 /// is read: a body within the wire limit can still be refused for what its value would take.
 pub const REQUEST_ROOM: usize = 128 * 1024 * 1024;
+/// The most an answer may take: its JSON value and its text, which is all that is left of it
+/// while it is sent.
+pub const RESPONSE_ROOM: usize = 192 * 1024 * 1024;
+/// What an answer's envelope takes beside its data, at most (errors, effects, the revision).
+const ENVELOPE_ROOM: usize = 256 * 1024;
+/// How much of an answer is given to the connection at a time. The rest stays leased until it
+/// is taken; what the connection holds beyond it is no more than its write buffer.
+const RESPONSE_CHUNK: usize = 64 * 1024;
 const MISSING_PARAMETERS: &str = "Missing required parameters: code and data";
 
 #[derive(Clone)]
@@ -67,6 +82,8 @@ pub struct AppState {
     pub revision: Option<String>,
     /// The most a request's JSON, and what the kernel makes of it, may take: [`REQUEST_ROOM`].
     pub request_room: usize,
+    /// The memory requests share ([`pool`]).
+    pub pool: Arc<Pool>,
     /// The language's lexicon, as the JSON document served at `/lexicon.json`.
     pub lexicon: Arc<str>,
 }
@@ -106,10 +123,11 @@ pub fn app(state: AppState, static_dir: impl Into<PathBuf>) -> Router {
 pub fn app_with(state: AppState, static_dir: impl Into<PathBuf>, caching: HttpCaching) -> Router {
     let static_dir = static_dir.into();
     Router::new()
-        .route("/", get(|| async { "OK" }))
         .route("/compile", post(compile))
         .route("/interpret", post(interpret))
         .route("/preflight", post(preflight))
+        .route_layer(middleware::from_fn_with_state(state.clone(), metered))
+        .route("/", get(|| async { "OK" }))
         .route_service("/form", ServeFile::new(static_dir.join("index.html")))
         .route("/lexicon.json", get(lexicon))
         .route("/egress", get(egress_status))
@@ -126,6 +144,68 @@ pub fn app_with(state: AppState, static_dir: impl Into<PathBuf>, caching: HttpCa
         .layer(CorsLayer::permissive())
         .layer(middleware::from_fn(require_https))
         .layer(TraceLayer::new_for_http())
+}
+
+/// A request that reads a body and compiles leases its memory from the instance's pool
+/// ([`pool`]) as it goes, and holds what its answer takes until the answer has been sent, or
+/// the request dropped. One the pool hasn't the memory for now is refused by its handler
+/// ([`busy`]), to be retried.
+async fn metered(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
+    let budget = Budget::new(&state.pool);
+    request.extensions_mut().insert(budget.clone());
+    let response = next.run(request).await;
+    let (parts, body) = response.into_parts();
+    // Every answer here is one buffer (`Full`): taking it copies nothing.
+    let Ok(text) = axum::body::to_bytes(body, usize::MAX).await else {
+        return busy();
+    };
+    // All that is still allocated is the answer.
+    budget.settle(text.len());
+    Response::from_parts(parts, Body::new(Held { text, sent: 0, _budget: budget }))
+}
+
+/// An answer, given to the connection a [`RESPONSE_CHUNK`] at a time, each a copy, so its text
+/// is freed, and its lease given back, once the last is taken: when the answer is sent, or
+/// the connection dropped.
+struct Held {
+    text: Bytes,
+    sent: usize,
+    _budget: Arc<Budget>,
+}
+
+impl http_body::Body for Held {
+    type Data = Bytes;
+    type Error = std::convert::Infallible;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<http_body::Frame<Bytes>, Self::Error>>> {
+        let from = self.sent;
+        if from == self.text.len() {
+            return Poll::Ready(None);
+        }
+        let to = self.text.len().min(from + RESPONSE_CHUNK);
+        self.sent = to;
+        Poll::Ready(Some(Ok(http_body::Frame::data(Bytes::copy_from_slice(&self.text[from..to])))))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.sent == self.text.len()
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        http_body::SizeHint::with_exact((self.text.len() - self.sent) as u64)
+    }
+}
+
+/// The instance hasn't the memory for the request now. Cloud Run doesn't send it elsewhere: the
+/// caller retries.
+fn busy() -> Response {
+    let message = "The language server is busy; retry shortly.".to_owned();
+    let error = json!({ "status": "error", "error": refusal_error(503, message, "unavailable") });
+    let headers = [(RETRY_AFTER, "1"), (CACHE_CONTROL, "no-store")];
+    (StatusCode::SERVICE_UNAVAILABLE, headers, Json(error)).into_response()
 }
 
 /// The language's caching for `/form` and `/assets/` (see [`HttpCaching`]).
@@ -239,6 +319,7 @@ async fn request_identity(
     query: Option<&str>,
     headers: &HeaderMap,
     body: &Value,
+    memory: &Memory,
 ) -> Result<Identity, Box<Response>> {
     let access_token = query.and_then(|query| query_param(query, "access_token"));
     let token = token_from_request(access_token.as_deref(), body, headers);
@@ -282,6 +363,7 @@ async fn request_identity(
         admission_token: field("admissionToken"),
         // Read only by `/interpret`'s `start` (B5); every other route runs without one.
         command_session: None,
+        memory: memory.clone(),
     })
 }
 
@@ -313,14 +395,18 @@ async fn compile(
     headers: HeaderMap,
     body: JsonBody,
 ) -> Response {
+    let (memory, budget) = (body.memory(), body.budget());
     let body = match body
         .read_within(state.request_room, &[&[("code", CODE), ("data", DATA), ("config", CONFIG)], IDENTITY].concat())
     {
         Ok(body) => body,
         Err(BodyError::TooLarge) => return too_large(),
+        Err(BodyError::Busy) => return busy(),
         Err(BodyError::NotJson) => return bad_request(MISSING_PARAMETERS),
     };
-    let identity = match request_identity(&state, &uri, query.as_deref(), &headers, &body).await {
+    // What the request and what is made of it hold, until the answer is made.
+    let read = budget.as_ref().map_or(0, |budget| budget.leased());
+    let identity = match request_identity(&state, &uri, query.as_deref(), &headers, &body, &memory).await {
         Ok(identity) => identity,
         Err(response) => return *response,
     };
@@ -333,19 +419,34 @@ async fn compile(
     match body.get("form") {
         None | Some(Value::Null) => {}
         Some(Value::String(form)) if form == "model" => {
-            let mut envelope = match state.compiler.model(code, &body["config"]).await {
-                Ok(model) => json!({ "model": model.to_json(), "errors": [] }),
-                Err(errors) => json!({ "model": null, "errors": errors }),
-            };
+            let model = state.compiler.model_within(code, &body["config"], memory.clone()).await;
+            if budget.as_ref().is_some_and(|budget| budget.refused()) {
+                return busy();
+            }
             // The revision that compiled it, which the API keys its stage cache by (B3).
-            envelope["revision"] = json!(state.revision);
-            return ([(CONTENT_TYPE, "application/json")], graffiticode_l0000::json_text(&envelope)).into_response();
+            let revised = |mut envelope: Value| {
+                envelope["revision"] = json!(state.revision);
+                envelope
+            };
+            // Its digest's text and its JSON's copy of the payload.
+            let size = model.as_ref().map_or(0, |model| {
+                let (ModelKind::Value(payload) | ModelKind::Plan(payload)) = &model.kind;
+                let weight = graffiticode_l0000::json_weight(payload).saturating_mul(2);
+                weight.saturating_add(graffiticode_l0000::json_text_len(payload).saturating_mul(3))
+            });
+            let make = || {
+                revised(match model {
+                    Ok(model) => json!({ "model": model.to_json(), "errors": [] }),
+                    Err(errors) => json!({ "model": null, "errors": errors }),
+                })
+            };
+            return answer(&memory, size, make, || revised(json!({ "model": null, "errors": [too_large_output()] })));
         }
         Some(_) => return bad_request("form must be \"model\" when given"),
     }
     let planned = identity.admission_token.is_some();
     let compiled = state.compiler.compile(code, data, &body["config"], identity).await;
-    envelope_response(&state, compiled, planned)
+    envelope_response(&state, compiled, planned, &memory, budget.as_deref(), read)
 }
 
 /// The interpreter pass (B1): a model this language produced, evaluated against `input`, the
@@ -359,12 +460,15 @@ async fn interpret(
     body: JsonBody,
 ) -> Response {
     let parts = [&[("model", MODEL), ("input", DATA), ("config", CONFIG), ("recorded", RECORDED)], IDENTITY].concat();
+    let (memory, budget) = (body.memory(), body.budget());
     let body = match body.read_within(state.request_room, &parts) {
         Ok(body) => body,
         Err(BodyError::TooLarge) => return too_large(),
+        Err(BodyError::Busy) => return busy(),
         Err(BodyError::NotJson) => return bad_request("Missing required parameters: model and input"),
     };
-    let identity = match request_identity(&state, &uri, query.as_deref(), &headers, &body).await {
+    let read = budget.as_ref().map_or(0, |budget| budget.leased());
+    let identity = match request_identity(&state, &uri, query.as_deref(), &headers, &body, &memory).await {
         Ok(identity) => identity,
         Err(response) => return *response,
     };
@@ -413,20 +517,70 @@ async fn interpret(
         _ => return bad_request("operation must be \"get\", \"start\" or \"materialize\""),
     };
     // Always reports the revision that answered: the API keys its stage cache by it (B3).
-    envelope_response(&state, interpreted, true)
+    envelope_response(&state, interpreted, true, &memory, budget.as_deref(), read)
 }
 
 /// A compile's or an interpretation's answer, in the envelope the TypeScript servers use.
-fn envelope_response(state: &AppState, compiled: graffiticode_l0000::Compilation, planned: bool) -> Response {
-    // The data, errors, cache class and effects (the kernel's `Compiler::envelope`).
-    let mut envelope = state.compiler.envelope(&compiled);
+/// `read` is what the request leased before it was compiled: what it and what is made of it
+/// hold.
+fn envelope_response(
+    state: &AppState,
+    compiled: graffiticode_l0000::Compilation,
+    planned: bool,
+    memory: &Memory,
+    budget: Option<&Budget>,
+    read: usize,
+) -> Response {
+    if let Some(budget) = budget {
+        // Refused for memory, it is retried, unless it has acted: then its answer reports what
+        // it did, with the error that stopped it, as it would for any other limit.
+        let acted = !compiled.effects.is_empty() || compiled.occurrences.as_ref().is_some_and(|o| !o.is_empty());
+        if budget.refused() && !acted {
+            return busy();
+        }
+        // The evaluation is over: what it held is freed, but for the value it made.
+        let value = compiled.result.as_ref().ok().and_then(graffiticode_l0000::Value::weight);
+        budget.settle(read.saturating_add(value.unwrap_or(0)));
+    }
     // Under an admitted plan the gateway checks the revision that answered against the one
     // the plan pins.
-    if planned {
-        envelope["revision"] = json!(state.revision);
-    }
-    // Numbers as `JSON.stringify` writes them, as the TypeScript servers answer.
-    ([(CONTENT_TYPE, "application/json")], graffiticode_l0000::json_text(&envelope)).into_response()
+    let revised = |mut envelope: Value| {
+        if planned {
+            envelope["revision"] = json!(state.revision);
+        }
+        envelope
+    };
+    let size = compiled.result.as_ref().ok().and_then(graffiticode_l0000::Value::json_size).unwrap_or(0);
+    // The data, errors, cache class and effects (the kernel's `Compiler::envelope`).
+    let make = || revised(state.compiler.envelope(&compiled));
+    answer(memory, size, make, || revised(json!({ "data": null, "errors": [too_large_output()] })))
+}
+
+/// An answer, leased before it is made: `make` makes its JSON, taking `size` bytes besides
+/// [`ENVELOPE_ROOM`], and its text is written into a buffer of its length. One that would take
+/// more than [`RESPONSE_ROOM`] gets the small answer `instead`. Numbers are written as
+/// `JSON.stringify` writes them, as the TypeScript servers answer.
+fn answer(memory: &Memory, size: usize, make: impl FnOnce() -> Value, instead: impl FnOnce() -> Value) -> Response {
+    let room = Allowance::new(memory, RESPONSE_ROOM);
+    let text = match room.take(size.saturating_add(ENVELOPE_ROOM), 0) {
+        Ok(()) => {
+            let envelope = make();
+            let len = graffiticode_l0000::json_text_len(&envelope);
+            room.take(len, 0).map(|()| graffiticode_l0000::json_text_sized(&envelope, len))
+        }
+        Err(short) => Err(short),
+    };
+    let text = match text {
+        Ok(text) => text,
+        Err(Short::Busy) => return busy(),
+        Err(Short::TooLarge) => graffiticode_l0000::json_text(&instead()),
+    };
+    ([(CONTENT_TYPE, "application/json")], text).into_response()
+}
+
+/// The error an answer too large to send is replaced with.
+fn too_large_output() -> Diagnostic {
+    Diagnostic::new("The program's output is too large to send.")
 }
 
 /// Preflight is side-effect free: it reads no user token and runs nothing.
@@ -444,6 +598,7 @@ async fn preflight(State(state): State<AppState>, headers: HeaderMap, request: R
         let body = match body.read_within(state.request_room, &[("code", CODE), ("config", CONFIG), ("lang", METADATA)])
         {
             Ok(body) => body,
+            Err(BodyError::Busy) => return busy(),
             Err(BodyError::TooLarge) => {
                 let message = "the request is too large to read".to_owned();
                 break 'answer refused(StatusCode::PAYLOAD_TOO_LARGE, TOO_LARGE_REASON, message);
@@ -503,16 +658,24 @@ fn too_large() -> Response {
 /// [`REQUEST_ROOM`] in memory, which covers both the value read and what the kernel makes of
 /// its parts. It takes what `axum::Json` takes (by content type), and reads the same value
 /// `serde_json` would.
-pub struct JsonBody(Option<Bytes>);
+///
+/// Its bytes, and all that is read from them, are leased from the request's [`Budget`] (put
+/// there by [`metered`]) before they are allocated; without one there is no pool.
+pub struct JsonBody {
+    bytes: Result<Bytes, BodyError>,
+    budget: Option<Arc<Budget>>,
+}
 
 /// Why a request's body was not read.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BodyError {
     /// It isn't JSON, isn't marked as JSON, or is longer than the wire limit; each is answered
     /// as a missing body, as before.
     NotJson,
     /// It would take more than the room for it.
     TooLarge,
+    /// The instance's pool hasn't the memory for it now.
+    Busy,
 }
 
 /// What the kernel may make of one part of a request, as so many times its [`json_weight`] and
@@ -555,11 +718,22 @@ const IDENTITY: &[(&str, Conversion)] = &[
 ];
 
 impl JsonBody {
+    /// The request's memory, which the kernel leases from.
+    pub fn memory(&self) -> Memory {
+        self.budget.as_ref().map(Budget::memory).unwrap_or_default()
+    }
+
+    pub fn budget(&self) -> Option<Arc<Budget>> {
+        self.budget.clone()
+    }
+
     /// The body, if it and what the kernel makes of its `parts` fit in `room`.
     pub fn read_within(&self, room: usize, parts: &[(&str, Conversion)]) -> Result<Value, BodyError> {
-        let bytes = self.0.as_ref().ok_or(BodyError::NotJson)?;
-        let (body, left) = graffiticode_l0000::read_request(bytes, room).map_err(|err| match err {
+        let bytes = self.bytes.as_ref().map_err(|err| *err)?;
+        let room = Allowance::new(&self.memory(), room);
+        let body = graffiticode_l0000::read_request(bytes, &room).map_err(|err| match err {
             graffiticode_l0000::RequestError::TooLarge => BodyError::TooLarge,
+            graffiticode_l0000::RequestError::Busy => BodyError::Busy,
             graffiticode_l0000::RequestError::Syntax(_) => BodyError::NotJson,
         })?;
         let needs = parts
@@ -571,21 +745,76 @@ impl JsonBody {
                 weight.saturating_add(text)
             })
             .fold(0, usize::saturating_add);
-        if needs > left {
-            return Err(BodyError::TooLarge);
-        }
+        room.take(needs, 0).map_err(|short| match short {
+            Short::TooLarge => BodyError::TooLarge,
+            Short::Busy => BodyError::Busy,
+        })?;
         Ok(body)
+    }
+}
+
+/// A body of at most [`BODY_LIMIT`] bytes, each leased from `memory` before its buffer is
+/// allocated: all of it at once when its length is declared, otherwise as the buffer grows (the
+/// old buffer is still there while it moves to the new one). What the connection holds of it
+/// while it arrives is no more than its read buffer.
+async fn read_body(request: Request, memory: &Memory) -> Result<Bytes, BodyError> {
+    use http_body_util::BodyExt;
+    let lease = |bytes: usize| match memory.grow(bytes) {
+        Grant::Granted => Ok(()),
+        Grant::Busy => {
+            memory.refuse();
+            Err(BodyError::Busy)
+        }
+        Grant::Never => Err(BodyError::TooLarge),
+    };
+    let declared = request.headers().get(CONTENT_LENGTH).and_then(|len| len.to_str().ok()?.parse::<usize>().ok());
+    if declared.is_some_and(|len| len > BODY_LIMIT) {
+        return Err(BodyError::NotJson);
+    }
+    let mut body = request.into_body();
+    let mut buffer = Vec::new();
+    let mut refused = declared.map_or(Ok(()), lease).err();
+    if refused.is_none() {
+        buffer.reserve_exact(declared.unwrap_or(0));
+    }
+    while let Some(frame) = body.frame().await {
+        let Ok(data) = frame.map_err(|_| BodyError::NotJson)?.into_data() else { continue };
+        let len = buffer.len() + data.len();
+        if len > BODY_LIMIT {
+            return Err(BodyError::NotJson);
+        }
+        // Refused, the rest is read and dropped, so the caller is answered and not reset.
+        if refused.is_some() {
+            buffer.truncate(0);
+            continue;
+        }
+        if len > buffer.capacity() {
+            let capacity = len.max(2 * buffer.capacity()).min(BODY_LIMIT);
+            if let Err(err) = lease(capacity) {
+                refused = Some(err);
+                buffer = Vec::new();
+                continue;
+            }
+            buffer.reserve_exact(capacity - buffer.len());
+        }
+        buffer.extend_from_slice(&data);
+    }
+    match refused {
+        Some(err) => Err(err),
+        None => Ok(Bytes::from(buffer)),
     }
 }
 
 impl<S: Send + Sync> FromRequest<S> for JsonBody {
     type Rejection = std::convert::Infallible;
 
-    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+    async fn from_request(request: Request, _state: &S) -> Result<Self, Self::Rejection> {
+        let budget = request.extensions().get::<Arc<Budget>>().cloned();
         if !is_json(request.headers()) {
-            return Ok(JsonBody(None));
+            return Ok(JsonBody { bytes: Err(BodyError::NotJson), budget });
         }
-        Ok(JsonBody(Bytes::from_request(request, state).await.ok()))
+        let memory = budget.as_ref().map(Budget::memory).unwrap_or_default();
+        Ok(JsonBody { bytes: read_body(request, &memory).await, budget })
     }
 }
 
@@ -681,6 +910,8 @@ pub async fn serve_with(
     let gateways: Vec<String> = env_or("PREFLIGHT_GATEWAYS", "").split(',').map(str::to_owned).collect();
     let lang_id = compiler.lang_id().to_owned();
     let system_preview_direct = env_or("SYSTEM_PREVIEW_DIRECT", "") == "1";
+    let (pool, source) = Pool::for_instance(compiler.untracked_memory());
+    tracing::info!(pool = pool.size(), %source, "requests share a memory pool");
     if system_preview_direct && compiler.system_sessions_gateway_only() {
         tracing::warn!("SYSTEM_PREVIEW_DIRECT=1: any direct caller's no-connection preview may be signed");
     }
@@ -694,6 +925,7 @@ pub async fn serve_with(
         )),
         revision: revision.revision,
         request_room: REQUEST_ROOM,
+        pool,
         lexicon: serde_json::to_string(lexicon)?.into(),
         compiler,
     };

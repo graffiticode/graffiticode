@@ -39,6 +39,7 @@ mod eval;
 pub mod exec;
 pub mod format;
 pub mod lexicon;
+pub mod memory;
 pub mod model;
 pub mod number;
 #[cfg(feature = "http")]
@@ -75,4 +76,4 @@ pub use protected::{
 pub use read::{RequestError, json_weight, read_request};
 pub use schema::{LanguageSchema, NoSchemas, SchemaError, SchemaSource};
 pub use secret::Keyring;
-pub use value::{Key, Lambda, Record, Value, json_text, json_text_len};
+pub use value::{Key, Lambda, Record, Value, json_text, json_text_len, json_text_sized};

@@ -10,6 +10,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering::Relaxed};
 
 use serde_json::Value as Json;
 
@@ -18,6 +19,7 @@ use crate::dialect::Dialect;
 use crate::error::{Diagnostic, MAX_DIAGNOSTICS};
 use crate::exec::ExecContext;
 use crate::format::format_number;
+use crate::memory::{Allowance, Grant, Memory, STEP, Short};
 use crate::number::{BinaryOp, Decimal, Number};
 use crate::read::{ReadError, read_json};
 use crate::schema::{LanguageSchema, SchemaSource};
@@ -60,12 +62,16 @@ const MAX_VALUE_DEPTH: usize = 512;
 const MAX_WORK: u64 = 400_000_000;
 const NODE_WORK: u64 = 8;
 const TOO_MUCH_MEMORY: &str = "The program's values take too much memory.";
+/// The instance hasn't the memory for this evaluation now. The server refuses the request, to be
+/// retried, and this is never its answer.
+const BUSY: &str = "The language server is busy.";
 const TOO_MUCH_WORK: &str = "The program takes too much work to compile.";
 const WORK_BYTES: usize = 64;
 /// The most memory the values of one evaluation may take at a time, approximately
 /// ([`Value::weigh`](crate::Value)). An operation finds room for what it is about to allocate
 /// before allocating it, and its operands still count while it does, so this bounds the peak and
 /// not only what is left at the end. The program, its input and the answer's JSON are besides.
+/// What is held is leased from the request's [`Memory`] before it is.
 const MAX_HELD: usize = 128 * 1024 * 1024;
 /// What one binding takes in a scope, with the room the scope's list may have grown by.
 const BINDING: usize = 2 * size_of::<(String, Value)>();
@@ -121,6 +127,13 @@ pub struct Evaluator<'e> {
     held: usize,
     /// Set once a limit is passed. Nothing is evaluated from then on.
     halted: bool,
+    /// The request's memory, and how much of it this evaluation has leased: what it has held at
+    /// most, and so may hold again without asking.
+    memory: Memory,
+    leased: AtomicUsize,
+    /// Why the last lease that wasn't granted wasn't ([`Grant`] as a number: the evaluator is
+    /// shared across awaits, so these are atomic, though only one task uses them).
+    refusal: AtomicU8,
 }
 
 pub(crate) struct Context<'e> {
@@ -136,6 +149,7 @@ pub(crate) struct Context<'e> {
 
 impl<'e> Evaluator<'e> {
     pub(crate) fn new(cx: Context<'e>) -> Self {
+        let memory = cx.exec.memory().clone();
         Self {
             ast: cx.ast,
             program: cx.program,
@@ -156,6 +170,9 @@ impl<'e> Evaluator<'e> {
             next_yield: YIELD_WORK,
             held: 0,
             halted: false,
+            memory,
+            leased: AtomicUsize::new(0),
+            refusal: AtomicU8::new(Grant::Granted as u8),
         }
     }
 
@@ -249,9 +266,20 @@ impl<'e> Evaluator<'e> {
     /// Whether this much more can be held. Halts if not.
     fn room(&mut self, at: NodeId, bytes: usize) -> bool {
         if !self.spare(bytes) {
-            self.halt(at, TOO_MUCH_MEMORY);
+            self.refused(at);
         }
         !self.halted
+    }
+
+    /// Halts for the lease that wasn't granted: a request the pool hasn't the memory for now
+    /// gives up and is refused, to be retried.
+    fn refused(&mut self, at: NodeId) {
+        if self.refusal.load(Relaxed) == Grant::Busy as u8 {
+            self.memory.refuse();
+            self.halt(at, BUSY);
+        } else {
+            self.halt(at, TOO_MUCH_MEMORY);
+        }
     }
 
     /// Finds room for something an operation is about to keep, until the node it belongs to is
@@ -270,20 +298,47 @@ impl<'e> Evaluator<'e> {
         self.held = before + self.held.saturating_sub(before).saturating_sub(place);
     }
 
-    /// Whether there is this much room, for something that can be done without.
+    /// Whether there is this much room: under the limit, and leased. Something that can be done
+    /// without is, when there isn't.
     fn spare(&self, bytes: usize) -> bool {
-        self.held.saturating_add(self.vars_held).saturating_add(bytes) <= MAX_HELD
+        let level = self.held.saturating_add(self.vars_held).saturating_add(bytes);
+        let leased = self.leased.load(Relaxed);
+        let grant = if level > MAX_HELD {
+            Grant::Never
+        } else if level <= leased {
+            Grant::Granted
+        } else {
+            let ask = (level - leased).max(STEP).min(MAX_HELD - leased);
+            let grant = self.memory.grow(ask);
+            if grant == Grant::Granted {
+                self.leased.store(leased + ask, Relaxed);
+            }
+            grant
+        };
+        self.refusal.store(grant as u8, Relaxed);
+        grant == Grant::Granted
+    }
+
+    /// What an allowance leased goes to this evaluation's lease: it holds what was read into it.
+    fn adopt(&self, allowance: &Allowance) {
+        self.leased.fetch_add(allowance.leased(), Relaxed);
     }
 
     /// Whether there is room for a copy of a value.
     fn fits(&self, value: &Value) -> bool {
-        value.weigh(usize::MAX).is_some_and(|bytes| self.spare(bytes))
+        match value.weigh(usize::MAX) {
+            Some(bytes) => self.spare(bytes),
+            None => {
+                self.refusal.store(Grant::Never as u8, Relaxed);
+                false
+            }
+        }
     }
 
     /// A copy that was made if it fitted; halts if it didn't.
     fn copied(&mut self, at: NodeId, copy: Option<Value>) -> Value {
         copy.unwrap_or_else(|| {
-            self.halt(at, TOO_MUCH_MEMORY);
+            self.refused(at);
             Value::Undefined
         })
     }
@@ -635,10 +690,20 @@ impl<'e> Evaluator<'e> {
                     if !self.charge(id, text.len() / WORK_BYTES) {
                         return Value::Undefined;
                     }
-                    match read_json(&text, room) {
+                    let read = {
+                        let room = Allowance::new(&self.memory, room);
+                        let read = read_json(&text, &room);
+                        self.adopt(&room);
+                        read
+                    };
+                    match read {
                         Ok(value) => value,
-                        Err(ReadError::TooLarge) => {
+                        Err(ReadError::Short(Short::TooLarge)) => {
                             self.halt(id, TOO_MUCH_MEMORY);
+                            Value::Undefined
+                        }
+                        Err(ReadError::Short(Short::Busy)) => {
+                            self.halt(id, BUSY);
                             Value::Undefined
                         }
                         Err(ReadError::Syntax(err)) => {
@@ -965,11 +1030,19 @@ impl<'e> Evaluator<'e> {
         for &clause in elts.iter().skip(1) {
             let Some(Node::Form { op: Op::Of, elts: clause }) = ast.get(clause) else { continue };
             let &[pattern, value] = clause.as_slice() else { continue };
-            let mut matching = Matching { ast, bindings: Vec::new(), work: 0, held: 0, limits: self.left() };
-            let matched = matching.bind(pattern, &subject);
-            let Matching { bindings, work, held, .. } = matching;
+            let (matched, bindings, work, held, short) = {
+                let room = Allowance::new(&self.memory, MAX_HELD.saturating_sub(self.held + self.vars_held));
+                let mut matching = Matching { ast, bindings: Vec::new(), work: 0, held: 0, room: &room };
+                let matched = matching.bind(pattern, &subject);
+                let Matching { bindings, work, held, .. } = matching;
+                self.adopt(&room);
+                (matched, bindings, work, held, room.short())
+            };
             if work > MAX_MATCH_WORK {
                 self.halt(id, TOO_MUCH_WORK);
+            }
+            if short == Some(Short::Busy) {
+                self.halt(id, BUSY);
             }
             if !self.charge(id, work) || !self.room(id, held) {
                 return Value::Undefined;
@@ -983,11 +1056,6 @@ impl<'e> Evaluator<'e> {
             }
         }
         Value::Record(Record::new())
-    }
-
-    /// The work one match may do, and the memory it may hold.
-    fn left(&self) -> (usize, usize) {
-        (MAX_MATCH_WORK, MAX_HELD.saturating_sub(self.held + self.vars_held))
     }
 
     async fn operands(&mut self, id: NodeId, op: &Op, elts: &[NodeId]) -> Option<(Decimal, Decimal)> {
@@ -1187,14 +1255,14 @@ fn slice_index(count: &Value, len: usize) -> usize {
 }
 
 /// One attempt to match a value against a pattern. A pattern may name a field, or share a node,
-/// any number of times, so what matching costs is counted as it goes; past `limits` (work, held)
-/// nothing matches, and the caller halts.
+/// any number of times, so what matching costs is counted as it goes; past [`MAX_MATCH_WORK`] or
+/// its `room` nothing matches, and the caller halts.
 struct Matching<'a> {
     ast: &'a Ast,
     bindings: Vec<(String, Value)>,
     work: usize,
     held: usize,
-    limits: (usize, usize),
+    room: &'a Allowance,
 }
 
 impl Matching<'_> {
@@ -1203,7 +1271,7 @@ impl Matching<'_> {
     /// extra keys are ignored).
     fn bind(&mut self, pattern: NodeId, value: &Value) -> bool {
         self.work += NODE_WORK as usize;
-        if self.work > self.limits.0 {
+        if self.work > MAX_MATCH_WORK {
             return false;
         }
         match (self.ast.get(pattern), value) {
@@ -1211,7 +1279,7 @@ impl Matching<'_> {
                 let bytes = BINDING + name.len() + value.weigh(usize::MAX).unwrap_or(0);
                 self.work += bytes / WORK_BYTES;
                 self.held += bytes;
-                if self.held > self.limits.1 || self.work > self.limits.0 {
+                if self.work > MAX_MATCH_WORK || self.room.take(bytes, 0).is_err() {
                     return false;
                 }
                 self.bindings.push((name.clone(), value.clone()));

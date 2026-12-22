@@ -119,6 +119,7 @@ fn server_built(compiler: Compiler, caching: HttpCaching, system_preview_direct:
         system_preview_direct,
         revision: Some(REVISION.to_owned()),
         request_room,
+        pool: l0000r_server::pool::Pool::new(1 << 40),
         lexicon: graffiticode_l0000::Lexicon::base_json().into(),
     };
     Server { app: app_with(state, static_dir.path(), caching), verifier, _static_dir: static_dir }

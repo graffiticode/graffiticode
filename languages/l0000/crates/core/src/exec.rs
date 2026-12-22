@@ -202,6 +202,9 @@ pub struct Identity {
     /// with the system session request, and nothing else reads it. Policy verifies it; the
     /// compiler names no installation.
     pub preview_context: Option<String>,
+    /// Not who is asking, but what the request may hold: the memory the server leases it from
+    /// its instance's pool ([`crate::memory`]). By default there is no pool.
+    pub memory: crate::memory::Memory,
 }
 
 impl fmt::Debug for Identity {
@@ -390,6 +393,7 @@ impl ExecContext {
                 command_session: present(identity.command_session),
                 system_session_permitted: identity.system_session_permitted,
                 preview_context: present(identity.preview_context),
+                memory: identity.memory,
             },
             compile_id: Uuid::new_v4(),
             occurrences: HashMap::new(),
@@ -419,6 +423,11 @@ impl ExecContext {
 
     /// What this result is for: `evaluate` (data for the next stage, never signed) or `present`
     /// (what the final consumer gets). The API decides it, never the language.
+    /// The memory this compile leases from its instance's pool, if the server gave it one.
+    pub fn memory(&self) -> &crate::memory::Memory {
+        &self.identity.memory
+    }
+
     pub fn mode(&self) -> Mode {
         self.mode
     }
