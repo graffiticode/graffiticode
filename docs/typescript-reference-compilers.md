@@ -1,6 +1,6 @@
 # TypeScript reference compilers for differential testing
 
-Status: accepted policy (owner decision, 2026-12-22, #539). Rust is the production compiler; TypeScript mirrors serve only development and testing. This note sets policy; implementation is tracked in #539 and its follow-up PRs, and nothing here changes a deployment.
+Status: accepted policy (owner decision, 2026-12-22, #539). Rust is the production compiler; TypeScript mirrors serve only development and testing. This note sets policy; implementation is tracked in #647, and nothing here changes a deployment.
 
 ## Decision (2026-12-22)
 
