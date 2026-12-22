@@ -2,62 +2,52 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-> **Two implementations live here.** `crates/` is L0174 in Rust, which production runs (`l0174r`, since 2026-10-30); `packages/` is the TypeScript L0174, still deployed as `l0174` (min 0) as the switch's rollback target, and still the source of the static assets and the conformance fixtures. Everything down to "The Rust implementation" describes the TypeScript side.
+> **Rust is production.** `crates/` is L0174 in Rust, which serves production (Cloud Run service `l0174r`). `packages/core` is the TypeScript compiler, kept as a test mirror of the Rust (`docs/typescript-reference-compilers.md`); it is its own npm project, which the release image never installs. `packages/view` is the React view.
 
 ## Commands
 
 ### Development
-- **Start dev server**: `npm run dev` (starts API server on port 50174; expects Firestore emulator at 127.0.0.1:8080 and local auth at 127.0.0.1:4100)
-- **Build project**: `npm run build` (builds `core` → `api` → `view`, then assembles static bundle into `packages/api/static/`)
-- **Start production**: `npm run start` (runs the built API server)
+- **Install**: `npm ci` (the root: view and tooling), then `npm run mirror:install` (`npm ci --prefix packages/core`; `packages/core` is not a workspace)
+- **Start dev server**: `npm run rust:build`, then `npm run rust:dev` (the Rust server on port 50174; expects local auth at 127.0.0.1:4100)
+- **Build project**: `npm run build` (the view library and its embed bundle only)
 
 ### Linting
 - **Lint repo**: `npm run lint` (ESLint over the whole monorepo)
-- **Lint a package**: `npm -w packages/<core|api|view> run lint`
+- **Lint the view**: `npm -w packages/view run lint`
 - **Fix lint errors**: `npm run lint:fix` (or `:fix` on a workspace script)
 - **Format**: `npm run format` (Prettier across the repo)
 
 ### Package Management
 - **Build and pack**: `npm run pack` (builds, then packs `packages/view`)
-- **Publish**: `npm run publish` (publishes `@graffiticode/l0174` and `@graffiticode/l0174-view` with public access)
+- **Publish**: `npm run publish` (publishes `@graffiticode/l0174-view` with public access; `packages/core` is not published)
 
 ### Testing
-Vitest is installed at the root but no test runner script is wired up yet, and no `*.spec.*` files exist in the packages.
+`npm test` runs the mirror's suite (`npm run test:mirror`, vitest in `packages/core`), the view's (`npm -w packages/view test`) and the differential test (`npm run test:differential`, which needs `npm ci` in `../l0000` and `npm run mirror:install`).
 
 ### Deployment
-- **Release**: `npm run deploy -- l0174` from the graffiticode repository root (deploy CLI; entry in root `deploy.json`, image from `configs/Dockerfile.l0174.yaml`, runtime `l0174-run`). It tests, builds, deploys a no-traffic candidate, checks `/` and `/lexicon.json`, then promotes.
-- **View logs**: `npm run gcp:logs`
+- **Release**: `npm run deploy -- l0174r` from the graffiticode repository root (deploy CLI; entry in root `deploy.json`, image from `configs/Dockerfile.l0174r.yaml`, runtime `l0174r-run`). See "Deploying the Rust server" below.
+- **View logs**: `gcloud run services logs read l0174r --project graffiticode --region us-central1`
 
 ## Architecture
 
-L0174 is a Graffiticode dialect — the first child of `@graffiticode/l0000`. It's an npm-workspaces monorepo with three packages.
+L0174 is a Graffiticode dialect — the first child of `@graffiticode/l0000`. `packages/view` is its only npm workspace; `packages/core` is its own npm project.
 
 ### Structure
 
-- **`packages/core/`** — `@graffiticode/l0174`: the language itself. Pure TypeScript.
+- **`packages/core/`** — `@graffiticode/l0174`: the TypeScript mirror of the language. Pure TypeScript.
   - `src/lexicon.ts`: merges L0000's base lexicon with L0174's additions (`hello`, `image`, `theme`, `id`, plus `DARK`/`LIGHT` tags)
   - `src/compiler.ts`: `Checker` and `Transformer` classes extending L0000's, adding handlers for the L0174 vocabulary
   - `spec/` (at this directory's root since A6, not in `packages/core`): language documentation, examples, schema, RAG training prompts, etc.
-  - `tools/build-static.js`: copies spec content into `dist/static/` for the API to serve
-
-- **`packages/api/`** — `@graffiticode/api-l0174`: Express language server. TypeScript, run via `tsx` in dev and compiled to `dist/` for prod.
-  - Routes (`src/routes/`): `compile`, `auth`, `root` (`/form`), plus `index` and shared `utils`
-  - Auth integration with `@graffiticode/auth`
-  - Port: 50174 (dev) or `process.env.PORT`
 
 - **`packages/view/`** — `@graffiticode/l0174-view`: React view component. Vite + TypeScript + Tailwind.
   - `src/components/form/Form.tsx`: language-specific form rendering
   - `src/components/form/ThemeToggle.tsx`: dark/light toggle wired up by the `theme` function
-  - `embed/`: standalone HTML entry built by `vite.embed.config.ts` for embedding in the API's static bundle
+  - `embed/`: standalone HTML entry built by `vite.embed.config.ts` for embedding in the Rust server's static assets
   - Built on top of `@graffiticode/l0000-view`
 
 ### Build pipeline
 
-`npm run build` composes the packages in order:
-1. `core` compiles TypeScript and copies spec content to `core/dist/static/`
-2. `api` compiles TypeScript to `api/dist/`
-3. `view` builds both the library (`dist/`) and the embed bundle (`dist-embed/`)
-4. `assemble` clears `packages/api/static/` and copies `core/dist/static/` + `view/dist-embed/` into it — this is what the API serves
+`npm run build` builds the view library (`dist/`) and the embed bundle (`dist-embed/`). `npm run rust:static` builds the view the same way, then writes `./static`, which the Rust server serves: the spec assets (`tools/build-static.mjs`, from `spec/`) and the embed bundle.
 
 ### Language Functions
 
@@ -81,19 +71,17 @@ User Input → State Update → POST /compile → Compiler (core) → Output Dat
 The embedded form supports iframe embedding and communicates with parent windows via postMessage.
 
 ### Environment Variables
-- `PORT`: API port (default 50174)
+- `PORT`: server port (`rust:dev` uses 50174)
 - `AUTH_URL`: Auth service URL (default `https://auth.graffiticode.org`; dev uses `http://127.0.0.1:4100`)
-- `FIRESTORE_EMULATOR_HOST`: Local Firestore emulator (dev: `127.0.0.1:8080`)
-- `NODE_ENV`: `development` or `production`
+- `STATIC_DIR`: static assets directory (default `static`)
 
 ### Dependencies
 - `@graffiticode/l0000` (published) — base language, inherited by `core`
 - `@graffiticode/l0000-view` (published) — base view, inherited by `view`
-- `@graffiticode/auth` — auth service client used by `api`
 
 ## The Rust implementation (`crates/`)
 
-This directory holds **two implementations of L0174**. `packages/core` and `packages/api` are the TypeScript compiler and server (Cloud Run service `l0174`, min 0, kept as the switch's rollback target). `crates/` is the same language in Rust, released to its own service `l0174r`, which production runs: the api routes L0174 there (`BASE_URL_L0174`, interpreter plan A1, 2026-10-30, with the `upstream-envelope` rule: the posted state an envelope delivers is laid over the form at the top level; evidence in `docs/evidence/track-a-batch-l0174-l0175-l0183/`). `packages/view` and the spec are shared by both.
+This directory holds **two implementations of L0174**. `crates/` is the language in Rust, which production runs (Cloud Run service `l0174r`): the api routes L0174 there (`BASE_URL_L0174`, interpreter plan A1, 2026-10-30, with the `upstream-envelope` rule: the posted state an envelope delivers is laid over the form at the top level; evidence in `docs/evidence/track-a-batch-l0174-l0175-l0183/`). `packages/core` is the TypeScript compiler, kept as its test mirror; the TypeScript server that ran it is retired and deleted. `packages/view` and the spec are shared by both.
 
 - `crates/core` (`graffiticode-l0174`) — the whole dialect, in `src/lib.rs`: `L0174` implements `Dialect` from `graffiticode-l0000`. Two tables drive it, as in `compiler.ts`: `ATTRIBUTES` (tag → the field an arity-2 word sets) and `ELEMENTS` (tag → the type an arity-1 field word stamps). `lexicon()` is the base lexicon merged with `src/lexicon-additions.json`.
 - `crates/server` (`l0174r-server`, binary `l0174r`) — `l0000r_server::serve(L0174, lexicon())`. Routes, auth and static serving live in `languages/l0000/crates/server`.
@@ -129,7 +117,7 @@ This is the one dialect so far that **redefines base words**: here `min` and `ma
 
 `crates/core/tests/conformance/generate.mjs` parses a corpus with L0174's TypeScript lexicon, compiles each program against two upstream inputs with `@graffiticode/l0174`, and writes `cases.json`. `tests/conformance.rs` requires identical data and identical error messages for all 90 cases. There are no divergences.
 
-### Static assets and fixtures without the TypeScript (interpreter plan A6)
+### Static assets and fixtures (interpreter plan A6)
 
 - **`spec/`** (the language's spec, instructions, usage guide, schema, scope, template and examples)
   lives at this directory's root, not in `packages/core`. `tools/build-static.mjs` turns it into the
@@ -138,12 +126,13 @@ This is the one dialect so far that **redefines base words**: here `min` and `ma
   `tools/assemble-static.mjs` adds the View bundle from `packages/view`. The Rust server serves
   `/lexicon.json` from its binary, so `static/` has no `lexicon.json`. The output is byte-identical
   to what the TypeScript build produced (checked 2026-11-03).
-- **`crates/core/src/lexicon-additions.json` and `tests/conformance/cases.json` are frozen**: the last trusted TypeScript record, with their provenance in
-  `crates/core/tests/conformance/PROVENANCE.md`. Never regenerate them from the Rust. Until the
-  TypeScript source is removed, `npm run rust:fixtures` still regenerates them from it.
+- **`crates/core/src/lexicon-additions.json` and `tests/conformance/cases.json` are never regenerated to make a failure pass**: they are reviewed expectations recorded from the TypeScript mirror, with their provenance in
+  `crates/core/tests/conformance/PROVENANCE.md`. Never regenerate them from the Rust.
+  `npm run test:differential` fails if the mirror no longer produces them; a deliberate language
+  change regenerates them with `npm run rust:fixtures`, reviewed and committed.
 
 ### Deploying the Rust server
 
-`deploy.json` has an `l0174r` entry (own service, `l0174r-run@graffiticode.iam.gserviceaccount.com`, image from `configs/Dockerfile.l0174r.yaml`; snapshot is this directory and `languages/l0000`; build step `cargo test --locked`). Run the deploy with `CLOUDSDK_PYTHON` pointing at Python 3.10 or later (see `languages/l0000/CLAUDE.md`). The service and account do not exist until provisioned; the account needs no roles.
+`deploy.json` has an `l0174r` entry (own service, `l0174r-run@graffiticode.iam.gserviceaccount.com`, image from `configs/Dockerfile.l0174r.yaml`; snapshot is this directory and `languages/l0000`; build step `cargo test --locked`). Run the deploy with `CLOUDSDK_PYTHON` pointing at Python 3.10 or later (see `languages/l0000/CLAUDE.md`). The account needs no roles.
 
 Rust conventions: `cargo fmt` (`rustfmt.toml`, 120 columns) and `cargo clippy --all-targets -- -D warnings` clean; `static/` and `target/` are gitignored build outputs; `src/lexicon-additions.json` and `tests/conformance/cases.json` are generated, not edited.

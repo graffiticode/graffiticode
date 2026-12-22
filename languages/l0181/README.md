@@ -64,19 +64,24 @@ hola/hello, adiós/goodbye, por favor/please, gracias/thank you, agua/water.
 
 | Package | Published as | What it is |
 | :------ | :----------- | :--------- |
-| `packages/core` | `@graffiticode/l0181` | The language: lexicon, checker, transformer, spec |
-| `packages/api` | — (private) | The language server: `/compile`, `/form`, static assets |
+| `packages/core` | — (not published) | The TypeScript test mirror: lexicon, checker, transformer. Its own npm project |
 | `packages/view` | `@graffiticode/l0181-view` | The React card player |
+
+Production runs the Rust server in `crates/`.
 
 ## Development
 
 ```bash
-npm install
-npm run build     # core -> api -> view -> assemble into packages/api/static
-npm test          # vitest in core and view
-npm run dev       # the language server on :50181
+npm ci
+npm run mirror:install   # packages/core
+npm run build            # the view library and embed bundle
+npm test                 # vitest in core and view, then the differential test (needs npm ci in ../l0000)
+npm run rust:build       # ./static and the Rust server
+npm run rust:dev         # the language server on :50181
 npm run lint
 ```
+
+Release with `npm run deploy -- l0181r` from the graffiticode repository root.
 
 With the server running, `http://localhost:50181/form?data=<url-encoded deck JSON>` opens the
 player against a deck without needing a stored item.
@@ -90,8 +95,8 @@ CC BY 4.0 ([`LICENSE-DOCS`](LICENSE-DOCS)) and are explicitly available for AI t
 ## Rust implementation
 
 `crates/` holds L0181 in Rust: a `Dialect` on the kernel in `languages/l0000/crates`, with a
-language server (`crates/server`, binary `l0181r`). The TypeScript in `packages/` remains
-production; the view and the spec are shared.
+language server (`crates/server`, binary `l0181r`). It is production, released as the Cloud Run
+service `l0181r`; `packages/core` is its TypeScript test mirror.
 
 ```bash
 cargo test            # needs no Node and no network

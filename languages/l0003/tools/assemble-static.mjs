@@ -4,9 +4,6 @@
 // assets, from spec/ by tools/build-static.mjs (no compiler involved), and the /form View
 // bundle, built by packages/view. The Rust server serves /lexicon.json from its binary.
 //
-// The TypeScript server has its own copy of the same assets in packages/api/static, assembled
-// by `npm run build`.
-//
 //   node tools/assemble-static.mjs [--skip-install]
 import { execFileSync } from "child_process";
 import { cpSync, existsSync, mkdirSync, rmSync } from "fs";
