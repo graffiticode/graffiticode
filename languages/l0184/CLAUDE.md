@@ -11,15 +11,16 @@ name, one chart or a collection of charts shown as tabs. It replaces L0173 (a le
 dialect of the L0000 kernel (`languages/l0000/crates`); its `/form` view is `packages/view`,
 built on `@graffiticode/l0000-view`.
 
-> **One implementation lives here: Rust** (`crates/`, service `l0184r`, which serves
-> `l0184.graffiticode.org`; on Rust since 2026-10-29, interpreted since 2026-10-30). The
-> TypeScript compiler and server (`packages/core`, `packages/api`) were **removed on
-> 2026-11-03** (interpreter plan A6). Their last behavior is the frozen conformance fixture
-> (`crates/core/tests/conformance/PROVENANCE.md`). The TypeScript service `l0184` was **deleted
-> on 2026-11-03** (A7); its last image (revision `l0184-rmvu66ggb-23009b`) stays in Artifact
-> Registry, and its `deploy.json` entry is gone.
+> **Production runs Rust** (`crates/`, service `l0184r`, which serves
+> `l0184.graffiticode.org`; on Rust since 2026-10-29, interpreted since 2026-10-30).
+> **`packages/core` is the TypeScript compiler, kept as a test mirror** (`docs/typescript-reference-compilers.md`).
+> It was removed on 2026-11-03 under interpreter plan A6, which is now deprecated, and restored on
+> 2026-12-22 with no change to the language. It is not deployed: the TypeScript server
+> (`packages/api`) stays removed, and the TypeScript service `l0184` was **deleted on 2026-11-03**
+> (A7); its last image (revision `l0184-rmvu66ggb-23009b`) stays in Artifact Registry, and its
+> `deploy.json` entry is gone.
 
-The directory is also a small npm project (its own lockfile) for the view and the static assets.
+The directory is also an npm project (its own lockfile) for the TypeScript mirror, the view and the static assets.
 
 ## Commands
 
@@ -62,9 +63,9 @@ The compiler is `crates/core` (see "The Rust implementation" below for each file
 vocabulary is data: `crates/core/src/vocab.json` holds the chain, member and container fields,
 the legality tables (`validAttributes`, `plotKindAttributes`, `validSettings`, `containerParts`,
 `labelPositions`) and the example descriptions; `src/lexicon-additions.json` holds the words L0184
-adds to L0000's lexicon. **Adding or changing a word is an edit to those files** (they were
-generated from the TypeScript's `attributes.ts` until 2026-11-03 and are now the source), plus
-the conformance cases that exercise it, reviewed as a change to the language. The containers and
+adds to L0000's lexicon. **Adding or changing a word is an edit to those files and to the TypeScript mirror's
+`attributes.ts`**, which `npm run rust:fixtures` generates them from: the differential test fails
+if the two disagree. Add the conformance cases that exercise it, reviewed as a change to the language. The containers and
 PROG are hand-written in `src/lib.rs`; PROG's check reports a `{}` that ended a description early
 (an L0184 word or a bare `{}` anywhere but last); L0000 expressions before the program are
 allowed.
@@ -119,7 +120,7 @@ data, L0170's successor on L0000) is planned: `data use "0185"` supplies a datas
 `crates/` is L0184, released to the service `l0184r`, which production runs: the api routes L0184 to `l0184.graffiticode.org` (mapped to `l0184r`; interpreter plan A1 on 2026-10-29, domains 2026-11-02) and interprets it (`INTERPRETER_L0184=on`, C1, 2026-10-30). A language change goes into the Rust and the conformance fixture together.
 
 - `crates/core` (`graffiticode-l0184`) — `L0184` implements `Dialect` from `graffiticode-l0000`; `lexicon()` is the base lexicon merged with `src/lexicon-additions.json` (no base word is redefined). `src/lib.rs` dispatches every word by its row in the vocabulary (property, member, container) and holds the containers and PROG; `src/vocab.rs` is `attributes.ts` (`checkValue`, `hintFor`, `assertKnown*`) over `src/vocab.json`; `src/chart.rs`, `src/collection.rs`, `src/data.rs`, `src/colors.rs` and `src/stats.rs` are their TypeScript namesakes. `src/js.rs` is the plain JavaScript value a TypeScript handler sees after `toPlainObject` (`undefined`, key order, `String()`, `JSON.stringify`, `trim`, property reads that fail on `null` as JavaScript's do); `src/date.rs` is V8's `Date.parse`.
-- `src/vocab.json` and `src/lexicon-additions.json` are **the source** of the vocabulary, the legality tables, the example descriptions and the Tailwind table (frozen from the TypeScript on 2026-11-03; edit them directly).
+- `src/vocab.json` and `src/lexicon-additions.json` are **the source** of the vocabulary, the legality tables, the example descriptions and the Tailwind table (generated from the TypeScript mirror's `attributes.ts` by `npm run rust:fixtures`; a change goes into both, and the differential test checks they agree).
 - `crates/server` (`l0184r-server`, binary `l0184r`) — `l0000r_server::serve(L0184, lexicon())`.
 - `tools/assemble-static.mjs` — `tools/build-static.mjs`'s spec assets plus `packages/view`'s embed bundle, into `./static`.
 
@@ -135,7 +136,7 @@ npm run rust:lint     # cargo clippy --all-targets -- -D warnings
 ### What was not ported, and why
 
 - **ECharts stays in the view.** The compiler does not call ECharts or any other npm library: it writes an ECharts option as plain data, and only `packages/view` renders it. So nothing needed a Node worker (as `languages/l0014` has for TransLaTeX); the whole compile path is Rust.
-- The view, the spec, `build-static.js`, `tools/fixtures.ts` and the TypeScript tests stay TypeScript.
+- The view and the TypeScript mirror (`packages/core`, with its tests) stay TypeScript; `tools/build-static.mjs` and `tools/view-fixtures.mjs` replace the mirror's old `build-static.js` and `tools/fixtures.ts`.
 
 ### What the Rust must get exactly right
 
@@ -147,13 +148,13 @@ npm run rust:lint     # cargo clippy --all-targets -- -D warnings
 
 ### Conformance
 
-`crates/core/tests/conformance/cases.json` (2,864 cases, about 5MB) was written by a generator that ran the TypeScript compiler, removed on 2026-11-03 with it; the file is now the frozen record (`PROVENANCE.md`). It holds: every word with a good value in every description and with every wrong value of its type in its own; every plot word on every plot kind, every pair of kinds in one chart, every label position; every tag in every tag slot, and quoted spellings; every scale in each direction with categories, bounds, positions and rotations; every Tailwind token and hex form and near misses; histogram, box-plot, radar, heatmap and gauge number sweeps; 110 date strings on a TIME axis; datasets and upstream rows (`data {}` and `data use "0185"` against L0185's schema, with list, record and empty upstreams); the spec's programs; **every program the TypeScript suite compiles, with its data**, recorded while vitest runs (`record.config.mjs` and `record.setup.mjs` wrap `parser.parse` and `Compiler.compile`); and hand-written edge cases, including fields written as record literals. Every error message in the TypeScript source appears in it, except the few no program can reach. `tests/conformance.rs` requires the same JSON text or the same errors for all of them but the difference below; the server returns `{"data":…,"errors":[]}` for every non-error case.
+`crates/core/tests/conformance/cases.json` (2,864 cases, about 5MB) is written by a generator that runs the TypeScript mirror (`npm run rust:fixtures`; provenance in `PROVENANCE.md`). `scripts/lang-differential.sh l0184` (`npm run test:differential`, in `npm test` and CI) regenerates it and fails if it differs from the committed file. It holds: every word with a good value in every description and with every wrong value of its type in its own; every plot word on every plot kind, every pair of kinds in one chart, every label position; every tag in every tag slot, and quoted spellings; every scale in each direction with categories, bounds, positions and rotations; every Tailwind token and hex form and near misses; histogram, box-plot, radar, heatmap and gauge number sweeps; 110 date strings on a TIME axis; datasets and upstream rows (`data {}` and `data use "0185"` against L0185's schema, with list, record and empty upstreams); the spec's programs; **every program the TypeScript suite compiles, with its data**, recorded while vitest runs (`record.config.mjs` and `record.setup.mjs` wrap `parser.parse` and `Compiler.compile`); and hand-written edge cases, including fields written as record literals. Every error message in the TypeScript source appears in it, except the few no program can reach. `tests/conformance.rs` requires the same JSON text or the same errors for all of them but the difference below; the server returns `{"data":…,"errors":[]}` for every non-error case.
 
 ### Deliberate differences
 
 None in the fixture. (A number of 2^64 or more, `values [1e20]`, once came out as `1e+20`; the kernel now writes every number as `JSON.stringify` does, `100000000000000000000`.)
 
-### Static assets and fixtures without the TypeScript (interpreter plan A6)
+### Static assets without the TypeScript
 
 - **`spec/`** (the language's spec, instructions, usage guide, schema, scope, template and examples)
   lives at this directory's root. `tools/build-static.mjs` turns it into the
@@ -162,10 +163,10 @@ None in the fixture. (A number of 2^64 or more, `values [1e20]`, once came out a
   `tools/assemble-static.mjs` adds the View bundle from `packages/view`. The Rust server serves
   `/lexicon.json` from its binary, so `static/` has no `lexicon.json`. The output is byte-identical
   to what the TypeScript build produced (checked 2026-11-02).
-- **`crates/core/src/vocab.json`, `lexicon-additions.json` and `tests/conformance/cases.json` are
-  frozen**: the last trusted TypeScript record, with their provenance in
-  `crates/core/tests/conformance/PROVENANCE.md`. Never regenerate them from the Rust; the
-  TypeScript that generated them was removed on 2026-11-03.
+- **`crates/core/src/vocab.json`, `lexicon-additions.json` and `tests/conformance/cases.json`** are
+  generated from the TypeScript mirror and committed (`crates/core/tests/conformance/PROVENANCE.md`).
+  Never regenerate them from the Rust. Nothing in the Rust build or the static assets needs the
+  mirror: it is a test dependency only.
 
 ### The interpreter pass (plan C1)
 
