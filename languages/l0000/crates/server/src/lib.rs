@@ -649,26 +649,20 @@ async fn envelope_response(
     if short == Short::Busy && !acted {
         return busy("answering");
     }
-    // What it did is reported with the accounts of its acts the kernel kept (one per act, each
-    // bound to `ACT_NOTE`): they come from the room reserved for the acts, as the answer does.
-    let notes: Vec<Diagnostic> = match &compiled.result {
-        Err(errors) if acted => errors
-            .iter()
-            .filter(|error| error.is_structured())
-            .take(act_records(&compiled))
-            .map(|error| {
-                let mut note = error.clone();
-                note.bound(graffiticode_l0000::memory::ACT_NOTE);
-                note
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
+    // What it did is reported with the accounts of its acts (one per act, bound to `ACT_NOTE`),
+    // from the room reserved for the acts, as the answer is. They are kept where they are, the
+    // rest dropped, and nothing is copied.
     let replaced = match short {
         Short::TooLarge => too_large_output(),
         Short::Busy => busy_output(),
     };
-    compiled.result = Err(std::iter::once(replaced).chain(notes).collect());
+    let mut errors = match std::mem::replace(&mut compiled.result, Err(Vec::new())) {
+        Err(errors) if acted => errors,
+        _ => Vec::new(),
+    };
+    keep_act_accounts(&mut errors, &compiled);
+    errors.insert(0, replaced);
+    compiled.result = Err(errors);
     if let Some(budget) = budget {
         // All that is left is the request and, for a compile that acted, the room reserved for
         // this answer, which it is made from.
@@ -743,6 +737,33 @@ fn count_errors(budget: Option<&Arc<Budget>>, read: usize, compiled: &Compilatio
 fn act_room(compiled: &Compilation) -> usize {
     use graffiticode_l0000::memory::{ACT_ANSWER_ROOM, ACT_ROOM};
     ACT_ROOM.saturating_mul(act_records(compiled)).saturating_add(ACT_ANSWER_ROOM)
+}
+
+/// Keeps of a compile's `errors` only the accounts of its acts, bound to `ACT_NOTE`: an error
+/// naming the function of one of its writes (or any function, for a command's occurrences),
+/// the latest first, one per act.
+fn keep_act_accounts(errors: &mut Vec<Diagnostic>, compiled: &Compilation) {
+    let of_an_act = |error: &Diagnostic| match &error.function {
+        Some(function) => compiled.occurrences.is_some() || compiled.effects.iter().any(|e| &e.function == function),
+        None => false,
+    };
+    let mut left = act_records(compiled);
+    // Marked from the end, so the latest accounts are kept: `retain` visits in order.
+    let mut kept = vec![false; errors.len()];
+    for (index, error) in errors.iter().enumerate().rev() {
+        if left > 0 && of_an_act(error) {
+            kept[index] = true;
+            left -= 1;
+        }
+    }
+    let mut index = 0;
+    errors.retain(|_| {
+        index += 1;
+        kept[index - 1]
+    });
+    for error in errors.iter_mut() {
+        error.bound(graffiticode_l0000::memory::ACT_NOTE);
+    }
 }
 
 /// The records of a compile's acts: its writes' effects and its command's occurrences.
@@ -1368,6 +1389,96 @@ mod tests {
         assert_eq!(errors[1]["code"], "authorization-denied:not-granted");
         assert_eq!(pool.overdrafts(), 0, "made beyond its reserved room");
         assert!(budget.leased() <= read + reserved);
+    }
+
+    /// Counts what this thread allocates (a test's own runtime runs on its thread), to see that
+    /// keeping an act's account copies nothing.
+    struct Counting;
+
+    thread_local! {
+        static NOW: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        static PEAK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn grew(bytes: usize) {
+        let _ = NOW.try_with(|now| {
+            now.set(now.get() + bytes);
+            let _ = PEAK.try_with(|peak| peak.set(peak.get().max(now.get())));
+        });
+    }
+
+    fn shrank(bytes: usize) {
+        let _ = NOW.try_with(|now| now.set(now.get().saturating_sub(bytes)));
+    }
+
+    unsafe impl std::alloc::GlobalAlloc for Counting {
+        unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+            grew(layout.size());
+            unsafe { std::alloc::System.alloc(layout) }
+        }
+        unsafe fn dealloc(&self, at: *mut u8, layout: std::alloc::Layout) {
+            shrank(layout.size());
+            unsafe { std::alloc::System.dealloc(at, layout) }
+        }
+        unsafe fn realloc(&self, at: *mut u8, layout: std::alloc::Layout, size: usize) -> *mut u8 {
+            // Both may exist while one is copied to the other.
+            grew(size);
+            shrank(layout.size());
+            unsafe { std::alloc::System.realloc(at, layout, size) }
+        }
+    }
+
+    #[global_allocator]
+    static ALLOCATOR: Counting = Counting;
+
+    /// Keeping an act's account copies nothing: it is bound where it is (each cut text is
+    /// reallocated smaller, at most `ACT_NOTE` in all), and what else there was is dropped.
+    /// (From the review of c98fe721: it was cloned whole, then bound.)
+    #[test]
+    fn an_acts_account_is_kept_without_a_copy() {
+        let compiled = wrote(graffiticode_l0000::Value::Null);
+        let mut errors = vec![
+            Diagnostic::new("u".repeat(9_000)).with_code("source-check"),
+            Diagnostic {
+                function: Some("save-it".into()),
+                stage: Some("s".repeat(9_500)),
+                ..Diagnostic::new("m".repeat(9_500)).with_code("write-partial")
+            },
+        ];
+        let base = NOW.with(std::cell::Cell::get);
+        PEAK.with(|peak| peak.set(base));
+        keep_act_accounts(&mut errors, &compiled);
+        let peak = PEAK.with(std::cell::Cell::get) - base;
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].code.as_deref(), Some("write-partial"));
+        assert!(peak <= graffiticode_l0000::memory::ACT_NOTE + 1024, "{peak} bytes allocated beside it");
+    }
+
+    /// An unrelated error doesn't take the place of the write's account: the account is the
+    /// one that names the write's function. (From the review of c98fe721.)
+    #[tokio::test]
+    async fn a_writes_account_outlasts_an_earlier_unrelated_error() {
+        let pool = Pool::waiting(1 << 20, Duration::from_millis(50));
+        let mut compiled = wrote(graffiticode_l0000::Value::Null);
+        let unrelated = Diagnostic::new("An unrelated check failed.").with_code("source-check");
+        let account = Diagnostic {
+            function: Some("save-it".into()),
+            ..Diagnostic::new("The write could not finish.").with_code("write-partial")
+        };
+        compiled.result = Err(vec![unrelated, account]);
+        let read = 4096;
+        let budget = Budget::new(&pool);
+        assert_eq!(budget.grow(read + act_room(&compiled)), Grant::Granted);
+        let others = Budget::new(&pool);
+        assert_eq!(others.grow(pool.free()), Grant::Granted);
+        let response = envelope_response(&state(&pool), compiled, false, Some(&budget), read).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let answer: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(answer["effects"][0]["fn"], "save-it");
+        assert_eq!(pool.overdrafts(), 0);
+        assert_eq!(answer["errors"].as_array().unwrap().len(), 2, "{answer}");
+        assert_eq!(answer["errors"][1]["code"], "write-partial", "{answer}");
     }
 
     /// A writer turned away by an older waiting request still answers its write from the room

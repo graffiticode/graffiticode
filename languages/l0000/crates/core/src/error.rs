@@ -178,13 +178,14 @@ pub fn excerpt(text: &str) -> &str {
     &text[..text.floor_char_boundary(MAX_MESSAGE)]
 }
 
-/// Cuts `text` to `most` bytes, and says so.
+/// Cuts `text` to `most` bytes, and says so, in place: nothing is allocated beside it, and what
+/// it no longer needs is given back.
 fn cut(text: &mut String, most: usize) {
     if text.len() > most {
-        let mut kept = String::with_capacity(most + '…'.len_utf8());
-        kept.push_str(&text[..text.floor_char_boundary(most)]);
-        kept.push('…');
-        *text = kept;
+        // It ends in '…', within its old length, so it needn't grow.
+        text.truncate(text.floor_char_boundary(most.saturating_sub('…'.len_utf8())));
+        text.push('…');
+        text.shrink_to_fit();
     }
 }
 
