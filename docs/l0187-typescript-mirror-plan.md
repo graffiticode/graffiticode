@@ -77,6 +77,15 @@ The Rust compile is staged, and each stage stops the compile with its own catego
 | M: sizing (measurement, coverage) | `size::size` | `content-limit` | `invalid-missing-glyph`, `invalid-rtl-text` |
 | L: layout, routing, repair, validation | `position` | `layout` | none; Rust only (Option A) |
 
+**Both Rust stages share the source-diagnostic hook.** Some `source` errors are not raised by
+evaluation but added after parsing by the production dialect's `Dialect::check`
+(`explain_removed_words`, `explain_missing_terminator`, `early_close`: `removed-geometry`,
+`removed-word`, `unterminated-description`, the early-`{}` hint). `SemanticStage` today inherits the
+default no-op `check`, so `semantic(code)` would miss them. Phase 2 makes `SemanticStage::check`
+(and the new stage below) call the same function `L0187::check` calls, so every stage reports the
+production source diagnostics, and adds a Rust test that `semantic(code)`'s errors equal
+`expected.json`'s for every program that stops in stage S.
+
 A new Rust test entry point, `measured(code)`, compiles through stage M and returns the semantic
 board with every mark's sizes and lines, or the first failing stage's errors. It is the Rust half of
 the stage-R and stage-M comparisons, as `semantic(code)` is for stage S. Each case in the fixtures
@@ -143,8 +152,9 @@ follow-up; this plan does not depend on it.)
 - Write from `docs/l0187-language-design.md`, `spec/spec.md`, the `FIGJAM_V1`/`V2` constants and
   their calibration evidence, and `expected.json`. Do not port Rust modules; the implementer
   (human or agent) works from those documents. A reviewer checks for line-by-line correspondence.
-- **Shared declaratively:** the profile's constants (one JSON file generated from `profile.rs`,
-  `generated/profile.json`, as `generated/lexicon.json` already is), the font file, the test
+- **Shared declaratively:** the profile's constants (one JSON file printed from `profile.rs` by a
+  test-path example into `crates/core/tests/conformance/profile.json`, outside `generated/` and the
+  release's `emit --check`), the font file, the test
   programs and `cases.json`/`doc-cases.json` ASTs, `generated/schema.json`.
 - **Not shared:** vocabulary tables (TypeScript gets its own `vocab.ts`, checked against
   `spec/spec.md` like `tests/vocabulary.rs`), and all evaluation, measurement and validation code.
@@ -163,10 +173,15 @@ unchanged throughout.
 1. **Package, vocabulary, and the test-only install.** `packages/core` (`@graffiticode/l0187`) as
    its own npm project on `@graffiticode/l0000` 0.8.0 and the parser 1.11.2; `vocab.ts` and the
    lexicon, checked against `spec/spec.md`'s tables and against `generated/lexicon.json` (equal).
-   `generate.mjs`, `rust:fixtures`, `test:mirror`, `test:differential`; `generated/profile.json`
-   emitted by `emit`. The workflow's `test:mirror` step and the script's separate-install support.
-   Fixtures: none yet.
-2. **Stage S, evaluation.** Value checks, property chains, members, containers, layout rules,
+   `generate.mjs`, `rust:fixtures`, `test:mirror`, `test:differential`. The workflow's
+   `test:mirror` step and the script's separate-install support. Fixtures: none yet.
+   **The profile constants the mirror shares** are written by a test-path tool, not by `emit`: the
+   release image runs `emit --check`, and a mirror fixture must never be able to fail a release.
+   A Rust example (`cargo run --example profile`) prints `FIGJAM_V1`/`V2` as JSON, and
+   `rust:fixtures` writes it to `crates/core/tests/conformance/profile.json` with the other mirror
+   fixtures, so the differential test is what checks it is current. `generated/` and `emit` are
+   unchanged.
+2. **Stage S, evaluation.** `SemanticStage` gets the production `check` hook (above). Value checks, property chains, members, containers, layout rules,
    removed-word hints, PROG's shape rules. Fixture: `cases.json` with errors for the invalid
    programs that stop in evaluation.
 3. **Stage S, the semantic board.** Ids, membership, endpoints, `before` legality, strict cycles,
