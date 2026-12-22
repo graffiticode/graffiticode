@@ -41,7 +41,7 @@ fn written(result: &Result<Value, Vec<Diagnostic>>) -> Result<Option<String>, St
 #[tokio::test]
 async fn every_case_interprets_exactly_as_it_compiles() {
     let cases: Vec<Case> = serde_json::from_str(include_str!("conformance/cases.json")).unwrap();
-    assert_eq!(cases.len(), 3606, "review corpus additions or removals");
+    assert_eq!(cases.len(), 3608, "review corpus additions or removals");
     let inputs = [json!({}), json!({"unrelated": 1}), json!({"data": {"unrelated": 2}, "errors": []})];
     let (mut values, mut plans, mut failures) = (0, 0, Vec::new());
     for case in &cases {
