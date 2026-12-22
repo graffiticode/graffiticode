@@ -12,10 +12,18 @@ The language contract is `docs/l0187-language-design.md` (repo root); the implem
 is tracked in phases (skeleton → evaluation → measurement → layout → routing/validation → view
 and docs → plugin → deploy → ecosystem).
 
-L0187 is the **first language whose backend is Rust only**. There is no `packages/core` or
-`packages/api` and no TypeScript oracle: `crates/core/src/vocab.rs` is the source of truth for
-every word, and everything else is derived from it. npm here holds only the frontend view
+L0187 is the **first language whose backend was written in Rust first**: production is Rust, and
+there is no `packages/api`. `crates/core/src/vocab.rs` is the source of truth for every word, and
+everything else in the Rust is derived from it. npm here holds the frontend view
 (`packages/view`) and dev tools (`tools/`).
+
+A **TypeScript mirror** is being built in `packages/core` (`@graffiticode/l0187`, never released),
+in phases (`docs/l0187-typescript-mirror-plan.md`, #647); so far phase 1: the vocabulary
+(`vocab.ts`, written from `spec/spec.md`, not from `vocab.rs`) and the lexicon, checked against the
+spec's tables and `generated/lexicon.json`. It is **its own npm project**, not a workspace, so the
+release image's `npm ci` never installs it: `npm run mirror:install` installs it. The shared profile
+constants are `crates/core/tests/conformance/profile.json`, printed by the test-path example
+`cargo run --example profile` (not by `emit`); `tests/profile.rs` checks it is current.
 
 ## Layout
 
@@ -162,6 +170,10 @@ validator's report. Resource limits (2000 objects, 4000 characters a text) are `
 npm ci                  # the parser, spec-md, the view's dependencies
 cargo test              # needs no Node and no network
 npm run test:view       # the view's tests (vitest)
+npm run mirror:install  # the TypeScript mirror's own install (packages/core)
+npm run test:mirror     # the mirror's suite
+npm run rust:fixtures   # rebuild the mirror and rewrite the shared fixtures (tests/conformance/)
+npm run test:differential   # scripts/lang-differential.sh l0187: fixtures from the mirror, then cargo test
 npm run rust:static     # build the /form bundle and assemble ./static
 npm run -w packages/view dev   # /dev.html: every fixture, compiled (cargo run --example fixtures)
 npm run rust:lint       # cargo clippy --all-targets -- -D warnings
@@ -188,7 +200,8 @@ server and runs `emit --check` in its Rust stage, then `parse-cases --check` and
 `assemble-static` in its Node stage, so stale generated files or parsed cases fail the build.
 Release from the repository root: `npm run deploy -- l0187` (with `CLOUDSDK_PYTHON` pointing at
 Python 3.10+; see `languages/l0000/CLAUDE.md`). The api reaches it through `BASE_URL_L0187`.
-`npm test` here runs the view's tests (the gate `upgrade-l0000-view-and-deploy` uses).
+`npm test` here runs the view's tests, the mirror's suite and the differential (the gate
+`upgrade-l0000-view-and-deploy` uses; it runs `mirror:install` first).
 
 ## The corpus gate
 

@@ -21,8 +21,13 @@
     "rust:static": "node tools/assemble-static.mjs",
     "test:view": "npm run -w packages/view test",
     "lint": "eslint .",
-    "test": "npm run test:view",
-    "check-corpus": "node tools/check-corpus.mjs"
+    "test": "npm run test:view && npm run test:mirror && npm run test:differential",
+    "check-corpus": "node tools/check-corpus.mjs",
+    "mirror:install": "npm ci --prefix packages/core",
+    "test:mirror": "npm --prefix packages/core test",
+    "typecheck:mirror": "npm --prefix packages/core run typecheck",
+    "rust:fixtures": "npm --prefix packages/core run build && node crates/core/tests/conformance/generate.mjs",
+    "test:differential": "../../scripts/lang-differential.sh l0187"
   },
   "devDependencies": {
     "@graffiticode/parser": "^1.11.2",
