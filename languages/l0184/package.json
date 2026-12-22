@@ -5,6 +5,7 @@
   "version": "0.0.0",
   "description": "L0184 \u2014 a Graffiticode dialect for charts (Apache ECharts)",
   "workspaces": [
+    "packages/core",
     "packages/view"
   ],
   "engines": {
@@ -13,11 +14,11 @@
   "packageManager": "npm@10.9.2",
   "scripts": {
     "build": "npm run -w packages/view build && npm run -w packages/view build:embed",
-    "test": "node --test tools/docs.test.mjs && npm run -w packages/view test",
+    "test": "npm run -w packages/core test && node --test tools/docs.test.mjs && npm run -w packages/view test && npm run test:differential",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
-    "typecheck": "npm run -w packages/view typecheck",
+    "typecheck": "npm run -w packages/core typecheck && npm run -w packages/view typecheck",
     "publish": "npm -w packages/view publish --access=public",
     "gcp:logs": "gcloud run services logs read l0184 --project graffiticode --region us-central1",
     "view:fixtures": "node tools/view-fixtures.mjs",
@@ -25,7 +26,9 @@
     "rust:build": "npm run rust:static && cargo build --release -p l0184r-server",
     "rust:dev": "AUTH_URL=\"http://127.0.0.1:4100\" PORT=50184 cargo run -p l0184r-server",
     "rust:test": "cargo test",
-    "rust:lint": "cargo clippy --all-targets -- -D warnings"
+    "rust:lint": "cargo clippy --all-targets -- -D warnings",
+    "rust:fixtures": "npm run -w packages/core build && node crates/core/tests/conformance/generate.mjs",
+    "test:differential": "../../scripts/lang-differential.sh l0184"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
