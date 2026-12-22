@@ -31,8 +31,10 @@ use graffiticode_l0000::memory::{Grant, Lease, Memory, Short};
 use tokio::sync::Notify;
 use tokio::time::Instant;
 
-/// The share of the container's memory limit the pool takes, in hundredths.
-pub const POOL_SHARE: usize = 75;
+/// The share of the container's memory limit the pool takes, in hundredths. What it doesn't
+/// count reached 125 MiB beyond a 384 MiB pool under heavy load on Linux (one run in eight left
+/// 3 MiB of a 512 MiB container), so a third is left for it.
+pub const POOL_SHARE: usize = 65;
 /// The container's memory limit, when none can be read (Cloud Run's least that runs a language).
 const DEFAULT_LIMIT: usize = 512 * 1024 * 1024;
 /// The longest a request waits for memory, from when it came.

@@ -428,8 +428,8 @@ async fn ordinary_traffic_is_never_refused() {
         call(data_program(), json!({ "a": [1, 2, 3], "b": "text" })).await,
         call(range_program(100), json!({})).await,
     ]);
-    // Production's pool: 75% of 512 MiB.
-    let served = serve(384 * MIB).await;
+    // Production's pool: its share of 512 MiB.
+    let served = serve(512 * MIB / 100 * l0000r_server::pool::POOL_SHARE).await;
     let base = mark();
     let mut clients = Vec::new();
     for i in 0..80 {
