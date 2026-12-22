@@ -564,7 +564,12 @@ node scripts/revisions.js retire l0176 --release <id>                 # report; 
 node scripts/revisions.js retire l0176 --release <id> --confirm-unrecoverable
 node scripts/revisions.js retire l0176 --release <id> --resume        # after an interruption
 node scripts/revisions.js retire l0176 --release <id> --cancel        # back to approved
+node scripts/revisions.js retire l0176 --release <id> --service-deleted [--confirm-unrecoverable]
 ```
+
+`--service-deleted` is for a revision whose service has been deleted (plan A7: a retired
+TypeScript service's last, serving revision). The tool checks that Cloud Run reports the service as
+not found, so a failed describe can't skip the serving check; there is no tag left to remove.
 
 It refuses a revision that's still serving. It works in this order:
 

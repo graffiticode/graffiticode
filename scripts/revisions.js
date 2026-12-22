@@ -6,6 +6,7 @@
 //   node scripts/revisions.js retire <service> --release <release-id> [--confirm-unrecoverable]
 //   node scripts/revisions.js retire <service> --release <release-id> --resume
 //   node scripts/revisions.js retire <service> --release <release-id> --cancel
+//   node scripts/revisions.js retire <service> --release <release-id> --service-deleted [--confirm-unrecoverable]
 //
 // Releases of a pinnable service (deploy.json `pinnable`) are recorded as
 // approved by the deploy CLI; admitted plans pin them, and their tags are kept.
@@ -19,6 +20,11 @@
 //      proofs issued before then, and removes its tag.
 // An interrupted retire leaves `retiring` (release-check flags it): --resume
 // continues, --cancel restores `approved`.
+//
+// --service-deleted retires a revision of a service that has been deleted (plan
+// A7: a retired TypeScript service's last, serving revision). It first checks
+// that Cloud Run reports the service as not found, so a failed describe can't
+// skip the serving check; there is then no tag to remove.
 //
 // Uses application-default credentials (the operator) for Firestore, and
 // gcloud for the tag. The logic lives in @graffiticode/policy/revisions.
@@ -35,14 +41,15 @@ const ROOT = new URL("..", import.meta.url).pathname;
 export const parse = argv => {
   const [command, service, ...rest] = argv;
   if (!["status", "retire"].includes(command) || !service || service.startsWith("--")) {
-    throw new Error("usage: revisions.js status <service> | retire <service> --release <id> [--confirm-unrecoverable | --resume | --cancel]");
+    throw new Error("usage: revisions.js status <service> | retire <service> --release <id> [--confirm-unrecoverable | --resume | --cancel] [--service-deleted]");
   }
-  const opts = { command, service, release: null, confirmUnrecoverable: false, resume: false, cancel: false };
+  const opts = { command, service, release: null, confirmUnrecoverable: false, resume: false, cancel: false, serviceDeleted: false };
   for (let i = 0; i < rest.length; i++) {
     const key = rest[i];
     if (key === "--confirm-unrecoverable") opts.confirmUnrecoverable = true;
     else if (key === "--resume") opts.resume = true;
     else if (key === "--cancel") opts.cancel = true;
+    else if (key === "--service-deleted") opts.serviceDeleted = true;
     else if (key === "--release" && rest[i + 1] && /^[a-z0-9-]+$/.test(rest[i + 1])) opts.release = rest[++i];
     else throw new Error(`unknown or incomplete option ${key}`);
   }
@@ -60,6 +67,19 @@ const operator = () => {
     return execFileSync("gcloud", ["config", "get-value", "account"], { encoding: "utf8" }).trim() || "unknown";
   } catch {
     return "unknown";
+  }
+};
+
+// Whether Cloud Run has the service: true, false when it reports it not found, and
+// an error for anything else (credentials, network), so only a real NOT_FOUND counts.
+export const serviceExists = (describe) => {
+  try {
+    describe();
+    return true;
+  } catch (err) {
+    const text = `${err.stderr ?? ""}${err.message ?? ""}`;
+    if (/Cannot find service|could not be found|NOT_FOUND/i.test(text)) return false;
+    throw err;
   }
 };
 
@@ -83,7 +103,11 @@ const main = async () => {
   const receipt = await readReceipt(ROOT, opts.release);
   if (receipt.service !== opts.service || !receipt.revision) throw new Error(`release ${opts.release} is not a ${opts.service} revision`);
   const record = (await revisionRef(revisionsDb, lang, receipt.revision).get()).data();
-  if (!opts.cancel && record?.status === "approved") {
+  const describe = () => execFileSync("gcloud", ["run", "services", "describe", opts.service, `--project=${config.project}`, `--region=${config.region}`, "--format=json"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  if (opts.serviceDeleted) {
+    if (serviceExists(describe)) throw new Error(`--service-deleted: ${opts.service} still exists; retire its revisions without the flag`);
+    log(`${opts.service} is deleted: no revision serves, and there is no tag to remove.`);
+  } else if (!opts.cancel && record?.status === "approved") {
     const service = JSON.parse(execFileSync("gcloud", ["run", "services", "describe", opts.service, `--project=${config.project}`, `--region=${config.region}`, "--format=json"], { encoding: "utf8" }));
     if (Object.prototype.hasOwnProperty.call(Object.fromEntries((service.status?.traffic ?? []).filter(t => t.percent).map(t => [t.revisionName, t.percent])), receipt.revision)) {
       throw new Error(`${receipt.revision} is serving traffic; promote another revision before retiring it`);
@@ -93,6 +117,7 @@ const main = async () => {
   const brokerDb = getFirestore(app, "broker");
   const apiDb = getFirestore(app);
   const removeTag = async tag => {
+    if (opts.serviceDeleted) return log(`Tag ${tag} went with the deleted service.`);
     execFileSync("gcloud", ["run", "services", "update-traffic", opts.service, `--remove-tags=${tag}`, `--project=${config.project}`, `--region=${config.region}`, "--quiet"], { stdio: "inherit" });
   };
   const result = await retireRevision(
