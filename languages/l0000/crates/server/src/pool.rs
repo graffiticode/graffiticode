@@ -331,13 +331,14 @@ impl Lease for Budget {
         if self.leased().saturating_add(bytes) > self.pool.size {
             return Grant::Never;
         }
-        if self.turned_away() {
-            return Grant::Busy;
-        }
+        // What it already holds in reserve is its own, turned away or not.
         let reserve = self.reserve.load(Relaxed);
         if reserve >= bytes {
             self.reserve.store(reserve - bytes, Relaxed);
             return Grant::Granted;
+        }
+        if self.turned_away() {
+            return Grant::Busy;
         }
         let more = bytes - reserve;
         let mut state = self.pool.state();

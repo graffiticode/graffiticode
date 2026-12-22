@@ -143,8 +143,14 @@ impl Compiler {
         // Compiled output goes in `data` and compile errors in `errors`, which is always
         // present; consumers branch on whether it is empty.
         let mut envelope = match &compiled.result {
+            // Built in place: `json!` would copy the data it was given.
             Ok(value) => match value.to_json() {
-                Some(data) => json!({ "data": data, "errors": [] }),
+                Some(data) => {
+                    let mut fields = serde_json::Map::new();
+                    fields.insert("data".to_owned(), data);
+                    fields.insert("errors".to_owned(), json!([]));
+                    Json::Object(fields)
+                }
                 None => json!({ "errors": [] }),
             },
             Err(errors) => json!({ "data": null, "errors": errors }),

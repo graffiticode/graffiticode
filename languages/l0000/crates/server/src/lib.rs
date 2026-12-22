@@ -435,6 +435,15 @@ async fn compile(
                 envelope["revision"] = json!(state.revision);
                 envelope
             };
+            // Its errors were made before they could be leased: they are counted now.
+            match hold(budget.as_ref(), read.saturating_add(errors_weight(&model))).await {
+                Ok(()) => {}
+                Err(Short::Busy) => return busy("holding its model's errors"),
+                Err(Short::TooLarge) => {
+                    let instead = revised(json!({ "model": null, "errors": [too_large_output()] }));
+                    return json_answer(graffiticode_l0000::json_text(&instead));
+                }
+            }
             // Its digest's text and its JSON's copy of the payload.
             let size = match &model {
                 Ok(model) => {
@@ -607,12 +616,12 @@ async fn envelope_response(
 ) -> Response {
     let acted = acted(&compiled);
     let reserved = if acted { act_room(&compiled) } else { 0 };
-    if let Some(budget) = budget {
-        // The evaluation is over: what it held is freed, but for the value it made, and the
-        // room reserved for reporting its acts.
-        let value = compiled.result.as_ref().ok().and_then(graffiticode_l0000::Value::weight);
-        budget.settle(read.saturating_add(value.unwrap_or(0)).saturating_add(reserved));
-    }
+    // The evaluation is over: what it held is freed, but for the value it made, its errors
+    // (made before they could be leased, so counted now), and the room reserved for reporting
+    // its acts.
+    let value = compiled.result.as_ref().ok().and_then(graffiticode_l0000::Value::weight).unwrap_or(0);
+    let keep = [read, value, errors_weight(&compiled.result), reserved].into_iter().fold(0, usize::saturating_add);
+    let held = hold(budget, keep).await;
     // Under an admitted plan the gateway checks the revision that answered against the one
     // the plan pins.
     let revised = |mut envelope: Value| {
@@ -624,7 +633,11 @@ async fn envelope_response(
     let data = compiled.result.as_ref().ok().and_then(graffiticode_l0000::Value::json_size).unwrap_or(0);
     let size = data.saturating_add(envelope_parts(&compiled));
     // The data, errors, cache class and effects (the kernel's `Compiler::envelope`).
-    let short = match answer(budget, size, || revised(state.compiler.envelope(&compiled))).await {
+    let made = match held {
+        Ok(()) => answer(budget, size, || revised(state.compiler.envelope(&compiled))).await,
+        Err(short) => Err(short),
+    };
+    let short = match made {
         Ok(text) => return json_answer(text),
         Err(short) => short,
     };
@@ -654,6 +667,22 @@ async fn envelope_response(
             json_answer(graffiticode_l0000::json_text(&make()))
         }
         Err(_) => busy("answering"),
+    }
+}
+
+/// What a compile's errors take, if it failed: they were made before they could be leased.
+fn errors_weight<T>(result: &Result<T, Vec<Diagnostic>>) -> usize {
+    result.as_ref().err().map_or(0, |errors| weigh_each(errors))
+}
+
+/// The request holds `keep` bytes: what it leased beyond them goes back, and what it holds and
+/// hadn't leased (a compile's errors) is leased now, waiting for the pool if need be.
+async fn hold(budget: Option<&Arc<Budget>>, keep: usize) -> Result<(), Short> {
+    let Some(budget) = budget else { return Ok(()) };
+    budget.settle(keep);
+    match keep.checked_sub(budget.leased()) {
+        Some(more) if more > 0 => budget.take(more).await,
+        _ => Ok(()),
     }
 }
 
@@ -785,9 +814,19 @@ async fn preflight(State(state): State<AppState>, headers: HeaderMap, request: R
         }
         // `config` is what a compile runs with; a caller's `options` never reach the compiler,
         // so they are not hashed, and preflight and compile agree on the options digest.
+        let read = budget.as_ref().map_or(0, |budget| budget.leased());
         let manifest = state.compiler.preflight(code, stage, &body["config"]);
-        // Its parts were made with the program, whose room counts them (CODE); its answer is
-        // leased as any other.
+        // Its parts were made with the program, whose room counts them (CODE), but for its
+        // errors, made before they could be leased and counted now; its answer is leased as
+        // any other.
+        match hold(budget.as_ref(), read.saturating_add(errors_weight(&manifest))).await {
+            Ok(()) => {}
+            Err(Short::Busy) => return busy("holding its preflight's errors"),
+            Err(Short::TooLarge) => {
+                let message = "the program's errors are too large to send".to_owned();
+                break 'answer refused(StatusCode::PAYLOAD_TOO_LARGE, TOO_LARGE_REASON, message);
+            }
+        }
         let size = match &manifest {
             Ok(manifest) => weigh_each(std::slice::from_ref(manifest)),
             Err(errors) => weigh_each(errors),
@@ -797,7 +836,10 @@ async fn preflight(State(state): State<AppState>, headers: HeaderMap, request: R
                 Ok(manifest) => json!({ "manifest": manifest }),
                 Err(errors) => json!({ "errors": errors }),
             };
-            json!({ "status": "success", "data": data })
+            // Moved in, not copied, as `json!` would.
+            let mut envelope = json!({ "status": "success" });
+            envelope["data"] = data;
+            envelope
         };
         match answer(budget.as_ref(), size, make).await {
             Ok(text) => {
@@ -1236,5 +1278,31 @@ mod tests {
             assert_eq!(pool.overdrafts(), 0, "made beyond its reserved room");
             assert!(budget.leased() <= read + reserved);
         }
+    }
+
+    /// A writer turned away by an older waiting request still answers its write from the room
+    /// it reserved: the reserve is its own. (From the review of dc618b0f.)
+    #[tokio::test]
+    async fn a_writer_turned_away_still_answers_from_its_reserved_room() {
+        let pool = Pool::waiting(1024 * 1024, Duration::from_secs(2));
+        let older = Budget::new(&pool);
+        let writer = Budget::new(&pool);
+        let c = wrote(graffiticode_l0000::Value::from("x".repeat(16 * 1024)));
+        let read = 4096;
+        let reserved = act_room(&c);
+        assert_eq!(writer.grow(read + reserved + c.result.as_ref().unwrap().weight().unwrap()), Grant::Granted);
+        assert_eq!(older.grow(pool.free()), Grant::Granted);
+        let older_waits = tokio::spawn(async move { older.acquire(32768).await });
+        while pool.waiting_requests() == 0 {
+            tokio::task::yield_now().await;
+        }
+        let response = envelope_response(&state(&pool), c, false, Some(&writer), read).await;
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let answer: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(answer["effects"][0]["status"], "succeeded");
+        assert!(writer.turned_away());
+        drop(writer);
+        assert_eq!(older_waits.await.unwrap(), Ok(()));
+        assert_eq!(pool.overdrafts(), 0);
     }
 }

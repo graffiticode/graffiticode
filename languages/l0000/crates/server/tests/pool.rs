@@ -782,3 +782,68 @@ async fn a_preflights_answer_is_leased() {
         settled(&served.pool).await;
     }
 }
+
+/// A thousand errors of 10,000 bytes, through each route that answers them: the server's peak
+/// stays within the pool. The errors are made before they can be leased, and counted as soon
+/// as the compile returns. (From the review of dc618b0f, which measured 19.7, 29.3 and 29.7
+/// MiB here.)
+#[tokio::test]
+async fn many_errors_stay_within_the_pool_on_every_route() {
+    use axum::http::Request;
+    use tower::ServiceExt;
+    let _one = SCENARIO.lock().await;
+    let mut worst = 0;
+    for (path, model) in [("/compile", true), ("/compile", false), ("/preflight", false)] {
+        for size in [16 * MIB, 22 * MIB] {
+            let pool = Pool::new(size);
+            let state = AppState {
+                compiler: Compiler::new(Noisy).with_revision(revision()),
+                verifier: Arc::new(Nobody),
+                gateways: Arc::new(Gateway),
+                system_preview_direct: false,
+                revision: None,
+                request_room: l0000r_server::REQUEST_ROOM,
+                pool: pool.clone(),
+                lexicon: "{}".into(),
+            };
+            let dir = tempfile::tempdir().unwrap();
+            let server = app(state, dir.path());
+            let mut payload = json!({"code":data_program(),"data":{},"lang":"9999","stage":"s0","config":{}});
+            if model {
+                payload["form"] = json!("model");
+            }
+            let req = Request::builder()
+                .method("POST")
+                .uri(path)
+                .header("Content-Type", "application/json")
+                .body(axum::body::Body::from(payload.to_string()))
+                .unwrap();
+            let base = mark();
+            let res = server.oneshot(req).await.unwrap();
+            let peak = peak_since(base);
+            eprintln!("{path} (model: {model}): {}, peak {} in a pool of {}", res.status(), mib(peak), mib(size));
+            worst = worst.max(peak.saturating_sub(size));
+        }
+    }
+    assert_eq!(worst, 0, "a peak past its pool by {}", mib(worst));
+}
+
+/// An answer's data is put in its envelope, not copied there: in a pool with room for its JSON
+/// but not its text, making the envelope costs no more than what was read and evaluated, as in
+/// a pool too small to make it at all. (A copy would add the data's size, 8 MiB here.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answers_data_is_not_copied_into_its_envelope() {
+    let _one = SCENARIO.lock().await;
+    let big = call(data_program(), json!(vec!["x".repeat(256 * 1024); 32])).await;
+    let mut peaks = Vec::new();
+    // 40 MiB: refused before its envelope is made; 44 MiB: made, then too large to write.
+    for size in [40, 44] {
+        let served = serve(size * MIB).await;
+        let base = mark();
+        assert_eq!(exchange(served.address, &big).await, Outcome::Other(200), "the too-large answer");
+        peaks.push(peak_since(base));
+        settled(&served.pool).await;
+    }
+    eprintln!("data not copied: peak {} without its envelope, {} with it", mib(peaks[0]), mib(peaks[1]));
+    assert!(peaks[1] < peaks[0] + MIB, "making the envelope took {} more", mib(peaks[1] - peaks[0]));
+}
