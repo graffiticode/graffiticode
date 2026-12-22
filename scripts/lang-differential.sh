@@ -62,7 +62,7 @@ FAIL=0
 printf '%-7s %-9s %-6s %s\n' lang fixtures rust changed
 for L in "${LANGS[@]}"; do
   D="languages/$L"
-  WORK="$(mktemp -d -t "differential-$L")"
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/differential-$L.XXXXXX")" || { echo "mktemp failed" >&2; exit 2; }
   LOG="$WORK/log"
   # Back up the language's source files (tracked and untracked, not ignored).
   git ls-files -co --exclude-standard -- "$D" >"$WORK/before"
