@@ -24,6 +24,7 @@
     "build": "tsc -p tsconfig.json && vite build",
     "build:embed": "vite build --config vite.embed.config.ts",
     "preview": "vite preview --config vite.embed.config.ts",
+    "test": "vitest run",
     "lint": "eslint src embed"
   },
   "peerDependencies": {

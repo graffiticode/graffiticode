@@ -10,5 +10,6 @@
     "noImplicitAny": false,
     "strictNullChecks": false
   },
-  "include": ["src", "embed"]
+  "include": ["src", "embed"],
+  "exclude": ["src/**/*.test.ts", "dist", "node_modules"]
 }
