@@ -739,28 +739,32 @@ fn act_room(compiled: &Compilation) -> usize {
     ACT_ROOM.saturating_mul(act_records(compiled)).saturating_add(ACT_ANSWER_ROOM)
 }
 
-/// Keeps of a compile's `errors` only the accounts of its acts, bound to `ACT_NOTE`: an error
-/// naming the function of one of its writes (or any function, for a command's occurrences),
-/// the latest first, one per act.
+/// Keeps of a compile's `errors` only the accounts of its acts, bound to `ACT_NOTE`, one per
+/// act: for each write, the latest error naming its function not already kept for another;
+/// then, for each of a command's occurrences, the latest left that names any function. What
+/// the list held beyond them is given back.
 fn keep_act_accounts(errors: &mut Vec<Diagnostic>, compiled: &Compilation) {
-    let of_an_act = |error: &Diagnostic| match &error.function {
-        Some(function) => compiled.occurrences.is_some() || compiled.effects.iter().any(|e| &e.function == function),
-        None => false,
-    };
-    let mut left = act_records(compiled);
-    // Marked from the end, so the latest accounts are kept: `retain` visits in order.
     let mut kept = vec![false; errors.len()];
-    for (index, error) in errors.iter().enumerate().rev() {
-        if left > 0 && of_an_act(error) {
+    let mut take = |matches: &dyn Fn(&Diagnostic) -> bool| {
+        if let Some(index) = (0..errors.len()).rev().find(|&index| !kept[index] && matches(&errors[index])) {
             kept[index] = true;
-            left -= 1;
         }
+    };
+    for effect in &compiled.effects {
+        take(&|error| error.function.as_deref() == Some(effect.function.as_str()));
+    }
+    let occurrences: usize = compiled.occurrences.as_ref().map_or(0, |o| o.values().map(Vec::len).sum());
+    for _ in 0..occurrences {
+        take(&|error| error.function.is_some());
     }
     let mut index = 0;
     errors.retain(|_| {
         index += 1;
         kept[index - 1]
     });
+    // The room the dropped ones took goes back, with one slot for the error put before them.
+    errors.shrink_to_fit();
+    errors.reserve_exact(1);
     for error in errors.iter_mut() {
         error.bound(graffiticode_l0000::memory::ACT_NOTE);
     }
@@ -1430,6 +1434,40 @@ mod tests {
 
     #[global_allocator]
     static ALLOCATOR: Counting = Counting;
+
+    /// Each write gets its own account: a function's later errors don't take another write's
+    /// place. (From the review of b6ae3b3a.)
+    #[test]
+    fn a_functions_later_errors_dont_take_another_writes_place() {
+        let mut compiled = wrote(graffiticode_l0000::Value::Null);
+        let mut second = compiled.effects[0].clone();
+        second.function = "publish-it".into();
+        compiled.effects.push(second);
+        let note = |function: &str, code: &str| Diagnostic {
+            function: Some(function.into()),
+            ..Diagnostic::new("The write did not finish.").with_code(code)
+        };
+        let mut errors = vec![
+            note("publish-it", "publish-partial"),
+            note("save-it", "save-earlier"),
+            note("save-it", "save-latest"),
+        ];
+        keep_act_accounts(&mut errors, &compiled);
+        let codes: Vec<_> = errors.iter().filter_map(|error| error.code.as_deref()).collect();
+        assert_eq!(codes, ["publish-partial", "save-latest"]);
+    }
+
+    /// What the list held for the errors that weren't kept is given back before the answer's
+    /// lease is settled. (From the review of b6ae3b3a: 2,000 errors kept 500 KiB.)
+    #[test]
+    fn the_room_of_errors_not_kept_is_given_back() {
+        let compiled = wrote(graffiticode_l0000::Value::Null);
+        let mut errors = vec![Diagnostic::new("Source error."); 2_000];
+        errors[1_999].function = Some("save-it".into());
+        keep_act_accounts(&mut errors, &compiled);
+        let slots = errors.capacity() * size_of::<Diagnostic>();
+        assert!(slots <= act_room(&compiled), "{slots} bytes kept against {}", act_room(&compiled));
+    }
 
     /// Keeping an act's account copies nothing: it is bound where it is (each cut text is
     /// reallocated smaller, at most `ACT_NOTE` in all), and what else there was is dropped.
