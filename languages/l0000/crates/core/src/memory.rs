@@ -15,6 +15,13 @@ use std::sync::Arc;
 /// What a lease asks of the pool at least, so that a request asks it seldom.
 pub const STEP: usize = 256 * 1024;
 
+/// What a compile reserves, before it first acts, for the answer that reports what it did when
+/// its data can't be sent: the envelope, its error and its text.
+pub const ACT_ANSWER_ROOM: usize = 96 * 1024;
+/// What it reserves besides for each record of an act in that answer (a write's effect, a
+/// command's occurrence id), its JSON and its text, before the act.
+pub const ACT_ROOM: usize = 16 * 1024;
+
 /// The answer to a request for more memory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Grant {

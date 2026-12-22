@@ -362,6 +362,8 @@ pub struct ExecContext {
     occurrences: HashMap<String, u64>,
     grant: Option<Grant>,
     effects: Vec<ProtectedEffect>,
+    /// What it has reserved for the answer that reports its acts ([`crate::memory::ACT_ROOM`]).
+    act_room: usize,
     /// The compiler's policy client, for a system session. Admission has its own copy.
     policy: Option<Arc<dyn PolicyClient>>,
     /// The outcome of this compile's one attempt at a system session.
@@ -399,6 +401,7 @@ impl ExecContext {
             occurrences: HashMap::new(),
             grant: None,
             effects: Vec::new(),
+            act_room: 0,
             policy: None,
             system_session: None,
             state: HashMap::new(),
@@ -862,6 +865,10 @@ impl ExecContext {
         let policy = grant.policy.clone().ok_or(ProtectedCallError::NoClient)?;
         let is_write = grant.writes.contains(&call.function);
         let session = grant.session_token.clone();
+        // The answer that reports what it did is reserved before anything is done, so it can
+        // always be sent: a write's effect, a command's occurrence. Without the memory, nothing
+        // is done.
+        self.reserve_act_room(usize::from(is_write) + usize::from(self.command.is_some()))?;
         // A command performs only its model's intents, and binds each occurrence under its
         // session before a token is minted for it (B5 §4).
         let bound = match (&self.command, &session) {
@@ -907,6 +914,30 @@ impl ExecContext {
             });
         }
         outcome
+    }
+
+    /// Reserves room in the request's memory for `records` more acts in the answer, and for
+    /// the answer itself before the first.
+    fn reserve_act_room(&mut self, records: usize) -> Result<(), ProtectedCallError> {
+        use crate::memory::{ACT_ANSWER_ROOM, ACT_ROOM, Grant};
+        if records == 0 {
+            return Ok(());
+        }
+        let first = if self.act_room == 0 { ACT_ANSWER_ROOM } else { 0 };
+        let room = records * ACT_ROOM + first;
+        match self.identity.memory.grow(room) {
+            Grant::Granted => {
+                self.act_room += room;
+                Ok(())
+            }
+            Grant::Busy => {
+                self.identity.memory.refuse();
+                Err(ProtectedCallError::Unavailable("The language server is busy.".to_owned()))
+            }
+            Grant::Never => {
+                Err(ProtectedCallError::Unavailable("The program takes too much memory to act.".to_owned()))
+            }
+        }
     }
 
     /// Every protected write this compile has made, in order, including one that failed after

@@ -45,6 +45,8 @@ pub struct Pool {
     state: Mutex<State>,
     /// Told whenever memory is given back or a waiting request is turned away.
     changed: Notify,
+    /// Answers made beyond their reservation ([`Budget::overdraw`]).
+    overdrafts: AtomicUsize,
 }
 
 struct State {
@@ -75,6 +77,7 @@ impl Pool {
             tickets: AtomicU64::new(0),
             state: Mutex::new(State { free: size, waiting: BTreeMap::new() }),
             changed: Notify::new(),
+            overdrafts: AtomicUsize::new(0),
         })
     }
 
@@ -97,6 +100,11 @@ impl Pool {
     /// What no request holds.
     pub fn free(&self) -> usize {
         self.state().free
+    }
+
+    /// How many answers were made beyond the memory reserved for them.
+    pub fn overdrafts(&self) -> usize {
+        self.overdrafts.load(Relaxed)
     }
 
     /// How many requests wait for memory.
@@ -200,6 +208,17 @@ impl Budget {
             self.leased.store(keep, Relaxed);
             self.pool.give(leased - keep);
         }
+    }
+
+    /// Moves `bytes` of what it was granted into its reserve, for its next leases to draw on.
+    pub fn set_aside(&self, bytes: usize) {
+        let granted = self.leased();
+        self.reserve.fetch_add(bytes.min(granted), Relaxed);
+    }
+
+    /// An answer it had to make beyond what it reserved: counted, for the tests and the log.
+    pub fn overdraw(&self) {
+        self.pool.overdrafts.fetch_add(1, Relaxed);
     }
 
     /// Before the request is run again: what to acquire beyond the `held` bytes it still has;

@@ -580,6 +580,56 @@ mod replay {
         assert!(policy.minted.lock().unwrap().is_empty());
     }
 
+    /// A lease that grants up to `limit` bytes, says Busy past it, and remembers every ask.
+    struct Counted {
+        limit: usize,
+        asked: Mutex<Vec<usize>>,
+        refused: std::sync::atomic::AtomicBool,
+    }
+
+    impl Counted {
+        fn memory(limit: usize) -> (Arc<Counted>, graffiticode_l0000::memory::Memory) {
+            let lease = Arc::new(Counted { limit, asked: Mutex::new(Vec::new()), refused: Default::default() });
+            (lease.clone(), graffiticode_l0000::memory::Memory::pooled(lease))
+        }
+
+        fn total(&self) -> usize {
+            self.asked.lock().unwrap().iter().sum()
+        }
+    }
+
+    impl graffiticode_l0000::memory::Lease for Counted {
+        fn grow(&self, bytes: usize) -> graffiticode_l0000::memory::Grant {
+            if self.total() + bytes > self.limit {
+                return graffiticode_l0000::memory::Grant::Busy;
+            }
+            self.asked.lock().unwrap().push(bytes);
+            graffiticode_l0000::memory::Grant::Granted
+        }
+
+        fn refuse(&self) {
+            self.refused.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// A replay evaluates within the request's memory, as every evaluation does.
+    #[tokio::test]
+    async fn a_replay_leases_from_the_requests_memory() {
+        let (_, policy, model) = setup(SRC, true).await;
+        let compiler = materializing(&policy);
+        let (lease, memory) = Counted::memory(usize::MAX);
+        let replayed = compiler.materialize_within(&model, &json!({}), &Json::Null, both_completed(), memory).await;
+        assert!(replayed.result.is_ok());
+        assert!(lease.total() > 0, "the replay leased nothing");
+
+        let (lease, memory) = Counted::memory(0);
+        let refused = compiler.materialize_within(&model, &json!({}), &Json::Null, both_completed(), memory).await;
+        assert!(lease.refused.load(std::sync::atomic::Ordering::Relaxed), "the replay is refused for memory");
+        let errors = refused.result.unwrap_err();
+        assert_eq!(errors[0].message, "The language server is busy.");
+        untouched(&policy);
+    }
+
     /// A compiler for `Cmd` opted in to materialization, with `policy` as its client.
     fn materializing(policy: &Policy) -> Compiler {
         Compiler::new(Cmd::materializing(true)).with_policy(policy.clone()).with_revision(revision())

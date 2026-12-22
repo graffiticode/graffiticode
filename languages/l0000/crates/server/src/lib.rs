@@ -436,11 +436,14 @@ async fn compile(
                 envelope
             };
             // Its digest's text and its JSON's copy of the payload.
-            let size = model.as_ref().map_or(0, |model| {
-                let (ModelKind::Value(payload) | ModelKind::Plan(payload)) = &model.kind;
-                let weight = graffiticode_l0000::json_weight(payload).saturating_mul(2);
-                weight.saturating_add(graffiticode_l0000::json_text_len(payload).saturating_mul(3))
-            });
+            let size = match &model {
+                Ok(model) => {
+                    let (ModelKind::Value(payload) | ModelKind::Plan(payload)) = &model.kind;
+                    let weight = graffiticode_l0000::json_weight(payload).saturating_mul(2);
+                    weight.saturating_add(graffiticode_l0000::json_text_len(payload).saturating_mul(3))
+                }
+                Err(errors) => weigh_each(errors),
+            };
             let make = || {
                 revised(match model {
                     Ok(model) => json!({ "model": model.to_json(), "errors": [] }),
@@ -536,7 +539,9 @@ async fn interpret(
                 let identity = Identity { command_session, ..identity };
                 state.compiler.start_with(&model, input, config, identity, recorded).await
             }
-            ("materialize", Some(recorded)) => state.compiler.materialize(&model, input, config, recorded).await,
+            ("materialize", Some(recorded)) => {
+                state.compiler.materialize_within(&model, input, config, recorded, memory.clone()).await
+            }
             _ => state.compiler.interpret(&model, input, config, mode, identity).await,
         };
         match again(budget.as_ref(), read, acted(&interpreted)).await {
@@ -591,9 +596,8 @@ async fn again(budget: Option<&Arc<Budget>>, read: usize, acted: bool) -> Attemp
 ///
 /// A compile that has acted always answers what it did (its effects and occurrences): if its
 /// data can't be sent, because it is too large or the memory for it doesn't come in time, its
-/// envelope says so in place of the data, and that envelope is written even if the pool hasn't
-/// the memory for it, the one answer made without a lease. Its parts were already in memory, so
-/// it is no larger than they are.
+/// envelope says so in place of the data. The kernel reserved the memory for that envelope
+/// before each act ([`act_room`]), and it is kept until the answer is made.
 async fn envelope_response(
     state: &AppState,
     mut compiled: Compilation,
@@ -602,10 +606,12 @@ async fn envelope_response(
     read: usize,
 ) -> Response {
     let acted = acted(&compiled);
+    let reserved = if acted { act_room(&compiled) } else { 0 };
     if let Some(budget) = budget {
-        // The evaluation is over: what it held is freed, but for the value it made.
+        // The evaluation is over: what it held is freed, but for the value it made, and the
+        // room reserved for reporting its acts.
         let value = compiled.result.as_ref().ok().and_then(graffiticode_l0000::Value::weight);
-        budget.settle(read.saturating_add(value.unwrap_or(0)));
+        budget.settle(read.saturating_add(value.unwrap_or(0)).saturating_add(reserved));
     }
     // Under an admitted plan the gateway checks the revision that answered against the one
     // the plan pins.
@@ -629,17 +635,35 @@ async fn envelope_response(
         Short::TooLarge => too_large_output(),
         Short::Busy => busy_output(),
     }]);
+    if let Some(budget) = budget {
+        // All that is left is the request and, for a compile that acted, the room reserved for
+        // this answer, which it is made from.
+        budget.settle(read.saturating_add(reserved));
+        budget.set_aside(reserved);
+    }
     let size = envelope_parts(&compiled);
     let make = || revised(state.compiler.envelope(&compiled));
     match answer(budget, size, make).await {
         Ok(text) => json_answer(text),
         Err(_) if acted => {
-            tracing::warn!("a compile that acted is answered beyond the memory pool");
+            // Only an act whose record is larger than the kernel reserved for it gets here.
+            tracing::warn!("a compile that acted is answered beyond its reserved memory");
+            if let Some(budget) = budget {
+                budget.overdraw();
+            }
             json_answer(graffiticode_l0000::json_text(&make()))
         }
-        Err(Short::Busy) => busy("answering"),
-        Err(Short::TooLarge) => json_answer(graffiticode_l0000::json_text(&make())),
+        Err(_) => busy("answering"),
     }
+}
+
+/// What the kernel reserved, before a compile's acts, for the answer that reports them: no more
+/// than it reserved, for the records the compile made ([`graffiticode_l0000::memory::ACT_ROOM`]
+/// each, and [`graffiticode_l0000::memory::ACT_ANSWER_ROOM`] once).
+fn act_room(compiled: &Compilation) -> usize {
+    use graffiticode_l0000::memory::{ACT_ANSWER_ROOM, ACT_ROOM};
+    let occurrences = compiled.occurrences.as_ref().map_or(0, |o| o.values().map(Vec::len).sum());
+    ACT_ROOM.saturating_mul(compiled.effects.len() + occurrences).saturating_add(ACT_ANSWER_ROOM)
 }
 
 /// What an envelope's parts besides its data take as JSON, counted one at a time (each made,
@@ -1123,5 +1147,94 @@ async fn shutdown() {
     tokio::select! {
         _ = terminate.recv() => {}
         _ = tokio::signal::ctrl_c() => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::{AuthContext, AuthError};
+    use crate::gateway::CallerRefused;
+    use graffiticode_l0000::memory::{Grant, Lease};
+    use graffiticode_l0000::{EffectStatus, L0000, Mode, ProtectedEffect};
+    use http_body_util::BodyExt;
+    use std::time::Duration;
+
+    struct Nobody;
+
+    #[async_trait::async_trait]
+    impl TokenVerifier for Nobody {
+        async fn verify(&self, _token: &str) -> Result<AuthContext, AuthError> {
+            Err(AuthError::rejected("401", "no tokens here"))
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl GatewayVerifier for Nobody {
+        async fn verify(&self, _headers: &HeaderMap) -> Result<(), CallerRefused> {
+            Err(CallerRefused { status: StatusCode::FORBIDDEN, reason: "route-not-allowed-for-caller" })
+        }
+    }
+
+    fn state(pool: &Arc<Pool>) -> AppState {
+        AppState {
+            compiler: Compiler::new(L0000),
+            verifier: Arc::new(Nobody),
+            gateways: Arc::new(Nobody),
+            system_preview_direct: false,
+            revision: None,
+            request_room: REQUEST_ROOM,
+            pool: pool.clone(),
+            lexicon: "{}".into(),
+        }
+    }
+
+    /// A compile that wrote, with `result` to answer.
+    fn wrote(result: graffiticode_l0000::Value) -> Compilation {
+        Compilation {
+            result: Ok(result),
+            effects: vec![ProtectedEffect {
+                function: "save-it".into(),
+                op: "toy.write".into(),
+                status: EffectStatus::Succeeded,
+                steps: vec!["items".into()],
+                failed_step: None,
+                reason: None,
+                category: None,
+                replayed: false,
+            }],
+            occurrences: None,
+            restriction: None,
+            mode: Mode::Present,
+            replayed: None,
+            resume: None,
+        }
+    }
+
+    /// A compile that wrote holds what it read and the room the kernel reserved before the write,
+    /// and nothing else is free: whether its data is too large or the pool has nothing to give,
+    /// its answer reports the write, made from that room, and nothing beyond the pool.
+    #[tokio::test]
+    async fn an_acted_compiles_answer_is_made_from_the_room_reserved_for_it() {
+        for (data, error) in [
+            (2 << 20, "The program's output is too large to send."),
+            (100 << 10, "The language server was too busy to send the program's output."),
+        ] {
+            let pool = Pool::waiting(1 << 20, Duration::from_millis(50));
+            let compiled = wrote(graffiticode_l0000::Value::from("x".repeat(data)));
+            let (read, reserved) = (4096, act_room(&compiled));
+            let budget = Budget::new(&pool);
+            assert_eq!(budget.grow(read + reserved), Grant::Granted);
+            let others = Budget::new(&pool);
+            assert_eq!(others.grow(pool.free()), Grant::Granted);
+            let response = envelope_response(&state(&pool), compiled, false, Some(&budget), read).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            let answer: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(answer["effects"][0]["status"], "succeeded", "{answer}");
+            assert_eq!(answer["errors"][0]["message"], error);
+            assert_eq!(pool.overdrafts(), 0, "made beyond its reserved room");
+            assert!(budget.leased() <= read + reserved);
+        }
     }
 }

@@ -12,8 +12,8 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -513,6 +513,9 @@ impl Dialect for Writer {
 #[derive(Clone, Default)]
 struct Broker {
     writes: Arc<AtomicUsize>,
+    /// When set, each write takes all the pool has left, as other requests might.
+    exhausts: Arc<Mutex<Option<Arc<Pool>>>>,
+    held: Arc<Mutex<Vec<Arc<l0000r_server::pool::Budget>>>>,
 }
 
 #[async_trait]
@@ -523,6 +526,12 @@ impl PolicyClient for Broker {
 
     async fn invoke(&self, _session_token: &str, _call: &ProtectedCall) -> Result<Value, ProtectedCallError> {
         self.writes.fetch_add(1, Relaxed);
+        if let Some(pool) = self.exhausts.lock().unwrap().as_ref() {
+            use graffiticode_l0000::memory::Lease;
+            let holder = l0000r_server::pool::Budget::new(pool);
+            holder.grow(pool.free());
+            self.held.lock().unwrap().push(holder);
+        }
         Ok(json!({ "status": "succeeded", "steps": ["items"] }))
     }
 }
@@ -612,6 +621,7 @@ async fn a_compile_that_wrote_answers_its_write_when_its_output_is_too_large() {
         assert_eq!(status, 200);
         wrote(&answer, error);
         assert_eq!(broker.writes.load(Relaxed), 1);
+        assert_eq!(served.pool.overdrafts(), 0, "the answer was made from the room reserved before the write");
         settled(&served.pool).await;
     }
 }
@@ -645,9 +655,31 @@ async fn a_compile_that_wrote_answers_its_write_when_memory_runs_out() {
     wrote(&answer, "The language server was too busy to send the program's output.");
     assert_eq!(answer["errors"][0]["reason"], "unavailable");
     assert_eq!(broker.writes.load(Relaxed), 1);
+    assert_eq!(served.pool.overdrafts(), 0, "the answer was made from the room reserved before the write");
     let mut rest = Vec::new();
     slow.read_to_end(&mut rest).await.unwrap();
     assert!(rest.starts_with(b"HTTP/1.1 200"));
+    settled(&served.pool).await;
+}
+
+/// A compile that wrote, in a pool its write left with nothing else to give, answers its write,
+/// and nothing beyond the pool. (What freeing its evaluation gives back usually covers the
+/// answer; the case where only the reserved room does is `an_acted_compiles_answer_is_made_from_
+/// the_room_reserved_for_it`, in the server's own tests.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_compile_that_wrote_answers_its_write_when_the_write_leaves_the_pool_empty() {
+    let _one = SCENARIO.lock().await;
+    let pool = Pool::waiting(64 * MIB, Duration::from_millis(300));
+    let (served, broker) = writer(pool.clone()).await;
+    // The write takes everything the pool has left.
+    *broker.exhausts.lock().unwrap() = Some(pool.clone());
+    let (status, answer) = post(served.address, &signed_in(write_program(4 * MIB))).await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["effects"][0]["status"], "succeeded", "{answer}");
+    assert_eq!(answer["data"], Value::Null);
+    assert_eq!(broker.writes.load(Relaxed), 1);
+    assert_eq!(served.pool.overdrafts(), 0, "the answer was made from the room reserved before the write");
+    broker.held.lock().unwrap().clear();
     settled(&served.pool).await;
 }
 
@@ -699,6 +731,25 @@ async fn an_answers_errors_are_leased() {
         let served = serve_with(Compiler::new(Noisy), Pool::new(size), Arc::new(Nobody), Arc::new(Gateway)).await;
         let (status, answer) = post(served.address, &request("/compile", body.as_bytes(), None)).await;
         assert_eq!(status, 200);
+        let reported = answer["errors"].as_array().unwrap();
+        assert_eq!(reported.len(), errors, "in a pool of {}", mib(size));
+        if errors == 1 {
+            assert_eq!(reported[0]["message"], "The program's output is too large to send.");
+        }
+        settled(&served.pool).await;
+    }
+}
+
+/// A model compile's errors are leased with its answer, as a compile's are.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_models_errors_are_leased() {
+    let _one = SCENARIO.lock().await;
+    let body = graffiticode_l0000::json_text(&json!({ "code": data_program(), "data": {}, "form": "model" }));
+    for (size, errors) in [(16 * MIB, 1), (64 * MIB, 1000)] {
+        let served = serve_with(Compiler::new(Noisy), Pool::new(size), Arc::new(Nobody), Arc::new(Gateway)).await;
+        let (status, answer) = post(served.address, &request("/compile", body.as_bytes(), None)).await;
+        assert_eq!(status, 200);
+        assert_eq!(answer["model"], Value::Null);
         let reported = answer["errors"].as_array().unwrap();
         assert_eq!(reported.len(), errors, "in a pool of {}", mib(size));
         if errors == 1 {

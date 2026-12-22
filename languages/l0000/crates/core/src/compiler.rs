@@ -424,6 +424,18 @@ impl Compiler {
     /// another language, and a model with no intents (a stage without effects isn't replayed:
     /// its recorded output is taken as it is).
     pub async fn materialize(&self, model: &Model, input: &Json, config: &Json, recorded: Recorded) -> Compilation {
+        self.materialize_within(model, input, config, recorded, crate::memory::Memory::default()).await
+    }
+
+    /// [`Self::materialize`], evaluating within the request's `memory`.
+    pub async fn materialize_within(
+        &self,
+        model: &Model,
+        input: &Json,
+        config: &Json,
+        recorded: Recorded,
+        memory: crate::memory::Memory,
+    ) -> Compilation {
         let refuse = |message: String, code: &str| Compilation::of(Err(vec![refusal(message, code)]), Mode::Replay);
         if !self.dialect.materializes() {
             return refuse(
@@ -443,9 +455,9 @@ impl Compiler {
         if model.intents.is_empty() {
             return refuse("Error: this model declares no effects to replay.".to_owned(), "no-intents");
         }
-        // No identity: no user, connection, session or system session. Policy isn't given to
-        // the context either, so nothing in it could be asked.
-        let mut exec = ExecContext::new(Identity::default());
+        // No identity: no user, connection, session or system session, only the request's
+        // memory. Policy isn't given to the context either, so nothing in it could be asked.
+        let mut exec = ExecContext::new(Identity { memory, ..Identity::default() });
         exec.set_mode(Mode::Replay);
         let result =
             self.run_recorded(program, input, config, &mut exec, model.intents.clone(), Some(recorded), false).await;

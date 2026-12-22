@@ -1007,6 +1007,59 @@ mod effects {
         );
     }
 
+    /// A lease that grants up to `limit` bytes, says Busy past it, and remembers every ask.
+    struct Counted {
+        limit: usize,
+        asked: Mutex<Vec<usize>>,
+        refused: std::sync::atomic::AtomicBool,
+    }
+
+    impl Counted {
+        fn memory(limit: usize) -> (Arc<Counted>, graffiticode_l0000::memory::Memory) {
+            let lease = Arc::new(Counted { limit, asked: Mutex::new(Vec::new()), refused: Default::default() });
+            (lease.clone(), graffiticode_l0000::memory::Memory::pooled(lease))
+        }
+
+        fn total(&self) -> usize {
+            self.asked.lock().unwrap().iter().sum()
+        }
+    }
+
+    impl graffiticode_l0000::memory::Lease for Counted {
+        fn grow(&self, bytes: usize) -> graffiticode_l0000::memory::Grant {
+            if self.total() + bytes > self.limit {
+                return graffiticode_l0000::memory::Grant::Busy;
+            }
+            self.asked.lock().unwrap().push(bytes);
+            graffiticode_l0000::memory::Grant::Granted
+        }
+
+        fn refuse(&self) {
+            self.refused.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// The answer that reports a write is reserved before the write: without the memory for it,
+    /// nothing is written, and the compile is refused for memory, to be run again.
+    #[tokio::test]
+    async fn a_write_reserves_its_answer_before_it_is_made() {
+        use graffiticode_l0000::memory::{ACT_ANSWER_ROOM, ACT_ROOM};
+        let policy = Policy::allowing(&["save-it"]);
+        let (lease, memory) = Counted::memory(usize::MAX);
+        let run = run_as("save-it 1..", policy.clone(), Identity { memory, ..user() }, brokered).await;
+        assert!(run.result.is_ok());
+        assert_eq!(run.effects.len(), 1);
+        assert!(lease.asked.lock().unwrap().contains(&(ACT_ANSWER_ROOM + ACT_ROOM)), "{:?}", lease.asked);
+
+        let policy = Policy::allowing(&["save-it"]);
+        let (lease, memory) = Counted::memory(ACT_ANSWER_ROOM);
+        let run = run_as("save-it 1..", policy.clone(), Identity { memory, ..user() }, brokered).await;
+        assert!(policy.minted.lock().unwrap().is_empty(), "nothing is sent to the broker");
+        assert!(run.effects.is_empty(), "nothing was written");
+        assert!(lease.refused.load(Ordering::Relaxed), "the compile is refused for memory");
+        assert!(run.result.is_err());
+    }
+
     #[tokio::test]
     async fn a_refused_write_did_nothing_and_says_why() {
         let refusal = ProtectedCallError::Rejected {
