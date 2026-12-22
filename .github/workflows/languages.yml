@@ -28,6 +28,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       langs: ${{ steps.pick.outputs.langs }}
+      isolated: ${{ steps.pick.outputs.isolated }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -55,6 +56,11 @@ jobs:
           json=$(echo "$langs" | jq -R . | jq -sc 'map(select(length > 0))')
           echo "languages: $json"
           echo "langs=$json" >> "$GITHUB_OUTPUT"
+          # Of those, the ones whose mirror is its own npm project: their release image is
+          # checked to build without it.
+          isolated=$(for l in $(echo "$json" | jq -r '.[]'); do [ -f "languages/$l/packages/core/package-lock.json" ] && echo "$l"; done | jq -R . | jq -sc 'map(select(length > 0))')
+          echo "isolated mirrors: $isolated"
+          echo "isolated=$isolated" >> "$GITHUB_OUTPUT"
 
   differential:
     needs: changed
@@ -91,6 +97,10 @@ jobs:
         if: matrix.lang != 'l0000'
         run: npm ci
         working-directory: languages/${{ matrix.lang }}
+      - name: npm ci (the mirror, when it is its own npm project)
+        if: hashFiles(format('languages/{0}/packages/core/package-lock.json', matrix.lang)) != ''
+        run: npm ci
+        working-directory: languages/${{ matrix.lang }}/packages/core
       - name: TypeScript mirror's suite (test:mirror, where the language defines it)
         working-directory: languages/${{ matrix.lang }}
         run: |
@@ -101,3 +111,38 @@ jobs:
           fi
       - name: Differential (TypeScript fixtures, then Rust against them)
         run: scripts/lang-differential.sh ${{ matrix.lang }}
+
+  # A mirror is a test dependency only (docs/typescript-reference-compilers.md). For a language
+  # whose mirror is its own npm project, build the release image the deploy CLI builds: its
+  # static stage must not install the mirror, and the whole image must build without it.
+  release-image:
+    needs: changed
+    if: needs.changed.outputs.isolated != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: ${{ fromJSON(needs.changed.outputs.isolated) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: The release Dockerfile (deploy.json)
+        id: image
+        run: |
+          file=$(node -e '
+            const { services } = require("./deploy.json"), l = process.argv[1];
+            const s = services[l] ?? services[l + "r"];
+            if (!s?.dockerfile) { console.error(`no deploy.json dockerfile for ${l}`); process.exit(1); }
+            console.log(s.dockerfile);' "${{ matrix.lang }}")
+          echo "dockerfile: $file"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+      - name: Static stage installs no mirror
+        run: |
+          docker build -f "${{ steps.image.outputs.file }}" --target static -t static .
+          docker run --rm static sh -c '
+            set -e
+            ! test -e "node_modules/@graffiticode/${{ matrix.lang }}" || { echo "the mirror @graffiticode/${{ matrix.lang }} is installed"; exit 1; }
+            ! test -e packages/core/node_modules || { echo "packages/core has node_modules"; exit 1; }
+            echo "no mirror in the release install"'
+      - name: Release image builds
+        run: docker build -f "${{ steps.image.outputs.file }}" -t release .

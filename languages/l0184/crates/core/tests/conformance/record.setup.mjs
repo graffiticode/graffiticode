@@ -5,8 +5,15 @@
 // compile, to the file named by L0184_RECORD. Most of the suite builds its programs with
 // template helpers, so reading them out of the test sources would miss them.
 import { appendFileSync } from "fs";
-import { parser } from "@graffiticode/parser";
-import { Compiler } from "@graffiticode/l0000";
+import { dirname, join } from "path";
+import { fileURLToPath, pathToFileURL } from "url";
+
+// The mirror is its own npm project: patch the parser and kernel it loads (packages/core's
+// node_modules), not the language root's, or nothing it compiles is recorded.
+const core = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "packages", "core");
+const from = (path) => import(pathToFileURL(join(core, "node_modules", path)).href);
+const { parser } = await from("@graffiticode/parser/src/index.js");
+const { Compiler } = await from("@graffiticode/l0000/dist/index.js");
 
 const out = process.env.L0184_RECORD;
 let last;
