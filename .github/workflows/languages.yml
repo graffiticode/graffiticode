@@ -4,9 +4,9 @@
 # Runs for every language a change touches. A change to the base language (l0000),
 # to the differential script or to this workflow runs every language. Each language
 # is a self-contained npm project, so each gets its own job: `npm ci` there and in
-# languages/l0000 (whose parser the generators load), then the differential, which
-# fails if the TypeScript's output differs from the committed fixtures or if Rust
-# fails against it.
+# languages/l0000 (whose parser the generators load), then the TypeScript mirror's own
+# suite (`test:mirror`, where defined), then the differential, which fails if the
+# TypeScript's output differs from the committed fixtures or if Rust fails against it.
 
 name: languages
 
@@ -91,5 +91,13 @@ jobs:
         if: matrix.lang != 'l0000'
         run: npm ci
         working-directory: languages/${{ matrix.lang }}
+      - name: TypeScript mirror's suite (test:mirror, where the language defines it)
+        working-directory: languages/${{ matrix.lang }}
+        run: |
+          if node -e "process.exit(require('./package.json').scripts?.['test:mirror'] ? 0 : 1)"; then
+            npm run test:mirror
+          else
+            echo "${{ matrix.lang }} defines no test:mirror"
+          fi
       - name: Differential (TypeScript fixtures, then Rust against them)
         run: scripts/lang-differential.sh ${{ matrix.lang }}
