@@ -103,6 +103,15 @@ export function selectLanguages({ languagesDir = LANGUAGES_DIR, langs = LANGS, s
   return { consumers, owners };
 }
 
+// The upgrade's local gate: the language's tests (or its build). A TypeScript mirror that is its
+// own npm project (not a workspace, so release images never install it) is installed first
+// (`mirror:install`), because the language-root install doesn't and `test` runs its suite.
+export function gateCommands(scripts) {
+  const gate = scripts.test ? "test" : scripts.build ? "build" : null;
+  if (!gate) return [];
+  return [...(scripts["mirror:install"] ? ["npm run mirror:install"] : []), `npm run ${gate}`];
+}
+
 async function upgrade(name, version, { PKG_NAME, TARGET_PKG }) {
   const dir = resolve(LANGUAGES_DIR, name);
   try {
@@ -113,8 +122,7 @@ async function upgrade(name, version, { PKG_NAME, TARGET_PKG }) {
       // Gate locally so a breaking upgrade is never committed. Cloud Build runs the
       // language's tests again before anything is deployed.
       const scripts = JSON.parse(readFileSync(resolve(dir, "package.json"), "utf-8")).scripts ?? {};
-      const gate = scripts.test ? "test" : scripts.build ? "build" : null;
-      if (gate) await run(`npm run ${gate}`, dir, 15 * 60 * 1000);
+      for (const command of gateCommands(scripts)) await run(command, dir, 15 * 60 * 1000);
     }
     console.log(`[${name}] ${changed ? "Upgraded" : "Already up to date"}`);
     return { name, ok: true, changed };

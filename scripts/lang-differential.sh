@@ -16,7 +16,8 @@
 #
 # Usage: scripts/lang-differential.sh [--keep] [lNNNN ...]   (default: every language
 #        with a TypeScript compiler and a `rust:fixtures` script)
-# Needs `npm ci` in languages/l0000 (the parser) and in each language, and cargo.
+# Needs `npm ci` in languages/l0000 (the parser) and in each language (and in its packages/core
+# when the mirror has its own lockfile), and cargo.
 # Exits non-zero if any language fails either check.
 set -uo pipefail
 
@@ -51,7 +52,14 @@ stale() {
       .map(([k]) => k.slice(13));
     if (bad.length) { console.log(bad.join(" ")); process.exit(1); }' "$1"
 }
-for d in languages/l0000 "${LANGS[@]/#/languages/}"; do
+# A mirror that is its own npm project (packages/core with its own lockfile, outside the
+# language's workspaces) is installed and checked on its own.
+DIRS=(languages/l0000)
+for L in "${LANGS[@]}"; do
+  DIRS+=("languages/$L")
+  [ -f "languages/$L/packages/core/package-lock.json" ] && DIRS+=("languages/$L/packages/core")
+done
+for d in "${DIRS[@]}"; do
   if ! out=$(stale "$d"); then
     echo "stale install in $d ($out differs from package-lock.json): run npm ci there" >&2
     exit 2

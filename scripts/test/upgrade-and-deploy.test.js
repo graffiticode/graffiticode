@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { deployTargets, selectLanguages } from "../lib/upgrade-and-deploy.js";
+import { deployTargets, gateCommands, selectLanguages } from "../lib/upgrade-and-deploy.js";
 
 const repoServices = () => JSON.parse(readFileSync(new URL("../../deploy.json", import.meta.url), "utf8")).services;
 const languagesDir = new URL("../../languages/", import.meta.url).pathname;
@@ -88,4 +88,14 @@ test("selection skips a language without the package, without a deploy.json entr
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the upgrade gate installs a separate mirror before the language's tests", () => {
+  assert.deepEqual(gateCommands({ test: "t", "mirror:install": "npm ci --prefix packages/core" }), ["npm run mirror:install", "npm run test"]);
+  assert.deepEqual(gateCommands({ test: "t" }), ["npm run test"]);
+  assert.deepEqual(gateCommands({ build: "b" }), ["npm run build"]);
+  assert.deepEqual(gateCommands({ "mirror:install": "x" }), []);
+  // L0184's mirror is its own npm project, and its test runs the mirror's suite.
+  const l0184 = JSON.parse(readFileSync(path.join(languagesDir, "l0184/package.json"), "utf8")).scripts;
+  assert.deepEqual(gateCommands(l0184), ["npm run mirror:install", "npm run test"]);
 });

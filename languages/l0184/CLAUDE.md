@@ -20,16 +20,21 @@ built on `@graffiticode/l0000-view`.
 > (A7); its last image (revision `l0184-rmvu66ggb-23009b`) stays in Artifact Registry, and its
 > `deploy.json` entry is gone.
 
-The directory is also an npm project (its own lockfile) for the TypeScript mirror, the view and the static assets.
+The directory is also an npm project (its own lockfile) for the view and the static assets. The
+TypeScript mirror, `packages/core`, is **a separate npm project with its own lockfile, not a
+workspace**, so the release image's `npm ci` never installs it (the `languages` CI workflow's
+`release-image` job checks that). Install it with `npm run mirror:install`
+(`npm ci --prefix packages/core`); `npm test`, `test:mirror`, `typecheck` and `rust:fixtures` use it.
 
 ## Commands
 
 ```bash
 cargo test            # the compiler: conformance, interpretation, unit tests (no Node, no network)
-npm ci
-npm test              # tools/docs.test.mjs (the spec agrees with the language) and the view's tests
+npm ci                # the view and the static tools
+npm run mirror:install   # the TypeScript mirror (packages/core), its own npm project
+npm test              # the mirror's suite, tools/docs.test.mjs (the spec agrees with the language), the view's tests, the differential
 npm run lint
-npm run typecheck     # the view
+npm run typecheck     # the mirror and the view
 npm run rust:static   # ./static: spec assets (tools/build-static.mjs) + the /form bundle
 npm run view:fixtures && npm run -w packages/view dev   # /dev.html: every spec program, rendered
 ```

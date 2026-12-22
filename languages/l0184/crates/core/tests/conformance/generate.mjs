@@ -16,7 +16,8 @@
 // compiles (recorded while it runs, with its data), number and date sweeps, and hand-written
 // edge cases.
 //
-// Needs `npm ci && npm run -w packages/core build` here; `npm run rust:fixtures` does the
+// Needs `npm ci --prefix packages/core` (the mirror is its own npm project, not a workspace) and
+// its build; `npm run rust:fixtures` does the
 // build. `cargo test` reads the committed output.
 // Date.parse reads a date-time without a zone as local time; the server runs in UTC.
 process.env.TZ = "UTC";
@@ -31,10 +32,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..", "..", "..");
 const load = (path) => import(pathToFileURL(join(root, path)).href);
 
-const { parser } = await load("node_modules/@graffiticode/parser/src/index.js");
+const { parser } = await load("packages/core/node_modules/@graffiticode/parser/src/index.js");
 const { compiler, lexicon } = await load("packages/core/dist/index.js");
 const attributes = await load("packages/core/dist/attributes.js");
-const l0000 = await load("node_modules/@graffiticode/l0000/dist/index.js");
+const l0000 = await load("packages/core/node_modules/@graffiticode/l0000/dist/index.js");
 const { lexicon: base, setSchemaFetcher } = l0000;
 
 /* ------------------------------------------------------------------ generated sources */
