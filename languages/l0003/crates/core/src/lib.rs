@@ -82,7 +82,7 @@ impl Dialect for L0003 {
         })
     }
 
-    fn check(&self, ast: &Ast, errors: &mut Vec<Diagnostic>) {
+    fn check(&self, ast: &Ast, errors: &mut graffiticode_l0000::Findings) {
         for (_, node) in ast.reachable() {
             let Node::Form { op: Op::Dialect(tag), elts } = node else { continue };
             let Some(&first) = elts.first() else { continue };

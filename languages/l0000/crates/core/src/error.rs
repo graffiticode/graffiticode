@@ -51,6 +51,111 @@ pub struct Diagnostic {
 
 /// The most diagnostics one compile reports before it stops looking for more.
 pub const MAX_DIAGNOSTICS: usize = 1_000;
+/// What a check's findings say when the program's errors are more than the pool has at all.
+const TOO_MANY_FOR_MEMORY: &str = "The program's errors take too much memory.";
+/// What they say when the instance hasn't the memory for them now. The server refuses the
+/// request, to be retried, and this is never its answer.
+const BUSY: &str = "The language server is busy.";
+
+/// Where a check reports what it finds ([`Diagnostic::report_to`]).
+pub trait Report {
+    /// Adds `diagnostic`, or not once there are [`MAX_DIAGNOSTICS`]: the last then says so.
+    /// False when the check should stop.
+    fn report(&mut self, diagnostic: Diagnostic) -> bool;
+}
+
+impl Report for Vec<Diagnostic> {
+    fn report(&mut self, mut diagnostic: Diagnostic) -> bool {
+        if self.len() < MAX_DIAGNOSTICS {
+            diagnostic.trim();
+            self.push(diagnostic);
+            if self.len() == MAX_DIAGNOSTICS {
+                self.push(Diagnostic::new("The program has too many errors to report the rest."));
+            }
+        }
+        self.len() < MAX_DIAGNOSTICS
+    }
+}
+
+/// A check's findings, leased from the request's memory as each is reported: a program's errors
+/// can take far more than the program (each may quote it), and are counted as they are made, not
+/// after. Read, and amended in place, as a slice; added to only by [`Report`].
+pub struct Findings {
+    found: Vec<Diagnostic>,
+    room: crate::memory::Allowance,
+}
+
+impl Findings {
+    pub fn new(memory: &crate::memory::Memory) -> Self {
+        Findings { found: Vec::new(), room: crate::memory::Allowance::new(memory, usize::MAX) }
+    }
+
+    /// Why a finding couldn't be leased, if one couldn't: nothing more was reported after it.
+    pub fn short(&self) -> Option<crate::memory::Short> {
+        self.room.short()
+    }
+
+    /// What was found: or, if the memory for it ran out, only why.
+    pub fn into_result(self) -> Result<(), Vec<Diagnostic>> {
+        match self.room.short() {
+            Some(crate::memory::Short::Busy) => Err(vec![Diagnostic::new(BUSY)]),
+            Some(crate::memory::Short::TooLarge) => Err(vec![Diagnostic::new(TOO_MANY_FOR_MEMORY)]),
+            None if self.found.is_empty() => Ok(()),
+            None => Err(self.found),
+        }
+    }
+}
+
+impl Report for Findings {
+    fn report(&mut self, mut diagnostic: Diagnostic) -> bool {
+        if self.room.short().is_some() || self.found.len() >= MAX_DIAGNOSTICS {
+            return false;
+        }
+        diagnostic.trim();
+        // The list's own room grows by doubling: what it may take beside this one is counted too.
+        let slot = size_of::<Diagnostic>().saturating_mul(if self.found.len() == self.found.capacity() {
+            self.found.capacity().max(4).saturating_mul(2)
+        } else {
+            0
+        });
+        if self.room.take(diagnostic.weight().saturating_add(slot), 0).is_err() {
+            return false;
+        }
+        self.found.push(diagnostic);
+        if self.found.len() == MAX_DIAGNOSTICS {
+            let last = Diagnostic::new("The program has too many errors to report the rest.");
+            if self.room.take(last.weight(), 0).is_err() {
+                return false;
+            }
+            self.found.push(last);
+        }
+        self.found.len() < MAX_DIAGNOSTICS
+    }
+}
+
+impl Extend<Diagnostic> for Findings {
+    /// Reports each, until one is refused.
+    fn extend<T: IntoIterator<Item = Diagnostic>>(&mut self, diagnostics: T) {
+        for diagnostic in diagnostics {
+            if !self.report(diagnostic) {
+                break;
+            }
+        }
+    }
+}
+
+impl std::ops::Deref for Findings {
+    type Target = [Diagnostic];
+    fn deref(&self) -> &[Diagnostic] {
+        &self.found
+    }
+}
+
+impl std::ops::DerefMut for Findings {
+    fn deref_mut(&mut self) -> &mut [Diagnostic] {
+        &mut self.found
+    }
+}
 /// The most of a message that is kept, in bytes. Some quote the program, or a value.
 const MAX_MESSAGE: usize = 10_000;
 
@@ -85,15 +190,17 @@ impl Diagnostic {
     /// says so. False when the check should stop. A program can hold the same long text, or the
     /// same mistake, any number of times, so a check reports through this and never by `push`.
     #[must_use]
-    pub fn report_to(mut self, found: &mut Vec<Self>) -> bool {
-        if found.len() < MAX_DIAGNOSTICS {
-            self.trim();
-            found.push(self);
-            if found.len() == MAX_DIAGNOSTICS {
-                found.push(Self::new("The program has too many errors to report the rest."));
-            }
-        }
-        found.len() < MAX_DIAGNOSTICS
+    pub fn report_to(self, found: &mut impl Report) -> bool {
+        found.report(self)
+    }
+
+    /// What it takes where it is kept, at least.
+    pub fn weight(&self) -> usize {
+        let text = |text: &Option<String>| text.as_ref().map_or(0, String::capacity);
+        [&self.code, &self.category, &self.step, &self.severity, &self.reason]
+            .into_iter()
+            .map(text)
+            .fold(size_of::<Self>().saturating_add(self.message.capacity()), usize::saturating_add)
     }
 
     pub fn new(message: impl Into<String>) -> Self {
@@ -139,6 +246,39 @@ impl std::fmt::Display for Diagnostic {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A lease that grants `left` bytes, then refuses.
+    struct Upto(std::sync::Mutex<usize>, std::sync::atomic::AtomicBool);
+
+    impl crate::memory::Lease for Upto {
+        fn grow(&self, bytes: usize) -> crate::memory::Grant {
+            let mut left = self.0.lock().unwrap();
+            if bytes > *left {
+                return crate::memory::Grant::Busy;
+            }
+            *left -= bytes;
+            crate::memory::Grant::Granted
+        }
+        fn refuse(&self) {
+            self.1.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    #[test]
+    fn findings_are_leased_as_they_are_reported() {
+        let lease = std::sync::Arc::new(Upto(std::sync::Mutex::new(1024 * 1024), Default::default()));
+        let mut found = Findings::new(&crate::memory::Memory::pooled(lease.clone()));
+        let reported = (0..1_000).take_while(|_| Diagnostic::new("x".repeat(10_000)).report_to(&mut found)).count();
+        // A MiB holds fewer than 100 such: the rest are never kept, and the request is refused.
+        assert!(reported < 100, "{reported} reported");
+        assert_eq!(found.short(), Some(crate::memory::Short::Busy));
+        assert!(lease.1.load(std::sync::atomic::Ordering::Relaxed));
+        assert_eq!(found.into_result(), Err(vec![Diagnostic::new(BUSY)]));
+        // Without a pool, as many as a check may report.
+        let mut found = Findings::new(&crate::memory::Memory::default());
+        found.extend((0..5_000).map(|_| Diagnostic::new("x")));
+        assert_eq!(found.len(), MAX_DIAGNOSTICS + 1);
+    }
 
     #[test]
     fn findings_are_bounded_in_number_and_length() {

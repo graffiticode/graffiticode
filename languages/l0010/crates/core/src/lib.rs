@@ -55,7 +55,7 @@ impl Dialect for L0010 {
 
     /// A plan is written out: a list of language-id strings, none twice, at most
     /// [`MAX_STAGES`]. A bad plan is rejected, not trimmed, so its author sees the problem.
-    fn check(&self, ast: &Ast, errors: &mut Vec<Diagnostic>) {
+    fn check(&self, ast: &Ast, errors: &mut graffiticode_l0000::Findings) {
         for (id, node) in ast.reachable() {
             let Node::Form { op: Op::Dialect(tag), elts } = node else { continue };
             if &**tag != "PLAN" {

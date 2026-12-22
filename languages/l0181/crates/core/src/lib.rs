@@ -56,7 +56,7 @@ impl Dialect for L0181 {
 
     /// The TypeScript Checker's one rule: `theme` takes the tag `DARK` or `LIGHT`, written as
     /// a literal. It fires only where that Checker walks (see [`checked`]).
-    fn check(&self, ast: &Ast, errors: &mut Vec<Diagnostic>) {
+    fn check(&self, ast: &Ast, errors: &mut graffiticode_l0000::Findings) {
         check_node(ast, ast.root(), errors);
     }
 
@@ -253,7 +253,7 @@ const MAX_CHECKED: usize = 1_000_000;
 
 /// Walks the tree as the TypeScript Checker does, reporting a `theme` that is not given the
 /// tag `DARK` or `LIGHT`. A `theme`'s error follows the errors of the chain it wraps.
-fn check_node(ast: &Ast, root: NodeId, errors: &mut Vec<Diagnostic>) {
+fn check_node(ast: &Ast, root: NodeId, errors: &mut graffiticode_l0000::Findings) {
     /// A node being walked: its children still to come, and what `theme` was given, to report
     /// after them. The children are the AST's own, so what is pending is one of these for each
     /// node on the way down, however many children they have.
@@ -314,10 +314,10 @@ mod tests {
     use serde_json::json;
 
     fn checked_pool(pool: serde_json::Value) -> Vec<Diagnostic> {
-        let mut errors = Vec::new();
+        let mut errors = graffiticode_l0000::Findings::new(&Default::default());
         let ast = Ast::from_json(&pool).unwrap();
         check_node(&ast, ast.root(), &mut errors);
-        errors
+        errors.into_result().err().unwrap_or_default()
     }
 
     #[test]

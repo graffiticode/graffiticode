@@ -66,7 +66,7 @@ pub trait Dialect: Send + Sync {
     }
 
     /// Static checks beyond the kernel's, run before evaluation.
-    fn check(&self, _ast: &Ast, _errors: &mut Vec<Diagnostic>) {}
+    fn check(&self, _ast: &Ast, _errors: &mut crate::Findings) {}
 
     /// The protected functions this language's words invoke, each with the node tag that
     /// invokes it. See [`crate::protected`].

@@ -35,7 +35,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 /// For a child language's own clients (ISOLATE-01): build them with `egress::client_builder()`.
 pub use graffiticode_l0000::egress;
-use graffiticode_l0000::memory::{Allowance, Memory, Short};
+use graffiticode_l0000::memory::{Allowance, Grant, Lease, Memory, Short};
 use graffiticode_l0000::policy_client::{HttpPolicyClient, MetadataIdTokens, PREVIEW_CONTEXT_HEADER};
 use graffiticode_l0000::public_error;
 use graffiticode_l0000::schema::HttpSchemas;
@@ -424,8 +424,18 @@ async fn compile(
         Some(Value::String(form)) if form == "model" => {
             let model = loop {
                 let model = state.compiler.model_within(code, &body["config"], memory.clone()).await;
-                match again(budget.as_ref(), read, false).await {
-                    Attempt::Done => break model,
+                // Its payload or its errors, made as it was compiled, are counted now and kept
+                // counted until its answer is made.
+                let made = match &model {
+                    Ok(model) => {
+                        let (ModelKind::Value(payload) | ModelKind::Plan(payload)) = &model.kind;
+                        graffiticode_l0000::json_weight(payload)
+                    }
+                    Err(errors) => weigh_each(errors),
+                };
+                count(budget.as_ref(), read, made);
+                match again(budget.as_ref(), read, false, model).await {
+                    Attempt::Done(model) => break model,
                     Attempt::Again => continue,
                     Attempt::Busy => return busy("compiling its model"),
                 }
@@ -435,20 +445,11 @@ async fn compile(
                 envelope["revision"] = json!(state.revision);
                 envelope
             };
-            // Its errors were made before they could be leased: they are counted now.
-            match hold(budget.as_ref(), read.saturating_add(errors_weight(&model))).await {
-                Ok(()) => {}
-                Err(Short::Busy) => return busy("holding its model's errors"),
-                Err(Short::TooLarge) => {
-                    let instead = revised(json!({ "model": null, "errors": [too_large_output()] }));
-                    return json_answer(graffiticode_l0000::json_text(&instead));
-                }
-            }
-            // Its digest's text and its JSON's copy of the payload.
+            // Its JSON's copy of the payload, and its digest's text.
             let size = match &model {
                 Ok(model) => {
                     let (ModelKind::Value(payload) | ModelKind::Plan(payload)) = &model.kind;
-                    let weight = graffiticode_l0000::json_weight(payload).saturating_mul(2);
+                    let weight = graffiticode_l0000::json_weight(payload);
                     weight.saturating_add(graffiticode_l0000::json_text_len(payload).saturating_mul(3))
                 }
                 Err(errors) => weigh_each(errors),
@@ -474,8 +475,9 @@ async fn compile(
     let planned = identity.admission_token.is_some();
     let compiled = loop {
         let compiled = state.compiler.compile(code, data, &body["config"], identity.clone()).await;
-        match again(budget.as_ref(), read, acted(&compiled)).await {
-            Attempt::Done => break compiled,
+        count_errors(budget.as_ref(), read, &compiled);
+        match again(budget.as_ref(), read, acted(&compiled), compiled).await {
+            Attempt::Done(compiled) => break compiled,
             Attempt::Again => continue,
             Attempt::Busy => return busy("compiling"),
         }
@@ -553,8 +555,9 @@ async fn interpret(
             }
             _ => state.compiler.interpret(&model, input, config, mode, identity).await,
         };
-        match again(budget.as_ref(), read, acted(&interpreted)).await {
-            Attempt::Done => break interpreted,
+        count_errors(budget.as_ref(), read, &interpreted);
+        match again(budget.as_ref(), read, acted(&interpreted), interpreted).await {
+            Attempt::Done(interpreted) => break interpreted,
             Attempt::Again => continue,
             Attempt::Busy => return busy("interpreting"),
         }
@@ -570,9 +573,9 @@ fn acted(compiled: &Compilation) -> bool {
 }
 
 /// What follows an attempt to compile.
-enum Attempt {
+enum Attempt<T> {
     /// Its answer.
-    Done,
+    Done(T),
     /// It was refused for memory and hadn't acted: it has waited for what it wanted, and runs
     /// again.
     Again,
@@ -580,13 +583,15 @@ enum Attempt {
     Busy,
 }
 
-/// After an attempt that held `read` bytes before it ran: run it again once the memory it
-/// wanted is there, if it was refused for it and hadn't `acted`.
-async fn again(budget: Option<&Arc<Budget>>, read: usize, acted: bool) -> Attempt {
-    let Some(budget) = budget.filter(|budget| budget.refused()) else { return Attempt::Done };
+/// After an attempt that held `read` bytes before it ran and made `result`: run it again once
+/// the memory it wanted is there, if it was refused for it and hadn't `acted`. What it made is
+/// dropped before it waits, so a waiting request holds nothing the pool hasn't counted.
+async fn again<T>(budget: Option<&Arc<Budget>>, read: usize, acted: bool, result: T) -> Attempt<T> {
+    let Some(budget) = budget.filter(|budget| budget.refused()) else { return Attempt::Done(result) };
     if acted {
-        return Attempt::Done;
+        return Attempt::Done(result);
     }
+    drop(result);
     if budget.turned_away() {
         return Attempt::Busy;
     }
@@ -621,7 +626,7 @@ async fn envelope_response(
     // its acts.
     let value = compiled.result.as_ref().ok().and_then(graffiticode_l0000::Value::weight).unwrap_or(0);
     let keep = [read, value, errors_weight(&compiled.result), reserved].into_iter().fold(0, usize::saturating_add);
-    let held = hold(budget, keep).await;
+    let held = hold(budget, keep);
     // Under an admitted plan the gateway checks the revision that answered against the one
     // the plan pins.
     let revised = |mut envelope: Value| {
@@ -676,13 +681,43 @@ fn errors_weight<T>(result: &Result<T, Vec<Diagnostic>>) -> usize {
 }
 
 /// The request holds `keep` bytes: what it leased beyond them goes back, and what it holds and
-/// hadn't leased (a compile's errors) is leased now, waiting for the pool if need be.
-async fn hold(budget: Option<&Arc<Budget>>, keep: usize) -> Result<(), Short> {
+/// hadn't leased (a compile's errors) is leased now if the pool has it. It never waits: what it
+/// hasn't leased would be held, uncounted, while it waited.
+fn hold(budget: Option<&Arc<Budget>>, keep: usize) -> Result<(), Short> {
     let Some(budget) = budget else { return Ok(()) };
     budget.settle(keep);
     match keep.checked_sub(budget.leased()) {
-        Some(more) if more > 0 => budget.take(more).await,
+        Some(more) if more > 0 => match budget.grow(more) {
+            Grant::Granted => Ok(()),
+            Grant::Never => Err(Short::TooLarge),
+            Grant::Busy => Err(Short::Busy),
+        },
         _ => Ok(()),
+    }
+}
+
+/// After an attempt that held `read` bytes before it ran: what it `made` that the pool hasn't
+/// counted (its errors, or a model's payload) is counted now, and what its evaluation leased
+/// beyond it goes back. If the pool hasn't the memory now, the attempt is refused, to be run
+/// again once it has ([`again`]): it doesn't wait holding what it made. More than the pool is
+/// left to its answer, which is too large to send.
+fn count(budget: Option<&Arc<Budget>>, read: usize, made: usize) {
+    if made == 0 {
+        return;
+    }
+    if hold(budget, read.saturating_add(made)) == Err(Short::Busy)
+        && let Some(budget) = budget
+    {
+        budget.refuse();
+    }
+}
+
+/// [`count`]s a compile's errors, if it failed and hadn't acted. One that acted is never run
+/// again: its errors are counted with its answer, made from the room reserved for it if the
+/// pool hasn't them ([`envelope_response`]).
+fn count_errors(budget: Option<&Arc<Budget>>, read: usize, compiled: &Compilation) {
+    if !acted(compiled) {
+        count(budget, read, errors_weight(&compiled.result));
     }
 }
 
@@ -784,7 +819,7 @@ async fn preflight(State(state): State<AppState>, headers: HeaderMap, request: R
         }
         // Taken, and read, only once the caller is known to be the gateway.
         let Ok(body) = JsonBody::from_request(request, &state).await;
-        let budget = body.budget();
+        let (memory, budget) = (body.memory(), body.budget());
         let body = match body
             .read_waiting(state.request_room, &[("code", CODE), ("config", CONFIG), ("lang", METADATA)])
             .await
@@ -815,18 +850,18 @@ async fn preflight(State(state): State<AppState>, headers: HeaderMap, request: R
         // `config` is what a compile runs with; a caller's `options` never reach the compiler,
         // so they are not hashed, and preflight and compile agree on the options digest.
         let read = budget.as_ref().map_or(0, |budget| budget.leased());
-        let manifest = state.compiler.preflight(code, stage, &body["config"]);
         // Its parts were made with the program, whose room counts them (CODE), but for its
-        // errors, made before they could be leased and counted now; its answer is leased as
-        // any other.
-        match hold(budget.as_ref(), read.saturating_add(errors_weight(&manifest))).await {
-            Ok(()) => {}
-            Err(Short::Busy) => return busy("holding its preflight's errors"),
-            Err(Short::TooLarge) => {
-                let message = "the program's errors are too large to send".to_owned();
-                break 'answer refused(StatusCode::PAYLOAD_TOO_LARGE, TOO_LARGE_REASON, message);
+        // errors, made before they could be leased and counted as soon as they are; its answer
+        // is leased as any other.
+        let manifest = loop {
+            let manifest = state.compiler.preflight_within(code, stage, &body["config"], &memory);
+            count(budget.as_ref(), read, errors_weight(&manifest));
+            match again(budget.as_ref(), read, false, manifest).await {
+                Attempt::Done(manifest) => break manifest,
+                Attempt::Again => continue,
+                Attempt::Busy => return busy("holding its preflight's errors"),
             }
-        }
+        };
         let size = match &manifest {
             Ok(manifest) => weigh_each(std::slice::from_ref(manifest)),
             Err(errors) => weigh_each(errors),

@@ -125,7 +125,7 @@ impl Dialect for L0187 {
         !ast.reads_input()
     }
 
-    fn check(&self, ast: &Ast, errors: &mut Vec<Diagnostic>) {
+    fn check(&self, ast: &Ast, errors: &mut graffiticode_l0000::Findings) {
         explain_removed_words(errors);
         explain_missing_terminator(errors);
         early_close(ast, errors);
@@ -180,7 +180,7 @@ fn explain_missing_terminator(errors: &mut [Diagnostic]) {
 /// A `{}` written before the end of a description ends it there, and the words after it parse
 /// as a second top-level description — well formed, and silently dropped. The board is the
 /// only top-level expression built from L0187's description words.
-fn early_close(ast: &Ast, errors: &mut Vec<Diagnostic>) {
+fn early_close(ast: &Ast, errors: &mut graffiticode_l0000::Findings) {
     let Some(Node::Form { elts, .. }) = ast.get(ast.root()) else { return };
     let Some(Node::Form { elts: exprs, .. }) = elts.first().and_then(|&id| ast.get(id)) else { return };
     let own: Vec<NodeId> = exprs
@@ -189,14 +189,17 @@ fn early_close(ast: &Ast, errors: &mut Vec<Diagnostic>) {
         .filter(|&id| matches!(ast.get(id), Some(Node::Form { op, .. }) if is_own(op.tag()) || *op == Op::Record))
         .collect();
     if own.len() > 1 {
-        errors.push(diag::source(
-            "early-close",
-            format!(
-                "A `{{}}` ended a description early: the program has {} top-level descriptions where one `board [ … ] {{}}` was expected, and the words after the early `{{}}` started a new one. Every description ends in exactly one `{{}}`, after its last word: write `sticky id \"a\" text \"A\" fill \"yellow\" {{}}`, not `sticky id \"a\" text \"A\" {{}} fill \"yellow\" {{}}`.",
-                own.len()
+        let _ = graffiticode_l0000::Report::report(
+            errors,
+            diag::source(
+                "early-close",
+                format!(
+                    "A `{{}}` ended a description early: the program has {} top-level descriptions where one `board [ … ] {{}}` was expected, and the words after the early `{{}}` started a new one. Every description ends in exactly one `{{}}`, after its last word: write `sticky id \"a\" text \"A\" fill \"yellow\" {{}}`, not `sticky id \"a\" text \"A\" {{}} fill \"yellow\" {{}}`.",
+                    own.len()
+                ),
+                ast.span(own[1]),
             ),
-            ast.span(own[1]),
-        ));
+        );
     }
 }
 

@@ -8,11 +8,19 @@
 use std::collections::HashSet;
 
 use crate::ast::{Ast, Node, NodeId, Op};
-use crate::error::{Diagnostic, excerpt};
+use crate::error::{Diagnostic, Report, excerpt};
 use crate::format::Pattern;
 
+/// The kernel's checks of `ast`, without a pool: [`check_into`] reports into a request's
+/// findings.
 pub fn check(ast: &Ast) -> Vec<Diagnostic> {
     let mut errors = Vec::new();
+    check_into(ast, &mut errors);
+    errors
+}
+
+/// The kernel's checks of `ast`, reported into `errors`.
+pub fn check_into(ast: &Ast, errors: &mut impl Report) {
     let mut seen = HashSet::new();
     let mut pending = vec![ast.root()];
     while let Some(id) = pending.pop() {
@@ -21,12 +29,12 @@ pub fn check(ast: &Ast) -> Vec<Diagnostic> {
         }
         let Some(Node::Form { op, elts }) = ast.get(id) else { continue };
         let more = match op {
-            Op::Error => parse_error(ast, id, elts).report_to(&mut errors),
+            Op::Error => parse_error(ast, id, elts).report_to(errors),
             // The console resolves the named value when the program is saved and stores it as
             // the second element; without it there is nothing to return.
             Op::GetValPrivate | Op::GetValPublic if elts.len() < 2 => {
                 let word = if *op == Op::GetValPrivate { "get-val-private" } else { "get-val-public" };
-                Diagnostic::at(format!("{word} requires a resolved value."), ast.span(id)).report_to(&mut errors)
+                Diagnostic::at(format!("{word} requires a resolved value."), ast.span(id)).report_to(errors)
             }
             // A literal pattern is checked here, so a bad one fails before anything runs and
             // points at the pattern; a computed one is checked when it is used.
@@ -35,7 +43,7 @@ pub fn check(ast: &Ast) -> Vec<Diagnostic> {
                 if let Some((&pattern, Some(Node::Str(text)))) = elts.first().map(|id| (id, ast.get(*id)))
                     && let Err(err) = Pattern::parse(text)
                 {
-                    Diagnostic::at(format!("format-number: {err}"), ast.span(pattern)).report_to(&mut errors)
+                    Diagnostic::at(format!("format-number: {err}"), ast.span(pattern)).report_to(errors)
                 } else {
                     true
                 }
@@ -50,7 +58,6 @@ pub fn check(ast: &Ast) -> Vec<Diagnostic> {
             break;
         }
     }
-    errors
 }
 
 /// `ERROR(message, from, to)`.

@@ -92,7 +92,7 @@ impl Dialect for L0184 {
     /// parse as a second top-level expression — well formed, and silently dropped. An L0184
     /// word or a bare `{}` anywhere but the last position is reported. L0000 expressions may
     /// still precede the program.
-    fn check(&self, ast: &Ast, errors: &mut Vec<Diagnostic>) {
+    fn check(&self, ast: &Ast, errors: &mut graffiticode_l0000::Findings) {
         let Some(Node::Form { op: Op::Prog, elts }) = ast.get(ast.root()) else { return };
         let exprs: &[NodeId] = match elts.first().and_then(|&e| ast.get(e)) {
             Some(Node::Form { elts, .. }) => elts,
@@ -103,13 +103,16 @@ impl Dialect for L0184 {
             _ => false,
         };
         let Some(at) = exprs.iter().take(exprs.len().saturating_sub(1)).position(|&e| own(e)) else { return };
-        errors.push(Diagnostic::at(
-            format!(
-                "A `{{}}` ended a description early: the program has {} top-level expressions where one `charts [ … ] {{}}` was expected, and the words after the early `{{}}` started a new one. Every description ends in exactly one `{{}}`, after its last word: write `plot kind BAR values [1 2] {{}}`, not `plot kind BAR {{}} values [1 2] {{}}`.",
-                exprs.len()
+        let _ = graffiticode_l0000::Report::report(
+            errors,
+            Diagnostic::at(
+                format!(
+                    "A `{{}}` ended a description early: the program has {} top-level expressions where one `charts [ … ] {{}}` was expected, and the words after the early `{{}}` started a new one. Every description ends in exactly one `{{}}`, after its last word: write `plot kind BAR values [1 2] {{}}`, not `plot kind BAR {{}} values [1 2] {{}}`.",
+                    exprs.len()
+                ),
+                ast.span(exprs[at + 1]),
             ),
-            ast.span(exprs[at + 1]),
-        ));
+        );
     }
 
     async fn eval(&self, cx: &mut Evaluator<'_>, id: NodeId, op: &Op, elts: &[NodeId]) -> Option<Value> {

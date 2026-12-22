@@ -6,7 +6,7 @@ use std::sync::Arc;
 use serde_json::{Value as Json, json};
 
 use crate::ast::Ast;
-use crate::check::check;
+use crate::check::check_into;
 use crate::dialect::Dialect;
 use crate::error::Diagnostic;
 use crate::eval::{Context, Evaluator};
@@ -267,7 +267,7 @@ impl Compiler {
         if !refused.is_empty() {
             return Err(refused);
         }
-        self.check(&ast)?;
+        self.check(&ast, exec.memory())?;
         let data = upstream(data);
         let config = Value::from_json(config);
         // A replay reads nothing live (B6): its schema source refuses every `use`, so the
@@ -304,7 +304,7 @@ impl Compiler {
     ) -> Result<Model, Vec<Diagnostic>> {
         let dialect = &*self.dialect;
         let (_program, ast) = self.program(code)?;
-        self.check(&ast)?;
+        self.check(&ast, &memory)?;
         let lang = dialect.lang_id().to_owned();
         let protected = !required_protected_functions(&ast, dialect).is_empty()
             || !dialect.implicit_protected_functions().is_empty();
@@ -316,6 +316,18 @@ impl Compiler {
         // Input-independent: its value is the same for every input, so evaluate it once, with none.
         let mut exec = ExecContext::new(Identity { memory, ..Identity::default() });
         let value = self.run(code, &Json::Null, config, &mut exec, None).await?;
+        // Its JSON is made while the value is still held: it is leased first.
+        let copy = value.json_size().unwrap_or(0);
+        match exec.memory().grow(copy) {
+            crate::memory::Grant::Granted => {}
+            crate::memory::Grant::Busy => {
+                exec.memory().refuse();
+                return Err(vec![Diagnostic::new("The language server is busy.")]);
+            }
+            crate::memory::Grant::Never => {
+                return Err(vec![Diagnostic::new("The program's values take too much memory.")]);
+            }
+        }
         // An undefined value has no JSON, and `/compile` answers it without `data`: as a value
         // it would come back `null`, so such a program stays a plan.
         Ok(Model {
@@ -536,9 +548,20 @@ impl Compiler {
     /// evaluated. The checks run, so a program that would not compile is refused before
     /// anything is admitted.
     pub fn preflight(&self, code: &Json, stage: &str, options: &Json) -> Result<StageManifest, Vec<Diagnostic>> {
+        self.preflight_within(code, stage, options, &crate::memory::Memory::default())
+    }
+
+    /// [`Self::preflight`], its checks' findings leased from the request's `memory`.
+    pub fn preflight_within(
+        &self,
+        code: &Json,
+        stage: &str,
+        options: &Json,
+        memory: &crate::memory::Memory,
+    ) -> Result<StageManifest, Vec<Diagnostic>> {
         let (program, ast) = self.program(code)?;
         let manifest = self.stage_manifest(code, &program, &ast, Some(stage.to_owned()), options)?;
-        self.check(&ast)?;
+        self.check(&ast, memory)?;
         Ok(manifest)
     }
 
@@ -549,10 +572,15 @@ impl Compiler {
         Ok((program.into_owned(), ast))
     }
 
-    fn check(&self, ast: &Ast) -> Result<(), Vec<Diagnostic>> {
-        let mut errors = check(ast);
-        self.dialect.check(ast, &mut errors);
-        if errors.is_empty() { Ok(()) } else { Err(errors) }
+    /// The kernel's checks and the dialect's, their findings leased from `memory` as they are
+    /// made. If it hasn't the room for them now, the request is refused, to be retried.
+    fn check(&self, ast: &Ast, memory: &crate::memory::Memory) -> Result<(), Vec<Diagnostic>> {
+        let mut found = crate::Findings::new(memory);
+        check_into(ast, &mut found);
+        if found.short().is_none() {
+            self.dialect.check(ast, &mut found);
+        }
+        found.into_result()
     }
 
     /// `code` is the program as stored, `program` after normalization.

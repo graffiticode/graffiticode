@@ -116,6 +116,8 @@ pub struct Evaluator<'e> {
     /// Arguments on their way to the function being applied. See [`Evaluator::apply`].
     args: Option<Vec<Value>>,
     errors: Vec<Diagnostic>,
+    /// The weight of `errors`, held until the evaluation is done.
+    errors_held: usize,
     /// Every error met, including those past [`MAX_DIAGNOSTICS`] that `errors` doesn't keep.
     error_count: usize,
     depth: usize,
@@ -164,6 +166,7 @@ impl<'e> Evaluator<'e> {
             args: None,
             vars_held: 0,
             errors: Vec::new(),
+            errors_held: 0,
             error_count: 0,
             depth: 0,
             work: 0,
@@ -228,6 +231,14 @@ impl<'e> Evaluator<'e> {
         }
         let mut diagnostic = Diagnostic::at(message, self.ast.span(at));
         diagnostic.trim();
+        // Kept until the evaluation is done, so held as its values are: leased before it is kept.
+        let weight = diagnostic.weight().saturating_add(size_of::<Diagnostic>());
+        if !self.spare(weight) {
+            drop(diagnostic);
+            self.refused(at);
+            return;
+        }
+        self.errors_held += weight;
         self.errors.push(diagnostic);
         if self.errors.len() >= MAX_DIAGNOSTICS {
             self.halt(at, "The program has too many errors to report the rest.");
@@ -301,7 +312,7 @@ impl<'e> Evaluator<'e> {
     /// Whether there is this much room: under the limit, and leased. Something that can be done
     /// without is, when there isn't.
     fn spare(&self, bytes: usize) -> bool {
-        let level = self.held.saturating_add(self.vars_held).saturating_add(bytes);
+        let level = self.held.saturating_add(self.vars_held).saturating_add(self.errors_held).saturating_add(bytes);
         let leased = self.leased.load(Relaxed);
         let grant = if level > MAX_HELD {
             Grant::Never

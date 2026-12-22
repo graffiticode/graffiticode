@@ -58,7 +58,7 @@ mod testing;
 pub use ast::{Ast, AstError, Node, NodeId, Op, Span};
 pub use compiler::{Compilation, Compiler};
 pub use dialect::{Dialect, L0000};
-pub use error::{Diagnostic, MAX_DIAGNOSTICS, excerpt};
+pub use error::{Diagnostic, Findings, MAX_DIAGNOSTICS, Report, excerpt};
 pub use eval::{Eval, Evaluator};
 pub use exec::{CacheClass, Restriction};
 pub use exec::{

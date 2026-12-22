@@ -546,7 +546,9 @@ impl Dialect for Noisy {
         "9999"
     }
 
-    fn check(&self, _ast: &Ast, errors: &mut Vec<Diagnostic>) {
+    /// A thousand errors of 10,000 bytes: the kernel keeps the first thousand, and says there
+    /// were more (1,001 in all).
+    fn check(&self, _ast: &Ast, errors: &mut graffiticode_l0000::Findings) {
         errors.extend((0..1000).map(|i| Diagnostic::new(format!("{i:05}{}", "x".repeat(9_995)))));
     }
 }
@@ -727,7 +729,7 @@ async fn waiting_for_memory_is_bounded_and_ends_with_the_connection() {
 async fn an_answers_errors_are_leased() {
     let _one = SCENARIO.lock().await;
     let body = graffiticode_l0000::json_text(&json!({ "code": data_program(), "data": {} }));
-    for (size, errors) in [(16 * MIB, 1), (64 * MIB, 1000)] {
+    for (size, errors) in [(16 * MIB, 1), (64 * MIB, 1001)] {
         let served = serve_with(Compiler::new(Noisy), Pool::new(size), Arc::new(Nobody), Arc::new(Gateway)).await;
         let (status, answer) = post(served.address, &request("/compile", body.as_bytes(), None)).await;
         assert_eq!(status, 200);
@@ -745,7 +747,7 @@ async fn an_answers_errors_are_leased() {
 async fn a_models_errors_are_leased() {
     let _one = SCENARIO.lock().await;
     let body = graffiticode_l0000::json_text(&json!({ "code": data_program(), "data": {}, "form": "model" }));
-    for (size, errors) in [(16 * MIB, 1), (64 * MIB, 1000)] {
+    for (size, errors) in [(16 * MIB, 1), (64 * MIB, 1001)] {
         let served = serve_with(Compiler::new(Noisy), Pool::new(size), Arc::new(Nobody), Arc::new(Gateway)).await;
         let (status, answer) = post(served.address, &request("/compile", body.as_bytes(), None)).await;
         assert_eq!(status, 200);
@@ -777,7 +779,7 @@ async fn a_preflights_answer_is_leased() {
             &answer.to_string()[..200.min(answer.to_string().len())]
         );
         if status == 200 {
-            assert_eq!(answer["data"]["errors"].as_array().unwrap().len(), 1000);
+            assert_eq!(answer["data"]["errors"].as_array().unwrap().len(), 1001);
         }
         settled(&served.pool).await;
     }
@@ -846,4 +848,105 @@ async fn an_answers_data_is_not_copied_into_its_envelope() {
     }
     eprintln!("data not copied: peak {} without its envelope, {} with it", mib(peaks[0]), mib(peaks[1]));
     assert!(peaks[1] < peaks[0] + MIB, "making the envelope took {} more", mib(peaks[1] - peaks[0]));
+}
+
+struct Independent;
+
+#[async_trait]
+impl Dialect for Independent {
+    fn lang_id(&self) -> &str {
+        "9999"
+    }
+    fn input_independent(&self, _: &Ast) -> bool {
+        true
+    }
+}
+
+/// A request waits for memory, while an earlier one holds most of the pool and its answer is
+/// live: what the waiting request holds then is all leased, and the peak stays within the pool.
+/// (From the review of ba234337, which measured 38.8 and 33.9 MiB in a 32 MiB pool.)
+async fn waits_holding_only_what_it_leased(compiler: Compiler, payload: Value, available: usize) {
+    use axum::http::Request;
+    use graffiticode_l0000::memory::{Grant, Lease};
+    use l0000r_server::pool::Budget;
+    use tower::ServiceExt;
+    let _one = SCENARIO.lock().await;
+    let pool = Pool::new(32 * MIB);
+    let prior = Budget::new(&pool);
+    let used = pool.size() - available;
+    assert_eq!(prior.grow(used), Grant::Granted);
+    let dir = tempfile::tempdir().unwrap();
+    let router = app(
+        AppState {
+            compiler,
+            verifier: Arc::new(Nobody),
+            gateways: Arc::new(Gateway),
+            system_preview_direct: false,
+            revision: None,
+            request_room: l0000r_server::REQUEST_ROOM,
+            pool: pool.clone(),
+            lexicon: "{}".into(),
+        },
+        dir.path(),
+    );
+    let request = Request::builder()
+        .method("POST")
+        .uri("/compile")
+        .header("Content-Type", "application/json")
+        .body(axum::body::Body::from(payload.to_string()))
+        .unwrap();
+    let base = mark();
+    let existing = vec![1u8; used];
+    let task = tokio::spawn(router.oneshot(request));
+    while pool.waiting_requests() == 0 && !task.is_finished() {
+        tokio::task::yield_now().await;
+    }
+    let total = LIVE.load(Relaxed).saturating_sub(base);
+    let peak = peak_since(base);
+    let leased = pool.size() - pool.free();
+    eprintln!(
+        "pool={} prior={} waiting={} total_live={} total_leased={} peak={}",
+        mib(pool.size()),
+        mib(used),
+        pool.waiting_requests(),
+        mib(total),
+        mib(leased),
+        mib(peak)
+    );
+    drop(std::hint::black_box(existing));
+    drop(prior);
+    let _result = task.await.unwrap().unwrap();
+
+    assert!(total <= leased + MIB, "live memory exceeds leases by {}", mib(total.saturating_sub(leased)));
+    assert!(peak <= pool.size() + MIB, "peak exceeds pool by {}", mib(peak.saturating_sub(pool.size())));
+}
+/// A check's errors are leased as they are reported, not after.
+#[tokio::test]
+async fn a_checks_errors_are_leased_as_they_are_reported() {
+    waits_holding_only_what_it_leased(Compiler::new(Noisy), json!({"code":data_program(),"data":{}}), 3 * MIB).await;
+}
+/// A value model's JSON is leased before it is made, and stays leased until it is answered.
+#[tokio::test]
+async fn a_value_models_json_is_leased_before_it_is_made() {
+    waits_holding_only_what_it_leased(
+        Compiler::new(Independent),
+        json!({"code":range_program(100_000),"form":"model","data":{}}),
+        14 * MIB,
+    )
+    .await;
+}
+
+/// An evaluation's errors are leased as they are reported: a small program that adds one
+/// 9,500-byte string to each of 1,200 numbers, one after another (`map`), each error quoting it.
+#[tokio::test]
+async fn an_evaluations_errors_are_leased_as_they_are_reported() {
+    let code = json!({
+        "1": { "tag": "STR", "elts": ["Q".repeat(9_500)] }, "2": { "tag": "IDENT", "elts": ["x"] },
+        "3": { "tag": "LIST", "elts": [2] }, "4": { "tag": "ADD", "elts": [1, 2] },
+        "5": { "tag": "LAMBDA", "elts": [3, 4] }, "6": { "tag": "NUM", "elts": ["0"] },
+        "7": { "tag": "NUM", "elts": ["1200"] }, "8": { "tag": "NUM", "elts": ["1"] },
+        "9": { "tag": "RANGE", "elts": [6, 7, 8] }, "10": { "tag": "MAP", "elts": [5, 9] },
+        "11": { "tag": "EXPRS", "elts": [10] }, "12": { "tag": "PROG", "elts": [11] }, "root": 12,
+    });
+    waits_holding_only_what_it_leased(Compiler::new(L0000), json!({ "code": code, "data": {} }), 3 * MIB).await;
 }
