@@ -1,0 +1,104 @@
+# Keeping the TypeScript mirrors out of the Rust release images: plan for the remaining ten
+
+Status: **proposed** (2026-12-22). Owner decision so far: L0184 first (#652, merged), then the
+seven languages whose mirror is test-only (wave 1: L0003, L0010, L0174, L0177, L0178, L0181,
+L0186, with their retired TypeScript servers deleted), and a plan before touching the other ten.
+Scope is the **Rust release images** only; the legacy TypeScript service images of L0000 and
+L0176 are out of scope.
+
+Policy: `docs/typescript-reference-compilers.md` makes each TypeScript compiler a test mirror,
+and says the release build must not depend on it. Pattern: the mirror (`packages/core`) is its
+own npm project with its own lockfile, not one of the language's workspaces, so the image's
+`npm ci` never installs it. CI's `release-image` job then builds the image and fails if the
+mirror is installed.
+
+## Why these ten are different
+
+In the ten languages below, production still takes something from the mirror. Each of those
+dependencies has to move before the mirror can leave the workspaces:
+
+| Language | Static assets from the mirror | Other production use of the mirror |
+|---|---|---|
+| L0000 | `build-static.js` | Published kernel `@graffiticode/l0000` that every mirror depends on; legacy TS service `l0000` (pinnable) builds from it |
+| L0013 | `build-static.js` | none |
+| L0014 | `build-static.js` | The image's TransLaTeX worker stage installs the mirror's runtime dependencies (`npm ci --omit=dev --workspace packages/core`) |
+| L0175 | `build-static.js`, plus `targets.json` and the spec's task-model table generated from `src/targets.ts` | none |
+| L0176 | `build-static.js` | Legacy TS service `l0176` (pinnable) builds from it |
+| L0179 | `build-static.js` | none known (the integrations workspace still needs checking) |
+| L0180 | `build-static.js` | The `/form` View imports `@graffiticode/l0180/matching` (answer normalization for scoring) |
+| L0182 | `build-static.js` | `crates/core/build.rs` embeds `packages/core/data/*.json` (the installed surveys) in the binary |
+| L0183 | `build-static.js` | none known (the integrations workspace still needs checking) |
+| L0185 | `build-static.js` | none |
+
+In all ten, `tools/assemble-static.mjs` runs the mirror's `build` and `build-static` and copies
+`packages/core/dist/static` into the image. That directory holds:
+
+- `lexicon.json`, written from the compiled TypeScript lexicon. The Rust server serves
+  `/lexicon.json` from a route over the lexicon in its binary (`l0000/crates/server`, ahead of the
+  static fallback), so this file is **shadowed: it is in the image but never served**.
+- `spec.html`, `spec.md`, `instructions.md`, `language-info.json`, `usage-guide.md`, `scope.json`,
+  `schema.json`, `template.gc`, and per-language extras (`examples.md`, `stems.md`,
+  `targets.json`, `unparse-hints.json`). These are made from `spec/` and the published L0000 spec;
+  only L0175's `targets.json` and task-model table need compiled code.
+
+L0003, L0010, L0174, L0177, L0178, L0181, L0184 and L0186 already build these from `spec/` alone
+(`tools/build-static.mjs` at the language root, which imports no compiler).
+
+## The change, per dependency
+
+1. **Static assets (all ten).** Replace `packages/core/tools/build-static.js` with a root
+   `tools/build-static.mjs` that reads `spec/` only, as L0186's does, and stop writing
+   `lexicon.json`. Before merging, show for each language that the old and new `static/` are
+   byte-identical apart from the removed `lexicon.json`. Before removing it, `curl` the live
+   service's `/lexicon.json` and diff it with the old file, to confirm it was always served from
+   the binary. If any language serves it from the file instead, stop and decide that one
+   separately.
+2. **L0175 targets.** `src/targets.ts` holds both data and the code that renders the task-model
+   table. Move the data to `spec/targets.json` as the source of record. The static build and the
+   mirror both read it, and the mirror keeps its own types over it. The Rust crate checks it
+   already, through its fixtures; confirm, and add a test if not.
+3. **L0180 matching.** Production View code must not import the mirror. Move `matching.ts` (with
+   its tests) into `packages/view/src/scoring/`. The mirror keeps its own copy for its compiler,
+   and a test compares the two on a shared case table. The Rust side has its own matching, which
+   the existing fixtures check. Publishing a new `@graffiticode/l0180-view` follows the usual
+   process.
+4. **L0014 worker.** Give `tools/` a small npm project of its own (`tools/package.json` with
+   `@graffiticode/translatex` and its lockfile) that the worker stage installs. The mirror
+   declares TransLaTeX separately, so the two can drift. To keep them together, a test checks the
+   pinned versions are equal.
+5. **L0182 survey data.** Move `packages/core/data/` to the language root (`data/`).
+   `crates/core/build.rs` and the mirror both read it there. The data is shared content, which the
+   policy allows to be shared, not an implementation.
+6. **Retired TypeScript servers.** As in wave 1, delete `packages/api`, the language-level
+   `Dockerfile`, `configs/Dockerfile.lNNNN.yaml`, and the `dev`, `start` and `assemble` scripts
+   for every language whose TypeScript service is retired: L0013, L0014, L0175, L0179, L0180,
+   L0182, L0183 and L0185.
+7. **L0000 and L0176: keep their workspaces.** Their TypeScript services are pinnable and still
+   build from `packages/core` + `packages/api`. L0000's core is also the published kernel. Only
+   item 1 applies: the Rust images (`Dockerfile.l0000r.yaml`, `Dockerfile.l0176r.yaml`) get their
+   static assets from `spec/`. The mirror stays a workspace, and the Rust image's `npm ci`
+   installs only the View (`npm ci --workspace packages/view`, with `--include-workspace-root`
+   if the assembly needs root devDependencies). The `release-image` check learns a second
+   assertion for these two: it checks that `node_modules/@graffiticode/<lang>` is absent rather
+   than that `packages/core` has its own lockfile. Separating the mirror fully waits until those
+   services are retired.
+
+## Order
+
+Each wave is one PR. Each PR passes the `release-image` job (Docker), `npm test` (mirror,
+differential, View), and a byte-for-byte static comparison against `main`.
+
+- **Wave 2: static only.** Items 1 and 6 for L0013, L0179, L0183 and L0185 (no other coupling).
+  Before this wave, check L0179's and L0183's `packages/integrations/learnosity` workspaces for
+  imports of the mirror.
+- **Wave 3: shared data and code.** Items 1–6 for L0175, L0180, L0182 and L0014, one language a
+  commit. L0180 needs the View published and its consumers moved to the new version.
+- **Wave 4: L0000 and L0176.** Item 7.
+
+## Not changed
+
+- The differential test, the fixtures and the mirror suites. Each language's
+  `mirror:install`/`test:mirror` follow L0184's layout as its wave lands.
+- The upgrade tool. Its gate already runs `mirror:install` (#652). A kernel upgrade still bumps
+  each mirror's `@graffiticode/l0000` and redeploys the language, even though production doesn't
+  use the mirror. Whether a mirror-only bump should skip the redeploy is a separate decision.
