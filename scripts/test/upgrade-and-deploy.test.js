@@ -60,9 +60,10 @@ test("a View release deploys L0000, which owns it, without upgrading it, and its
   assert.deepEqual(only, { consumers: [], owners: ["l0000"] });
   assert.deepEqual(deployTargets([...only.owners, ...only.consumers], services), ["l0000", "l0000r"]);
   // The kernel package: the same owner.
-  // L0184's TypeScript is gone (A6), so it no longer consumes the kernel package; L0183 still does.
+  // L0184's TypeScript compiler was removed (A6) and restored as a test mirror (2026-12-22): it
+  // consumes the kernel package again, like L0183's.
   const core = selectLanguages({ languagesDir, services, PKG_NAME: "@graffiticode/l0000", TARGET_PKG: "packages/core", langs: ["0000", "0183", "0184"], log: quiet });
-  assert.deepEqual(core, { consumers: ["l0183"], owners: ["l0000"] });
+  assert.deepEqual(core, { consumers: ["l0183", "l0184"], owners: ["l0000"] });
 });
 
 test("selection skips a language without the package, without a deploy.json entry, blocked, or with nothing to release", () => {
