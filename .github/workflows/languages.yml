@@ -71,7 +71,7 @@ jobs:
               if (!fs.existsSync(`languages/${lang}/packages/core/package-lock.json`)) continue;
               const dockerfile = (services[`${lang}r`] ?? services[lang])?.dockerfile;
               if (!dockerfile) { console.error(`${lang}: no Rust release Dockerfile in deploy.json`); process.exit(1); }
-              // Every Rust release image copies and builds languages/l0000's crates: an L0000 change
+              // Every Rust release image copies and builds the crates in languages/l0000: an L0000 change
               // affects them all, as it does the differential matrix.
               const all = !files || files.some((f) => /^(languages\/l0000\/|scripts\/lang-differential\.sh$|\.github\/workflows\/languages\.yml$)/.test(f));
               if (all || touched(dockerfile) || files.some((f) => f.startsWith(`languages/${lang}/`)))
