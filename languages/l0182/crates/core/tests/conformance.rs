@@ -180,7 +180,7 @@ async fn draws_differ_only_in_the_version() {
     let cases = cases();
     let drawing: Vec<&Case> = cases.iter().filter(|case| !diverges(case) && draws(case)).collect();
     // A new drawing case needs a look: the TypeScript can't say which version it should get.
-    assert_eq!(drawing.len(), 22, "the cases that draw changed");
+    assert_eq!(drawing.len(), 24, "the cases that draw changed");
     for case in drawing {
         let actual = compile(case).await;
         match (&case.expect.errors, &actual) {

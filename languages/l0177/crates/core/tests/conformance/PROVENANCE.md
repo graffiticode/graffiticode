@@ -21,3 +21,5 @@ a hole). The vocabulary gained `groupNames` and `pickerTemplates`, the lexicon t
 the corpus 12 picker cases. The Rust was changed to match and passes all of them.
 
 Accepted differences: one `case` rule in `scripts/lang-parity.allow.json`.
+
+Regenerated on 2026-12-22 from the current TypeScript with `@graffiticode/parser` 1.11.2, the version the lockfile pins (the previous generation used a parser older than 1.11). The changes are the parser's: exponent literals such as `1e21` read as numbers, number text kept as written, exact spans after whitespace, and renumbered nodes. Reviewed as a language change in the PR that regenerated them. From here on `scripts/lang-differential.sh` (each language's `npm test`, and the `languages` CI workflow) regenerates the fixtures from the TypeScript mirror and fails if they differ from these (docs/typescript-reference-compilers.md).

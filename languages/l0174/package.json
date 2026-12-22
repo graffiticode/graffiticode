@@ -20,7 +20,7 @@
     "start": "npm run -w packages/api start",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "test": "npm run -w packages/core test && npm run -w packages/view test",
+    "test": "npm run -w packages/core test && npm run -w packages/view test && npm run test:differential",
     "format": "prettier --write .",
     "pack": "npm run build && npm -w packages/view pack",
     "publish": "npm -w packages/core publish --access=public && npm -w packages/view publish --access=public",
@@ -30,7 +30,8 @@
     "rust:dev": "AUTH_URL=\"http://127.0.0.1:4100\" PORT=50174 cargo run -p l0174r-server",
     "rust:test": "cargo test",
     "rust:lint": "cargo clippy --all-targets -- -D warnings",
-    "rust:fixtures": "npm run -w packages/core build && node crates/core/tests/conformance/generate.mjs"
+    "rust:fixtures": "npm run -w packages/core build && node crates/core/tests/conformance/generate.mjs",
+    "test:differential": "../../scripts/lang-differential.sh l0174"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

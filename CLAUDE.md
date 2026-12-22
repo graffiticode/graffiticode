@@ -10,6 +10,8 @@ This is a monorepo using npm workspaces. Seven packages are workspaces (`api`, `
 
 **TypeScript migration in progress** (notes: `docs/ts-migration-hotspots.md`). Packages whose `exports` point at `dist/` (so far: `common`, `auth`, `auth-client`, `policy`, `broker`) are loaded from their **compiled output** by every sibling, test and service, so run `npm run build` (or keep `npm run dev:build` watching) before tests, `typecheck`, or the dev servers. A stale or missing `dist/` means stale code.
 
+**TypeScript mirrors and the differential test.** Every language keeps its TypeScript compiler as a test mirror of the Rust one (`docs/typescript-reference-compilers.md`; interpreter plan A6 is deprecated). `scripts/lang-differential.sh [lNNNN ...]` regenerates a language's conformance fixtures from the TypeScript, fails if they differ from the committed ones, and runs `crates/core`'s Rust tests against them; it runs in each language's `npm test` (`test:differential`) and in `.github/workflows/languages.yml` for every language a change touches (all of them when `languages/l0000` changes). It needs `npm ci` in `languages/l0000` and in the language, and refuses a stale install. A fixture difference is a language change: review it, then `npm run rust:fixtures` and commit.
+
 ### Running a single test
 ```bash
 NODE_OPTIONS=--experimental-vm-modules jest path/to/file.spec.js
