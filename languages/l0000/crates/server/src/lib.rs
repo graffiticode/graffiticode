@@ -649,10 +649,26 @@ async fn envelope_response(
     if short == Short::Busy && !acted {
         return busy("answering");
     }
-    compiled.result = Err(vec![match short {
+    // What it did is reported with the accounts of its acts the kernel kept (one per act, each
+    // bound to `ACT_NOTE`): they come from the room reserved for the acts, as the answer does.
+    let notes: Vec<Diagnostic> = match &compiled.result {
+        Err(errors) if acted => errors
+            .iter()
+            .filter(|error| error.is_structured())
+            .take(act_records(&compiled))
+            .map(|error| {
+                let mut note = error.clone();
+                note.bound(graffiticode_l0000::memory::ACT_NOTE);
+                note
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let replaced = match short {
         Short::TooLarge => too_large_output(),
         Short::Busy => busy_output(),
-    }]);
+    };
+    compiled.result = Err(std::iter::once(replaced).chain(notes).collect());
     if let Some(budget) = budget {
         // All that is left is the request and, for a compile that acted, the room reserved for
         // this answer, which it is made from.
@@ -726,8 +742,13 @@ fn count_errors(budget: Option<&Arc<Budget>>, read: usize, compiled: &Compilatio
 /// each, and [`graffiticode_l0000::memory::ACT_ANSWER_ROOM`] once).
 fn act_room(compiled: &Compilation) -> usize {
     use graffiticode_l0000::memory::{ACT_ANSWER_ROOM, ACT_ROOM};
-    let occurrences = compiled.occurrences.as_ref().map_or(0, |o| o.values().map(Vec::len).sum());
-    ACT_ROOM.saturating_mul(compiled.effects.len() + occurrences).saturating_add(ACT_ANSWER_ROOM)
+    ACT_ROOM.saturating_mul(act_records(compiled)).saturating_add(ACT_ANSWER_ROOM)
+}
+
+/// The records of a compile's acts: its writes' effects and its command's occurrences.
+fn act_records(compiled: &Compilation) -> usize {
+    let occurrences: usize = compiled.occurrences.as_ref().map_or(0, |o| o.values().map(Vec::len).sum());
+    compiled.effects.len() + occurrences
 }
 
 /// What an envelope's parts besides its data take as JSON, counted one at a time (each made,
@@ -1313,6 +1334,40 @@ mod tests {
             assert_eq!(pool.overdrafts(), 0, "made beyond its reserved room");
             assert!(budget.leased() <= read + reserved);
         }
+    }
+
+    /// A compile that wrote and kept its write's account without room for it (the kernel keeps
+    /// one per act, bound to `ACT_NOTE`): with nothing free, its answer still reports the
+    /// write and that account, made from the room reserved for it. (From the review of
+    /// 7e4f3b43, where it was replaced by the busy error.)
+    #[tokio::test]
+    async fn a_writes_account_is_answered_from_the_room_reserved_for_it() {
+        let pool = Pool::waiting(1 << 20, Duration::from_millis(50));
+        let mut compiled = wrote(graffiticode_l0000::Value::Null);
+        let mut account = Diagnostic {
+            code: Some("authorization-denied:not-granted".into()),
+            stage: Some("s".repeat(9_500)),
+            function: Some("save-it".into()),
+            ..Diagnostic::new(format!("Error: Item bank save partial {}", "x".repeat(9_000)))
+        };
+        account.bound(graffiticode_l0000::memory::ACT_NOTE);
+        compiled.result = Err(vec![account]);
+        let (read, reserved) = (4096, act_room(&compiled));
+        let budget = Budget::new(&pool);
+        assert_eq!(budget.grow(read + reserved), Grant::Granted);
+        let others = Budget::new(&pool);
+        assert_eq!(others.grow(pool.free()), Grant::Granted);
+        let response = envelope_response(&state(&pool), compiled, false, Some(&budget), read).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let answer: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(answer["effects"][0]["status"], "succeeded", "{answer}");
+        let errors = answer["errors"].as_array().unwrap();
+        assert_eq!(errors.len(), 2, "{answer}");
+        assert!(errors[1]["message"].as_str().unwrap().starts_with("Error: Item bank save partial"));
+        assert_eq!(errors[1]["code"], "authorization-denied:not-granted");
+        assert_eq!(pool.overdrafts(), 0, "made beyond its reserved room");
+        assert!(budget.leased() <= read + reserved);
     }
 
     /// A writer turned away by an older waiting request still answers its write from the room

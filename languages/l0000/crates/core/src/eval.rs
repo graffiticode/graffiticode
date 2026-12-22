@@ -265,7 +265,7 @@ impl<'e> Evaluator<'e> {
             self.errors.push(diagnostic);
         } else if self.notes < self.exec.acts_reserved() {
             self.notes += 1;
-            diagnostic.cut(crate::memory::ACT_NOTE);
+            diagnostic.bound(crate::memory::ACT_NOTE);
             self.errors.push(diagnostic);
         } else {
             drop(diagnostic);

@@ -178,6 +178,16 @@ pub fn excerpt(text: &str) -> &str {
     &text[..text.floor_char_boundary(MAX_MESSAGE)]
 }
 
+/// Cuts `text` to `most` bytes, and says so.
+fn cut(text: &mut String, most: usize) {
+    if text.len() > most {
+        let mut kept = String::with_capacity(most + '…'.len_utf8());
+        kept.push_str(&text[..text.floor_char_boundary(most)]);
+        kept.push('…');
+        *text = kept;
+    }
+}
+
 /// Collects text up to [`MAX_MESSAGE`], then stops whoever is writing it.
 pub(crate) struct Excerpt(pub String);
 
@@ -197,20 +207,9 @@ impl Diagnostic {
 
     /// Cuts its message to `most` bytes, and each of its other texts too.
     pub(crate) fn cut(&mut self, most: usize) {
-        let cut = |text: &mut String| {
-            if text.len() > most {
-                let mut kept = String::with_capacity(most + '…'.len_utf8());
-                kept.push_str(&text[..text.floor_char_boundary(most)]);
-                kept.push('…');
-                *text = kept;
-            }
-        };
-        cut(&mut self.message);
-        for text in [&mut self.code, &mut self.category, &mut self.step, &mut self.severity, &mut self.reason]
-            .into_iter()
-            .flatten()
-        {
-            cut(text);
+        cut(&mut self.message, most);
+        for text in self.fields_mut() {
+            cut(text, most);
         }
     }
 
@@ -222,13 +221,67 @@ impl Diagnostic {
         found.report(self)
     }
 
-    /// What it takes where it is kept, at least.
+    /// What it takes where it is kept, at least: every text it holds.
     pub fn weight(&self) -> usize {
-        let text = |text: &Option<String>| text.as_ref().map_or(0, String::capacity);
-        [&self.code, &self.category, &self.step, &self.severity, &self.reason]
+        let recovery = self.recovery.as_ref();
+        let texts = [&self.code, &self.category, &self.stage, &self.function, &self.step, &self.severity, &self.reason];
+        texts
             .into_iter()
-            .map(text)
+            .flatten()
+            .chain(recovery.map(|recovery| &recovery.action))
+            .chain(recovery.and_then(|recovery| recovery.operation.as_ref()))
+            .map(String::capacity)
             .fold(size_of::<Self>().saturating_add(self.message.capacity()), usize::saturating_add)
+    }
+
+    /// Its texts besides its message.
+    fn fields_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        let texts = [
+            &mut self.code,
+            &mut self.category,
+            &mut self.stage,
+            &mut self.function,
+            &mut self.step,
+            &mut self.severity,
+            &mut self.reason,
+        ];
+        let (action, operation) = match &mut self.recovery {
+            Some(recovery) => (Some(&mut recovery.action), recovery.operation.as_mut()),
+            None => (None, None),
+        };
+        texts.into_iter().flatten().chain(action).chain(operation)
+    }
+
+    /// Whether it carries anything besides a message and a place: a refusal's or a failure's
+    /// account, such as an act's.
+    pub fn is_structured(&self) -> bool {
+        let Diagnostic {
+            message: _,
+            from: _,
+            to: _,
+            code,
+            category,
+            stage,
+            function,
+            step,
+            severity,
+            reason,
+            recovery,
+        } = self;
+        [code, category, stage, function, step, severity, reason].iter().any(|text| text.is_some())
+            || recovery.is_some()
+    }
+
+    /// Cuts it to `most` bytes of text in all: each of its other texts (nine at most) to a
+    /// sixteenth of that, and its message to what they leave.
+    pub fn bound(&mut self, most: usize) {
+        let field = most / 16;
+        let mut used = 0;
+        for text in self.fields_mut() {
+            cut(text, field);
+            used += text.len();
+        }
+        cut(&mut self.message, most.saturating_sub(used));
     }
 
     pub fn new(message: impl Into<String>) -> Self {
@@ -326,6 +379,29 @@ mod tests {
         assert!(found.amend(0, &text, "code", "source"));
         assert_eq!(found[0].message.len(), 5 + crate::memory::STEP);
         assert_eq!(found[0].code.as_deref(), Some("code"));
+    }
+
+    /// `bound` cuts all of a diagnostic's texts together, and `weight` counts each of them.
+    #[test]
+    fn a_diagnostic_is_bound_and_weighed_whole() {
+        let long = || Some("s".repeat(9_500));
+        let mut note = Diagnostic {
+            code: long(),
+            category: long(),
+            stage: long(),
+            function: long(),
+            step: long(),
+            severity: long(),
+            reason: long(),
+            recovery: Some(crate::public_error::Recovery { action: "a".repeat(9_500), operation: long() }),
+            ..Diagnostic::new("m".repeat(9_500))
+        };
+        assert!(note.weight() > 10 * 9_500, "every text is weighed");
+        note.bound(2048);
+        let texts = note.message.len() + note.fields_mut().map(|text| text.len()).sum::<usize>();
+        // Each cut text gains its '…' (3 bytes).
+        assert!(texts <= 2048 + 10 * 3, "{texts} bytes of text");
+        assert!(note.weight() < 4096);
     }
 
     #[test]

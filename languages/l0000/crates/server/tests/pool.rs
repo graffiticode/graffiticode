@@ -985,3 +985,35 @@ async fn structured_errors_are_leased_as_they_are_reported() {
     )
     .await;
 }
+
+/// A dialect whose structured errors each carry the stage's name, 9,500 bytes here.
+struct StageCheck;
+
+#[async_trait]
+impl Dialect for StageCheck {
+    fn overrides(&self, op: &Op) -> bool {
+        *op == Op::Prog
+    }
+    fn lang_id(&self) -> &str {
+        "9999"
+    }
+    async fn eval(&self, cx: &mut Evaluator<'_>, _: NodeId, _: &Op, _: &[NodeId]) -> Option<Data> {
+        for _ in 0..1000 {
+            let stage = cx.exec().stage().map(str::to_owned);
+            cx.report_diagnostic(Diagnostic { stage, ..Diagnostic::new("failure") });
+        }
+        Some(Data::Undefined)
+    }
+}
+
+/// Every text of a structured error is weighed and leased, its stage too. (From the review of
+/// 7e4f3b43, which measured 38.3 MiB in a 32 MiB pool.)
+#[tokio::test]
+async fn every_text_of_a_structured_error_is_leased() {
+    waits_holding_only_what_it_leased(
+        Compiler::new(StageCheck),
+        json!({ "code": data_program(), "data": {}, "stage": "s".repeat(9500) }),
+        3 * MIB,
+    )
+    .await;
+}
