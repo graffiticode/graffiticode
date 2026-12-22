@@ -31,7 +31,8 @@
     "rust:test": "cargo test",
     "rust:lint": "cargo clippy --all-targets -- -D warnings",
     "rust:fixtures": "npm run -w packages/core build && node crates/core/tests/conformance/generate.mjs",
-    "test:differential": "../../scripts/lang-differential.sh l0013"
+    "test:differential": "../../scripts/lang-differential.sh l0013",
+    "test:mirror": "vitest run packages/core"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
