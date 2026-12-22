@@ -18,7 +18,7 @@
     "assemble": "shx rm -rf packages/api/static && shx mkdir -p packages/api/static && shx cp -r packages/core/dist/static/. packages/api/static/ && shx cp -r packages/view/dist-embed/. packages/api/static/",
     "dev": "npm run -w packages/api dev",
     "start": "npm run -w packages/api start",
-    "test": "npm run -w packages/core test && npm run -w packages/view test",
+    "test": "npm run -w packages/core test && npm run -w packages/view test && npm run test:differential",
     "roundtrip": "tsx packages/core/tools/roundtrip/run.ts report",
     "roundtrip:fixtures": "tsx packages/core/tools/roundtrip/run.ts fixtures",
     "roundtrip:prompts": "tsx packages/core/tools/roundtrip/run.ts prompts",
@@ -33,7 +33,8 @@
     "format": "prettier --write .",
     "pack": "npm run build && npm -w packages/view pack",
     "publish": "npm -w packages/core publish --access=public && npm -w packages/view publish --access=public",
-    "gcp:logs": "gcloud run services logs read l0180 --project graffiticode --region us-central1"
+    "gcp:logs": "gcloud run services logs read l0180 --project graffiticode --region us-central1",
+    "test:differential": "../../scripts/lang-differential.sh l0180"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

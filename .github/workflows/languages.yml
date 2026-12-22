@@ -1,0 +1,95 @@
+# TypeScript-vs-Rust differential test for the languages under languages/
+# (docs/typescript-reference-compilers.md; scripts/lang-differential.sh).
+#
+# Runs for every language a change touches. A change to the base language (l0000),
+# to the differential script or to this workflow runs every language. Each language
+# is a self-contained npm project, so each gets its own job: `npm ci` there and in
+# languages/l0000 (whose parser the generators load), then the differential, which
+# fails if the TypeScript's output differs from the committed fixtures or if Rust
+# fails against it.
+
+name: languages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: languages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      langs: ${{ steps.pick.outputs.langs }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+      - id: pick
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Languages with a TypeScript compiler and a fixture generator.
+          all=$(for d in languages/l*/; do
+            [ -f "$d/package.json" ] && [ -d "$d/crates" ] && [ -d "$d/packages/core" ] || continue
+            node -e "process.exit(require('./$d/package.json').scripts?.['rust:fixtures'] ? 0 : 1)" && basename "$d"
+          done)
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null || [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
+            files=ALL
+          else
+            files=$(git diff --name-only "$BASE" HEAD)
+          fi
+          if [ "$files" = ALL ] || echo "$files" | grep -qE '^(languages/l0000/|scripts/lang-differential\.sh$|\.github/workflows/languages\.yml$)'; then
+            langs="$all"
+          else
+            touched=$(echo "$files" | sed -nE 's|^languages/(l[0-9]{4})/.*|\1|p' | sort -u)
+            langs=$(comm -12 <(echo "$all" | sort) <(echo "$touched"))
+          fi
+          json=$(echo "$langs" | jq -R . | jq -sc 'map(select(length > 0))')
+          echo "languages: $json"
+          echo "langs=$json" >> "$GITHUB_OUTPUT"
+
+  differential:
+    needs: changed
+    if: needs.changed.outputs.langs != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: ${{ fromJSON(needs.changed.outputs.langs) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            languages/l0000/package-lock.json
+            languages/${{ matrix.lang }}/package-lock.json
+      - name: Rust 1.99 (as the language Dockerfiles)
+        run: rustup toolchain install 1.99 --profile minimal && rustup default 1.99
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            languages/${{ matrix.lang }}/target
+          key: cargo-${{ matrix.lang }}-${{ hashFiles(format('languages/{0}/Cargo.lock', matrix.lang)) }}
+          restore-keys: cargo-${{ matrix.lang }}-
+      - name: npm ci (l0000, for the parser)
+        run: npm ci
+        working-directory: languages/l0000
+      - name: npm ci
+        if: matrix.lang != 'l0000'
+        run: npm ci
+        working-directory: languages/${{ matrix.lang }}
+      - name: Differential (TypeScript fixtures, then Rust against them)
+        run: scripts/lang-differential.sh ${{ matrix.lang }}

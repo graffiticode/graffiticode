@@ -19,7 +19,7 @@
     "assemble": "shx rm -rf packages/api/static && shx mkdir -p packages/api/static && shx cp -r packages/core/dist/static/. packages/api/static/ && shx cp -r packages/view/dist-embed/. packages/api/static/ && shx cp -r packages/integrations/learnosity/dist/. packages/api/static/",
     "dev": "npm run -w packages/api dev",
     "start": "npm run -w packages/api start",
-    "test": "npm run -w packages/core test && npm run -w packages/view test",
+    "test": "npm run -w packages/core test && npm run -w packages/view test && npm run test:differential",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
@@ -31,7 +31,8 @@
     "rust:dev": "AUTH_URL=\"http://127.0.0.1:4100\" PORT=50179 cargo run -p l0179r-server",
     "rust:test": "cargo test",
     "rust:lint": "cargo clippy --all-targets -- -D warnings",
-    "rust:fixtures": "npm run -w packages/core build && node crates/core/tests/conformance/generate.mjs"
+    "rust:fixtures": "npm run -w packages/core build && node crates/core/tests/conformance/generate.mjs",
+    "test:differential": "../../scripts/lang-differential.sh l0179"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
