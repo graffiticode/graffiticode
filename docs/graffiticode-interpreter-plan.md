@@ -30,7 +30,7 @@ Reasons:
   Every consumer unwraps these itself: the shared View (`languages/l0000/packages/view/src/view.tsx:144`), the ChatGPT widget, MCP `item-content.ts`, and the console `api.ts`. New metadata is additive and optional.
 - **A stage's input doesn't change for a language until that language's own upgrade (Track C).** About 6 compilers read `options.data` directly, and L0000's `DATA` merges it.
 - **Stored artifacts and publications stay readable.** The registry must not be bumped until artifact compatibility can be declared (step P1), and a bump follows the rollout protocol in P1.
-- **TypeScript `lNNNN` services keep running after a switch.** A switch only changes where the API routes. Removing a language's TypeScript source (A6) never touches its deployed service; retiring the service (A7) is a separate, explicit decision per language. The language itself is never retired: its items keep compiling, on Rust.
+- **TypeScript `lNNNN` services keep running after a switch.** A switch only changes where the API routes. Removing a language's TypeScript source (A6, deprecated 2026-12-22: the TypeScript compilers are kept as test mirrors, see `docs/typescript-reference-compilers.md`) never touches its deployed service; retiring the service (A7) is a separate, explicit decision per language. The language itself is never retired: its items keep compiling, on Rust.
 - **Execution behavior doesn't change for existing callers.** Anything that triggers an effect today through `/compile` (L0176 `save-to-itembank`, L0013 `snap`) keeps doing so until its callers have migrated to explicit commands (Track D). Keeping the envelope the same is not enough.
 - **No chain that works today is newly refused** until a step that names the affected chains and migrates them first.
 - **Every release names its rollback**, which is either an API rollback (`npm run deploy -- rollback --release <id>`) or a service rollback.
@@ -173,6 +173,8 @@ Rollback is an API rollback. The TypeScript service stays deployed.
         - `… --release rmw18zdds-309a6c` returns to the TypeScript service.
 
 ### Retiring the TypeScript implementation (per language, after its switch)
+> **A6 is deprecated (owner decision, 2026-12-22, #539).** Every language keeps its TypeScript compiler as a test mirror of the Rust production compiler; L0184's is restored and L0187 gets one. Policy: `docs/typescript-reference-compilers.md`. The A6 text below is kept as history. Its decoupling work stays in force: Rust builds, static assets and deploy scripts must not depend on the TypeScript, and the frozen fixtures remain reviewed expectations. A7 (service retirement) is unaffected.
+
 Retirement is its own milestone for each language, after its Track A switch. It needn't wait for that language's Track C upgrade. It has two steps with separate decisions: **A6** removes the TypeScript compiler and server source from `main`; **A7** retires the deployed TypeScript service. Removing source never requires deleting a service.
 
 - **A6 Remove a language's TypeScript compiler and server source.** Allowed only when all five hold, each recorded in the language's `CLAUDE.md` with its evidence:
@@ -215,7 +217,7 @@ Retirement is its own milestone for each language, after its Track A switch. It 
 
     For a pinnable language, `lNNNNr` stays until no live plan names its revisions. The rollout script, the canary and the tester overrides accept a Rust service under the plain name (`rustService` in `scripts/lib/lang-overrides.js`). L0184 is the first to be renamed.
   - **A7 for fifteen more (2026-11-05).** The TypeScript services of L0003, L0010, L0013, L0014, L0174, L0175, L0177–L0183, L0185 and L0186 are deleted (IAM review Step 19). L0000 and L0176 are pinnable and stay for the plans that pin them.
-    - **Not done yet.** Their A6 (source removal) hasn't happened: the TypeScript stays in the repo, and no service is built from it.
+    - **Not done, and now never will be.** Their A6 (source removal) didn't happen and A6 is deprecated: the TypeScript stays in the repo as a test mirror, and no service is built from it.
     - **Deferred.** The owner deferred the renames of their Rust services.
 
 ## Track B — Interpreter platform (a no-op until a language opts in)
@@ -769,4 +771,4 @@ The design doc's §5, §11, §12 and §14 are amended to match.
   - D1 separates command outcomes from run status; run fields appear only for durable runs.
   - The View gets an opt-in workflow update path, with presentation refreshes ordered apart from workflow state.
   - Native languages are activated on conformance and recovery evidence, without a legacy allocation or a bridge.
-- Retiring a language's TypeScript implementation is a per-language milestone after its switch: source removal (A6) behind five gates, and service retirement (A7) as a separate, explicit owner decision. The language itself is never retired.
+- Retiring a language's TypeScript service (A7) is a separate, explicit owner decision per language. Its TypeScript source is not removed: A6 is deprecated (2026-12-22) and every language keeps its TypeScript compiler as a test mirror (`docs/typescript-reference-compilers.md`). The language itself is never retired.

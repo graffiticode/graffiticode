@@ -1,12 +1,22 @@
 # TypeScript reference compilers for differential testing
 
-Status: proposal. Rust remains the production compiler; retained TypeScript mirrors serve only development and testing. This note proposes policy, not implementation or deployment changes.
+Status: accepted policy (owner decision, 2026-12-22, #539). Rust is the production compiler; TypeScript mirrors serve only development and testing. This note sets policy; implementation is tracked in #647, and nothing here changes a deployment.
+
+## Decision (2026-12-22)
+
+- **Every language keeps a TypeScript compiler as a test mirror of its Rust implementation.** That is L0000 and every language derived from it, L0176, and L0187. None is removed.
+- **Rust is the production compiler for all of them.** L0000 and every L0000-derived language serve production from Rust; no TypeScript compiler serves production traffic. The two TypeScript services still deployed (`l0000`, `l0176`) stay only for the admitted plans that pin their revisions; their retirement (A7) remains a separate decision and is outside this policy.
+- **Interpreter plan A6 is deprecated.** A6 (removing a switched language's TypeScript compiler and server source) predates this goal. No further language goes through it. Work already done under A6 that decoupled Rust from the TypeScript stays: static assets built from `spec/` without importing the compiler, and the frozen, provenance-recorded conformance fixtures. Those fixtures remain reviewed expectations; a mirror never regenerates them.
+- **L0184's TypeScript compiler is restored** from its pre-A6 source (removed in #258, 2026-11-03) and brought up to the current language: every change since then made in Rust only must be implemented in it from the specification and checked against the frozen fixtures, never translated from the Rust evaluator.
+- **L0187 gets a TypeScript compiler**, written from its specification and `FIGJAM_V1` contract as an independent implementation, under the rules below.
+- **A mirror is a test dependency only.** Rust builds, static assets, releases and deploy scripts must not depend on it. It is not deployed, and no `lNNNN` TypeScript service is rebuilt from it.
+- **The pilot below calibrates the differential harness, not whether mirrors exist.** If its targets are missed, the harness (corpus size, CI placement, normalization) is changed; the mirrors stay.
 
 ## Rationale and scope
 
 An independent implementation can expose semantic regressions that unit tests and frozen snapshots miss. TypeScript and Rust differ in coercion, numbers, missing values, iteration and error handling, making their disagreements useful evidence. Agents reduce the cost of maintaining both, but review, dependencies and CI still cost time.
 
-Keep a small, readable TypeScript compiler core for each participating language, without maintaining a second production service. This does not retire shared TypeScript views or tooling. Existing conformance generators, such as [L0000's](../languages/l0000/crates/core/tests/conformance/generate.mjs), already record TypeScript results for Rust tests. Some dialects, including [L0184](../languages/l0184/crates/core/tests/conformance/PROVENANCE.md), instead retain frozen fixtures after removing TypeScript. Start with existing mirrors; restoring removed compilers requires a separate decision. Historical service pins remain outside this proposal.
+Keep a small, readable TypeScript compiler core for each participating language, without maintaining a second production service. This does not retire shared TypeScript views or tooling. Existing conformance generators, such as [L0000's](../languages/l0000/crates/core/tests/conformance/generate.mjs), already record TypeScript results for Rust tests. Some dialects, including [L0184](../languages/l0184/crates/core/tests/conformance/PROVENANCE.md), instead retain frozen fixtures after removing TypeScript. Under the 2026-12-22 decision those dialects get a mirror again: L0184's is restored and L0187's is written new. Historical service pins remain outside this policy.
 
 ## Authority and conformance
 
@@ -40,4 +50,4 @@ Implement each language change from the same specification and acceptance cases 
 
 Risks include correlated agent mistakes, shared-parser blind spots, over-normalization, stale references and dependency/CI overhead. Independent expected results, preserved byte checks, bounded corpora and measured review effort mitigate these; Rust integration and production checks remain necessary.
 
-Pilot L0000 and L0003's pure compiler paths for two weeks. Record mismatch classifications, seeded defects detected, CI duration, flaky runs and human review time. Proposed acceptance targets: zero unexplained mismatches or flaky runs; detect at least one deliberately seeded semantic defect in each implementation; added warm CI time below five minutes; and human maintenance below 30 minutes per language per week. Expand only if the evidence meets these targets. Otherwise narrow or retire the mirrors while preserving reviewed conformance cases and provenance.
+Pilot L0000 and L0003's pure compiler paths for two weeks. Record mismatch classifications, seeded defects detected, CI duration, flaky runs and human review time. Proposed acceptance targets: zero unexplained mismatches or flaky runs; detect at least one deliberately seeded semantic defect in each implementation; added warm CI time below five minutes; and human maintenance below 30 minutes per language per week. Roll the differential harness out to the other languages once the evidence meets these targets. If it does not, change the harness (corpus size, CI placement, normalization) and run the pilot again; the mirrors are kept either way, and reviewed conformance cases and provenance are preserved.
