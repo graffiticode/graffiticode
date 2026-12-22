@@ -22,6 +22,9 @@ pub enum FormatError {
     NotFinite(String),
 }
 
+/// Excel's own patterns stop at 255 characters. Reading one takes time in the square of its length.
+const MAX_PATTERN: usize = 1_000;
+
 fn bad_pattern<T>(message: impl Into<String>) -> Result<T, FormatError> {
     Err(FormatError::Pattern(message.into()))
 }
@@ -94,6 +97,9 @@ impl Pattern {
     pub fn parse(pattern: &str) -> Result<Self, FormatError> {
         if pattern.is_empty() {
             return bad_pattern("the pattern is empty");
+        }
+        if pattern.len() > MAX_PATTERN {
+            return bad_pattern(format!("the pattern is longer than {MAX_PATTERN} characters"));
         }
         let sections = tokenize(pattern)?;
         if sections.len() > 3 {

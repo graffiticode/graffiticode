@@ -66,7 +66,7 @@ pub trait Dialect: Send + Sync {
     }
 
     /// Static checks beyond the kernel's, run before evaluation.
-    fn check(&self, _ast: &Ast, _errors: &mut Vec<Diagnostic>) {}
+    fn check(&self, _ast: &Ast, _errors: &mut crate::Findings) {}
 
     /// The protected functions this language's words invoke, each with the node tag that
     /// invokes it. See [`crate::protected`].
@@ -116,6 +116,13 @@ pub trait Dialect: Send + Sync {
     /// ask, and the server verifies nothing for it.
     fn system_sessions_gateway_only(&self) -> bool {
         false
+    }
+
+    /// The memory the language's server takes outside what its requests lease
+    /// ([`crate::memory`]), at most: a browser it runs, say. The server's pool is that much
+    /// smaller. None by default.
+    fn untracked_memory(&self) -> usize {
+        0
     }
 
     /// What this language reports about its own configuration on the server's `/egress`, for

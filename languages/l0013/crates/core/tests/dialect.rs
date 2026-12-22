@@ -172,3 +172,14 @@ async fn a_program_cannot_name_the_task_or_language_rendered_under_an_item() {
         assert!(camera.asked.lock().unwrap().is_empty(), "{name}: the camera was asked");
     }
 }
+
+/// Options that contain themselves name no item, rather than being searched for ever.
+#[test]
+fn options_that_contain_themselves_name_no_item() {
+    let pool = serde_json::json!({
+        "1": { "tag": "NUM", "elts": ["2"] }, "2": { "tag": "ZOOM", "elts": [1, 2] },
+        "3": { "tag": "SNAP", "elts": [2] }, "root": 3,
+    });
+    let ast = graffiticode_l0000::Ast::from_json(&pool).unwrap();
+    assert_eq!(graffiticode_l0013::literal_item(&ast, ast.root()), None);
+}

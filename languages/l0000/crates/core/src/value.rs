@@ -6,9 +6,12 @@
 //! three different keys), which is why a record is not simply a JSON object. JSON objects
 //! arriving from upstream become records with tag keys; the kind is dropped again on output.
 
+use std::fmt;
+
 use indexmap::IndexMap;
 use serde_json::Value as Json;
 
+use crate::error::Excerpt;
 use crate::number::Number;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -28,6 +31,11 @@ pub enum Value {
     /// still unbound; functions are applied where they are written, so it carries no body.
     Lambda(Lambda),
 }
+
+/// What a value takes where it is kept: its place in a list.
+pub(crate) const CELL: usize = size_of::<Value>();
+/// A record's place for one field: the key, the value, the hash, and the slots of the index.
+pub(crate) const ENTRY: usize = size_of::<Key>() + CELL + 4 * size_of::<usize>();
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lambda {
@@ -121,6 +129,23 @@ impl Record {
         Self::default()
     }
 
+    pub(crate) fn with_capacity(len: usize) -> Self {
+        Self { entries: IndexMap::with_capacity(len) }
+    }
+
+    pub(crate) fn capacity(&self) -> usize {
+        self.entries.capacity()
+    }
+
+    /// Room for `more` fields, and no more than that.
+    pub(crate) fn reserve_exact(&mut self, more: usize) {
+        self.entries.reserve_exact(more);
+    }
+
+    pub(crate) fn shrink_to_fit(&mut self) {
+        self.entries.shrink_to_fit();
+    }
+
     /// Looks a key up by its exact kind first. A tag key then falls back to the string key of
     /// the same name, and a string key to the tag; a number key never falls back.
     pub fn get(&self, key: &Key) -> Option<&Value> {
@@ -189,6 +214,44 @@ impl Value {
         }
     }
 
+    /// About how many bytes the value takes, or `None` if it nests deeper than `depth`. What
+    /// counts is what is allocated, not what is in use: a list cut short keeps the room it had.
+    /// What it takes in memory, as an evaluation counts it.
+    pub fn weight(&self) -> Option<usize> {
+        self.weigh(usize::MAX)
+    }
+
+    pub(crate) fn weigh(&self, depth: usize) -> Option<usize> {
+        Some(CELL + self.heap(depth)?)
+    }
+
+    /// What a value has allocated beyond its own [`CELL`].
+    fn heap(&self, depth: usize) -> Option<usize> {
+        Some(match self {
+            Value::Undefined | Value::Null | Value::Bool(_) => 0,
+            Value::Num(n) => n.weigh(),
+            Value::Str(s) | Value::Tag(s) => s.capacity(),
+            Value::Lambda(Lambda { params }) => {
+                params.capacity() * size_of::<String>() + params.iter().map(String::capacity).sum::<usize>()
+            }
+            Value::List(items) => {
+                let depth = depth.checked_sub(1)?;
+                items.capacity() * CELL + items.iter().map(|item| item.heap(depth)).sum::<Option<usize>>()?
+            }
+            Value::Record(record) => {
+                let depth = depth.checked_sub(1)?;
+                let entry = |(key, value): (&Key, &Value)| {
+                    let key = match key {
+                        Key::Tag(name) | Key::Str(name) => name.capacity(),
+                        Key::Num(n) => n.get().weigh(),
+                    };
+                    Some(key + value.heap(depth)?)
+                };
+                record.capacity() * ENTRY + record.iter().map(entry).sum::<Option<usize>>()?
+            }
+        })
+    }
+
     /// The kind of value, phrased for an error message ("expected a list, got a number").
     pub fn kind(&self) -> &'static str {
         match self {
@@ -209,61 +272,91 @@ impl Value {
     /// renders as Graffiticode source — strings quoted, tags as `tag red` — so the aggregate
     /// reads as code.
     pub fn display(&self) -> String {
-        let mut out = String::new();
-        self.write_display(&mut out, false);
-        out
+        self.display_sized(false, 0)
     }
 
     /// The value as Graffiticode source: a string quoted, a tag as `tag red`.
     pub fn display_source(&self) -> String {
-        let mut out = String::new();
-        self.write_display(&mut out, true);
+        self.display_sized(true, 0)
+    }
+
+    /// Either display text, in a string allocated for `len` bytes ([`Value::display_len`]).
+    pub(crate) fn display_sized(&self, source: bool, len: usize) -> String {
+        let mut out = String::with_capacity(len);
+        self.write_display(&mut out, source).expect("a string takes any text");
         out
     }
 
-    fn write_display(&self, out: &mut String, nested: bool) {
+    /// The length of either display text, found without writing it.
+    pub(crate) fn display_len(&self, source: bool) -> usize {
+        struct Length(usize);
+        impl fmt::Write for Length {
+            fn write_str(&mut self, text: &str) -> fmt::Result {
+                self.0 += text.len();
+                Ok(())
+            }
+        }
+        let mut length = Length(0);
+        self.write_display(&mut length, source).expect("a length takes any text");
+        length.0
+    }
+
+    /// As much of `display_source` as a message keeps.
+    pub(crate) fn display_excerpt(&self) -> String {
+        let mut out = Excerpt(String::new());
+        // Fails only once there is more than a message keeps.
+        let _ = self.write_display(&mut out, true);
+        out.0
+    }
+
+    fn write_display(&self, out: &mut impl fmt::Write, nested: bool) -> fmt::Result {
         match self {
-            Value::Undefined | Value::Null => out.push_str("null"),
-            Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-            Value::Num(n) => out.push_str(&n.display()),
-            Value::Str(s) if nested => out.push_str(&quote(s)),
-            Value::Str(s) => out.push_str(s),
+            Value::Undefined | Value::Null => out.write_str("null"),
+            Value::Bool(b) => out.write_str(if *b { "true" } else { "false" }),
+            Value::Num(n) => out.write_str(&n.display()),
+            Value::Str(s) if nested => quote(out, s),
+            Value::Str(s) => out.write_str(s),
             Value::Tag(name) => {
                 if nested {
-                    out.push_str("tag ");
+                    out.write_str("tag ")?;
                 }
-                out.push_str(name);
+                out.write_str(name)
             }
             Value::List(items) => {
-                out.push('[');
+                out.write_char('[')?;
                 for (i, item) in items.iter().enumerate() {
                     if i > 0 {
-                        out.push(' ');
+                        out.write_char(' ')?;
                     }
-                    item.write_display(out, true);
+                    item.write_display(out, true)?;
                 }
-                out.push(']');
+                out.write_char(']')
             }
             Value::Record(record) => {
-                out.push('{');
+                out.write_char('{')?;
                 for (i, (key, value)) in record.iter().enumerate() {
                     if i > 0 {
-                        out.push(' ');
+                        out.write_char(' ')?;
                     }
                     match key {
-                        Key::Tag(name) if is_identifier(name) => out.push_str(name),
-                        Key::Tag(name) | Key::Str(name) => out.push_str(&quote(name)),
-                        Key::Num(n) => out.push_str(&n.get().display()),
+                        Key::Tag(name) if is_identifier(name) => out.write_str(name)?,
+                        Key::Tag(name) | Key::Str(name) => quote(out, name)?,
+                        Key::Num(n) => out.write_str(&n.get().display())?,
                     }
-                    out.push_str(": ");
-                    value.write_display(out, true);
+                    out.write_str(": ")?;
+                    value.write_display(out, true)?;
                 }
-                out.push('}');
+                out.write_char('}')
             }
             Value::Lambda(lambda) => {
-                out.push('<');
-                out.push_str(&lambda.params.join(" "));
-                out.push('>');
+                out.write_char('<')?;
+                for (i, param) in lambda.params.iter().enumerate() {
+                    if i > 0 {
+                        out.write_char(' ')?;
+                    }
+                    out.write_str(param)?;
+                }
+                out.write_char('>')
             }
         }
     }
@@ -289,6 +382,35 @@ impl Value {
                 Json::Object(object)
             }
             Value::Lambda(lambda) => serde_json::json!({ "lambda": { "params": lambda.params } }),
+        })
+    }
+
+    /// What [`Self::to_json`] of it takes, as [`json_weight`](crate::json_weight) counts it, found
+    /// without making it: at least what it takes, and exactly that unless two keys share a name.
+    /// `None` for a missing value.
+    pub fn json_size(&self) -> Option<usize> {
+        use crate::read::{JSON_CELL, JSON_ENTRY, JSON_OBJECT};
+        // An object of one field.
+        let field = |name: &str, value: usize| JSON_CELL + JSON_OBJECT + JSON_ENTRY + name.len() + value;
+        Some(match self {
+            Value::Undefined => return None,
+            Value::Null | Value::Bool(_) | Value::Num(_) => JSON_CELL,
+            Value::Str(s) => JSON_CELL.saturating_add(s.len()),
+            Value::Tag(name) => field("tag", JSON_CELL + name.len()),
+            Value::List(items) => {
+                items.iter().map(|item| item.json_size().unwrap_or(JSON_CELL)).fold(JSON_CELL, usize::saturating_add)
+            }
+            Value::Record(record) => {
+                let fields = record
+                    .iter()
+                    .filter_map(|(key, value)| Some(JSON_ENTRY + key.name().len() + value.json_size()?))
+                    .fold(0, usize::saturating_add);
+                JSON_CELL.saturating_add(if fields == 0 { 0 } else { JSON_OBJECT.saturating_add(fields) })
+            }
+            Value::Lambda(lambda) => {
+                let params = lambda.params.iter().map(|p| JSON_CELL + p.len()).fold(JSON_CELL, usize::saturating_add);
+                field("lambda", field("params", params))
+            }
         })
     }
 
@@ -359,8 +481,21 @@ fn is_identifier(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-fn quote(s: &str) -> String {
-    Json::String(s.to_owned()).to_string()
+fn quote(out: &mut impl fmt::Write, s: &str) -> fmt::Result {
+    /// The JSON writer gives bytes, a whole piece of the text or an escape at a time.
+    struct Bytes<'a, W>(&'a mut W);
+    impl<W: fmt::Write> std::io::Write for Bytes<'_, W> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            let text = std::str::from_utf8(bytes).map_err(std::io::Error::other)?;
+            self.0.write_str(text).map_err(std::io::Error::other)?;
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    serde_json::to_writer(Bytes(out), s).map_err(|_| fmt::Error)
 }
 
 /// Formats a number the way every other Graffiticode component does (the ECMAScript
@@ -421,6 +556,33 @@ impl serde_json::ser::Formatter for JsNumbers {
 /// The kernel does not turn on `serde_json`'s `arbitrary_precision` to get the same result: the
 /// feature reaches every crate in a language's build, and it breaks `chromiumoxide`'s reading
 /// of Chrome's replies (`languages/l0013`'s capture hangs).
+/// How long [`json_text`] of `json` is, found without writing it.
+pub fn json_text_len(json: &Json) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    let mut serializer = serde_json::Serializer::with_formatter(&mut count, JsNumbers);
+    serde::Serialize::serialize(json, &mut serializer).expect("JSON serializes");
+    count.0
+}
+
+/// [`json_text`], into a buffer of exactly `len` bytes, its [`json_text_len`]: nothing is
+/// allocated but the text.
+pub fn json_text_sized(json: &Json, len: usize) -> String {
+    let mut out = Vec::with_capacity(len);
+    let mut serializer = serde_json::Serializer::with_formatter(&mut out, JsNumbers);
+    serde::Serialize::serialize(json, &mut serializer).expect("JSON serializes to memory");
+    String::from_utf8(out).expect("JSON text is UTF-8")
+}
+
 pub fn json_text(json: &Json) -> String {
     let mut out = Vec::new();
     let mut serializer = serde_json::Serializer::with_formatter(&mut out, JsNumbers);
@@ -431,6 +593,76 @@ pub fn json_text(json: &Json) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a value's JSON takes is known before it is made.
+    #[test]
+    fn a_values_json_size_is_its_jsons_weight() {
+        use crate::json_weight;
+        let mut record = Record::new();
+        record.insert(Key::tag("a"), Value::List(vec![Value::Undefined, Value::from(1.5), Value::Null]));
+        record.insert(Key::tag("gone"), Value::Undefined);
+        record.insert(Key::Str("text".into()), Value::Str("é".repeat(100)));
+        record.insert(Key::num(Number::Float(2.0)), Value::Tag("red".into()));
+        let nested = Value::List(
+            (0..50)
+                .map(|i| {
+                    let mut record = record.clone();
+                    record.insert(Key::tag("i"), Value::from(f64::from(i)));
+                    Value::Record(record)
+                })
+                .collect(),
+        );
+        let values = [
+            Value::Null,
+            Value::Bool(true),
+            Value::Str(String::new()),
+            Value::List(Vec::new()),
+            Value::Record(Record::new()),
+            Value::Record(record.clone()),
+            nested,
+            Value::Lambda(Lambda { params: vec!["x".into(), "yy".into()] }),
+        ];
+        for value in values {
+            assert_eq!(value.json_size(), value.to_json().map(|json| json_weight(&json)), "{value:?}");
+        }
+        assert_eq!(Value::Undefined.json_size(), None);
+    }
+
+    /// Room a value keeps but doesn't use counts: it is allocated all the same.
+    #[test]
+    fn a_value_weighs_what_it_has_allocated() {
+        let mut items = vec![Value::Null; 1_024];
+        items.truncate(1);
+        assert_eq!(Value::List(items).weigh(1), Some(CELL + 1_024 * CELL));
+
+        let mut text = String::with_capacity(5_000);
+        text.push('x');
+        assert_eq!(Value::Str(text).weigh(0), Some(CELL + 5_000));
+
+        let mut record = Record::with_capacity(500);
+        record.insert(Key::tag("a"), Value::Null);
+        assert_eq!(Value::Record(record).weigh(1), Some(CELL + 500 * ENTRY + 1));
+
+        let params = Vec::with_capacity(100);
+        assert_eq!(Value::Lambda(Lambda { params }).weigh(0), Some(CELL + 100 * size_of::<String>()));
+    }
+
+    #[test]
+    fn a_display_text_is_as_long_as_it_says() {
+        let record: Record = [
+            (Key::tag("a"), Value::from("q\"\u{1}é\n")),
+            (Key::str("b c"), Value::List(vec![Value::Tag("t".into()), Value::Undefined, Value::from(1.5)])),
+            (Key::num(2.0), Value::Lambda(Lambda { params: vec!["x".into(), "y".into()] })),
+        ]
+        .into_iter()
+        .collect();
+        let value = Value::Record(record);
+        assert_eq!(value.display(), r#"{a: "q\"\u0001é\n" "b c": [tag t null 1.5] 2: <x y>}"#);
+        for value in [value, Value::from("q\"é"), Value::Tag("t".into())] {
+            assert_eq!(value.display_len(false), value.display().len());
+            assert_eq!(value.display_len(true), value.display_source().len());
+        }
+    }
 
     #[test]
     fn numbers_are_written_as_json_stringify_writes_them() {

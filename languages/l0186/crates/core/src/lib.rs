@@ -78,7 +78,7 @@ impl Dialect for L0186 {
     /// parse as a SECOND top-level expression — well formed, and silently dropped. The board is
     /// the only top-level expression built from L0186's description words, so a second one is
     /// an early-closed description. `save-to-figjam` and L0000 expressions may stand beside it.
-    fn check(&self, ast: &Ast, errors: &mut Vec<Diagnostic>) {
+    fn check(&self, ast: &Ast, errors: &mut graffiticode_l0000::Findings) {
         let Some(Node::Form { elts, .. }) = ast.get(ast.root()) else { return };
         let Some(Node::Form { elts: exprs, .. }) = elts.first().and_then(|&id| ast.get(id)) else { return };
         let own: Vec<NodeId> = exprs
@@ -87,13 +87,16 @@ impl Dialect for L0186 {
             .filter(|&id| matches!(ast.get(id), Some(Node::Form { op, .. }) if is_own(op.tag())))
             .collect();
         if own.len() > 1 {
-            errors.push(Diagnostic::at(
-                format!(
-                    "A `{{}}` ended a description early: the program has {} top-level descriptions where one `board [ … ] {{}}` was expected, and the words after the early `{{}}` started a new one. Every description ends in exactly one `{{}}`, after its last word: write `sticky text \"A\" x 0 {{}}`, not `sticky text \"A\" {{}} x 0 {{}}`.",
-                    own.len()
+            let _ = graffiticode_l0000::Report::report(
+                errors,
+                Diagnostic::at(
+                    format!(
+                        "A `{{}}` ended a description early: the program has {} top-level descriptions where one `board [ … ] {{}}` was expected, and the words after the early `{{}}` started a new one. Every description ends in exactly one `{{}}`, after its last word: write `sticky text \"A\" x 0 {{}}`, not `sticky text \"A\" {{}} x 0 {{}}`.",
+                        own.len()
+                    ),
+                    ast.span(own[1]),
                 ),
-                ast.span(own[1]),
-            ));
+            );
         }
     }
 
@@ -406,9 +409,5 @@ async fn top_level(cx: &mut Evaluator<'_>, id: NodeId, elts: &[NodeId]) -> Vec<P
 
 /// A `LAMBDA`, or one in parentheses.
 fn is_function(ast: &Ast, id: NodeId) -> bool {
-    match ast.get(id) {
-        Some(Node::Form { op: Op::Lambda, .. }) => true,
-        Some(Node::Form { op: Op::Paren, elts }) => elts.first().is_some_and(|&inner| is_function(ast, inner)),
-        _ => false,
-    }
+    matches!(ast.get(ast.unparenthesized(id)), Some(Node::Form { op: Op::Lambda, .. }))
 }

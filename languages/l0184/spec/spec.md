@@ -63,7 +63,7 @@ list's settings after its `]` — ends in exactly one `{}` after its last word.
 | `x` | `<list|string record: record>` | The x of each point, for SCATTER and x/y LINE, or each cell's X category for a HEATMAP written as x/y/values: a list, or a column name. |
 | `y` | `<list|string record: record>` | The y of each point, for SCATTER and x/y LINE, or each cell's Y category for a HEATMAP written as x/y/values: a list, or a column name. |
 | `value` | `<number record: record>` | A GAUGE's reading: one number within its min-value and max-value (0 to 100 by default). |
-| `bin-count` | `<number record: record>` | How many equal-width bins a HISTOGRAM uses: a whole number above 0. Defaults to Sturges' rule. |
+| `bin-count` | `<number record: record>` | How many equal-width bins a HISTOGRAM uses: a whole number from 1 to 1000. Defaults to Sturges' rule. |
 | `group` | `<list|string record: record>` | Which category each BOXPLOT value belongs to, one per value: a list, or a column name, e.g. `group "class"`. |
 | `open` | `<list|string record: record>` | A CANDLESTICK's opening values, one per category: a list, or a column name. |
 | `close` | `<list|string record: record>` | A CANDLESTICK's closing values, one per category: a list, or a column name. |

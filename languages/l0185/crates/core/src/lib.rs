@@ -235,14 +235,8 @@ fn json_value(js: &Js) -> Value {
 }
 
 /// A node with its parentheses removed.
-fn unparen(ast: &Ast, mut id: NodeId) -> NodeId {
-    while let Some(Node::Form { op: Op::Paren, elts }) = ast.get(id) {
-        match elts.as_slice() {
-            [inner] => id = *inner,
-            _ => break,
-        }
-    }
-    id
+fn unparen(ast: &Ast, id: NodeId) -> NodeId {
+    ast.unparenthesized(id)
 }
 
 fn tag_of_node(ast: &Ast, id: NodeId) -> Option<&str> {
@@ -294,7 +288,7 @@ impl Dialect for L0185 {
         matches!(op, Op::Prog | Op::Take | Op::Drop | Op::Filter | Op::Map | Op::Last)
     }
 
-    fn check(&self, ast: &Ast, errors: &mut Vec<Diagnostic>) {
+    fn check(&self, ast: &Ast, errors: &mut graffiticode_l0000::Findings) {
         let exprs = match ast.get(ast.root()) {
             Some(Node::Form { op: Op::Prog, elts }) => elts.first().and_then(|id| ast.get(*id)),
             _ => None,
@@ -307,7 +301,7 @@ impl Dialect for L0185 {
                 "A `{{}}` ended the program early: it has {} top-level expressions where one was expected, and the words after the early `{{}}` started a new one. A program is steps, then the source, then exactly one `{{}}`: write `where [\"age\" ABOVE 30] fetch \"https://…\" {{}}`, not `where [\"age\" ABOVE 30] {{}} fetch \"https://…\" {{}}`.",
                 elts.len()
             );
-            errors.push(Diagnostic::at(message, ast.span(elts[at + 1])));
+            let _ = graffiticode_l0000::Report::report(errors, Diagnostic::at(message, ast.span(elts[at + 1])));
         }
     }
 

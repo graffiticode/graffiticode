@@ -39,6 +39,7 @@ mod eval;
 pub mod exec;
 pub mod format;
 pub mod lexicon;
+pub mod memory;
 pub mod model;
 pub mod number;
 #[cfg(feature = "http")]
@@ -46,14 +47,18 @@ pub mod policy_client;
 pub mod preflight;
 pub mod protected;
 pub mod public_error;
+mod read;
 pub mod schema;
 pub mod secret;
 pub mod value;
 
+#[cfg(test)]
+mod testing;
+
 pub use ast::{Ast, AstError, Node, NodeId, Op, Span};
 pub use compiler::{Compilation, Compiler};
 pub use dialect::{Dialect, L0000};
-pub use error::Diagnostic;
+pub use error::{Diagnostic, Findings, MAX_DIAGNOSTICS, Report, excerpt};
 pub use eval::{Eval, Evaluator};
 pub use exec::{CacheClass, Restriction};
 pub use exec::{
@@ -68,6 +73,7 @@ pub use protected::{
     OccurrenceBinding, PolicyClient, PolicySnapshot, PreviewSession, ProtectedCall, ProtectedCallError,
     ProtectedFunction, ProtectedKind, RenderGrant, Reservation, ReserveRequest, SnapshotRequest, Staged, StagedDigest,
 };
+pub use read::{RequestError, json_weight, read_request};
 pub use schema::{LanguageSchema, NoSchemas, SchemaError, SchemaSource};
 pub use secret::Keyring;
-pub use value::{Key, Lambda, Record, Value, json_text};
+pub use value::{Key, Lambda, Record, Value, json_text, json_text_len, json_text_sized};

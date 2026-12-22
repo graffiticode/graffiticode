@@ -23,6 +23,9 @@ use crate::vocab::{VOCAB, assert_known_attributes, source_word};
 
 type R<T> = Result<T, String>;
 
+/// The most bins a HISTOGRAM can be asked for: more than a chart has pixels to draw.
+const MAX_BINS: f64 = 1000.0;
+
 /// `JSON.stringify`, as the TypeScript's `q` quotes names in messages.
 fn q(v: &Js) -> String {
     stringify(v)
@@ -564,6 +567,9 @@ fn normalize_plot(rec: &Js, i: usize, place: &str, resolve: &Resolve<'_>) -> R<P
             let k = field("binCount");
             let count = match k {
                 Js::Undefined => None,
+                Js::Num(n) if *n > MAX_BINS && n.is_finite() => {
+                    return Err(format!("{w}: bin-count must be at most {MAX_BINS}, got {}.", num(*n)));
+                }
                 Js::Num(n) if n.fract() == 0.0 && n.is_finite() && *n > 0.0 => Some(*n),
                 other => {
                     return Err(format!("{w}: bin-count must be a whole number above 0, got {}.", js_string(other)));

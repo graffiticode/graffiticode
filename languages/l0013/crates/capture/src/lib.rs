@@ -29,6 +29,14 @@ pub use crate::storage::{GoogleStorage, Storage};
 pub use graffiticode_l0013::CameraError;
 
 /// The window a form lays out into unless a snap says otherwise. Most forms fill the window.
+/// The most browsers that run at once: one a capture, and the l0013r service takes at most four
+/// requests at a time (its Cloud Run concurrency, set on the service). Each is a process of its
+/// own, outside what the server's requests lease, so the server's memory pool is smaller by
+/// [`SESSION_MEMORY`] for each. Raising the service's concurrency means raising this.
+pub const MAX_SESSIONS: usize = 4;
+/// What one browser takes, at most: production's peak is about 550 MiB for five at once, the
+/// server included.
+pub const SESSION_MEMORY: usize = 256 * 1024 * 1024;
 const VIEWPORT: (u32, u32) = (1024, 768);
 const DEVICE_SCALE: f64 = 2.0;
 /// When the crop is smaller than the requested output, resizing would enlarge it into a blur.
@@ -433,6 +441,10 @@ fn object_path(item: &str) -> String {
 
 #[async_trait]
 impl<S: Storage> Camera for ChromeCamera<S> {
+    fn untracked_memory(&self) -> usize {
+        MAX_SESSIONS * SESSION_MEMORY
+    }
+
     fn status(&self) -> Option<Json> {
         Some(serde_json::json!({ "thumbnailBucket": self.storage.bucket() }))
     }

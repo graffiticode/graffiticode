@@ -70,3 +70,17 @@ fn no_base_word_is_shadowed() {
     assert_eq!(lexicon["board"]["arity"], 2);
     assert!(L0186.cacheable());
 }
+
+/// Parentheses that contain themselves: refused like any nesting without end.
+#[tokio::test]
+async fn a_program_that_contains_itself_ends() {
+    let code = serde_json::json!({
+        "1": { "tag": "PAREN", "elts": [1] }, "2": { "tag": "NULL", "elts": [] },
+        "3": { "tag": "EXPRS", "elts": [1, 2] }, "4": { "tag": "PROG", "elts": [3] }, "root": 4,
+    });
+    let none = serde_json::json!({});
+    let compiled = graffiticode_l0000::Compiler::new(graffiticode_l0186::L0186)
+        .compile(&code, &none, &none, graffiticode_l0000::Identity::default())
+        .await;
+    assert_eq!(compiled.result.unwrap_err()[0].message, "Expressions are nested too deeply.");
+}
