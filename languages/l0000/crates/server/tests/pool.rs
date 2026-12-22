@@ -4,7 +4,9 @@
 //! allocates (the server, its connections and the clients), and each scenario's peak is compared
 //! with the pool's size: many heavy requests at once, a slow reader, dropped connections, and
 //! ordinary traffic. The clients write and read raw HTTP from buffers made before the peak is
-//! measured, so what is counted is the server's.
+//! measured, so what is counted is the server's. Then what the pool must never cost: a compile
+//! that has written always answers what it wrote, and every answer, errors and preflight's
+//! included, is leased before it is made.
 //!
 //! The scenarios share the allocator's counts, so they run one at a time.
 
@@ -15,9 +17,13 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use graffiticode_l0000::{Compiler, L0000};
+use axum::http::HeaderMap;
+use graffiticode_l0000::{
+    Ast, Compiler, Diagnostic, Dialect, Evaluator, L0000, NodeId, Op, PolicyClient, PolicySnapshot, ProtectedCall,
+    ProtectedCallError, ProtectedFunction, ProtectedKind, RevisionIdentity, SnapshotRequest, Value as Data,
+};
 use l0000r_server::auth::{AuthContext, AuthError, TokenVerifier};
-use l0000r_server::gateway::GoogleGateways;
+use l0000r_server::gateway::{CallerRefused, GatewayVerifier, GoogleGateways};
 use l0000r_server::pool::Pool;
 use l0000r_server::{AppState, app};
 use serde_json::{Value, json};
@@ -82,6 +88,26 @@ impl TokenVerifier for Nobody {
     }
 }
 
+/// Any token is user `u1`'s.
+struct Anyone;
+
+#[async_trait]
+impl TokenVerifier for Anyone {
+    async fn verify(&self, _token: &str) -> Result<AuthContext, AuthError> {
+        Ok(AuthContext { uid: Some("u1".to_owned()) })
+    }
+}
+
+/// Every caller is the gateway.
+struct Gateway;
+
+#[async_trait]
+impl GatewayVerifier for Gateway {
+    async fn verify(&self, _headers: &HeaderMap) -> Result<(), CallerRefused> {
+        Ok(())
+    }
+}
+
 struct Served {
     address: SocketAddr,
     pool: Arc<Pool>,
@@ -89,14 +115,23 @@ struct Served {
 }
 
 async fn serve(pool_size: usize) -> Served {
+    let keys = serde_json::from_value(json!({ "keys": [] })).unwrap();
+    let gateways = Arc::new(GoogleGateways::with_keys("0000", &[], keys));
+    serve_with(Compiler::new(L0000), Pool::new(pool_size), Arc::new(Nobody), gateways).await
+}
+
+async fn serve_with(
+    compiler: Compiler,
+    pool: Arc<Pool>,
+    verifier: Arc<dyn TokenVerifier>,
+    gateways: Arc<dyn GatewayVerifier>,
+) -> Served {
     let static_dir = tempfile::tempdir().unwrap();
     std::fs::write(static_dir.path().join("index.html"), "<!doctype html>").unwrap();
-    let pool = Pool::new(pool_size);
-    let keys = serde_json::from_value(json!({ "keys": [] })).unwrap();
     let state = AppState {
-        compiler: Compiler::new(L0000),
-        verifier: Arc::new(Nobody),
-        gateways: Arc::new(GoogleGateways::with_keys("0000", &[], keys)),
+        compiler,
+        verifier,
+        gateways,
         system_preview_direct: false,
         revision: None,
         request_room: l0000r_server::REQUEST_ROOM,
@@ -235,11 +270,21 @@ fn mib(bytes: usize) -> String {
     format!("{:.1} MiB", bytes as f64 / MIB as f64)
 }
 
-/// Many heavy compiles at once: those the pool hasn't the memory for are refused with 503 and
-/// `Retry-After`, and every one is answered, exactly, once retried. The server's peak stays
-/// within the pool and what it doesn't lease; without the pool it is many times that.
+/// How a client meets a 503.
+#[derive(Clone, Copy, Debug)]
+enum Retrying {
+    /// Waits the `Retry-After` it is given (1 s).
+    AsTold,
+    /// Tries again at once.
+    AtOnce,
+}
+
+/// Many heavy compiles at once, more than the pool holds: they are served in order, those that
+/// must wait for memory waiting for it rather than failing, so every one is answered, exactly,
+/// whether its client waits as told when it is refused or retries at once. The server's peak
+/// stays within the pool and what it doesn't lease; without the pool it is many times that.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn heavy_compiles_at_once_stay_within_the_pool() {
+async fn heavy_compiles_at_once_stay_within_the_pool_and_all_finish() {
     let _one = SCENARIO.lock().await;
     let calls =
         Arc::new([call(data_program(), json!(vec![0; 100_000])).await, call(range_program(100_000), json!({})).await]);
@@ -247,35 +292,48 @@ async fn heavy_compiles_at_once_stay_within_the_pool() {
     for (name, size) in [("pooled", 64 * MIB), ("unpooled", 1 << 40)] {
         let served = serve(size).await;
         let base = mark();
+        let start = Instant::now();
         let mut clients = Vec::new();
         for i in 0..24 {
             let (calls, address) = (calls.clone(), served.address);
+            let retrying = if i % 4 < 2 { Retrying::AsTold } else { Retrying::AtOnce };
             clients.push(tokio::spawn(async move {
                 let call = &calls[i % 2];
                 let mut refused = 0;
                 loop {
                     match exchange(address, call).await {
-                        Outcome::Answered => return refused,
+                        Outcome::Answered => return (retrying, refused),
                         Outcome::Busy => refused += 1,
                         other => panic!("{other:?}"),
                     }
-                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    if let Retrying::AsTold = retrying {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
                 }
             }));
         }
-        let mut refusals = 0;
+        let (mut as_told, mut at_once) = (0, 0);
         for client in clients {
-            refusals += client.await.unwrap();
+            match client.await.unwrap() {
+                (Retrying::AsTold, refused) => as_told += refused,
+                (Retrying::AtOnce, refused) => at_once += refused,
+            }
         }
+        let took = start.elapsed();
         let peak = peak_since(base);
         settled(&served.pool).await;
-        eprintln!("{name}: 24 heavy compiles answered, {refusals} refusals retried, peak {}", mib(peak));
+        assert_eq!(served.pool.waiting_requests(), 0);
+        eprintln!(
+            "{name}: 24 heavy compiles answered in {took:?}; refused {as_told} times for clients that wait as told, \
+             {at_once} for clients that retry at once; peak {}",
+            mib(peak)
+        );
         if name == "pooled" {
-            assert!(refusals > 0, "the load should be more than the pool");
             assert!(peak <= size + UNLEASED, "peak {} in a pool of {}", mib(peak), mib(size));
+            assert!(took < Duration::from_secs(30), "the compiles took {took:?}");
             pooled_peak = peak;
         } else {
-            assert_eq!(refusals, 0);
+            assert_eq!(as_told + at_once, 0);
             assert!(peak > 2 * pooled_peak, "unpooled peak {}: the load isn't heavy", mib(peak));
         }
     }
@@ -399,4 +457,277 @@ async fn a_request_larger_than_the_pool_is_too_large() {
     let served = serve(4 * MIB).await;
     assert_eq!(exchange(served.address, &huge).await, Outcome::Other(413));
     settled(&served.pool).await;
+}
+
+/// A dialect that writes and then makes something large: `save-it` writes through the broker,
+/// and `big n` is a string of `n` bytes, which the kernel doesn't lease.
+struct Writer {
+    protected: Vec<(String, ProtectedFunction)>,
+}
+
+impl Writer {
+    fn new() -> Self {
+        Writer { protected: vec![("SAVE_IT".to_owned(), ProtectedFunction::new("save-it", ProtectedKind::Write))] }
+    }
+}
+
+#[async_trait]
+impl Dialect for Writer {
+    fn lang_id(&self) -> &str {
+        "9999"
+    }
+
+    async fn eval(&self, cx: &mut Evaluator<'_>, id: NodeId, op: &Op, elts: &[NodeId]) -> Option<Data> {
+        match op.tag() {
+            "SAVE_IT" => {
+                let occurrence_id = cx.exec().next_occurrence(&format!("n{id}"));
+                let call = ProtectedCall {
+                    function: "save-it".to_owned(),
+                    op: "toy.write".to_owned(),
+                    payload: json!(1),
+                    occurrence_id,
+                };
+                Some(match cx.exec().invoke(&call).await {
+                    Ok(receipt) => Data::from_json(&receipt),
+                    Err(err) => Data::from(format!("refused: {err}")),
+                })
+            }
+            "BIG" => {
+                let n = cx.eval_arg(id, elts, 0).await.to_json().and_then(|n| n.as_u64()).unwrap_or(0);
+                Some(Data::from("x".repeat(n as usize)))
+            }
+            _ => None,
+        }
+    }
+
+    fn protected_functions(&self) -> &[(String, ProtectedFunction)] {
+        &self.protected
+    }
+
+    fn registry_version(&self) -> Option<u32> {
+        Some(6)
+    }
+}
+
+/// A broker whose every write succeeds, counted.
+#[derive(Clone, Default)]
+struct Broker {
+    writes: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl PolicyClient for Broker {
+    async fn snapshot(&self, _request: SnapshotRequest<'_>) -> Result<PolicySnapshot, ProtectedCallError> {
+        Ok(PolicySnapshot { allowed: vec!["save-it".to_owned()], session_token: Some("s1".to_owned()), bind: None })
+    }
+
+    async fn invoke(&self, _session_token: &str, _call: &ProtectedCall) -> Result<Value, ProtectedCallError> {
+        self.writes.fetch_add(1, Relaxed);
+        Ok(json!({ "status": "succeeded", "steps": ["items"] }))
+    }
+}
+
+/// A dialect whose every program has a thousand errors of 10,000 bytes each, the most a compile
+/// reports.
+struct Noisy;
+
+#[async_trait]
+impl Dialect for Noisy {
+    fn lang_id(&self) -> &str {
+        "9999"
+    }
+
+    fn check(&self, _ast: &Ast, errors: &mut Vec<Diagnostic>) {
+        errors.extend((0..1000).map(|i| Diagnostic::new(format!("{i:05}{}", "x".repeat(9_995)))));
+    }
+}
+
+fn revision() -> RevisionIdentity {
+    RevisionIdentity { revision: Some("l9999-r1".into()), image_digest: Some(format!("sha256:{}", "1".repeat(64))) }
+}
+
+/// `[save-it 1, big n]..`: a write, then `n` bytes.
+fn write_program(n: usize) -> Value {
+    json!({
+        "1": { "tag": "NUM", "elts": ["1"] }, "2": { "tag": "SAVE_IT", "elts": [1] },
+        "3": { "tag": "NUM", "elts": [n.to_string()] }, "4": { "tag": "BIG", "elts": [3] },
+        "5": { "tag": "LIST", "elts": [2, 4] }, "6": { "tag": "EXPRS", "elts": [5] },
+        "7": { "tag": "PROG", "elts": [6] }, "root": 7,
+    })
+}
+
+/// `big n..`: `n` bytes, and no write.
+fn big_program(n: usize) -> Value {
+    json!({
+        "1": { "tag": "NUM", "elts": [n.to_string()] }, "2": { "tag": "BIG", "elts": [1] },
+        "3": { "tag": "EXPRS", "elts": [2] }, "4": { "tag": "PROG", "elts": [3] }, "root": 4,
+    })
+}
+
+/// A request from user `u1` on a connection, which may write.
+fn signed_in(code: Value) -> Vec<u8> {
+    let body = json!({ "code": code, "data": {}, "auth": "token", "connectionId": "conn-1" });
+    request("/compile", graffiticode_l0000::json_text(&body).as_bytes(), None)
+}
+
+/// Sends a request and reads all of its reply: its status, and its body as JSON.
+async fn post(address: SocketAddr, request: &[u8]) -> (u16, Value) {
+    let mut stream = TcpStream::connect(address).await.unwrap();
+    stream.write_all(request).await.unwrap();
+    let mut reply = Vec::new();
+    stream.read_to_end(&mut reply).await.unwrap();
+    let at = reply.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+    let status = String::from_utf8_lossy(&reply[9..12]).parse().unwrap();
+    (status, serde_json::from_slice(&reply[at..]).unwrap_or(Value::Null))
+}
+
+async fn writer(pool: Arc<Pool>) -> (Served, Broker) {
+    let broker = Broker::default();
+    let compiler = Compiler::new(Writer::new()).with_policy(broker.clone()).with_revision(revision());
+    (serve_with(compiler, pool, Arc::new(Anyone), Arc::new(Gateway)).await, broker)
+}
+
+/// What a compile that wrote answered: what it wrote, and the error in place of its data.
+fn wrote(answer: &Value, error: &str) {
+    assert_eq!(
+        answer["effects"],
+        json!([{ "fn": "save-it", "op": "toy.write", "status": "succeeded", "steps": ["items"] }])
+    );
+    assert_eq!(answer["data"], Value::Null);
+    assert_eq!(answer["errors"][0]["message"], error, "{answer}");
+}
+
+/// A compile that wrote, and whose data is more than the pool can ever hold, answers what it
+/// wrote, with the error in place of its data, whether the data was too large to make (32 MiB)
+/// or only to send (6 MiB, its JSON and its text with it). It is never run again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_compile_that_wrote_answers_its_write_when_its_output_is_too_large() {
+    let _one = SCENARIO.lock().await;
+    for (made, error) in [
+        (32 * MIB, "The program's values take too much memory."),
+        (6 * MIB, "The program's output is too large to send."),
+    ] {
+        let (served, broker) = writer(Pool::new(16 * MIB)).await;
+        let (status, answer) = post(served.address, &signed_in(write_program(made))).await;
+        assert_eq!(status, 200);
+        wrote(&answer, error);
+        assert_eq!(broker.writes.load(Relaxed), 1);
+        settled(&served.pool).await;
+    }
+}
+
+/// Holds an unread answer of 16 MiB: it takes 48 while it is made, its value, its JSON and its
+/// text, and 16 once it is.
+async fn hold_16_mib(served: &Served) -> TcpStream {
+    let mut slow = unread(served.address).await;
+    slow.write_all(&signed_in(big_program(16 * MIB))).await.unwrap();
+    let start = Instant::now();
+    loop {
+        let leased = served.pool.size() - served.pool.free();
+        if (16 * MIB..17 * MIB).contains(&leased) {
+            return slow;
+        }
+        assert!(start.elapsed() < Duration::from_secs(20), "{} leased", mib(leased));
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// A compile that wrote, and whose answer the pool hasn't the memory for in time, answers what
+/// it wrote, not a bare 503. It is never run again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_compile_that_wrote_answers_its_write_when_memory_runs_out() {
+    let _one = SCENARIO.lock().await;
+    let (served, broker) = writer(Pool::waiting(56 * MIB, Duration::from_millis(300))).await;
+    let mut slow = hold_16_mib(&served).await;
+    // Writing, then making 16 MiB: it needs 48, and 40 are left.
+    let (status, answer) = post(served.address, &signed_in(write_program(16 * MIB))).await;
+    assert_eq!(status, 200);
+    wrote(&answer, "The language server was too busy to send the program's output.");
+    assert_eq!(answer["errors"][0]["reason"], "unavailable");
+    assert_eq!(broker.writes.load(Relaxed), 1);
+    let mut rest = Vec::new();
+    slow.read_to_end(&mut rest).await.unwrap();
+    assert!(rest.starts_with(b"HTTP/1.1 200"));
+    settled(&served.pool).await;
+}
+
+/// A request whose memory doesn't come in time is refused with 503 once its wait is over, and
+/// one whose connection is dropped while it waits leaves the queue.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn waiting_for_memory_is_bounded_and_ends_with_the_connection() {
+    let _one = SCENARIO.lock().await;
+    let wait = Duration::from_millis(300);
+    let (served, _) = writer(Pool::waiting(56 * MIB, wait)).await;
+    let _slow = hold_16_mib(&served).await;
+    // It needs 48, and 40 are left.
+    let big = signed_in(big_program(16 * MIB));
+    let timed = Instant::now();
+    let (status, _) = post(served.address, &big).await;
+    let waited = timed.elapsed();
+    assert_eq!(status, 503);
+    assert!(waited >= wait && waited < wait + Duration::from_secs(2), "waited {waited:?}");
+    assert_eq!(served.pool.waiting_requests(), 0);
+
+    let (served, _) = writer(Pool::waiting(56 * MIB, Duration::from_secs(60))).await;
+    let mut slow = hold_16_mib(&served).await;
+    let mut waiting = TcpStream::connect(served.address).await.unwrap();
+    waiting.write_all(&big).await.unwrap();
+    let start = Instant::now();
+    while served.pool.waiting_requests() == 0 {
+        assert!(start.elapsed() < Duration::from_secs(20), "the second request waits");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    drop(waiting);
+    let start = Instant::now();
+    while served.pool.waiting_requests() != 0 {
+        assert!(start.elapsed() < Duration::from_secs(5), "a dropped request leaves the queue");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    eprintln!("refused after waiting {waited:?}; a dropped waiter left the queue in {:?}", start.elapsed());
+    let mut rest = Vec::new();
+    slow.read_to_end(&mut rest).await.unwrap();
+    settled(&served.pool).await;
+}
+
+/// A compile's errors are part of its answer's lease: a thousand of 10,000 bytes are too large
+/// for a pool of 16 MiB, though their text alone isn't, and fit in one of 64.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_answers_errors_are_leased() {
+    let _one = SCENARIO.lock().await;
+    let body = graffiticode_l0000::json_text(&json!({ "code": data_program(), "data": {} }));
+    for (size, errors) in [(16 * MIB, 1), (64 * MIB, 1000)] {
+        let served = serve_with(Compiler::new(Noisy), Pool::new(size), Arc::new(Nobody), Arc::new(Gateway)).await;
+        let (status, answer) = post(served.address, &request("/compile", body.as_bytes(), None)).await;
+        assert_eq!(status, 200);
+        let reported = answer["errors"].as_array().unwrap();
+        assert_eq!(reported.len(), errors, "in a pool of {}", mib(size));
+        if errors == 1 {
+            assert_eq!(reported[0]["message"], "The program's output is too large to send.");
+        }
+        settled(&served.pool).await;
+    }
+}
+
+/// Preflight's answer is leased as a compile's is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_preflights_answer_is_leased() {
+    let _one = SCENARIO.lock().await;
+    let body = json!({ "stage": "s0", "lang": "9999", "code": data_program(), "config": {} });
+    let body = graffiticode_l0000::json_text(&body);
+    for (size, status) in [(16 * MIB, 413), (64 * MIB, 200)] {
+        let compiler = Compiler::new(Noisy).with_revision(revision());
+        let served = serve_with(compiler, Pool::new(size), Arc::new(Nobody), Arc::new(Gateway)).await;
+        let (answered, answer) = post(served.address, &request("/preflight", body.as_bytes(), None)).await;
+        assert_eq!(
+            answered,
+            status,
+            "in a pool of {}: {}",
+            mib(size),
+            &answer.to_string()[..200.min(answer.to_string().len())]
+        );
+        if status == 200 {
+            assert_eq!(answer["data"]["errors"].as_array().unwrap().len(), 1000);
+        }
+        settled(&served.pool).await;
+    }
 }

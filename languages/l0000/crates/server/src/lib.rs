@@ -35,12 +35,13 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 /// For a child language's own clients (ISOLATE-01): build them with `egress::client_builder()`.
 pub use graffiticode_l0000::egress;
-use graffiticode_l0000::memory::{Allowance, Grant, Memory, Short};
+use graffiticode_l0000::memory::{Allowance, Memory, Short};
 use graffiticode_l0000::policy_client::{HttpPolicyClient, MetadataIdTokens, PREVIEW_CONTEXT_HEADER};
 use graffiticode_l0000::public_error;
 use graffiticode_l0000::schema::HttpSchemas;
 use graffiticode_l0000::{
-    Compiler, Diagnostic, Dialect, Identity, Keyring, Lexicon, Mode, Model, ModelKind, Recorded, RevisionIdentity,
+    Compilation, Compiler, Diagnostic, Dialect, Identity, Keyring, Lexicon, Mode, Model, ModelKind, Recorded,
+    RevisionIdentity,
 };
 use serde_json::{Value, json};
 use tower_http::cors::CorsLayer;
@@ -61,8 +62,9 @@ pub const REQUEST_ROOM: usize = 128 * 1024 * 1024;
 /// The most an answer may take: its JSON value and its text, which is all that is left of it
 /// while it is sent.
 pub const RESPONSE_ROOM: usize = 192 * 1024 * 1024;
-/// What an answer's envelope takes beside its data, at most (errors, effects, the revision).
-const ENVELOPE_ROOM: usize = 256 * 1024;
+/// What an answer's envelope takes beside its data and the parts counted for it
+/// ([`envelope_parts`]): its object, its cache class, its revision, a stage's `resume`.
+const ENVELOPE_ROOM: usize = 64 * 1024;
 /// How much of an answer is given to the connection at a time. The rest stays leased until it
 /// is taken; what the connection holds beyond it is no more than its write buffer.
 const RESPONSE_CHUNK: usize = 64 * 1024;
@@ -148,8 +150,9 @@ pub fn app_with(state: AppState, static_dir: impl Into<PathBuf>, caching: HttpCa
 
 /// A request that reads a body and compiles leases its memory from the instance's pool
 /// ([`pool`]) as it goes, and holds what its answer takes until the answer has been sent, or
-/// the request dropped. One the pool hasn't the memory for now is refused by its handler
-/// ([`busy`]), to be retried.
+/// the request dropped. One the pool hasn't the memory for waits for it, in order, and is run
+/// again; one still waiting at [`pool::WAIT`] is refused by its handler ([`busy`]), to be
+/// retried.
 async fn metered(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
     let budget = Budget::new(&state.pool);
     request.extensions_mut().insert(budget.clone());
@@ -157,7 +160,7 @@ async fn metered(State(state): State<AppState>, mut request: Request, next: Next
     let (parts, body) = response.into_parts();
     // Every answer here is one buffer (`Full`): taking it copies nothing.
     let Ok(text) = axum::body::to_bytes(body, usize::MAX).await else {
-        return busy();
+        return busy("its answer couldn't be taken");
     };
     // All that is still allocated is the answer.
     budget.settle(text.len());
@@ -201,7 +204,8 @@ impl http_body::Body for Held {
 
 /// The instance hasn't the memory for the request now. Cloud Run doesn't send it elsewhere: the
 /// caller retries.
-fn busy() -> Response {
+fn busy(during: &str) -> Response {
+    tracing::debug!(during, "refused for memory");
     let message = "The language server is busy; retry shortly.".to_owned();
     let error = json!({ "status": "error", "error": refusal_error(503, message, "unavailable") });
     let headers = [(RETRY_AFTER, "1"), (CACHE_CONTROL, "no-store")];
@@ -396,12 +400,11 @@ async fn compile(
     body: JsonBody,
 ) -> Response {
     let (memory, budget) = (body.memory(), body.budget());
-    let body = match body
-        .read_within(state.request_room, &[&[("code", CODE), ("data", DATA), ("config", CONFIG)], IDENTITY].concat())
-    {
+    let parts = [&[("code", CODE), ("data", DATA), ("config", CONFIG)], IDENTITY].concat();
+    let body = match body.read_waiting(state.request_room, &parts).await {
         Ok(body) => body,
         Err(BodyError::TooLarge) => return too_large(),
-        Err(BodyError::Busy) => return busy(),
+        Err(BodyError::Busy) => return busy("reading its body"),
         Err(BodyError::NotJson) => return bad_request(MISSING_PARAMETERS),
     };
     // What the request and what is made of it hold, until the answer is made.
@@ -419,10 +422,14 @@ async fn compile(
     match body.get("form") {
         None | Some(Value::Null) => {}
         Some(Value::String(form)) if form == "model" => {
-            let model = state.compiler.model_within(code, &body["config"], memory.clone()).await;
-            if budget.as_ref().is_some_and(|budget| budget.refused()) {
-                return busy();
-            }
+            let model = loop {
+                let model = state.compiler.model_within(code, &body["config"], memory.clone()).await;
+                match again(budget.as_ref(), read, false).await {
+                    Attempt::Done => break model,
+                    Attempt::Again => continue,
+                    Attempt::Busy => return busy("compiling its model"),
+                }
+            };
             // The revision that compiled it, which the API keys its stage cache by (B3).
             let revised = |mut envelope: Value| {
                 envelope["revision"] = json!(state.revision);
@@ -440,13 +447,28 @@ async fn compile(
                     Err(errors) => json!({ "model": null, "errors": errors }),
                 })
             };
-            return answer(&memory, size, make, || revised(json!({ "model": null, "errors": [too_large_output()] })));
+            let text = match answer(budget.as_ref(), size, make).await {
+                Ok(text) => text,
+                Err(Short::Busy) => return busy("answering its model"),
+                Err(Short::TooLarge) => {
+                    let instead = revised(json!({ "model": null, "errors": [too_large_output()] }));
+                    graffiticode_l0000::json_text(&instead)
+                }
+            };
+            return json_answer(text);
         }
         Some(_) => return bad_request("form must be \"model\" when given"),
     }
     let planned = identity.admission_token.is_some();
-    let compiled = state.compiler.compile(code, data, &body["config"], identity).await;
-    envelope_response(&state, compiled, planned, &memory, budget.as_deref(), read)
+    let compiled = loop {
+        let compiled = state.compiler.compile(code, data, &body["config"], identity.clone()).await;
+        match again(budget.as_ref(), read, acted(&compiled)).await {
+            Attempt::Done => break compiled,
+            Attempt::Again => continue,
+            Attempt::Busy => return busy("compiling"),
+        }
+    };
+    envelope_response(&state, compiled, planned, budget.as_ref(), read).await
 }
 
 /// The interpreter pass (B1): a model this language produced, evaluated against `input`, the
@@ -461,10 +483,10 @@ async fn interpret(
 ) -> Response {
     let parts = [&[("model", MODEL), ("input", DATA), ("config", CONFIG), ("recorded", RECORDED)], IDENTITY].concat();
     let (memory, budget) = (body.memory(), body.budget());
-    let body = match body.read_within(state.request_room, &parts) {
+    let body = match body.read_waiting(state.request_room, &parts).await {
         Ok(body) => body,
         Err(BodyError::TooLarge) => return too_large(),
-        Err(BodyError::Busy) => return busy(),
+        Err(BodyError::Busy) => return busy("reading its body"),
         Err(BodyError::NotJson) => return bad_request("Missing required parameters: model and input"),
     };
     let read = budget.as_ref().map_or(0, |budget| budget.leased());
@@ -496,48 +518,91 @@ async fn interpret(
     // occurrences a repair gives it from their records (B6, decision 7a); `materialize`
     // rebuilds a stage from its records alone, acting on nothing (B6, decision 6). A
     // materialization runs with no identity: no user, connection or session reaches it.
-    let interpreted = match body.get("operation").and_then(Value::as_str).unwrap_or("get") {
-        "get" if recorded.is_none() => {
-            state.compiler.interpret(&model, &body["input"], &body["config"], mode, identity).await
+    let operation = body.get("operation").and_then(Value::as_str).unwrap_or("get");
+    match operation {
+        "get" if recorded.is_some() => return bad_request("a read takes no recorded occurrences"),
+        "materialize" if recorded.is_none() => {
+            return bad_request("materialize needs the stage's recorded occurrences");
         }
-        "start" => {
-            let command_session = body.get("commandSession").and_then(Value::as_str).map(str::to_owned);
-            state
-                .compiler
-                .start_with(&model, &body["input"], &body["config"], Identity { command_session, ..identity }, recorded)
-                .await
-        }
-        "materialize" => {
-            let Some(recorded) = recorded else {
-                return bad_request("materialize needs the stage's recorded occurrences");
-            };
-            state.compiler.materialize(&model, &body["input"], &body["config"], recorded).await
-        }
-        "get" => return bad_request("a read takes no recorded occurrences"),
+        "get" | "start" | "materialize" => {}
         _ => return bad_request("operation must be \"get\", \"start\" or \"materialize\""),
+    }
+    let (input, config) = (&body["input"], &body["config"]);
+    let interpreted = loop {
+        let (identity, recorded) = (identity.clone(), recorded.clone());
+        let interpreted = match (operation, recorded) {
+            ("start", recorded) => {
+                let command_session = body.get("commandSession").and_then(Value::as_str).map(str::to_owned);
+                let identity = Identity { command_session, ..identity };
+                state.compiler.start_with(&model, input, config, identity, recorded).await
+            }
+            ("materialize", Some(recorded)) => state.compiler.materialize(&model, input, config, recorded).await,
+            _ => state.compiler.interpret(&model, input, config, mode, identity).await,
+        };
+        match again(budget.as_ref(), read, acted(&interpreted)).await {
+            Attempt::Done => break interpreted,
+            Attempt::Again => continue,
+            Attempt::Busy => return busy("interpreting"),
+        }
     };
     // Always reports the revision that answered: the API keys its stage cache by it (B3).
-    envelope_response(&state, interpreted, true, &memory, budget.as_deref(), read)
+    envelope_response(&state, interpreted, true, budget.as_ref(), read).await
+}
+
+/// Whether a compile has acted: performed a protected write, or a command's occurrences. One
+/// that has is never run again, and its answer always reports what it did.
+fn acted(compiled: &Compilation) -> bool {
+    !compiled.effects.is_empty() || compiled.occurrences.as_ref().is_some_and(|o| !o.is_empty())
+}
+
+/// What follows an attempt to compile.
+enum Attempt {
+    /// Its answer.
+    Done,
+    /// It was refused for memory and hadn't acted: it has waited for what it wanted, and runs
+    /// again.
+    Again,
+    /// It was refused and couldn't wait: 503.
+    Busy,
+}
+
+/// After an attempt that held `read` bytes before it ran: run it again once the memory it
+/// wanted is there, if it was refused for it and hadn't `acted`.
+async fn again(budget: Option<&Arc<Budget>>, read: usize, acted: bool) -> Attempt {
+    let Some(budget) = budget.filter(|budget| budget.refused()) else { return Attempt::Done };
+    if acted {
+        return Attempt::Done;
+    }
+    if budget.turned_away() {
+        return Attempt::Busy;
+    }
+    // The attempt is over: all it holds is what it read.
+    budget.settle(read);
+    let wanted = budget.retry(read);
+    match budget.acquire(wanted).await {
+        Ok(()) => Attempt::Again,
+        Err(_) => Attempt::Busy,
+    }
 }
 
 /// A compile's or an interpretation's answer, in the envelope the TypeScript servers use.
 /// `read` is what the request leased before it was compiled: what it and what is made of it
 /// hold.
-fn envelope_response(
+///
+/// A compile that has acted always answers what it did (its effects and occurrences): if its
+/// data can't be sent, because it is too large or the memory for it doesn't come in time, its
+/// envelope says so in place of the data, and that envelope is written even if the pool hasn't
+/// the memory for it, the one answer made without a lease. Its parts were already in memory, so
+/// it is no larger than they are.
+async fn envelope_response(
     state: &AppState,
-    compiled: graffiticode_l0000::Compilation,
+    mut compiled: Compilation,
     planned: bool,
-    memory: &Memory,
-    budget: Option<&Budget>,
+    budget: Option<&Arc<Budget>>,
     read: usize,
 ) -> Response {
+    let acted = acted(&compiled);
     if let Some(budget) = budget {
-        // Refused for memory, it is retried, unless it has acted: then its answer reports what
-        // it did, with the error that stopped it, as it would for any other limit.
-        let acted = !compiled.effects.is_empty() || compiled.occurrences.as_ref().is_some_and(|o| !o.is_empty());
-        if budget.refused() && !acted {
-            return busy();
-        }
         // The evaluation is over: what it held is freed, but for the value it made.
         let value = compiled.result.as_ref().ok().and_then(graffiticode_l0000::Value::weight);
         budget.settle(read.saturating_add(value.unwrap_or(0)));
@@ -550,37 +615,108 @@ fn envelope_response(
         }
         envelope
     };
-    let size = compiled.result.as_ref().ok().and_then(graffiticode_l0000::Value::json_size).unwrap_or(0);
+    let data = compiled.result.as_ref().ok().and_then(graffiticode_l0000::Value::json_size).unwrap_or(0);
+    let size = data.saturating_add(envelope_parts(&compiled));
     // The data, errors, cache class and effects (the kernel's `Compiler::envelope`).
+    let short = match answer(budget, size, || revised(state.compiler.envelope(&compiled))).await {
+        Ok(text) => return json_answer(text),
+        Err(short) => short,
+    };
+    if short == Short::Busy && !acted {
+        return busy("answering");
+    }
+    compiled.result = Err(vec![match short {
+        Short::TooLarge => too_large_output(),
+        Short::Busy => busy_output(),
+    }]);
+    let size = envelope_parts(&compiled);
     let make = || revised(state.compiler.envelope(&compiled));
-    answer(memory, size, make, || revised(json!({ "data": null, "errors": [too_large_output()] })))
+    match answer(budget, size, make).await {
+        Ok(text) => json_answer(text),
+        Err(_) if acted => {
+            tracing::warn!("a compile that acted is answered beyond the memory pool");
+            json_answer(graffiticode_l0000::json_text(&make()))
+        }
+        Err(Short::Busy) => busy("answering"),
+        Err(Short::TooLarge) => json_answer(graffiticode_l0000::json_text(&make())),
+    }
 }
 
-/// An answer, leased before it is made: `make` makes its JSON, taking `size` bytes besides
-/// [`ENVELOPE_ROOM`], and its text is written into a buffer of its length. One that would take
-/// more than [`RESPONSE_ROOM`] gets the small answer `instead`. Numbers are written as
-/// `JSON.stringify` writes them, as the TypeScript servers answer.
-fn answer(memory: &Memory, size: usize, make: impl FnOnce() -> Value, instead: impl FnOnce() -> Value) -> Response {
-    let room = Allowance::new(memory, RESPONSE_ROOM);
-    let text = match room.take(size.saturating_add(ENVELOPE_ROOM), 0) {
-        Ok(()) => {
-            let envelope = make();
-            let len = graffiticode_l0000::json_text_len(&envelope);
-            room.take(len, 0).map(|()| graffiticode_l0000::json_text_sized(&envelope, len))
-        }
-        Err(short) => Err(short),
+/// What an envelope's parts besides its data take as JSON, counted one at a time (each made,
+/// weighed and dropped): its errors, effects, occurrences and replayed occurrences. A compile
+/// may report [`graffiticode_l0000::MAX_DIAGNOSTICS`] errors of up to 10,000 bytes each.
+fn envelope_parts(compiled: &Compilation) -> usize {
+    let errors = match &compiled.result {
+        Ok(_) => 0,
+        Err(errors) => weigh_each(errors),
     };
-    let text = match text {
-        Ok(text) => text,
-        Err(Short::Busy) => return busy(),
-        Err(Short::TooLarge) => graffiticode_l0000::json_text(&instead()),
+    let by_intent = |occurrences: &Option<std::collections::BTreeMap<String, Vec<String>>>| {
+        occurrences.as_ref().map_or(0, |occurrences| {
+            occurrences
+                .iter()
+                .map(|(intent, ids)| JSON_FIELD.saturating_add(intent.len()).saturating_add(weigh_each(ids)))
+                .fold(JSON_OBJECT, usize::saturating_add)
+        })
     };
+    [errors, weigh_each(&compiled.effects), by_intent(&compiled.occurrences), by_intent(&compiled.replayed)]
+        .into_iter()
+        .fold(0, usize::saturating_add)
+}
+
+/// What a JSON value takes where it is kept.
+const JSON_CELL: usize = size_of::<Value>();
+/// At least what one field of a JSON object takes beside its name and value.
+const JSON_FIELD: usize = 128;
+/// At least what a JSON object with fields takes beside them.
+const JSON_OBJECT: usize = 128;
+
+/// What a list of `items` takes as JSON, as [`graffiticode_l0000::json_weight`] counts it.
+fn weigh_each<T: serde::Serialize>(items: &[T]) -> usize {
+    items
+        .iter()
+        .map(|item| serde_json::to_value(item).map_or(JSON_CELL, |json| graffiticode_l0000::json_weight(&json)))
+        .fold(JSON_CELL, usize::saturating_add)
+}
+
+fn json_answer(text: String) -> Response {
     ([(CONTENT_TYPE, "application/json")], text).into_response()
+}
+
+/// An answer's text, leased before it is made: `make` makes its JSON, taking `size` bytes
+/// besides [`ENVELOPE_ROOM`], and its text is written into a buffer of its length. Each lease
+/// waits, in order, for memory the pool hasn't now. `TooLarge` when it would take more than
+/// [`RESPONSE_ROOM`] or the pool; `Busy` when the memory didn't come in time. Numbers are
+/// written as `JSON.stringify` writes them, as the TypeScript servers answer.
+async fn answer(budget: Option<&Arc<Budget>>, size: usize, make: impl FnOnce() -> Value) -> Result<String, Short> {
+    let mut taken = 0usize;
+    let mut take = async |bytes: usize| {
+        taken = taken.saturating_add(bytes);
+        if taken > RESPONSE_ROOM {
+            return Err(Short::TooLarge);
+        }
+        match budget {
+            Some(budget) => budget.take(bytes).await,
+            None => Ok(()),
+        }
+    };
+    take(size.saturating_add(ENVELOPE_ROOM)).await?;
+    let envelope = make();
+    let len = graffiticode_l0000::json_text_len(&envelope);
+    take(len).await?;
+    Ok(graffiticode_l0000::json_text_sized(&envelope, len))
 }
 
 /// The error an answer too large to send is replaced with.
 fn too_large_output() -> Diagnostic {
     Diagnostic::new("The program's output is too large to send.")
+}
+
+/// The error an answer is replaced with when the memory to send it didn't come in time.
+fn busy_output() -> Diagnostic {
+    Diagnostic {
+        reason: Some("unavailable".to_owned()),
+        ..Diagnostic::new("The language server was too busy to send the program's output.")
+    }
 }
 
 /// Preflight is side-effect free: it reads no user token and runs nothing.
@@ -595,10 +731,13 @@ async fn preflight(State(state): State<AppState>, headers: HeaderMap, request: R
         }
         // Taken, and read, only once the caller is known to be the gateway.
         let Ok(body) = JsonBody::from_request(request, &state).await;
-        let body = match body.read_within(state.request_room, &[("code", CODE), ("config", CONFIG), ("lang", METADATA)])
+        let budget = body.budget();
+        let body = match body
+            .read_waiting(state.request_room, &[("code", CODE), ("config", CONFIG), ("lang", METADATA)])
+            .await
         {
             Ok(body) => body,
-            Err(BodyError::Busy) => return busy(),
+            Err(BodyError::Busy) => return busy("reading its body"),
             Err(BodyError::TooLarge) => {
                 let message = "the request is too large to read".to_owned();
                 break 'answer refused(StatusCode::PAYLOAD_TOO_LARGE, TOO_LARGE_REASON, message);
@@ -622,11 +761,30 @@ async fn preflight(State(state): State<AppState>, headers: HeaderMap, request: R
         }
         // `config` is what a compile runs with; a caller's `options` never reach the compiler,
         // so they are not hashed, and preflight and compile agree on the options digest.
-        let data = match state.compiler.preflight(code, stage, &body["config"]) {
-            Ok(manifest) => json!({ "manifest": manifest }),
-            Err(errors) => json!({ "errors": errors }),
+        let manifest = state.compiler.preflight(code, stage, &body["config"]);
+        // Its parts were made with the program, whose room counts them (CODE); its answer is
+        // leased as any other.
+        let size = match &manifest {
+            Ok(manifest) => weigh_each(std::slice::from_ref(manifest)),
+            Err(errors) => weigh_each(errors),
         };
-        (StatusCode::OK, Json(json!({ "status": "success", "data": data })))
+        let make = || {
+            let data = match &manifest {
+                Ok(manifest) => json!({ "manifest": manifest }),
+                Err(errors) => json!({ "errors": errors }),
+            };
+            json!({ "status": "success", "data": data })
+        };
+        match answer(budget.as_ref(), size, make).await {
+            Ok(text) => {
+                return ([(CACHE_CONTROL, "no-store"), (CONTENT_TYPE, "application/json")], text).into_response();
+            }
+            Err(Short::Busy) => return busy("answering its preflight"),
+            Err(Short::TooLarge) => {
+                let message = "the program's manifest is too large to send".to_owned();
+                break 'answer refused(StatusCode::PAYLOAD_TOO_LARGE, TOO_LARGE_REASON, message);
+            }
+        }
     };
     (status, [(CACHE_CONTROL, "no-store")], body).into_response()
 }
@@ -654,13 +812,13 @@ fn too_large() -> Response {
     (StatusCode::PAYLOAD_TOO_LARGE, Json(body)).into_response()
 }
 
-/// A request's JSON body, read when the handler asks: within [`BODY_LIMIT`] on the wire and
+/// A request's JSON body, read when the handler asks: within `BODY_LIMIT` on the wire and
 /// [`REQUEST_ROOM`] in memory, which covers both the value read and what the kernel makes of
 /// its parts. It takes what `axum::Json` takes (by content type), and reads the same value
 /// `serde_json` would.
 ///
 /// Its bytes, and all that is read from them, are leased from the request's [`Budget`] (put
-/// there by [`metered`]) before they are allocated; without one there is no pool.
+/// there by `metered`) before they are allocated; without one there is no pool.
 pub struct JsonBody {
     bytes: Result<Bytes, BodyError>,
     budget: Option<Arc<Budget>>,
@@ -751,21 +909,40 @@ impl JsonBody {
         })?;
         Ok(body)
     }
+
+    /// [`Self::read_within`], read again once the pool has the memory it wanted, if it hadn't
+    /// it at first: in order, until the request's deadline ([`pool::WAIT`]).
+    pub async fn read_waiting(&self, room: usize, parts: &[(&str, Conversion)]) -> Result<Value, BodyError> {
+        loop {
+            let held = self.budget.as_ref().map_or(0, |budget| budget.leased());
+            let read = self.read_within(room, parts);
+            let Some(budget) = self.budget.as_ref().filter(|_| read == Err(BodyError::Busy)) else { return read };
+            if budget.turned_away() {
+                return read;
+            }
+            // What the read leased is freed with it.
+            budget.settle(held);
+            let wanted = budget.retry(held);
+            budget.acquire(wanted).await.map_err(|short| match short {
+                Short::TooLarge => BodyError::TooLarge,
+                Short::Busy => BodyError::Busy,
+            })?;
+        }
+    }
 }
 
-/// A body of at most [`BODY_LIMIT`] bytes, each leased from `memory` before its buffer is
-/// allocated: all of it at once when its length is declared, otherwise as the buffer grows (the
-/// old buffer is still there while it moves to the new one). What the connection holds of it
-/// while it arrives is no more than its read buffer.
-async fn read_body(request: Request, memory: &Memory) -> Result<Bytes, BodyError> {
+/// A body of at most [`BODY_LIMIT`] bytes, each leased from the request's `budget` before its
+/// buffer is allocated, waiting for the pool if need be: all of it at once when its length is
+/// declared, otherwise as the buffer grows (the old buffer is still there while it moves to the
+/// new one). What the connection holds of it while it arrives is no more than its read buffer.
+async fn read_body(request: Request, budget: Option<&Arc<Budget>>) -> Result<Bytes, BodyError> {
     use http_body_util::BodyExt;
-    let lease = |bytes: usize| match memory.grow(bytes) {
-        Grant::Granted => Ok(()),
-        Grant::Busy => {
-            memory.refuse();
-            Err(BodyError::Busy)
-        }
-        Grant::Never => Err(BodyError::TooLarge),
+    let lease = async |bytes: usize| match budget {
+        None => Ok(()),
+        Some(budget) => budget.take(bytes).await.map_err(|short| match short {
+            Short::TooLarge => BodyError::TooLarge,
+            Short::Busy => BodyError::Busy,
+        }),
     };
     let declared = request.headers().get(CONTENT_LENGTH).and_then(|len| len.to_str().ok()?.parse::<usize>().ok());
     if declared.is_some_and(|len| len > BODY_LIMIT) {
@@ -773,7 +950,10 @@ async fn read_body(request: Request, memory: &Memory) -> Result<Bytes, BodyError
     }
     let mut body = request.into_body();
     let mut buffer = Vec::new();
-    let mut refused = declared.map_or(Ok(()), lease).err();
+    let mut refused = match declared {
+        Some(len) => lease(len).await.err(),
+        None => None,
+    };
     if refused.is_none() {
         buffer.reserve_exact(declared.unwrap_or(0));
     }
@@ -785,12 +965,12 @@ async fn read_body(request: Request, memory: &Memory) -> Result<Bytes, BodyError
         }
         // Refused, the rest is read and dropped, so the caller is answered and not reset.
         if refused.is_some() {
-            buffer.truncate(0);
+            buffer.clear();
             continue;
         }
         if len > buffer.capacity() {
             let capacity = len.max(2 * buffer.capacity()).min(BODY_LIMIT);
-            if let Err(err) = lease(capacity) {
+            if let Err(err) = lease(capacity).await {
                 refused = Some(err);
                 buffer = Vec::new();
                 continue;
@@ -813,8 +993,7 @@ impl<S: Send + Sync> FromRequest<S> for JsonBody {
         if !is_json(request.headers()) {
             return Ok(JsonBody { bytes: Err(BodyError::NotJson), budget });
         }
-        let memory = budget.as_ref().map(Budget::memory).unwrap_or_default();
-        Ok(JsonBody { bytes: read_body(request, &memory).await, budget })
+        Ok(JsonBody { bytes: read_body(request, budget.as_ref()).await, budget })
     }
 }
 
