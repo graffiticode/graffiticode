@@ -21,6 +21,9 @@ pub const ACT_ANSWER_ROOM: usize = 96 * 1024;
 /// What it reserves besides for each record of an act in that answer (a write's effect, a
 /// command's occurrence id), its JSON and its text, before the act.
 pub const ACT_ROOM: usize = 16 * 1024;
+/// The most of an account of an act that is kept when the pool hasn't the room for it: cut to
+/// this, one per act, it fits in the room reserved for the act ([`ACT_ROOM`]).
+pub const ACT_NOTE: usize = 2 * 1024;
 
 /// The answer to a request for more memory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

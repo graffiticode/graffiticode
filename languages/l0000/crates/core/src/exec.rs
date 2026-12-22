@@ -918,7 +918,7 @@ impl ExecContext {
 
     /// Reserves room in the request's memory for `records` more acts in the answer, and for
     /// the answer itself before the first.
-    fn reserve_act_room(&mut self, records: usize) -> Result<(), ProtectedCallError> {
+    pub(crate) fn reserve_act_room(&mut self, records: usize) -> Result<(), ProtectedCallError> {
         use crate::memory::{ACT_ANSWER_ROOM, ACT_ROOM, Grant};
         if records == 0 {
             return Ok(());
@@ -938,6 +938,11 @@ impl ExecContext {
                 Err(ProtectedCallError::Unavailable("The program takes too much memory to act.".to_owned()))
             }
         }
+    }
+
+    /// How many acts it has reserved room for ([`crate::memory::ACT_ROOM`] each).
+    pub fn acts_reserved(&self) -> usize {
+        self.act_room.saturating_sub(crate::memory::ACT_ANSWER_ROOM) / crate::memory::ACT_ROOM
     }
 
     /// Every protected write this compile has made, in order, including one that failed after

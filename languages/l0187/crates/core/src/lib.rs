@@ -138,41 +138,49 @@ impl Dialect for L0187 {
 
 /// A word L0187 removed reaches the parser as an undefined reference. Say where placement went
 /// (design §6) instead of only that the word is unknown.
-fn explain_removed_words(errors: &mut [Diagnostic]) {
-    for error in errors {
-        let Some(word) = error.message.strip_prefix("Undefined reference '").and_then(|rest| rest.strip_suffix("'."))
-        else {
+fn explain_removed_words(errors: &mut graffiticode_l0000::Findings) {
+    let source = diag::Category::Source.name();
+    for index in 0..errors.len() {
+        let message = &errors[index].message;
+        let Some(word) = message.strip_prefix("Undefined reference '").and_then(|rest| rest.strip_suffix("'.")) else {
             continue;
         };
-        if REMOVED_GEOMETRY.contains(&word) {
-            error.message.push_str(&format!(
-                " L0187 computes placement, so `{word}` is not a word: arrange content with `layout` (ROW, COLUMN, GRID with `columns`, or FLOW with `direction` and `before`) on the page, section or group that holds it, e.g. `group [ … ] id \"cards\" layout GRID columns 3 {{}}`."
-            ));
-            error.code = Some("removed-geometry".to_owned());
-            error.category = Some(diag::Category::Source.name().to_owned());
+        let (text, code) = if REMOVED_GEOMETRY.contains(&word) {
+            (
+                format!(
+                    " L0187 computes placement, so `{word}` is not a word: arrange content with `layout` (ROW, COLUMN, GRID with `columns`, or FLOW with `direction` and `before`) on the page, section or group that holds it, e.g. `group [ … ] id \"cards\" layout GRID columns 3 {{}}`."
+                ),
+                "removed-geometry",
+            )
         } else if REMOVED_OTHER.contains(&word) {
-            error.message.push_str(&format!(" `{word}` is not part of L0187."));
-            error.code = Some("removed-word".to_owned());
-            error.category = Some(diag::Category::Source.name().to_owned());
+            (format!(" `{word}` is not part of L0187."), "removed-word")
+        } else {
+            continue;
+        };
+        if !errors.amend(index, &text, code, source) {
+            return;
         }
     }
 }
 
 /// A description missing its `{}` leaves its last property a value short. Say how a description
 /// ends (design §11: the terminator stays a parser error, taught prominently).
-fn explain_missing_terminator(errors: &mut [Diagnostic]) {
-    for error in errors {
-        let Some(tag) = error.message.strip_prefix("Too few arguments for ").and_then(|rest| rest.split('.').next())
-        else {
+fn explain_missing_terminator(errors: &mut graffiticode_l0000::Findings) {
+    let source = diag::Category::Source.name();
+    for index in 0..errors.len() {
+        let message = &errors[index].message;
+        let Some(tag) = message.strip_prefix("Too few arguments for ").and_then(|rest| rest.split('.').next()) else {
             continue;
         };
         let Some(word) = vocab::word_of_tag(tag) else { continue };
-        if vocab::property(word).is_some() {
-            error.message.push_str(&format!(
-                " `{word}` takes a value and then the rest of its description: every description ends in `{{}}` after its last word, e.g. `sticky id \"a\" text \"A\" {{}}`."
-            ));
-            error.code = Some("unterminated-description".to_owned());
-            error.category = Some(diag::Category::Source.name().to_owned());
+        if vocab::property(word).is_none() {
+            continue;
+        }
+        let text = format!(
+            " `{word}` takes a value and then the rest of its description: every description ends in `{{}}` after its last word, e.g. `sticky id \"a\" text \"A\" {{}}`."
+        );
+        if !errors.amend(index, &text, "unterminated-description", source) {
+            return;
         }
     }
 }

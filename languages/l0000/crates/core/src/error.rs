@@ -151,9 +151,23 @@ impl std::ops::Deref for Findings {
     }
 }
 
-impl std::ops::DerefMut for Findings {
-    fn deref_mut(&mut self) -> &mut [Diagnostic] {
-        &mut self.found
+impl Findings {
+    /// Adds `text` to the message of the finding at `index`, and gives it `code` and
+    /// `category`, leasing what that takes before it is allocated. False if it couldn't: the
+    /// finding is left as it was.
+    pub fn amend(&mut self, index: usize, text: &str, code: &str, category: &str) -> bool {
+        let Some(finding) = self.found.get(index) else { return false };
+        let message = &finding.message;
+        let grown = (message.len() + text.len()).saturating_sub(message.capacity());
+        if self.room.short().is_some() || self.room.take(grown + code.len() + category.len(), 0).is_err() {
+            return false;
+        }
+        let finding = &mut self.found[index];
+        finding.message.reserve_exact(text.len());
+        finding.message.push_str(text);
+        finding.code = Some(code.to_owned());
+        finding.category = Some(category.to_owned());
+        true
     }
 }
 /// The most of a message that is kept, in bytes. Some quote the program, or a value.
@@ -178,11 +192,25 @@ impl std::fmt::Write for Excerpt {
 impl Diagnostic {
     /// Cuts a message too long to keep.
     pub(crate) fn trim(&mut self) {
-        if self.message.len() > MAX_MESSAGE {
-            let mut kept = String::with_capacity(MAX_MESSAGE + '…'.len_utf8());
-            kept.push_str(excerpt(&self.message));
-            kept.push('…');
-            self.message = kept;
+        self.cut(MAX_MESSAGE);
+    }
+
+    /// Cuts its message to `most` bytes, and each of its other texts too.
+    pub(crate) fn cut(&mut self, most: usize) {
+        let cut = |text: &mut String| {
+            if text.len() > most {
+                let mut kept = String::with_capacity(most + '…'.len_utf8());
+                kept.push_str(&text[..text.floor_char_boundary(most)]);
+                kept.push('…');
+                *text = kept;
+            }
+        };
+        cut(&mut self.message);
+        for text in [&mut self.code, &mut self.category, &mut self.step, &mut self.severity, &mut self.reason]
+            .into_iter()
+            .flatten()
+        {
+            cut(text);
         }
     }
 
@@ -278,6 +306,26 @@ mod tests {
         let mut found = Findings::new(&crate::memory::Memory::default());
         found.extend((0..5_000).map(|_| Diagnostic::new("x")));
         assert_eq!(found.len(), MAX_DIAGNOSTICS + 1);
+    }
+
+    /// An amendment is leased before it is made, and without the lease the finding is as it was.
+    #[test]
+    fn an_amendment_is_leased_before_it_is_made() {
+        let lease = std::sync::Arc::new(Upto(std::sync::Mutex::new(usize::MAX), Default::default()));
+        let mut found = Findings::new(&crate::memory::Memory::pooled(lease.clone()));
+        assert!(Diagnostic::new("short").report_to(&mut found));
+        // Its lease is a whole step, so no amendment needs more until that is spent.
+        let text = "x".repeat(crate::memory::STEP);
+        *lease.0.lock().unwrap() = 0;
+        assert!(!found.amend(0, &text, "code", "source"));
+        assert_eq!((found[0].message.as_str(), &found[0].code), ("short", &None));
+        assert_eq!(found.short(), Some(crate::memory::Short::Busy));
+        let lease = std::sync::Arc::new(Upto(std::sync::Mutex::new(usize::MAX), Default::default()));
+        let mut found = Findings::new(&crate::memory::Memory::pooled(lease.clone()));
+        assert!(Diagnostic::new("short").report_to(&mut found));
+        assert!(found.amend(0, &text, "code", "source"));
+        assert_eq!(found[0].message.len(), 5 + crate::memory::STEP);
+        assert_eq!(found[0].code.as_deref(), Some("code"));
     }
 
     #[test]

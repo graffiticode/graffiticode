@@ -950,3 +950,38 @@ async fn an_evaluations_errors_are_leased_as_they_are_reported() {
     });
     waits_holding_only_what_it_leased(Compiler::new(L0000), json!({ "code": code, "data": {} }), 3 * MIB).await;
 }
+
+/// A dialect that reports a thousand structured errors of 9,500 bytes.
+struct StructuredCheck;
+
+#[async_trait]
+impl Dialect for StructuredCheck {
+    fn overrides(&self, op: &Op) -> bool {
+        *op == Op::Prog
+    }
+    fn lang_id(&self) -> &str {
+        "9999"
+    }
+
+    async fn eval(&self, cx: &mut Evaluator<'_>, _id: NodeId, op: &Op, _: &[NodeId]) -> Option<Data> {
+        if *op != Op::Prog {
+            return None;
+        }
+        for _ in 0..1000 {
+            cx.report_diagnostic(Diagnostic::new("x".repeat(9500)));
+        }
+        Some(Data::Undefined)
+    }
+}
+
+/// Structured errors are leased as `report`'s are. (From the review of c90b7f23, which measured
+/// 38.3 MiB in a 32 MiB pool.)
+#[tokio::test]
+async fn structured_errors_are_leased_as_they_are_reported() {
+    waits_holding_only_what_it_leased(
+        Compiler::new(StructuredCheck),
+        json!({"code":data_program(),"data":{}}),
+        3 * MIB,
+    )
+    .await;
+}

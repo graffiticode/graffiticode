@@ -118,6 +118,8 @@ pub struct Evaluator<'e> {
     errors: Vec<Diagnostic>,
     /// The weight of `errors`, held until the evaluation is done.
     errors_held: usize,
+    /// Accounts of acts kept without the room for them ([`Self::report_diagnostic`]).
+    notes: usize,
     /// Every error met, including those past [`MAX_DIAGNOSTICS`] that `errors` doesn't keep.
     error_count: usize,
     depth: usize,
@@ -167,6 +169,7 @@ impl<'e> Evaluator<'e> {
             vars_held: 0,
             errors: Vec::new(),
             errors_held: 0,
+            notes: 0,
             error_count: 0,
             depth: 0,
             work: 0,
@@ -246,13 +249,28 @@ impl<'e> Evaluator<'e> {
     }
 
     /// Records a compile error that carries structured fields (a refusal's code and category,
-    /// the function and step that failed). Evaluation continues.
+    /// the function and step that failed). Evaluation continues. Leased as [`Self::report`]'s,
+    /// and kept after a halt too: it may be the only account of an effect that was under way. So
+    /// once the compile has acted, one per act is kept without the room for it, cut to
+    /// [`crate::memory::ACT_NOTE`]: the room reserved for the act holds it.
     pub fn report_diagnostic(&mut self, mut diagnostic: Diagnostic) {
         self.error_count += 1;
-        // Kept after a halt too: it may be the only account of an effect that was under way.
-        if self.errors.len() < 2 * MAX_DIAGNOSTICS {
-            diagnostic.trim();
+        if self.errors.len() >= 2 * MAX_DIAGNOSTICS {
+            return;
+        }
+        diagnostic.trim();
+        let weight = diagnostic.weight().saturating_add(size_of::<Diagnostic>());
+        if self.spare(weight) {
+            self.errors_held += weight;
             self.errors.push(diagnostic);
+        } else if self.notes < self.exec.acts_reserved() {
+            self.notes += 1;
+            diagnostic.cut(crate::memory::ACT_NOTE);
+            self.errors.push(diagnostic);
+        } else {
+            drop(diagnostic);
+            let root = self.ast.root();
+            self.refused(root);
         }
     }
 
@@ -697,7 +715,7 @@ impl<'e> Evaluator<'e> {
             }
             Op::Json => match self.eval_arg(id, elts, 0).await {
                 Value::Str(text) => {
-                    let room = MAX_HELD.saturating_sub(self.held.saturating_add(self.vars_held));
+                    let room = MAX_HELD.saturating_sub(self.held + self.vars_held + self.errors_held);
                     if !self.charge(id, text.len() / WORK_BYTES) {
                         return Value::Undefined;
                     }
@@ -1042,7 +1060,10 @@ impl<'e> Evaluator<'e> {
             let Some(Node::Form { op: Op::Of, elts: clause }) = ast.get(clause) else { continue };
             let &[pattern, value] = clause.as_slice() else { continue };
             let (matched, bindings, work, held, short) = {
-                let room = Allowance::new(&self.memory, MAX_HELD.saturating_sub(self.held + self.vars_held));
+                let room = Allowance::new(
+                    &self.memory,
+                    MAX_HELD.saturating_sub(self.held + self.vars_held + self.errors_held),
+                );
                 let mut matching = Matching { ast, bindings: Vec::new(), work: 0, held: 0, room: &room };
                 let matched = matching.bind(pattern, &subject);
                 let Matching { bindings, work, held, .. } = matching;
@@ -1321,5 +1342,104 @@ impl Matching<'_> {
             }),
             _ => false,
         }
+    }
+}
+
+/// What an evaluation keeps of its errors is within its limits and its lease. (The JSON and
+/// `case` tests are from the review of c90b7f23.)
+#[cfg(test)]
+mod error_leases {
+    use super::*;
+    use serde_json::json;
+
+    /// A lease that grants while `open`, and remembers a refusal.
+    #[derive(Default)]
+    struct Gate {
+        open: std::sync::atomic::AtomicBool,
+        refused: std::sync::atomic::AtomicBool,
+    }
+
+    impl crate::memory::Lease for Gate {
+        fn grow(&self, _: usize) -> Grant {
+            if self.open.load(Relaxed) { Grant::Granted } else { Grant::Busy }
+        }
+        fn refuse(&self) {
+            self.refused.store(true, Relaxed);
+        }
+    }
+
+    /// A structured error the pool hasn't room for: kept, cut short, once per act the compile
+    /// reserved room for; otherwise the request is refused and it isn't kept.
+    #[tokio::test]
+    async fn an_acts_account_is_kept_in_the_room_reserved_for_it() {
+        let program = json!({ "1": { "tag": "NULL", "elts": [] }, "root": 1 });
+        let ast = Ast::from_json(&program).unwrap();
+        let gate = std::sync::Arc::new(Gate::default());
+        let memory = crate::memory::Memory::pooled(gate.clone());
+        let mut exec = ExecContext::new(crate::exec::Identity { memory, ..Default::default() });
+        gate.open.store(true, Relaxed);
+        exec.reserve_act_room(1).unwrap();
+        gate.open.store(false, Relaxed);
+        let keys = Keyring::new();
+        let mut cx = Evaluator::new(Context {
+            ast: &ast,
+            program: &program,
+            dialect: &crate::L0000,
+            schemas: &crate::NoSchemas,
+            keyring: &keys,
+            data: &Value::Undefined,
+            config: &Value::Undefined,
+            exec: &mut exec,
+        });
+        cx.report_diagnostic(Diagnostic::new("w".repeat(9_000)));
+        assert_eq!(cx.errors.len(), 1, "the act's account is kept");
+        assert!(cx.errors[0].message.len() <= crate::memory::ACT_NOTE + 3);
+        assert!(!cx.halted && !gate.refused.load(Relaxed));
+        cx.report_diagnostic(Diagnostic::new("w".repeat(9_000)));
+        assert!(cx.halted && gate.refused.load(Relaxed), "a second, with no act to hold it, is refused");
+        assert!(cx.errors.iter().all(|error| !error.message.starts_with("ww") || error.message.len() <= 2_051));
+        assert_eq!(cx.errors.iter().filter(|error| error.message.starts_with('w')).count(), 1);
+    }
+
+    async fn check_nested_allowance(program: Json) {
+        let ast = Ast::from_json(&program).unwrap();
+        let mut exec = ExecContext::new(Default::default());
+        let keys = Keyring::new();
+        let mut cx = Evaluator::new(Context {
+            ast: &ast,
+            program: &program,
+            dialect: &crate::L0000,
+            schemas: &crate::NoSchemas,
+            keyring: &keys,
+            data: &Value::Undefined,
+            config: &Value::Undefined,
+            exec: &mut exec,
+        });
+        cx.report(ast.root(), "m".repeat(9000));
+        // Simulate an almost-full evaluation without allocating the other values.
+        let available = 6000;
+        cx.held = MAX_HELD - cx.errors_held - available;
+        cx.leased.store(MAX_HELD - available, Relaxed);
+        cx.eval(ast.root()).await;
+        assert!(cx.halted);
+        assert!(cx.leased.load(Relaxed) <= MAX_HELD, "leased {} vs {MAX_HELD}", cx.leased.load(Relaxed));
+    }
+
+    #[tokio::test]
+    async fn json_respects_held_errors() {
+        check_nested_allowance(json!({
+            "1":{"tag":"STR","elts":[json!("a".repeat(4000)).to_string()]},
+            "2":{"tag":"JSON","elts":[1]}, "root":2
+        }))
+        .await;
+    }
+
+    #[tokio::test]
+    async fn case_respects_held_errors() {
+        check_nested_allowance(json!({
+            "1":{"tag":"STR","elts":["a".repeat(4000)]}, "2":{"tag":"IDENT","elts":["x"]},
+            "3":{"tag":"OF","elts":[2,2]}, "4":{"tag":"CASE","elts":[1,3]}, "root":4
+        }))
+        .await;
     }
 }
