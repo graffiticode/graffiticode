@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! Embeds the installed surveys, `packages/core/data/*.json`, in the crate.
+//! Embeds the installed surveys, `data/*.json` at the language root, in the crate.
 //!
 //! The TypeScript compiler reads that directory at compile time; the Rust one carries the same
 //! files in its binary, so the runtime image needs nothing beside the binary and `static/`.
@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"));
-    let data = manifest.join("../../packages/core/data");
+    let data = manifest.join("../../data");
     println!("cargo:rerun-if-changed={}", data.display());
 
     let mut names: Vec<String> = fs::read_dir(&data)

@@ -5,7 +5,14 @@ export default {
   corePlugins: {
     preflight: false,
   },
-  content: ["./src/**/*.{ts,tsx,html}", "./embed/**/*.{ts,tsx,html}"],
+  // Not the tests or the scorer's matching rules: they hold no markup, and their prose ("absolute"
+  // tolerance, the shared case "table") would otherwise emit utility classes into the bundle.
+  content: [
+    "./src/**/*.{ts,tsx,html}",
+    "./embed/**/*.{ts,tsx,html}",
+    "!./src/**/*.test.ts",
+    "!./src/scoring/matching.ts",
+  ],
   theme: {
     extend: {},
   },

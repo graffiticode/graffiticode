@@ -66,6 +66,6 @@ const header = [
   '"\\times" as TAB + "imes". See src/pretty.ts.',
 ].join("\n");
 
-const out = join(pkg, "spec/latex-to-latex.gc");
+const out = join(pkg, "../../spec/latex-to-latex.gc");
 writeFileSync(out, toSource({ options: rules, tests: [] }, { header, sections }));
 console.log(`gen-latex-rules: wrote ${out}`);

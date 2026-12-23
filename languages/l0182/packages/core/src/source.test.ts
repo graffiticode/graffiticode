@@ -13,7 +13,7 @@ import { compile, errorOf } from "./harness.js";
 
 /** The survey with several versions; the draw has nothing to do without one. */
 const MANY = "civic-priorities";
-const versions = readdirSync("data").filter((f) => f.startsWith(`${MANY}-`)).length;
+const versions = readdirSync("../../data").filter((f) => f.startsWith(`${MANY}-`)).length;
 
 beforeEach(() => resetDraws());
 

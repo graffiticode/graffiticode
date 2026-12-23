@@ -6,7 +6,9 @@
 // real data/ directory). generate.mjs then compiles each recorded program itself, so the
 // expectations come from the same pipeline as every other case.
 import { appendFileSync } from "fs";
-import { parser } from "@graffiticode/parser";
+// The parser the mirror's suite loads (packages/core is its own npm project), so the patch below
+// reaches the module its tests call.
+import { parser } from "../../../../packages/core/node_modules/@graffiticode/parser/src/index.js";
 import { loadSurvey } from "../../../../packages/core/src/source.ts";
 
 const out = process.env.L0182_RECORD;

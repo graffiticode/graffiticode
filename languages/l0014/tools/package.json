@@ -1,0 +1,10 @@
+{
+  "name": "@graffiticode/l0014-translatex-worker",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The runtime dependencies of tools/translatex-worker.mjs, the Node process the Rust L0014 server runs TransLaTeX in. Its own npm project, so the release image installs it without the TypeScript mirror.",
+  "license": "MIT",
+  "dependencies": {
+    "@graffiticode/translatex": "^0.24.1"
+  }
+}

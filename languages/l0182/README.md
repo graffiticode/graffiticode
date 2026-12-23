@@ -48,7 +48,7 @@ survey [
 
 A program says `id "team-retro"` and nothing else about the survey. Its style, options or items,
 scales, title, instructions and bounds live in one JSON file per version in
-`packages/core/data/`, which the compiler reads when the program compiles; no word in the
+`data/`, which the compiler reads when the program compiles; no word in the
 language writes any of them, so whoever takes a survey cannot edit it.
 
 An id that names several versions (`civic-priorities-1` … `civic-priorities-12`) draws one without
@@ -83,31 +83,32 @@ use [L0180](../l0180).
 ## Development
 
 ```bash
-npm install
-npm run build   # core → static → api → view → embed → assemble
-npm test        # core + api + view
-npm run dev     # API on :50182
+npm ci                 # root: the view and tooling
+npm run mirror:install # packages/core, its own npm project (not a workspace)
+npm run build          # the view library and its embed bundle
+npm test               # test:mirror, the view's suite, test:differential
+npm run rust:build && npm run rust:dev   # the language server on :50182
 ```
 
 `npm run -w packages/view dev` runs the renderer alone on Vite; `/dev.html` there shows every
 state of it — awaiting a response, answered, a write-in with nothing chosen, an unresolvable id, a rating
 survey awaiting and answered —
-against fixed models, with no API behind them.
+against fixed models, with no server behind them.
 
 ## Packages
 
-| Package         | Name                       | Role                                                       |
-| --------------- | -------------------------- | ---------------------------------------------------------- |
-| `packages/core` | `@graffiticode/l0182`      | The language: lexicon, compiler, spec                      |
-| `packages/api`  | `@graffiticode/api-l0182`  | Language server: `/compile`, `/form`, public static assets |
-| `packages/view` | `@graffiticode/l0182-view` | The renderer                                               |
+| Directory                | Published as               | Role                                                                                     |
+| ------------------------ | -------------------------- | ---------------------------------------------------------------------------------------- |
+| `crates/`                | —                          | L0182 in Rust: the compiler and the language server production runs                      |
+| `packages/view`          | `@graffiticode/l0182-view` | The renderer; the only npm workspace                                                     |
+| `packages/core`          | not published from here    | The TypeScript compiler, a test mirror of the Rust; its own npm project, not a workspace |
+| `spec/`, `data/`         | —                          | The spec, and the installed surveys (never served)                                       |
+| `published-surveys.json` | —                          | Every published survey version with its file's SHA-256                                   |
 
 ## Environment
 
-| Variable   | Default                         | Purpose                    |
-| ---------- | ------------------------------- | -------------------------- |
-| `PORT`     | `50182`                         | The language server's port |
-| `AUTH_URL` | `https://auth.graffiticode.org` | Token verification         |
+The Rust server reads `PORT` (`npm run rust:dev` uses `50182`) and `AUTH_URL` (token
+verification; `rust:dev` uses `http://127.0.0.1:4100`).
 
 There is no service credential and no backend to configure. Everything a program needs is in
 the program.
@@ -117,9 +118,11 @@ See [CLAUDE.md](CLAUDE.md) for the design record.
 ## Rust implementation
 
 `crates/` holds L0182 in Rust: a `Dialect` on the kernel in `languages/l0000/crates`, with a
-language server (`crates/server`, binary `l0182r`). The TypeScript in `packages/` remains
-production; `attributes.ts`, `scales.ts` and `packages/core/data/` remain the single source of
-truth.
+language server (`crates/server`, binary `l0182r`), which production runs. The TypeScript
+compiler in `packages/core` is a test mirror of the Rust, its own npm project that the release
+image never installs (`npm run mirror:install`, `npm run test:mirror`); the TypeScript server that
+ran it is retired and deleted. `attributes.ts`, `scales.ts` and `data/` remain the single source
+of truth.
 
 ```bash
 cargo test            # needs no Node and no network

@@ -7,7 +7,7 @@
 //                                    @graffiticode/l0014, with the AST and the result
 //   ../../src/lexicon-additions.json  the words L0014 adds to the base lexicon
 //
-// Needs `npm ci && npm run -w packages/core build` here; `npm run rust:fixtures` does the
+// Needs `npm run mirror:install && npm --prefix packages/core run build` here; `npm run rust:fixtures` does the
 // build. The TypeScript compiler runs TransLaTeX in-process, so the recorded `tests` are real
 // translations. `cargo test` reads the committed output.
 import { writeFileSync } from "fs";
@@ -18,9 +18,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..", "..", "..");
 const load = (path) => import(pathToFileURL(join(root, "..", path)).href);
 
-const { parser } = await load("l0014/node_modules/@graffiticode/parser/src/index.js");
+const { parser } = await load("l0014/packages/core/node_modules/@graffiticode/parser/src/index.js");
 const { compiler, lexicon } = await load("l0014/packages/core/dist/index.js");
-const { lexicon: base } = await load("l0014/node_modules/@graffiticode/l0000/dist/index.js");
+const { lexicon: base } = await load("l0014/packages/core/node_modules/@graffiticode/l0000/dist/index.js");
 
 const additions = Object.fromEntries(Object.entries(lexicon).filter(([word]) => !(word in base)));
 writeFileSync(
@@ -73,7 +73,7 @@ const programs = [
 
 const inputs = [{}];
 
-const identity = readFileSync(join(root, "packages/core/spec/latex-to-latex.gc"), "utf8");
+const identity = readFileSync(join(root, "spec/latex-to-latex.gc"), "utf8");
 programs.push(identity);
 
 function run(code, data) {

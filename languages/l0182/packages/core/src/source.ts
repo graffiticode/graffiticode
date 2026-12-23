@@ -40,11 +40,11 @@ import { fileURLToPath } from "url";
 /**
  * The directory holding every survey, hard-coded relative to this module.
  *
- * `../data/` resolves the same from `dist/source.js` and from `src/source.ts` under vitest,
- * because `dist/` and `src/` are both children of the package. The Docker image copies the whole
- * repo and links core as a workspace, so it resolves there too.
+ * `../../../data/` is the language's `data/` (shared with the Rust crate, whose `build.rs` embeds
+ * it). It resolves the same from `dist/source.js` and from `src/source.ts` under vitest, because
+ * `dist/` and `src/` are both children of the package.
  */
-const DATA_DIR = fileURLToPath(new URL("../data/", import.meta.url));
+const DATA_DIR = fileURLToPath(new URL("../../../data/", import.meta.url));
 
 /** A survey file, parsed. `instance` is its name without the extension. */
 export interface LoadedSurvey {

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 //! The Rust compiler with the real translator behind it: Node, running
-//! `tools/translatex-worker.mjs` and the `@graffiticode/translatex` installed in this
-//! directory. Every conformance case must then come out byte-identical to what the TypeScript
+//! `tools/translatex-worker.mjs` and the `@graffiticode/translatex` installed in `tools/`
+//! (`npm run worker:install`). Every conformance case must then come out byte-identical to what the TypeScript
 //! compiler produced, corpus translations included.
 //!
 //! Skipped, loudly, where Node or the installed library is missing (CI's Rust image has
@@ -21,10 +21,12 @@ fn language_dir() -> PathBuf {
 
 fn translator() -> Option<NodeTranslator> {
     let dir = language_dir();
-    let installed = dir.join("node_modules/@graffiticode/translatex").is_dir();
+    let installed = dir.join("tools/node_modules/@graffiticode/translatex").is_dir();
     let node = std::process::Command::new("node").arg("--version").output().is_ok_and(|out| out.status.success());
     if !(installed && node) {
-        eprintln!("SKIPPED: Node or @graffiticode/translatex is not installed; the real translator was not exercised");
+        eprintln!(
+            "SKIPPED: Node or tools/'s @graffiticode/translatex is not installed (npm run worker:install); the real translator was not exercised"
+        );
         return None;
     }
     Some(NodeTranslator { node: "node".into(), script: dir.join("tools/translatex-worker.mjs") })

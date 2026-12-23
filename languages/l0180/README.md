@@ -50,44 +50,36 @@ options [
 
 The maximum sums only the `correct` options, so a penalty can never move the ceiling.
 
-See [`packages/core/spec/`](packages/core/spec/) for the full language specification, examples, and authoring guide.
+See [`spec/`](spec/) for the full language specification, examples, and authoring guide.
 
 ## Structure
 
-This is an npm workspaces monorepo with three packages:
-
-- **`packages/core`** — `@graffiticode/l0180`: the language itself (lexicon, checker, transformer). Pure TypeScript, depends on `@graffiticode/l0000`.
-- **`packages/api`** — `@graffiticode/api-l0180`: the L0180 language server. Express app exposing `/compile`, `/form`, and static assets. Runs on port `50180`.
-- **`packages/view`** — `@graffiticode/l0180-view`: the native React item renderers and the scorer. Built with Vite + Tailwind, layered on top of `@graffiticode/l0000-view`. The scorer is published on its own subpath and is free of React and the DOM, so it can also run server-side.
-
-The top-level build composes all three: `core` and `view` are built and bundled into `packages/api/static/`, which the API serves.
+| Directory | Published as | What |
+| --- | --- | --- |
+| `crates/` | — | L0180's compiler in Rust and the language server production runs |
+| `packages/view` | `@graffiticode/l0180-view` | The native React item renderers and the scorer, layered on `@graffiticode/l0000-view`; the only npm workspace. The scorer is free of React and the DOM, so it can also run server-side |
+| `packages/core` | not published from here | The TypeScript compiler, a test mirror of the Rust; its own npm project, not a workspace |
+| `spec/`, `testdata/` | — | The language specification, examples and authoring guide; the answer-matching case table both TypeScript copies are tested against |
 
 ## Getting started
 
 ```bash
-# Install dependencies
-npm install
-
-# Build everything (core → api → view → static bundle)
-npm run build
-
-# Start the dev server (API on :50180, Firestore emulator on :8080)
-npm run dev
+npm ci                 # root: the view and tooling
+npm run mirror:install # packages/core, its own npm project
+npm run build          # the view library and its embed bundle
+npm test               # test:mirror, the view's suite, test:differential
 ```
 
 Other useful scripts:
 
-- `npm test` — run the core and view test suites
-- `npm run lint` — lint the whole monorepo
-- `npm run pack` — build and pack the view package for distribution
-- deploy: `npm run deploy -- l0180` from the graffiticode repository root
+- `npm run lint` — lint the whole directory
+- `npm run pack` / `npm run publish` — pack or publish the view package
+- deploy: `npm run deploy -- l0180r` from the graffiticode repository root
 
 ## Environment
 
-- `PORT` — API port (default `50180`)
-- `AUTH_URL` — auth service URL (default `https://auth.graffiticode.org`; dev uses `http://127.0.0.1:4100`)
-- `FIRESTORE_EMULATOR_HOST` — local Firestore emulator (dev: `127.0.0.1:8080`)
-- `NODE_ENV` — `development` or `production`
+The Rust server reads `PORT` (`npm run rust:dev` uses `50180`) and `AUTH_URL` (`rust:dev` uses
+`http://127.0.0.1:4100`).
 
 ## License
 
@@ -98,9 +90,11 @@ Code is licensed under MIT. Documentation and specifications are licensed under 
 ## Rust implementation
 
 `crates/` holds L0180's compiler in Rust: a `Dialect` on the kernel in `languages/l0000/crates`,
-with a language server (`crates/server`, binary `l0180r`). The TypeScript in `packages/` remains
-production; `attributes.ts` remains the single source of truth for the vocabulary, and the view
-and its scorer stay TypeScript.
+with a language server (`crates/server`, binary `l0180r`), which production runs. The TypeScript
+compiler in `packages/core` is a test mirror of the Rust, its own npm project that the release
+image never installs (`npm run mirror:install`, `npm run test:mirror`); the TypeScript server that
+ran it is retired and deleted. `attributes.ts` remains the single source of truth for the
+vocabulary, and the view and its scorer stay TypeScript.
 
 ```bash
 cargo test            # needs no Node and no network

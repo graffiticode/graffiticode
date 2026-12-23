@@ -33,7 +33,7 @@ function programs(md: string): string[] {
     .filter((s) => s.endsWith(".."));
 }
 
-const SPEC_FILES = ["../spec/spec.md", "../spec/instructions.md", "../spec/usage-guide.md"];
+const SPEC_FILES = ["../../../spec/spec.md", "../../../spec/instructions.md", "../../../spec/usage-guide.md"];
 
 describe("spec programs compile", () => {
   for (const file of SPEC_FILES) {
@@ -51,7 +51,7 @@ describe("spec programs compile", () => {
   }
 
   test("the starter template compiles", async () => {
-    const out = await compileSrc(read("../spec/template.gc"));
+    const out = await compileSrc(read("../../../spec/template.gc"));
     expect(out.options).toBeTruthy();
     expect(out.tests).toHaveLength(1);
   });
@@ -66,7 +66,7 @@ describe("spec programs compile", () => {
 
 describe("docs stay in step with the language", () => {
   test("every word in spec.md's tables exists in the lexicon", () => {
-    const documented = [...read("../spec/spec.md").matchAll(/^\| `([a-z][a-z-]+)`/gm)]
+    const documented = [...read("../../../spec/spec.md").matchAll(/^\| `([a-z][a-z-]+)`/gm)]
       .map((m) => m[1]);
     expect(documented.length).toBeGreaterThan(0);
     const unknown = documented.filter((w) => !(w in lexicon));
@@ -86,14 +86,14 @@ describe("docs stay in step with the language", () => {
   });
 
   test("usage-guide.md has the Overview that language-info's authoring_guide is built from", () => {
-    const guide = read("../spec/usage-guide.md");
+    const guide = read("../../../spec/usage-guide.md");
     const overview = guide.split(/^## /m).find((s) => s.startsWith("Overview"));
     expect(overview, "usage-guide.md must have an ## Overview section").toBeTruthy();
     expect(overview!.length).toBeGreaterThan(100);
   });
 
   test("examples.md numbering is coherent", () => {
-    const md = read("../spec/examples.md");
+    const md = read("../../../spec/examples.md");
     const nums = [...md.matchAll(/^(\d+)\. /gm)].map((m) => Number(m[1]));
     expect(nums).toEqual(nums.map((_, i) => i + 1));
     const stated = md.match(/^(\d+) example prompts/m);

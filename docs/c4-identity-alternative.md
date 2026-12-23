@@ -10,7 +10,7 @@ This document supersedes the stateful design: the assignment plan, the runtime l
 
 *Historical (as of 2026-12-01).* Production then routed L0182 to l0182r through the legacy adapter, under `COMPILE_GENERATION_L0182=rust-1`, on a revision that predated the pure-draw change. Since 2026-12-03 the api serves L0182 interpreted (`INTERPRETER_L0182=on`, `COMPILE_GENERATION_L0182=interp-1`); see the interpreter plan, C4.
 
-- Survey content is compiled into the binary from `languages/l0182/packages/core/data/<id>-<n>.json`.
+- Survey content is compiled into the binary from `languages/l0182/data/<id>-<n>.json`.
 - A response is code. Revising an answer makes a new immutable task; a read adds no answer.
 - The old compiler drew a version in process-local memory. Restarts and other instances could choose another version for the same response. Slice 0 found seven multi-version identities whose answered outputs showed different versions.
 - The pure draw fixes that runtime state. It also makes an ordinary input-independent survey program eligible for a complete value model, interpreted by identity.

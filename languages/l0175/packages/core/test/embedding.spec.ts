@@ -240,7 +240,7 @@ describe("extractQueryFacets", () => {
   // on the corpus and 6/15 here).
 
   it("resolves every spec prompt's declared target from its prose alone", () => {
-    const md = readFileSync(new URL("../spec/examples.md", import.meta.url), "utf8");
+    const md = readFileSync(new URL("../../../spec/examples.md", import.meta.url), "utf8");
     const rows: Array<{ target: string; prose: string }> = [];
     for (const line of md.split("\n")) {
       const m = line.match(/^\d+\.\s+(c1-t\d+)\s+tm\d\s*[—-]\s*(.+)$/);
@@ -357,7 +357,7 @@ Write a multiple-choice question that asks how the structure of the first text h
 });
 
 describe("dual-text indexing (doc side)", () => {
-  const code = readFileSync(new URL("../spec/examples/c1-t13-dual-literary.gc", import.meta.url), "utf8");
+  const code = readFileSync(new URL("../../../spec/examples/c1-t13-dual-literary.gc", import.meta.url), "utf8");
   const prompt = `Write a c1-t13 set from two texts. Text 1, "How Seeds Travel": Plants cannot walk, but their seeds still find ways to travel to new places. Text 2, "Grandpa's Garden": In April, Maya found yellow dandelions blooming in the field across the street. Three items, one across both texts.`;
 
   it("from source: strips both texts and both titles, and sets dualText", () => {
@@ -379,7 +379,7 @@ describe("dual-text indexing (doc side)", () => {
   });
 
   it("a single-passage program has no dualText facet", () => {
-    const single = readFileSync(new URL("../spec/examples/c1-t13-tm1-multiplechoice.gc", import.meta.url), "utf8");
+    const single = readFileSync(new URL("../../../spec/examples/c1-t13-tm1-multiplechoice.gc", import.meta.url), "utf8");
     expect(buildSignatureFromSource(single).facets.dualText).toBeUndefined();
   });
 });

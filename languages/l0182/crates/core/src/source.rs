@@ -4,7 +4,7 @@
 //!
 //! A program says which survey is being taken and nothing about what is in it; the compiler
 //! reads the survey here. A survey is one JSON file per version, `<id>-<n>.json` in
-//! `packages/core/data/`, embedded in the crate at build time (see `build.rs`).
+//! `data/` at the language root, embedded in the crate at build time (see `build.rs`).
 //!
 //! An id naming a survey (`civic-priorities`) is served one of its versions, chosen by a pure
 //! function of the identity ([`draw`](crate::draw), `docs/c4-identity-alternative.md` I1): the
@@ -13,7 +13,7 @@
 //! per-process draw this replaced lost its sessions on every restart and between instances.
 //!
 //! A published version is never edited or removed, and a survey id's versions never change
-//! (I2): `packages/core/published-surveys.json` records every file's digest, and a test
+//! (I2): `published-surveys.json` (the language root) records every file's digest, and a test
 //! fails on any difference.
 //!
 //! [`SurveySource`] is the seam (`setSource` in the TypeScript): the dialect holds one, and
@@ -87,7 +87,7 @@ fn version_of(name: &str) -> Option<(&str, &str)> {
 }
 
 impl Files {
-    /// The surveys installed in `packages/core/data`.
+    /// The surveys installed in `data/` (the language root).
     pub fn installed() -> Files {
         let files = embedded::FILES
             .iter()

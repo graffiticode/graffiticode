@@ -2,71 +2,62 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-> **Two implementations live here.** `crates/` is L0175 in Rust, which production runs (`l0175r`, since 2026-10-30); `packages/` is the TypeScript L0175, no longer deployed (its `l0175` service was deleted in interpreter plan A7, 2026-11-05), but still the source of the static assets, the conformance fixtures, the console's RAG helpers and the view. Everything down to "The Rust implementation" describes the TypeScript side.
+> **Rust is production.** `crates/` is L0175 in Rust, which serves production (Cloud Run service `l0175r`, since 2026-10-30). `packages/core` is the TypeScript compiler, kept as a test mirror of the Rust (`docs/typescript-reference-compilers.md`); it is its own npm project, which the release image never installs. It is still where the conformance fixtures and the console's RAG helpers come from. `packages/view` is the React view and the only npm workspace. `spec/` (with `spec/targets.json`, the per-target data) is at this directory's root. Everything down to "The Rust implementation" describes the TypeScript side.
 
 ## Commands
 
 ### Development
-- **Start dev server**: `npm run dev` (starts API server on port 50175; expects Firestore emulator at 127.0.0.1:8080 and local auth at 127.0.0.1:4100)
-- **Build project**: `npm run build` (builds `core` → `api` → `view`, then assembles static bundle into `packages/api/static/`)
-- **Start production**: `npm run start` (runs the built API server)
+- **Install**: `npm ci` (the root: view and tooling), then `npm run mirror:install` (`npm ci --prefix packages/core`; `packages/core` is not a workspace)
+- **Start dev server**: `npm run rust:build`, then `npm run rust:dev` (the Rust server on port 50175; expects local auth at 127.0.0.1:4100)
+- **Build project**: `npm run build` (the view library and its embed bundle only)
 
 ### Linting
-- **Lint repo**: `npm run lint` (ESLint over the whole monorepo)
-- **Lint a package**: `npm -w packages/<core|api|view> run lint`
-- **Fix lint errors**: `npm run lint:fix` (or `:fix` on a workspace script)
-- **Format**: `npm run format` (Prettier across the repo)
+- **Lint repo**: `npm run lint` (`eslint .`, the whole directory)
+- **Fix lint errors**: `npm run lint:fix`
+- **Format**: `npm run format` (Prettier across the directory)
 
 ### Package Management
 - **Build and pack**: `npm run pack` (builds, then packs `packages/view`)
-- **Publish**: `npm run publish` (publishes `@graffiticode/l0175` and `@graffiticode/l0175-view` with public access)
+- **Publish**: `npm run publish` (publishes `@graffiticode/l0175-view` with public access; the mirror is not published from here)
 
 ### Testing
-- **Run all tests**: `npm test` (builds `core` first, then `vitest run`)
-- **Watch**: `npx vitest` from the repo root
-- **Single file**: `npx vitest run packages/core/test/compose.spec.ts`
-- **By name**: `npx vitest run -t "<test name substring>"`
+- **Run all tests**: `npm test` = `test:mirror` (`npm --prefix packages/core test`: `tsc`, then vitest with the mirror's own `packages/core/vitest.config.ts`), then `vitest run` at the root (the view's specs only), then `test:differential`
+- **One mirror file**: `npm --prefix packages/core test -- test/compose.spec.ts`
+- **By name**: `npm --prefix packages/core test -- -t "<test name substring>"`
+- **View specs only**: `npx vitest run` from this directory
 
-Specs live in `packages/core/test/` (`compose`, `task-model`, `corpus`, `embedding`, `verify-example`) and `packages/view/src/components/form/copy.spec.ts`. Because `npm test` builds `core` first, run it (not bare `vitest`) after changing core source so view/API tests see the rebuilt `dist/`.
+The mirror's specs live in `packages/core/test/` (`compose`, `task-model`, `corpus`, `doc-examples`, `embedding`, `verify-example`) and run against its built `dist/`, which its `npm test` builds first; they find `spec/` through `import.meta.url`, so any cwd works. The view's spec is `packages/view/src/components/form/copy.spec.ts`. `test:differential` regenerates the conformance fixtures from the mirror, fails if they differ, and runs `crates/core`'s tests against them; it also needs `npm ci` in `../l0000`.
 
 ### Deployment
-- Production is the Rust server: release with `npm run deploy -- l0175r` from the graffiticode repository root (see "Deploying the Rust server" below). `packages/api` is a local dev server only; there is no TypeScript service to deploy or roll back to.
-- **View logs**: `npm run gcp:logs`
+- Production is the Rust server: release with `npm run deploy -- l0175r` from the graffiticode repository root (see "Deploying the Rust server" below). There is no TypeScript service to deploy or roll back to.
+- **View logs**: `npm run gcp:logs` (reads `l0175r`)
 
 ## Architecture
 
-L0175 is a Graffiticode dialect (child of `@graffiticode/l0000`) for composing 5th-grade ELA assessment items (Smarter Balanced · Grade 5 · Claim 1). One language is **parameterized over learning targets** via a required top-level `target` selector. Eight targets ship today, paired by skill × text type: `c1-t4` / `c1-t11` (Reasoning & Evidence, literary/RL and informational/RI), `c1-t2` / `c1-t9` (Central Ideas, literary/RL-1+RL-2 and informational/RI), `c1-t1` / `c1-t8` (Key Details, literary/RL-1 and informational/RI), `c1-t10` (Word Meanings, informational) and `c1-t13` (Text Structures & Features, informational; RI-5 for structure, RI-7 for text features). Target 13 is the first to switch on two engine features, each a flag in its profile: **section headings** (`headings [n …]` marks passage lines as headings, emitted as `kind: "heading"`) and **dual-text sets** (`stimuli` with two `stimulus` texts in place of one passage; sources and outcomes name their text with `from`; items carry `passages {id, primary, secondary}` and `from`, and are keyed on a pair id hashed from both texts). It also holds its multiple-choice and multi-select items to the guideline's option counts (`multipleChoice`, `multiSelect`) and checks a claim's `standard` (`validateClaimStandards`). Each target is a profile (dimensions, standards, task models, stem catalog); the composition engine is target-invariant. It's an npm-workspaces monorepo with three packages. A program declares its `target`, then authors an inline superset of tagged content (a passage, candidate inference `claim`s, evidence `source`s) plus intended `outcome`s; the compiler composes each outcome into a finished item.
+L0175 is a Graffiticode dialect (child of `@graffiticode/l0000`) for composing 5th-grade ELA assessment items (Smarter Balanced · Grade 5 · Claim 1). One language is **parameterized over learning targets** via a required top-level `target` selector. Eight targets ship today, paired by skill × text type: `c1-t4` / `c1-t11` (Reasoning & Evidence, literary/RL and informational/RI), `c1-t2` / `c1-t9` (Central Ideas, literary/RL-1+RL-2 and informational/RI), `c1-t1` / `c1-t8` (Key Details, literary/RL-1 and informational/RI), `c1-t10` (Word Meanings, informational) and `c1-t13` (Text Structures & Features, informational; RI-5 for structure, RI-7 for text features). Target 13 is the first to switch on two engine features, each a flag in its profile: **section headings** (`headings [n …]` marks passage lines as headings, emitted as `kind: "heading"`) and **dual-text sets** (`stimuli` with two `stimulus` texts in place of one passage; sources and outcomes name their text with `from`; items carry `passages {id, primary, secondary}` and `from`, and are keyed on a pair id hashed from both texts). It also holds its multiple-choice and multi-select items to the guideline's option counts (`multipleChoice`, `multiSelect`) and checks a claim's `standard` (`validateClaimStandards`). Each target is a profile (dimensions, standards, task models, stem catalog); the composition engine is target-invariant. A program declares its `target`, then authors an inline superset of tagged content (a passage, candidate inference `claim`s, evidence `source`s) plus intended `outcome`s; the compiler composes each outcome into a finished item.
 
-**Targets are single-sourced in `packages/core/src/targets.ts`** (`TARGETS_DATA`) — the doc comment at its head is authoritative: everything the compiler enforces about a target lives there and only there. `compiler.ts` derives its runtime `TARGETS` profiles from that data, `embedding.ts` routes a prompt to a target through its `skill` × `textType` pair (`targetForSkill`), and `tools/build-static.js` serializes it to `dist/static/targets.json` and generates the per-target spec tables. To add or change a target fact, edit `targets.ts`; the compiler and docs follow. The SBAC source guidelines (`E.G5.C1.T<n> <name>.pdf`) live in `guidelines/`, shared by both implementations; nothing reads them at build or run time.
+**Targets are single-sourced in `spec/targets.json`**, the source of record: everything the compiler enforces about a target lives there and only there. JSON holds no comments, so the reasons behind its values are in `spec/targets-notes.md` (not served); edit the two together. The mirror's `packages/core/src/targets.ts` reads the file at run time, keeps the types over it (`TargetData`, `StandardFamily`) and the lookups (`targetForSkill`, `taskModelNumber`), and refuses an unknown standard family on load. `compiler.ts` derives its runtime `TARGETS` profiles from that data, `embedding.ts` routes a prompt to a target through its `skill` × `textType` pair (`targetForSkill`), and the root `tools/build-static.mjs` serves the file as `targets.json` and renders the task-model table it splices into `instructions.md`, `stems.md` and `usage-guide.md`. To add or change a target fact, edit `spec/targets.json`; the compiler and docs follow. The SBAC source guidelines (`E.G5.C1.T<n> <name>.pdf`) live in `guidelines/`, shared by both implementations; nothing reads them at build or run time.
 
 ### Structure
 
-- **`packages/core/`** — `@graffiticode/l0175`: the language itself. Pure TypeScript.
-  - `src/targets.ts`: single source of truth for per-target structure (`TARGETS_DATA`, `STANDARD_FAMILIES`, task-model maps). Plain data, round-trips to JSON.
+- **`packages/core/`** — `@graffiticode/l0175`: the TypeScript compiler, a test mirror of the Rust. Its own npm project (own `package-lock.json` and `vitest.config.ts`), not a workspace.
+  - `src/targets.ts`: reads `spec/targets.json` (`TARGETS_DATA`, `STANDARD_FAMILIES`) and holds its types and lookups.
   - `src/lexicon.ts`: merges L0000's base lexicon with L0175's builder vocabulary (attribute functions, the `claims`/`evidence`/`outcomes` collection builders, the `claim`/`source`/`outcome` element wrappers, and the kebab-case enum values)
   - `src/compiler.ts`: `Checker` + `Transformer` extending L0000's; the builder handlers reconstruct records and the overridden `PROG` runs the deterministic compose/selection that assembles each item. Builds runtime `TARGETS` profiles from `targets.ts`.
   - `src/embedding.ts`: RAG helpers (relevance gate, item-type / tag extraction) for the console generator pipeline
   - `src/verify-example.ts`: validates spec examples against target profiles
-  - `spec/`: language documentation, examples, schema, RAG training prompts, etc.
-  - `tools/build-static.js`: copies spec content into `dist/static/` for the API to serve
 
-- **`packages/api/`** — `@graffiticode/api-l0175`: Express language server. TypeScript, run via `tsx` in dev and compiled to `dist/` for prod.
-  - Routes (`src/routes/`): `compile`, `auth`, `root` (`/form`), plus `index` and shared `utils`
-  - Auth integration with `@graffiticode/auth`
-  - Port: 50175 (dev) or `process.env.PORT`
+- **`spec/`** (language root) — language documentation, examples, schema, RAG training prompts, `targets.json` and `targets-notes.md`. The root `tools/build-static.mjs <out dir>` turns it into the public spec assets. It imports no compiler and writes no `lexicon.json`: the Rust server serves `/lexicon.json` from the lexicon in its binary (`cargo run -q --example lexicon` prints it).
 
 - **`packages/view/`** — `@graffiticode/l0175-view`: React view component. Vite + TypeScript + Tailwind.
   - `src/components/form/Form.tsx`: renders composed items; `ItemView` dispatches to a per-task-model component — `EbsrItem`, `HotTextItem`, `ShortTextItem`, `MultipleChoiceItem`, `MultiSelectItem`, `WordSelectItem` — with a `ModeToggle` for Student / Review. `copy.ts`/`CopyButton.tsx` build the copyable question + answer key.
-  - `embed/`: standalone HTML entry built by `vite.embed.config.ts` for embedding in the API's static bundle
+  - `embed/`: standalone HTML entry built by `vite.embed.config.ts` for the `/form` bundle in `./static`
   - Built on top of `@graffiticode/l0000-view`
 
 ### Build pipeline
 
-`npm run build` composes the packages in order:
-1. `core` compiles TypeScript and copies spec content to `core/dist/static/`
-2. `api` compiles TypeScript to `api/dist/`
-3. `view` builds both the library (`dist/`) and the embed bundle (`dist-embed/`)
-4. `assemble` clears `packages/api/static/` and copies `core/dist/static/` + `view/dist-embed/` into it — this is what the API serves
+`npm run build` builds the view's library (`dist/`) and its embed bundle (`dist-embed/`).
+`npm run rust:static` (`tools/assemble-static.mjs`) builds the view, clears `./static`, writes the spec assets into it with `tools/build-static.mjs`, and copies `view/dist-embed/` in — this is what the Rust server serves. Neither touches the mirror.
 
 ### Language Functions
 
@@ -87,25 +78,21 @@ Enum values are bare kebab-case identifiers (`ebsr`, `character`, `misreads-deta
 ### Data Flow
 
 ```
-User Input → State Update → POST /compile → Compiler (core) → Output Data → Form (view) → postMessage to parent
+User Input → State Update → POST /compile → Compiler (crates/, l0175r) → Output Data → Form (view) → postMessage to parent
 ```
 
 The embedded form supports iframe embedding and communicates with parent windows via postMessage.
 
 ### Environment Variables
-- `PORT`: API port (default 50175)
-- `AUTH_URL`: Auth service URL (default `https://auth.graffiticode.org`; dev uses `http://127.0.0.1:4100`)
-- `FIRESTORE_EMULATOR_HOST`: Local Firestore emulator (dev: `127.0.0.1:8080`)
-- `NODE_ENV`: `development` or `production`
+The Rust server reads `PORT` (`rust:dev` uses 50175) and `AUTH_URL` (`rust:dev` uses `http://127.0.0.1:4100`).
 
 ### Dependencies
-- `@graffiticode/l0000` (published) — base language, inherited by `core`
+- `@graffiticode/l0000` (published) — base language, inherited by the mirror (`packages/core`)
 - `@graffiticode/l0000-view` (published) — base view, inherited by `view`
-- `@graffiticode/auth` — auth service client used by `api`
 
 ## The Rust implementation (`crates/`)
 
-This directory holds **two implementations of L0175**. `packages/core` and `packages/api` are the TypeScript compiler and server; their Cloud Run service `l0175` was deleted in A7 (2026-11-05), so a bad Rust release rolls back to an earlier `l0175r` release, not to TypeScript. `crates/` is the same language in Rust, released to its own service `l0175r`, which production runs: the api routes L0175 there (`BASE_URL_L0175`, interpreter plan A2, 2026-10-30; evidence in `docs/evidence/track-a-batch-l0174-l0175-l0183/`). `packages/view` and the spec are shared by both.
+This directory holds **two implementations of L0175**. `crates/` is L0175 in Rust, released to its own service `l0175r`, which production runs: the api routes L0175 there (`BASE_URL_L0175`, interpreter plan A2, 2026-10-30; evidence in `docs/evidence/track-a-batch-l0174-l0175-l0183/`). `packages/core` is the TypeScript compiler, kept as its test mirror; the TypeScript server that ran it is retired and deleted (its Cloud Run service `l0175` was deleted in A7, 2026-11-05), so a bad Rust release rolls back to an earlier `l0175r` release, not to TypeScript. `packages/view` and `spec/` are shared by both.
 
 - `crates/core` (`graffiticode-l0175`) — the language:
   - `src/lib.rs` — `L0175` implements `Dialect` from `graffiticode-l0000`: the attribute words (one table, tag → field), the seven words that close an element's chain, and the `PROG` override that composes. `lexicon()` is the base lexicon merged with `src/lexicon-additions.json`.
@@ -114,9 +101,10 @@ This directory holds **two implementations of L0175**. `packages/core` and `pack
   - `src/compose.rs` — validation and item assembly: `compose(Program) -> (Json, Vec<Problem>)`. The counterpart of everything below `composeProgram` in `compiler.ts`.
   - `src/text.rs` — normalising, sentence splitting, the reading-level estimate, id collation and the seeded shuffle.
 - `crates/server` (`l0175r-server`, binary `l0175r`) — `l0000r_server::serve(L0175, lexicon())`. Routes, auth and static serving live in `languages/l0000/crates/server`.
-- `tools/assemble-static.mjs` — builds the static assets and `/form` bundle into `./static` for the Rust server.
+- `crates/core/examples/lexicon.rs` — test path only: prints the lexicon the server serves at `/lexicon.json` (`cargo run -q --example lexicon`).
+- `tools/assemble-static.mjs` — builds the static assets and `/form` bundle into `./static` for the Rust server. The spec assets come from `tools/build-static.mjs`, which reads `spec/` alone (the task-model tables from `spec/targets.json`) and writes no `lexicon.json`.
 
-**Not ported:** `embedding.ts` and `verify-example.ts`. They are the console's RAG helpers and the example-corpus gate, consumed as a JavaScript library and by this package's own tests; neither is part of a compile. `tools/build-static.js` (spec tables, `targets.json`) also stays.
+**Not ported:** `embedding.ts` and `verify-example.ts`. They are the console's RAG helpers and the example-corpus gate, consumed as a JavaScript library and by the mirror's own tests; neither is part of a compile.
 
 **The Rust side depends on `languages/l0000` by relative path** (Cargo path dependencies on its kernel and server crates). Read "The Rust implementation" in `languages/l0000/CLAUDE.md` for how evaluation, values and the `Dialect` trait work.
 
@@ -128,9 +116,9 @@ npm run rust:lint     # cargo clippy --all-targets -- -D warnings
 npm run rust:fixtures # build packages/core, then regenerate the generated files below
 ```
 
-### `targets.ts` is still the single source of truth
+### `spec/targets.json` is the single source of truth
 
-`crates/core/src/targets.json` is **generated** from `packages/core/src/targets.ts` by `npm run rust:fixtures`. Never edit it. After changing a target in `targets.ts`, run `rust:fixtures` and commit the result, or the two compilers disagree about what the target allows. The same run regenerates `src/lexicon-additions.json`, `tests/conformance/cases.json` and `tests/conformance/collation.json`.
+`crates/core/src/targets.json` is **generated** by `npm run rust:fixtures`, from the targets the mirror loads from `spec/targets.json`. Never edit it. After changing a target in `spec/targets.json`, run `rust:fixtures` and commit the result, or the two compilers disagree about what the target allows. The same run regenerates `src/lexicon-additions.json`, `tests/conformance/cases.json` and `tests/conformance/collation.json`.
 
 ### What the Rust has to get exactly right
 

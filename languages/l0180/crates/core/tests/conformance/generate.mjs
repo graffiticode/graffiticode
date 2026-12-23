@@ -15,7 +15,7 @@
 // containers that do not. Then the spec's programs, the TypeScript suite's, and hand-written
 // cases aimed at every error the compiler can report.
 //
-// Needs `npm ci && npm run -w packages/core build` here; `npm run rust:fixtures` does the
+// Needs `npm run mirror:install && npm --prefix packages/core run build` here; `npm run rust:fixtures` does the
 // build. `cargo test` reads the committed output.
 import { readFileSync, readdirSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
@@ -25,12 +25,12 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..", "..", "..");
 const load = (path) => import(pathToFileURL(join(root, path)).href);
 
-const { parser } = await load("node_modules/@graffiticode/parser/src/index.js");
+const { parser } = await load("packages/core/node_modules/@graffiticode/parser/src/index.js");
 const { compiler, lexicon } = await load("packages/core/dist/index.js");
 const { attributeFields, configFields, validAttributes } = await load(
   "packages/core/dist/attributes.js",
 );
-const { lexicon: base } = await load("node_modules/@graffiticode/l0000/dist/index.js");
+const { lexicon: base } = await load("packages/core/node_modules/@graffiticode/l0000/dist/index.js");
 
 const additions = Object.fromEntries(
   Object.entries(lexicon).filter(
@@ -320,7 +320,7 @@ function blocks(path) {
   }
   return out;
 }
-const fragments = ["packages/core/spec/spec.md", "packages/core/spec/instructions.md"]
+const fragments = ["spec/spec.md", "spec/instructions.md"]
   .flatMap(blocks)
   .map((block) => block.trim())
   .filter((src) => src && !src.includes("…") && !src.includes("..."))
@@ -361,7 +361,7 @@ const suites = readdirSync(join(root, "packages/core/src"))
 const Q = (p) =>
   `choice [ prompt ${quote(p)} options [ [ text "A" assess [ correct ] ] [ text "B" ] ] {} ]`;
 const handwritten = [
-  readFileSync(join(root, "packages/core/spec/template.gc"), "utf8"),
+  readFileSync(join(root, "spec/template.gc"), "utf8"),
   "42..",
   '"hello"..',
   "[]..",

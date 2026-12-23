@@ -28,43 +28,36 @@ outcomes [ outcome type ebsr dimension character subject "Mara" standard rl-1 {}
 {}..
 ```
 
-See [`packages/core/spec/`](packages/core/spec/) for the full vocabulary, examples, and authoring guide, and [`guidelines/`](guidelines/) for the source SBAC guideline PDFs.
+See [`spec/`](spec/) for the full vocabulary, examples, and authoring guide, and [`guidelines/`](guidelines/) for the source SBAC guideline PDFs.
 
 ## Structure
 
-This is an npm workspaces monorepo with three packages:
-
-- **`packages/core`** — `@graffiticode/l0175`: the language itself (lexicon, checker, transformer). Pure TypeScript, depends on `@graffiticode/l0000`.
-- **`packages/api`** — `@graffiticode/api-l0175`: the L0175 language server. Express app exposing `/compile`, `/form`, and static assets. Runs on port `50175`.
-- **`packages/view`** — `@graffiticode/l0175-view`: the React view component (Form) used to render compiled output. Built with Vite + Tailwind, layered on top of `@graffiticode/l0000-view`.
-
-The top-level build composes all three: `core` and `view` are built and bundled into `packages/api/static/`, which the API serves.
+| Directory | Published as | What |
+| --- | --- | --- |
+| `crates/` | — | L0175 in Rust: the compiler and the language server production runs |
+| `packages/view` | `@graffiticode/l0175-view` | The React view (Form) that renders compiled output, layered on `@graffiticode/l0000-view`; the only npm workspace |
+| `packages/core` | not published from here | The TypeScript compiler, a test mirror of the Rust; its own npm project, not a workspace |
+| `spec/` | — | The vocabulary, examples, authoring guide, and `targets.json`, the per-target data |
 
 ## Getting started
 
 ```bash
-# Install dependencies
-npm install
-
-# Build everything (core → api → view → static bundle)
-npm run build
-
-# Start the dev server (API on :50175, Firestore emulator on :8080)
-npm run dev
+npm ci                 # root: the view and tooling
+npm run mirror:install # packages/core, its own npm project
+npm run build          # the view library and its embed bundle
+npm test               # test:mirror, the view's specs, test:differential
 ```
 
 Other useful scripts:
 
-- `npm run lint` — lint the whole monorepo
-- `npm run pack` — build and pack the view package for distribution
-- `npm run gcp:build` / `npm run gcp:deploy` — deploy to Cloud Run
+- `npm run lint` — lint the whole directory
+- `npm run pack` / `npm run publish` — pack or publish the view package
+- `npm run deploy -- l0175r` from the graffiticode repository root — release the Rust server
 
 ## Environment
 
-- `PORT` — API port (default `50175`)
-- `AUTH_URL` — auth service URL (default `https://auth.graffiticode.org`; dev uses `http://127.0.0.1:4100`)
-- `FIRESTORE_EMULATOR_HOST` — local Firestore emulator (dev: `127.0.0.1:8080`)
-- `NODE_ENV` — `development` or `production`
+The Rust server reads `PORT` (`npm run rust:dev` uses `50175`) and `AUTH_URL` (`rust:dev` uses
+`http://127.0.0.1:4100`).
 
 ## License
 
@@ -75,9 +68,11 @@ Code is licensed under MIT. Documentation and specifications are licensed under 
 ## Rust implementation
 
 `crates/` holds L0175 in Rust: a `Dialect` on the kernel in `languages/l0000/crates`, with a
-language server (`crates/server`, binary `l0175r`). It is production (`l0175r`); the
-TypeScript in `packages/` is the source of the conformance fixtures, the view and the RAG
-helpers (`embedding.ts`, `verify-example.ts`, not ported), and is no longer deployed.
+language server (`crates/server`, binary `l0175r`). It is production (`l0175r`). The TypeScript
+compiler in `packages/core` is a test mirror of the Rust, its own npm project that the release
+image never installs (`npm run mirror:install`, `npm run test:mirror`); it is the source of the
+conformance fixtures and the RAG helpers (`embedding.ts`, `verify-example.ts`, not ported). The
+TypeScript server that ran it is retired and deleted.
 
 ```bash
 cargo test            # needs no Node and no network

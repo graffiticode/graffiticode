@@ -4,7 +4,7 @@
 //! (`draw.rs`) gives an identity the same version forever only if a survey id's versions never
 //! change, and an answer stays readable only if the version it was given against still exists.
 //!
-//! `packages/core/published-surveys.json` lists every published version with the SHA-256 of its
+//! `published-surveys.json` lists every published version with the SHA-256 of its
 //! file. This test fails if an installed file is edited, removed, or added without an entry. A
 //! new survey is a new id with new entries; an existing id never gains, loses or changes a
 //! version — review holds the manifest to that, since an edit to it is visible in the diff.
@@ -15,7 +15,7 @@ use graffiticode_l0182::source::{Files, digest_of};
 use serde_json::Value as Json;
 
 fn published() -> BTreeMap<String, String> {
-    let manifest: Json = serde_json::from_str(include_str!("../../../packages/core/published-surveys.json")).unwrap();
+    let manifest: Json = serde_json::from_str(include_str!("../../../published-surveys.json")).unwrap();
     let mut versions = BTreeMap::new();
     for (id, files) in manifest["surveys"].as_object().expect("surveys") {
         for (name, digest) in files.as_object().expect("versions") {

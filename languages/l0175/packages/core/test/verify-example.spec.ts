@@ -17,7 +17,7 @@ async function compile(src: string): Promise<{ errors: any[]; data: any }> {
   );
 }
 
-const dir = join(dirname(fileURLToPath(import.meta.url)), "..", "spec", "examples");
+const dir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "spec", "examples");
 const seed = readFileSync(join(dir, "c1-t9-tm3-ebsr.gc"), "utf-8"); // composes as c1-t9 / ebsr / tm3
 
 describe("verifyExample gate", () => {

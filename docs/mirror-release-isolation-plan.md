@@ -102,7 +102,26 @@ differential, View), and a byte-for-byte static comparison against `main`.
   - L0179's and L0183's `packages/integrations/learnosity` workspaces import only
     `@graffiticode/lNNNN-view` and `@graffiticode/learnosity-cqt`, never the mirror.
 - **Wave 3: shared data and code.** Items 1–6 for L0175, L0180, L0182 and L0014, one language a
-  commit. L0180 needs the View published and its consumers moved to the new version.
+  commit. L0180 needs no View publish and no consumer move: the published View already bundles
+  its matching code (see the status note below).
+
+  **Wave 3 status:** implemented in this PR. Findings the plan did not anticipate or got wrong:
+  - In all four languages `spec/` lived inside the mirror (`packages/core/spec`). It moved to the
+    language root, so the static build reads nothing from the mirror.
+  - L0175's `targets.ts` carried the rationale for its values as comments beside the data. JSON
+    holds no comments, so with `spec/targets.json` as the source of record those notes moved,
+    verbatim, to `spec/targets-notes.md` (not served).
+  - L0180's published View (`@graffiticode/l0180-view` 0.2.0) already bundled the matching code
+    and imports only React and `@graffiticode/l0000-view` at run time. Its dependency on
+    `@graffiticode/l0180` was declared but unused, so the wave needs no View publish and no
+    consumer move, which item 3 and this section had assumed. The next routine View release drops
+    the dependency.
+  - L0180's Tailwind content scan read the words in the new non-UI files (the matching tests and
+    the scorer's `matching.ts`) and emitted utility classes for them. Those files are now excluded
+    from the scan, and the `/form` bundle is byte-identical to `main`'s.
+  - L0182 also moved `published-surveys.json`, which `crates/core/tests/published.rs` reads, to the
+    language root beside `data/`. Its conformance generator now runs the mirror's suite with the
+    mirror's own vitest and parser (from `packages/core/node_modules`).
 - **Wave 4: L0000 and L0176.** Items 1, 6 and 7. Both TypeScript services are retired (#658), so
   this is the same change as the other waves.
 

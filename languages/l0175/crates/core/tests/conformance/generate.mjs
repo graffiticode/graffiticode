@@ -7,9 +7,9 @@
 //                                     @graffiticode/l0175, with the AST and the result
 //   collation.json                    strings in the order JavaScript's localeCompare puts them
 //   ../../src/lexicon-additions.json  the words L0175 adds to the base lexicon
-//   ../../src/targets.json            the per-target structure, from packages/core/src/targets.ts
+//   ../../src/targets.json            the per-target structure, as the mirror loads it from spec/targets.json
 //
-// Needs `npm ci && npm run -w packages/core build` here; `npm run rust:fixtures` does the
+// Needs `npm run mirror:install && npm --prefix packages/core run build` here; `npm run rust:fixtures` does the
 // build. `cargo test` reads the committed output.
 import { readFileSync, readdirSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
@@ -19,10 +19,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..", "..", "..");
 const load = (path) => import(pathToFileURL(join(root, path)).href);
 
-const { parser } = await load("node_modules/@graffiticode/parser/src/index.js");
+const { parser } = await load("packages/core/node_modules/@graffiticode/parser/src/index.js");
 const { compiler, lexicon } = await load("packages/core/dist/index.js");
 const { TARGETS_DATA, STANDARD_FAMILIES } = await load("packages/core/dist/targets.js");
-const { lexicon: base } = await load("node_modules/@graffiticode/l0000/dist/index.js");
+const { lexicon: base } = await load("packages/core/node_modules/@graffiticode/l0000/dist/index.js");
 
 // New words, and any base word this dialect redefines.
 const additions = Object.fromEntries(
@@ -37,8 +37,8 @@ writeFileSync(
 const redefined = Object.keys(additions).filter((word) => word in base);
 console.log(`redefines base words: ${redefined.join(", ") || "none"}`);
 
-// targets.ts is the single source of truth for what a target allows; the Rust compiler reads
-// this copy of it.
+// spec/targets.json is the source of record for what a target allows (the mirror's targets.ts
+// reads it); the Rust compiler reads this copy of what the mirror loaded.
 writeFileSync(
   join(root, "crates/core/src/targets.json"),
   JSON.stringify({ standardFamilies: STANDARD_FAMILIES, targets: TARGETS_DATA }, null, 2) + "\n",
@@ -95,7 +95,7 @@ writeFileSync(
 
 // The shipped examples: every target with every task model it offers. Target 13's come last,
 // with their own mutations and cases, so that adding them left every earlier case as it was.
-const examplesDir = join(root, "packages/core/spec/examples");
+const examplesDir = join(root, "spec/examples");
 const exampleFiles = readdirSync(examplesDir)
   .filter((file) => file.endsWith(".gc"))
   .sort();

@@ -35,47 +35,54 @@ This repo previously held a survey proxy, an in-memory mock backend, an adaptive
 five-screen React player. All of it is gone — see "What was deleted, and why it is not coming
 back" before proposing anything that resembles it.
 
-> **Two implementations live here.** `crates/` is L0182 in Rust, which production runs
-> (`l0182r`, since the interpreter plan's Track A; interpreted by the API under
-> `INTERPRETER_L0182=on` and `COMPILE_GENERATION_L0182=interp-1` once that API release is live);
-> `packages/` is the TypeScript L0182, which stays the source of truth for the vocabulary, the
-> spec and the conformance fixtures. Everything down to "The Rust implementation" describes the
-> TypeScript side.
+> **Rust is production.** `crates/` is L0182 in Rust, which serves production (Cloud Run
+> service `l0182r`, since the interpreter plan's Track A; interpreted by the API under
+> `INTERPRETER_L0182=on` and `COMPILE_GENERATION_L0182=interp-1`). `packages/core` is the
+> TypeScript compiler, kept as a test mirror of the Rust (`docs/typescript-reference-compilers.md`);
+> it is its own npm project, which the release image never installs, and it stays the source of
+> truth for the vocabulary and the conformance fixtures. `packages/view` is the renderer and the
+> only npm workspace. `spec/`, `data/` (the surveys) and `published-surveys.json` are at this
+> directory's root. Everything down to "The Rust implementation" describes the TypeScript side.
 
 ## Commands
 
 ```bash
-npm run build      # core → build-static → api → view → view:embed → assemble
-npm run dev        # API on :50182 (expects Firestore emulator :8080, local auth :4100)
-npm run start      # the built API server
-npm test           # core + api + view suites
-npm run lint       # ESLint over the monorepo (npm run lint:fix to write)
-npm run format     # Prettier over the monorepo (printWidth 100, double quotes)
-npm run publish    # core AND view to npm — both are published packages
-# release: npm run deploy -- l0182, from the graffiticode repository root (read "Deploying")
-npm run gcp:logs   # Cloud Run logs for l0182
+npm ci                 # root: the view and tooling
+npm run mirror:install # packages/core, its own npm project (not a workspace)
+npm run build          # the view library and its embed bundle
+npm test               # test:mirror (packages/core), the view's suite, test:differential
+npm run lint           # ESLint over the whole directory (npm run lint:fix to write)
+npm run format         # Prettier over the whole directory (printWidth 100, double quotes)
+npm run publish        # the view (@graffiticode/l0182-view) to npm; the mirror is not published from here
+# release: npm run deploy -- l0182r, from the graffiticode repository root (read "Deploying")
+npm run gcp:logs       # Cloud Run logs for l0182r
 
 npm run -w packages/view dev   # the renderer on Vite alone; /dev.html is the fixture page
 ```
 
 Node 22 (`.nvmrc`, and `engines` refuses lower), npm workspaces.
 
-`packages/core/data/` holds the surveys themselves, beside `spec/` rather than inside it so that
-nothing serving `spec/` can serve a survey by accident.
+`data/` holds the surveys themselves, beside `spec/` rather than inside it so that nothing
+serving `spec/` can serve a survey by accident. It is at the language root because both
+implementations read it: the Rust crate embeds it, the mirror's `source.ts` reads it.
 
-`npm run assemble` wipes and repopulates `packages/api/static/` from `core/dist/static` and
-`view/dist-embed`. It is not incremental — a stale file cannot survive it, which is the point.
+`npm run rust:static` (`tools/assemble-static.mjs`) wipes and repopulates `./static` from
+`tools/build-static.mjs` (the spec assets, from `spec/` alone) and `view/dist-embed`. It is not
+incremental — a stale file cannot survive it, which is the point.
 
-Tests are Vitest, colocated as `*.test.ts`, and there is no root config — each workspace runs
-its own. **The core suite must run with `packages/core` as the cwd**, which the workspace script
-does: `docs.test.ts` reads `spec/*` by relative path.
+Tests are Vitest, colocated as `*.test.ts`, and there is no root config — the mirror and the view
+each run their own. **The mirror's suite must run with `packages/core` as the cwd**, which its
+script does: `docs.test.ts` and `source.test.ts` read `../../spec/*` and `../../data/` (the
+language root's) by relative path. `test:differential` regenerates the conformance fixtures from
+the mirror, fails if they differ, and runs `crates/core`'s tests against them; it also needs
+`npm ci` in `../l0000`.
 
-Run one file, or one case, through that same workspace script for the same reason — `npx vitest`
-from the root has the wrong cwd:
+Run one file, or one case, through that same script for the same reason — `npx vitest` from the
+root has the wrong cwd:
 
 ```bash
-npm run -w packages/core test -- src/survey.test.ts
-npm run -w packages/core test -- src/survey.test.ts -t "choices"
+npm --prefix packages/core test -- src/survey.test.ts
+npm --prefix packages/core test -- src/survey.test.ts -t "choices"
 ```
 
 Core tests compile through `src/harness.ts` — `compile(src, values)` and `errorOf(src, values)`,
@@ -87,22 +94,15 @@ from there.
 `survey.test.ts` serves the survey from a `setSource` fixture; `source.test.ts` is the one suite
 that reads the real `data/` directory, because a stub there would test the stub.
 
-**`packages/api`'s suite reads the assembled `static/` directory**, so `npm run build` has to
-have run at least once or `app.test.ts` fails on a missing asset rather than on anything real.
-
 ### Environment
 
-| Variable   | Default                         | Purpose                    |
-| ---------- | ------------------------------- | -------------------------- |
-| `PORT`     | `50182`                         | The language server's port |
-| `AUTH_URL` | `https://auth.graffiticode.org` | Token verification         |
-
-That is the whole environment. There is no service URL and no credential: everything a program
+The Rust server reads `PORT` (`npm run rust:dev` uses 50182) and `AUTH_URL` (token
+verification; `rust:dev` uses `http://127.0.0.1:4100`). That is the whole environment. There is no service URL and no credential: everything a program
 needs is in the program.
 
 ### Deploying
 
-Release with `npm run deploy -- l0182` from the graffiticode repository root (deploy CLI; entry in root `deploy.json`, image from `configs/Dockerfile.l0182.yaml`, runtime `l0182-run`). It tests, builds, deploys a no-traffic candidate, checks `/` and
+Release with `npm run deploy -- l0182r` from the graffiticode repository root (deploy CLI; entry in root `deploy.json`, image from `configs/Dockerfile.l0182r.yaml`, runtime `l0182r-run`; see "Deploying the Rust server" below). It tests, builds, deploys a no-traffic candidate, checks `/` and
 `/lexicon.json`, then promotes.
 
 The two rules the old Cloud Build configs carried still hold, and the deploy CLI meets both:
@@ -115,18 +115,17 @@ The two rules the old Cloud Build configs carried still hold, and the deploy CLI
 
 ## Architecture
 
-Three workspaces on the published `@graffiticode/l0000` and `@graffiticode/l0000-view`.
+The view workspace and the mirror, on the published `@graffiticode/l0000` and
+`@graffiticode/l0000-view`.
 
-- **`packages/core`** (`@graffiticode/l0182`) — the language. `attributes.ts` is the vocabulary
+- **`packages/core`** (`@graffiticode/l0182`) — the TypeScript compiler, a test mirror of the
+  Rust; its own npm project (own `package-lock.json`), not a workspace. `attributes.ts` is the vocabulary
   as data; `lexicon.ts` and `compiler.ts` both generate from it; `source.ts` finds the survey;
   `survey.ts` reads the program, builds the response and dispatches on the data's `style` to
   `ranked.ts` or `rating.ts`, which hold each style's assembly and every rule; `scales.ts` holds
   the scale presets and normalises every scale form to one list of points; `resolve.ts` is the
-  text/id/position lookup both styles share. `spec/` is what agents read and `data/` is what the
-  compiler reads.
-- **`packages/api`** (`@graffiticode/api-l0182`, private) — Express: `POST /compile`, `GET /form`,
-  a health check at `/`, and the assembled static assets. Its middleware order and cache headers
-  are load-bearing — see "What `app.ts` serves".
+  text/id/position lookup both styles share. The root's `spec/` is what agents read and its
+  `data/` is what the compiler reads.
 - **`packages/view`** (`@graffiticode/l0182-view`) — the renderer. It does **not** depend on
   `@graffiticode/l0182`: that dependency was dropped so the published view installs from npm on
   its own, which is why the view keeps its own model types in `lib/survey.ts` rather than
@@ -231,9 +230,10 @@ string `rating` matches a point's label, the item's own `anchors` for its ends, 
 
 ### A survey is looked up, drawn, and held by session
 
-`src/source.ts`. A program names a survey; the compiler finds it in `packages/core/data/`, a
-directory hard-coded relative to the module (`new URL("../data/", import.meta.url)`) so it
-resolves identically from `dist/`, from `src/` under vitest, and inside the Docker image.
+`src/source.ts`. A program names a survey; the compiler finds it in the language root's `data/`,
+a directory hard-coded relative to the module (`new URL("../../../data/", import.meta.url)`) so
+it resolves identically from `dist/` and from `src/` under vitest. (The Rust compiler embeds the
+same files; see "The Rust implementation".)
 
 - **A survey id names a SET of files.** `civic-priorities-1.json` … `civic-priorities-12.json` are
   versions of one survey, and `id "civic-priorities"` draws one of them **without replacement**: a
@@ -298,17 +298,18 @@ in the output. If a data-side response is ever wanted again, it comes back as **
 data wins over the compiled value** — not as a blanket spread, which is what let a stale compile
 shadow a fresh one.
 
-### What `app.ts` serves, and why the order and the headers are load-bearing
+### What the server serves, and why the headers are load-bearing
 
-Four rules, three of which are shipped bug fixes, and all four now pinned by `app.test.ts`.
-Changing any of them looks harmless locally, where there is no CDN and no cross-origin host.
+These rules were the TypeScript server's (`app.ts`, retired and deleted with its tests); three
+were shipped bug fixes. The Rust server keeps all of them (`crates/server/src/main.rs` sets the
+caching, `languages/l0000/crates/server` does the rest). Changing any of them looks harmless
+locally, where there is no CDN and no cross-origin host.
 
-- **Public static is mounted BEFORE auth.** `lexicon.json`, `schema.json`, `spec.html`,
+- **Public static needs no token.** `lexicon.json`, `schema.json`, `spec.html`,
   `instructions.md`, `language-info.json`, `usage-guide.md`, `scope.json` and `template.gc` must
-  be fetchable with no token — an agent reads them before it has one. `index: false` keeps
-  `GET /` a health check rather than the embed's `index.html`. Note that `routes.auth` is not a
-  gate: it attaches `req.auth` and **does not reject an anonymous request**, so mounting after
-  it protects nothing by itself.
+  be fetchable with no token — an agent reads them before it has one. Only `/compile`,
+  `/interpret` and `/preflight` are authenticated, and `GET /` is a health check rather than the
+  embed's `index.html`.
 - **`/assets/*` is immutable, `/form` must never be held.** The bundle's filenames carry a
   content hash, so a new build is a new name and those may be cached forever. The embed HTML
   _names_ that bundle, so caching it caches the whole deploy: new assets sit there unreferenced
@@ -338,7 +339,7 @@ That does damage twice, and the second one is the one that surprises:
   theoretical: after a purge the page still rendered the old build until a hard reload.
 
 So a deploy that changes anything in the view is not visible until the zone is fixed, and
-**the fix is zone configuration, not code** — there is nothing left to change in `app.ts`:
+**the fix is zone configuration, not code** — there is nothing left to change in the server:
 
 - A Cache Rule with action **Bypass cache**, matching:
 
@@ -370,7 +371,7 @@ Two things that cost time when diagnosing this, both worth knowing before you st
   and useless as a fix, since the next deploy just makes that path stale too.
 
 The fastest discriminator is which asset filename the HTML names: compare the Cloud Run origin
-URL (`gcloud run services describe l0182 --format='value(status.url)'`) against the public
+URL (`gcloud run services describe l0182r --format='value(status.url)'`) against the public
 hostname. Same name, the deploy is at fault; different names, it is the CDN.
 
 ## The view is a renderer, not a player
@@ -451,13 +452,13 @@ verbatim into generated programs.
 Prose is still prose. Nothing can check that an `in_scope` line describes a capability
 accurately, so re-read `scope.json` whenever the language changes.
 
-`spec/usage-guide.md`'s `## Overview` is extracted into `dist/static/language-info.json` as
-`authoring_guide`, and the build **fails** if it is missing or under 100 chars. Edit the
-Overview, not the JSON.
+`spec/usage-guide.md`'s `## Overview` is extracted into `static/language-info.json` as
+`authoring_guide` by `tools/build-static.mjs`, and the build **fails** if it is missing or under
+100 chars. Edit the Overview, not the JSON.
 
-**`packages/core/data/` holds the surveys**, a peer of `spec/` rather than inside it, and they
-are NOT served by this language server — `build-static.js` never reads `data/`, and `app.test.ts`
-asserts a 404. Serving them would let whoever takes a survey read it, or a client render it,
+**`data/` holds the surveys**, a peer of `spec/` rather than inside it, and they are NOT served
+by this language server — `tools/build-static.mjs` never reads `data/`, so no survey reaches
+`static/`. Serving them would let whoever takes a survey read it, or a client render it,
 before taking it, which is the thing the split exists to prevent.
 
 Every file is `<survey-id>-<n>.json` and declares its `"style"` — required, not inferred, because
@@ -473,9 +474,9 @@ on purpose: a corpus of one shape teaches the generator one shape. The documente
 examples all name a single-version survey — one with several draws a version at
 random, so a documented selection would match only sometimes.
 
-**Two of the served assets are not the file you edited.** `build-static.js` concatenates
-L0000's `instructions.md` with L0182's, and `lexicon.json` is the merged base + L0182 lexicon,
-so `static/instructions.md` legitimately holds prose that appears in no file in this repo —
+**Two of the served assets are not the file you edited.** `tools/build-static.mjs` concatenates
+L0000's `instructions.md` with L0182's, and `/lexicon.json` is the merged base + L0182 lexicon,
+which the Rust server serves from its binary (`cargo run -q --example lexicon` prints it), so `static/instructions.md` legitimately holds prose that appears in no file in this repo —
 editing `spec/instructions.md` changes only the tail. Diff `spec/` against `static/` with that
 in mind.
 
@@ -570,11 +571,11 @@ items or any scoring of a scale. Ranking or rating objects other than a line of 
 
 ## The Rust implementation (`crates/`)
 
-This directory holds **two implementations of L0182**. `packages/core` and `packages/api` are the
-TypeScript compiler and server (Cloud Run service `l0182`, retired from production by the
-interpreter plan's A7). `crates/` is the same language in Rust, on its own service `l0182r`,
-which production runs. `packages/view`, the spec and the surveys in `packages/core/data/` are
-shared by both.
+This directory holds **two implementations of L0182**. `crates/` is L0182 in Rust, on its own
+service `l0182r`, which production runs. `packages/core` is the TypeScript compiler, kept as its
+test mirror; the TypeScript server that ran it is retired and deleted (its Cloud Run service
+`l0182` left production in the interpreter plan's A7). `packages/view`, `spec/` and the surveys
+in `data/` are shared by both.
 
 - `crates/core` (`graffiticode-l0182`) — `L0182` implements `Dialect` from `graffiticode-l0000`
   (`src/lib.rs`): every attribute word, plus `survey` and `response`. The modules mirror the
@@ -585,15 +586,18 @@ shared by both.
   `npm run rust:fixtures`; the TypeScript stays the single source of truth. `src/js.rs` is the
   JavaScript reading of values (`undefined` vs `null`, key order, `String()`, `JSON.stringify`,
   `\s` and `trim`, `showValue`).
-- **The surveys are embedded.** `crates/core/build.rs` reads `packages/core/data/*.json` at build
+- **The surveys are embedded.** `crates/core/build.rs` reads `data/*.json` at build
   time and `include_str!`s every file, so the binary carries them and the runtime image holds
   only the binary and `static/` (the Dockerfile's Rust stage copies `data/` for the build).
   `data/` stays the one place a survey is added; a rebuild picks it up. As in the TypeScript,
   the files are never served.
 - `crates/server` (`l0182r-server`, binary `l0182r`) —
-  `l0000r_server::serve(L0182::default(), lexicon())`.
-- `tools/assemble-static.mjs` — builds the static assets and the `/form` bundle into `./static`,
-  exactly what `npm run build` assembles into `packages/api/static`.
+  `l0000r_server::serve_with(L0182::default(), lexicon(), caching)`, with `/form` never held and
+  `/assets/*` immutable.
+- `crates/core/examples/lexicon.rs` — test path only: prints the lexicon the server serves at
+  `/lexicon.json` (`cargo run -q --example lexicon`).
+- `tools/assemble-static.mjs` — builds the spec assets (`tools/build-static.mjs`, from `spec/`
+  alone, no `lexicon.json`) and the `/form` bundle into `./static`.
 
 **The Rust side depends on `languages/l0000` by relative path.** Read "The Rust implementation"
 in `languages/l0000/CLAUDE.md`.
@@ -607,8 +611,8 @@ npm run rust:fixtures # build packages/core, then regenerate src/vocab.json, src
 ```
 
 **Not ported, and why.** The view (`packages/view`) is a React renderer and stays TypeScript.
-`build-static.js`, the spec, the docs tests and the TypeScript server stay as they are: none of
-them is on the compile path. The compile calls no library worth keeping in JavaScript.
+`tools/build-static.mjs`, the spec and the docs tests stay as they are: none of them is on the
+compile path. The compile calls no library worth keeping in JavaScript.
 
 ### What the Rust must get exactly right
 
@@ -649,7 +653,7 @@ them is on the compile path. The compile calls no library worth keeping in JavaS
   - **Empty by decision.** The owner kept the manifest empty (2026-12-03,
     `docs/c4-identity-alternative.md`): historical responses aren't preserved, so the lookup
     changes no result.
-- **Published surveys are immutable** (I2). `packages/core/published-surveys.json` lists every
+- **Published surveys are immutable** (I2). `published-surveys.json` (the language root's) lists every
   published version with the SHA-256 of its file, and `tests/published.rs` fails on an edited,
   removed or unlisted file. A revised survey is a new id; an existing id never gains, loses or
   changes a version.
@@ -666,8 +670,8 @@ them is on the compile path. The compile calls no library worth keeping in JavaS
 
 ### Conformance
 
-`crates/core/tests/conformance/generate.mjs` runs the TypeScript suite itself under
-`record.setup.mjs`, recording every program it parses with its public values and the survey its
+`crates/core/tests/conformance/generate.mjs` runs the TypeScript suite itself, with the mirror's
+own vitest and parser (`packages/core/node_modules`), under `record.setup.mjs`, recording every program it parses with its public values and the survey its
 `setSource` fixture was serving, then compiles each one with the built TypeScript. Beyond those:
 the spec's programs and `template.gc`; every installed survey and version, bare and with a
 session, answered in every notation (text, id, position, folded text) and wrongly every way, and
@@ -749,7 +753,7 @@ incomplete read: the CLI exits 2 and writes nothing. `--out` and `--raw-out` wri
 and raw reports from the same input, each to a new 0600 file (an existing one is refused). Error
 messages are fixed text with a line number, never a record's content.
 
-Runs go through `packages/api/tools/l0182-compat-run.js` (`count`: aggregation queries only;
+Runs go through the graffiticode api's `packages/api/src/l0182-compat-run.js` (`count`: aggregation queries only;
 `full`: the bounded read piped into this CLI).
 - **Reading:** the reader is read-only and never uses the compile store's counting `get`. It reads
   at most `--max-tasks` / `--max-compiles` documents, every call races a deadline, and retries are
@@ -779,13 +783,14 @@ default; `--raw` keeps them, and survey content is never included. It is pure, a
 
 `deploy.json` has an `l0182r` entry (own service, `l0182r-run@graffiticode.iam.gserviceaccount.com`,
 image from `configs/Dockerfile.l0182r.yaml`, snapshot this directory and `languages/l0000`, build
-step `cargo test --locked`, env `AUTH_URL` only). Like the TypeScript it needs no credential and
-makes no network call at compile time. Run the deploy with `CLOUDSDK_PYTHON` pointing at Python
+step `cargo test --locked`, env `AUTH_URL` only). It needs no credential and makes no network
+call at compile time. The image's Rust stage copies `data/` for `build.rs`; the static stage
+installs only the view workspace, never the mirror. Run the deploy with `CLOUDSDK_PYTHON` pointing at Python
 3.10 or later (see `languages/l0000/CLAUDE.md`). The account needs no roles.
 
-The shared Rust server sends the same headers `app.ts` does: `/form`'s three `no-store` headers,
+The shared Rust server sends the same headers the retired `app.ts` did: `/form`'s three `no-store` headers,
 `/assets/*`'s `immutable`, Express's static defaults and `Cross-Origin-Resource-Policy`
-(interpreter plan P4); read "What `app.ts` serves" before pointing the public hostname at `l0182r`. The
+(interpreter plan P4); read "What the server serves" before changing them. The
 legacy TypeScript draw is process-local; Rust uses the deterministic draw. Historical saved
 versions and fresh draws can differ at the transition, so the compatibility report and owner
 decisions precede release or activation.
