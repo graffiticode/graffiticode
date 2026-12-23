@@ -3,8 +3,9 @@
 Status: **proposed** (2026-12-22). Owner decision so far: L0184 first (#652, merged), then the
 seven languages whose mirror is test-only (wave 1: L0003, L0010, L0174, L0177, L0178, L0181,
 L0186, with their retired TypeScript servers deleted), and a plan before touching the other ten.
-Scope is the **Rust release images** only; the legacy TypeScript service images of L0000 and
-L0176 are out of scope.
+Scope is the **Rust release images**. L0000's and L0176's TypeScript services, the last ones,
+were retired on 2026-12-22 (IAM review Step 36, #658), so no release image builds from any mirror
+any more.
 
 Policy: `docs/typescript-reference-compilers.md` makes each TypeScript compiler a test mirror,
 and says the release build must not depend on it. Pattern: the mirror (`packages/core`) is its
@@ -19,11 +20,11 @@ dependencies has to move before the mirror can leave the workspaces:
 
 | Language | Static assets from the mirror | Other production use of the mirror |
 |---|---|---|
-| L0000 | `build-static.js` | Published kernel `@graffiticode/l0000` that every mirror depends on; legacy TS service `l0000` (pinnable) builds from it |
+| L0000 | `build-static.js` | Published kernel `@graffiticode/l0000` that every mirror depends on |
 | L0013 | `build-static.js` | none |
 | L0014 | `build-static.js` | The image's TransLaTeX worker stage installs the mirror's runtime dependencies (`npm ci --omit=dev --workspace packages/core`) |
 | L0175 | `build-static.js`, plus `targets.json` and the spec's task-model table generated from `src/targets.ts` | none |
-| L0176 | `build-static.js` | Legacy TS service `l0176` (pinnable) builds from it |
+| L0176 | `build-static.js` | none |
 | L0179 | `build-static.js` | none known (the integrations workspace still needs checking) |
 | L0180 | `build-static.js` | The `/form` View imports `@graffiticode/l0180/matching` (answer normalization for scoring) |
 | L0182 | `build-static.js` | `crates/core/build.rs` embeds `packages/core/data/*.json` (the installed surveys) in the binary |
@@ -70,18 +71,12 @@ L0003, L0010, L0174, L0177, L0178, L0181, L0184 and L0186 already build these fr
    `crates/core/build.rs` and the mirror both read it there. The data is shared content, which the
    policy allows to be shared, not an implementation.
 6. **Retired TypeScript servers.** As in wave 1, delete `packages/api`, the language-level
-   `Dockerfile`, `configs/Dockerfile.lNNNN.yaml`, and the `dev`, `start` and `assemble` scripts
-   for every language whose TypeScript service is retired: L0013, L0014, L0175, L0179, L0180,
-   L0182, L0183 and L0185.
-7. **L0000 and L0176: keep their workspaces.** Their TypeScript services are pinnable and still
-   build from `packages/core` + `packages/api`. L0000's core is also the published kernel. Only
-   item 1 applies: the Rust images (`Dockerfile.l0000r.yaml`, `Dockerfile.l0176r.yaml`) get their
-   static assets from `spec/`. The mirror stays a workspace, and the Rust image's `npm ci`
-   installs only the View (`npm ci --workspace packages/view`, with `--include-workspace-root`
-   if the assembly needs root devDependencies). The `release-image` check learns a second
-   assertion for these two: it checks that `node_modules/@graffiticode/<lang>` is absent rather
-   than that `packages/core` has its own lockfile. Separating the mirror fully waits until those
-   services are retired.
+   `Dockerfile`, `configs/Dockerfile.lNNNN.yaml`, and the `dev`, `start` and `assemble` scripts.
+   Every TypeScript service is now retired, so this covers all ten.
+7. **L0000's kernel stays published.** `@graffiticode/l0000` is what every mirror extends, so
+   L0000's mirror, once it is its own npm project, keeps its `publish` script
+   (`npm publish ./packages/core`) and its version. The kernel upgrade tool's consumer detection
+   already reads each mirror's own `package.json`. L0176 needs nothing beyond items 1 and 6.
 
 ## Order
 
@@ -93,7 +88,8 @@ differential, View), and a byte-for-byte static comparison against `main`.
   imports of the mirror.
 - **Wave 3: shared data and code.** Items 1–6 for L0175, L0180, L0182 and L0014, one language a
   commit. L0180 needs the View published and its consumers moved to the new version.
-- **Wave 4: L0000 and L0176.** Item 7.
+- **Wave 4: L0000 and L0176.** Items 1, 6 and 7. Both TypeScript services are retired (#658), so
+  this is the same change as the other waves.
 
 ## Not changed
 
