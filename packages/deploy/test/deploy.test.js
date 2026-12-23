@@ -190,6 +190,27 @@ test("build publishes with provenance and never deploys; deploy preserves unmana
   assert.ok(!args.some(a => a.startsWith("--remove-secrets")));
 });
 
+test("build timeout and machine type default, and a service's build setting overrides them", async t => {
+  const plain = buildConfig(config, "image:release");
+  assert.equal(plain.timeout, "1800s");
+  assert.equal(plain.options.machineType, undefined);
+  const sized = buildConfig({ ...config, build: { timeoutSeconds: 3600, machineType: "E2_HIGHCPU_8" } }, "image:release");
+  assert.equal(sized.timeout, "3600s");
+  assert.equal(sized.options.machineType, "E2_HIGHCPU_8");
+  assert.equal(sized.options.requestedVerifyOption, "VERIFIED");
+  const root = await mkdtemp(path.join(tmpdir(), "deploy-build-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const load = build => writeFile(path.join(root, "deploy.json"), JSON.stringify({
+    version: 1, environments: { production: { project: "graffiticode", region: "us-central1" } }, services: { api: { ...config, build } }
+  })).then(() => loadConfig(parseArgs(["--plan"]), root, {}));
+  assert.deepEqual((await load({ timeoutSeconds: 3600, machineType: "E2_HIGHCPU_8" })).config.build, { timeoutSeconds: 3600, machineType: "E2_HIGHCPU_8" });
+  await assert.rejects(load({ timeoutSeconds: 30 }), /timeoutSeconds must be an integer from 600 to 7200/);
+  await assert.rejects(load({ timeoutSeconds: "3600" }), /timeoutSeconds must be an integer/);
+  await assert.rejects(load({ machineType: "E2_HIGHCPU_64" }), /machineType must be one of/);
+  await assert.rejects(load({ timeout: 3600 }), /Unknown build setting\(s\): timeout/);
+  await assert.rejects(load([]), /build must be an object/);
+});
+
 test("deploy removes listed secrets explicitly, and refuses a secret both mounted and removed", async t => {
   const args = deployArgs({ ...config, removeSecrets: ["OLD_KEY", "OTHER"] }, { id: "release", commit: source.commit, image: `image@${digest}` });
   assert.ok(args.includes("--remove-secrets=OLD_KEY,OTHER"));
