@@ -242,6 +242,11 @@ describe("the program (spec Program, Saving to FigJam)", () => {
     expect(await codes('board [ ] title "T" {} {}..')).toEqual(["early-close"]);
   });
 
+  it("save-to-figjam after the board is one placement error, at the statement", async () => {
+    expect(await codes('board [ ] {} save-to-figjam "ABC123xyz" {}..')).toEqual(["save-to-figjam-placement"]);
+    expect(await codes('board [ ] {} save-to-figjam "nope"..')).toEqual(["save-to-figjam-placement"]);
+  });
+
   it("other top-level values are ignored; a program still needs its one board", async () => {
     expect(await codes('"note" 7\n' + board(""))).toEqual([]);
     expect(await codes('7..')).toEqual(["program-shape"]);
@@ -263,7 +268,16 @@ describe("parser errors get L0187's hints (design §6, §11)", () => {
     expect(await errorsOf('board [ page [ ] id "p1" name "P" layout ROW ] {}..')).toMatchObject([
       { code: "unterminated-description", message: expect.stringContaining("`layout` takes a value") },
     ]);
-    const [plain] = await errorsOf(board('sticky id "a" text "A" colour "red" {}'));
-    expect(Object.keys(plain)).toEqual(["message", "from", "to"]);
+    const [other] = await errorsOf(board('sticky id "a" text "A" ] {}'));
+    expect(Object.keys(other)).toEqual(["message", "from", "to"]);
+  });
+
+  it("an unknown word or tag gets a code, and a suggestion when one is close", async () => {
+    expect(await errorsOf(board('sticky id "a" text "A" colour "red" {}'))).toMatchObject([
+      { code: "unknown-word", category: "source", message: expect.stringContaining("Did you mean `color`?") },
+    ]);
+    expect(await errorsOf(board('shape id "a" text "A" stroke-width THIK {}'))).toMatchObject([
+      { code: "unknown-tag", message: expect.stringContaining("Did you mean `THIN` or `THICK`?") },
+    ]);
   });
 });

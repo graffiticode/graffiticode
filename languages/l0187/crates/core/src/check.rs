@@ -102,8 +102,15 @@ pub fn check_value(property: &Property, raw: &Value) -> Result<Value, String> {
         },
         ValueType::Name => match raw {
             Value::Str(text) if !text.trim().is_empty() => None,
-            Value::Str(_) => Some("expected a name with characters other than white space.".to_owned()),
-            _ => Some(format!("expected a quoted name, got {}.", show(raw))),
+            Value::Str(_) => Some(format!(
+                "expected a {} with characters other than white space.",
+                if word == "title" { "title" } else { "name" }
+            )),
+            _ => Some(format!(
+                "expected a quoted {}, got {}.",
+                if word == "title" { "title" } else { "name" },
+                show(raw)
+            )),
         },
         ValueType::Tag(set) => tag_problem(word, set, raw),
         ValueType::Count => match number(raw) {

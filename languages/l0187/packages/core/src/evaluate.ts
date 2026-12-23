@@ -15,13 +15,15 @@
 //   checked by a property valid, every required property present;
 // - a container checks its items (what it may hold) and its settings the same way, with the
 //   layout rules (`columns` only with GRID, which needs it; `direction` only with FLOW);
-// - PROG: exactly one board and at most one `save-to-figjam`; other top-level values are ignored.
+// - PROG: exactly one board and at most one `save-to-figjam`, before it; other top-level values
+//   are ignored.
 //   Upstream data is never read.
 //
 // Values that did not come from a property (records, bindings, evaluated values) are checked
 // where they are used, so a forbidden field cannot slip in through a record. Ids, endpoints,
 // `before` legality and section depth belong to resolution (phase 3), not here.
 import { Checker, Transformer } from "@graffiticode/l0000";
+import { unknownReference } from "./suggest.js";
 import { fileKey, isTag, show, valueProblems } from "./values.js";
 import {
   CONTAINERS,
@@ -312,6 +314,8 @@ export function explainParseError(message: string, at: Coord): Diagnostic {
     const word = undefinedRef[1];
     if (REMOVED_GEOMETRY.includes(word)) return source(`${message} ${placementHint(word)}`, at, "removed-geometry");
     if (REMOVED_WORDS.includes(word)) return source(`${message} \`${word}\` is not part of L0187.`, at, "removed-word");
+    const { hint, code } = unknownReference(word);
+    return source(`${message}${hint}`, at, code);
   }
   const tooFew = message.match(/^Too few arguments for ([A-Z0-9_]+)\. Expected \d+\.$/);
   const word = tooFew && PROPERTIES.map((p) => p.word).find((w) => nodeTag(w) === tooFew[1]);
@@ -338,9 +342,18 @@ class L0187Checker extends Checker {
    * record) means a `{}` ended one early. Reported before anything is evaluated. */
   PROG(node: any, options: any, resume: Resume) {
     const exprs = this.nodePool[node.elts[0]];
-    const descriptions = (exprs?.tag === "EXPRS" ? exprs.elts : [])
-      .map((nid: any) => this.nodePool[nid])
-      .filter((n: any) => n && (n.tag === "RECORD" || DESCRIPTION_TAGS.has(n.tag)));
+    const statements = (exprs?.tag === "EXPRS" ? exprs.elts : []).map((nid: any) => this.nodePool[nid]);
+    // save-to-figjam written after the board (spec "Saving to FigJam"): one error, at the statement.
+    const boardAt = statements.findIndex((n: any) => n?.tag === "BOARD");
+    const lateSave = boardAt < 0 ? undefined : statements.slice(boardAt + 1).find((n: any) => n?.tag === "SAVE_TO_FIGJAM");
+    if (lateSave) {
+      const message =
+        "save-to-figjam is written after the board. It is a statement of its own before the board, and takes only " +
+        'the file key: write `save-to-figjam "https://www.figma.com/board/ABC123/Name"` on the line above `board [ … ] {}..`.';
+      resume([source(message, coordOf(lateSave), "save-to-figjam-placement")], node);
+      return;
+    }
+    const descriptions = statements.filter((n: any) => n && (n.tag === "RECORD" || DESCRIPTION_TAGS.has(n.tag)));
     if (descriptions.length > 1) {
       const message =
         `A \`{}\` ended a description early: the program has ${descriptions.length} top-level descriptions ` +

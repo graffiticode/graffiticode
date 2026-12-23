@@ -32,6 +32,7 @@ pub mod resolve;
 pub mod route;
 pub mod schema;
 pub mod size;
+pub mod suggest;
 pub mod validate;
 pub mod vocab;
 
@@ -158,11 +159,52 @@ impl Dialect for L0187 {
 fn source_checks(ast: &Ast, errors: &mut graffiticode_l0000::Findings) {
     explain_removed_words(errors);
     explain_missing_terminator(errors);
-    early_close(ast, errors);
+    if !save_after_board(ast, errors) {
+        early_close(ast, errors);
+    }
 }
 
-/// A word L0187 removed reaches the parser as an undefined reference. Say where placement went
-/// (design §6) instead of only that the word is unknown.
+/// The program's top-level expressions, in source order.
+fn top_level_exprs(ast: &Ast) -> Vec<NodeId> {
+    let Some(Node::Form { elts, .. }) = ast.get(ast.root()) else { return Vec::new() };
+    let Some(Node::Form { elts: exprs, .. }) = elts.first().and_then(|&id| ast.get(id)) else { return Vec::new() };
+    exprs.clone()
+}
+
+/// `save-to-figjam` is a statement before the board (spec "Saving to FigJam"). Written after it,
+/// say so at the statement, rather than let the misplaced statement (and the `{}` often written
+/// after it) read as an early-closed description. Returns whether it reported.
+fn save_after_board(ast: &Ast, errors: &mut graffiticode_l0000::Findings) -> bool {
+    let tag = |id: NodeId| match ast.get(id) {
+        Some(Node::Form { op, .. }) => Some(op.tag().to_owned()),
+        _ => None,
+    };
+    let exprs = top_level_exprs(ast);
+    let Some(board) = exprs.iter().position(|&id| tag(id).as_deref() == Some("BOARD")) else { return false };
+    let save_tag = vocab::node_tag(SAVE_TO_FIGJAM);
+    let Some(&save) = exprs[board + 1..].iter().find(|&&id| tag(id).as_deref() == Some(save_tag.as_str())) else {
+        return false;
+    };
+    let _ = graffiticode_l0000::Report::report(
+        errors,
+        diag::source(
+            "save-to-figjam-placement",
+            "save-to-figjam is written after the board. It is a statement of its own before the board, and takes only the file key: write `save-to-figjam \"https://www.figma.com/board/ABC123/Name\"` on the line above `board [ … ] {}..`.",
+            ast.span(save),
+        ),
+    );
+    true
+}
+
+/// A tag is written in capitals (`ROW`, `ARROW_LINES`); anything else is read as a word.
+fn is_tag_spelling(word: &str) -> bool {
+    word.chars().any(|c| c.is_ascii_uppercase())
+        && word.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// An unknown word reaches the parser as an undefined reference. For a word L0187 removed, say
+/// where placement went (design §6); for any other, classify it (`unknown-word`, `unknown-tag`)
+/// and name the likely correct word when one is close (design §11, `suggest`).
 fn explain_removed_words(errors: &mut graffiticode_l0000::Findings) {
     let source = diag::Category::Source.name();
     for index in 0..errors.len() {
@@ -179,8 +221,10 @@ fn explain_removed_words(errors: &mut graffiticode_l0000::Findings) {
             )
         } else if REMOVED_OTHER.contains(&word) {
             (format!(" `{word}` is not part of L0187."), "removed-word")
+        } else if is_tag_spelling(word) {
+            (format!(" `{word}` is not an L0187 tag.{}", suggest::did_you_mean(word)), "unknown-tag")
         } else {
-            continue;
+            (format!(" `{word}` is not an L0187 word.{}", suggest::did_you_mean(word)), "unknown-word")
         };
         if !errors.amend(index, &text, code, source) {
             return;
@@ -214,8 +258,7 @@ fn explain_missing_terminator(errors: &mut graffiticode_l0000::Findings) {
 /// as a second top-level description — well formed, and silently dropped. The board is the
 /// only top-level expression built from L0187's description words.
 fn early_close(ast: &Ast, errors: &mut graffiticode_l0000::Findings) {
-    let Some(Node::Form { elts, .. }) = ast.get(ast.root()) else { return };
-    let Some(Node::Form { elts: exprs, .. }) = elts.first().and_then(|&id| ast.get(id)) else { return };
+    let exprs = top_level_exprs(ast);
     let own: Vec<NodeId> = exprs
         .iter()
         .copied()
