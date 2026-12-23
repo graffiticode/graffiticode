@@ -203,7 +203,8 @@ Tests that need signing keys (policy's session key, Google's ID-token key) gener
   - **Get.** A `get` never runs as a command, whatever it carries.
 - `GET /egress` — the egress proxy in use (`installed`, `httpsProxy`, …), for the deploy CLI's candidate check, plus `language`: whatever the dialect reports about its own configuration (`Dialect::status`, default nothing; L0013 reports its `thumbnailBucket`).
 - `POST /preflight` — for the gateway only (`src/gateway.rs`): `X-Caller-Identity` must be a Google ID token for a configured gateway account with audience `urn:graffiticode:0000`. `{ stage, lang?, code, config? }` → `{ status, data: { manifest } | { errors } }`, `Cache-Control: no-store`. It hashes `config`, never `options`, so it agrees with what a compile pins. Side-effect free.
-- `GET /form` — `static/index.html`.
+- `GET /form` — `static/index.html`, with `Referrer-Policy: no-referrer`, and a report-only CSP (`src/form_page.rs`) unless its query names `token` in any form.
+- `POST /csp-report` — the browser's CSP report: logged as one line (directive, blocked origin or keyword, page path; never a query or sample), at most 16 KiB and 60 lines a minute per instance; always 204.
 - `GET /lexicon.json` — the lexicon embedded in the binary.
 - Anything else — a file under `STATIC_DIR`, no directory indexes.
 

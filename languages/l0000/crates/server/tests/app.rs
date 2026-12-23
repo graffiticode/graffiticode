@@ -1435,3 +1435,60 @@ async fn the_largest_request_a_route_admits_takes_no_more_than_its_room() {
         assert!(peak <= ROOM + BESIDES, "{case}: {low} admitted ({wire} bytes), took {peak}");
     }
 }
+
+// Sweep G, phase 1: the form page sends no Referer, and reports CSP only where its URL holds no
+// credential.
+#[tokio::test]
+async fn the_form_page_sends_no_referrer_and_reports_csp_only_without_a_credential() {
+    let server = server();
+    let public = get(&server.app, "/form?id=abc&origin=https%3A%2F%2Fconsole.graffiticode.org").await;
+    assert_eq!(public.status, StatusCode::OK);
+    assert_eq!(public.headers[header::REFERRER_POLICY], "no-referrer");
+    let policy = public.headers["content-security-policy-report-only"].to_str().unwrap();
+    assert!(
+        policy.contains("report-uri /csp-report") && policy.contains("connect-src 'self' https://*.graffiticode.org")
+    );
+    assert!(public.headers.get("content-security-policy").is_none(), "report-only, never enforced");
+
+    for uri in [
+        "/form?id=abc&access_token=bad-token",
+        "/form?id=abc&url=https%3A%2F%2Fapi.graffiticode.org%2Fdata%3Fid%3Dabc%26access_token%3Dt",
+        "/form?id=abc&token=t",
+    ] {
+        let form = get(&server.app, uri).await;
+        assert_eq!(form.status, StatusCode::OK, "{uri}");
+        assert_eq!(form.headers[header::REFERRER_POLICY], "no-referrer", "{uri}");
+        assert!(form.headers.get("content-security-policy-report-only").is_none(), "{uri}");
+    }
+    // Only the form page.
+    let schema = get(&server.app, "/schema.json").await;
+    assert!(schema.headers.get(header::REFERRER_POLICY).is_none());
+    assert!(schema.headers.get("content-security-policy-report-only").is_none());
+}
+
+#[tokio::test]
+async fn a_csp_report_is_taken_within_its_limit() {
+    let server = server();
+    let report = |body: String| {
+        Request::post("/csp-report")
+            .header(header::CONTENT_TYPE, "application/csp-report")
+            .body(Body::from(body))
+            .unwrap()
+    };
+    let taken = send(
+        &server.app,
+        report(json!({ "csp-report": { "violated-directive": "img-src", "blocked-uri": "inline" } }).to_string()),
+    )
+    .await;
+    assert_eq!(taken.status, StatusCode::NO_CONTENT);
+    assert_eq!(taken.headers[header::CACHE_CONTROL], "no-store");
+    // Not JSON, or not a report: still 204, nothing to say.
+    assert_eq!(send(&server.app, report("not json".to_owned())).await.status, StatusCode::NO_CONTENT);
+    let large = send(&server.app, report("x".repeat(form_page_limit() + 1))).await;
+    assert_eq!(large.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(get(&server.app, "/csp-report").await.status, StatusCode::METHOD_NOT_ALLOWED);
+}
+
+fn form_page_limit() -> usize {
+    l0000r_server::form_page::REPORT_LIMIT
+}
