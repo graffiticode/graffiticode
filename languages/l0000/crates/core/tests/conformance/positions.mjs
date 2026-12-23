@@ -10,7 +10,7 @@
 // (LF, blank lines, CRLF). Each positioned error also records `text`, the source between
 // `from` and `to` as JavaScript slices it: offsets are UTF-16 code units of the source.
 //
-// Build the TypeScript first (`npm ci && npm run -w packages/core build`), then
+// Build the TypeScript first (`npm run mirror:install && npm --prefix packages/core run build`), then
 //   node crates/core/tests/conformance/positions.mjs
 import { readFileSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
@@ -19,7 +19,7 @@ import { fileURLToPath, pathToFileURL } from "url";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..", "..", "..");
 const load = (path) => import(pathToFileURL(join(root, path)).href);
-const { parser } = await load("node_modules/@graffiticode/parser/src/index.js");
+const { parser } = await load("packages/core/node_modules/@graffiticode/parser/src/index.js");
 const { Compiler, lexicon, setSchemaFetcher, clearSchemaCache } = await load("packages/core/dist/index.js");
 
 const SCHEMA = {

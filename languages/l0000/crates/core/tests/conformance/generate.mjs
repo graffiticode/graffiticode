@@ -8,7 +8,7 @@
 //   ../../src/lexicon.json  the base lexicon, copied from the TypeScript source of truth
 //
 // The TypeScript implementation is packages/core in this directory. Build it first
-// (`npm ci && npm run -w packages/core build`), or run `npm run rust:fixtures`, which does. The Rust tests read the committed output, so `cargo test` needs no Node.
+// (`npm run mirror:install && npm --prefix packages/core run build`), or run `npm run rust:fixtures`, which does. The Rust tests read the committed output, so `cargo test` needs no Node.
 import { readFileSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { fileURLToPath, pathToFileURL } from "url";
@@ -19,7 +19,7 @@ const root = join(here, "..", "..", "..", "..");
 const typescript = root;
 
 const load = (path) => import(pathToFileURL(join(typescript, path)).href);
-const { parser } = await load("node_modules/@graffiticode/parser/src/index.js");
+const { parser } = await load("packages/core/node_modules/@graffiticode/parser/src/index.js");
 const { Compiler, lexicon, setSchemaFetcher, clearSchemaCache } = await load(
   "packages/core/dist/index.js",
 );
