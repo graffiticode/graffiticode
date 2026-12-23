@@ -9,12 +9,13 @@
 //                  them and `emit` does not write them, so a mirror fixture can never fail the
 //                  deploy's `cargo test --locked` or the release image's `emit --check`.
 //   cases.json     every program in tests/cases.json, then every documented program in
-//                  tests/doc-cases.json, in file order, evaluated by the mirror (stage S before
-//                  resolution, phase 2): `{"name", "errors"}`, `errors` empty when evaluation
-//                  passes, else each error's message, from, to, code and category, in that order.
-//                  tests/conformance.rs compares the Rust's `evaluated(code)` with it.
+//                  tests/doc-cases.json, in file order, through the mirror's stage S (evaluation
+//                  and resolution, phase 3): `{"name", "errors"}` with each error's message, from,
+//                  to, code and category, in that order, or `{"name", "board"}`, the semantic
+//                  board (semantic-board.md). tests/conformance.rs compares the Rust's
+//                  `semantic(code)` with it.
 //
-// Later phases complete cases.json (resolution) and add measure.json and verdicts.json. The
+// Later phases add measure.json and verdicts.json. The
 // mirror is loaded from its build (packages/core/dist), never from the Rust. Needs
 // `npm run mirror:install` (the mirror is its own npm project, not a workspace) and cargo;
 // `npm run rust:fixtures` builds the mirror first.
@@ -35,7 +36,7 @@ JSON.parse(profile);
 writeFileSync(join(here, "profile.json"), profile);
 console.log("wrote crates/core/tests/conformance/profile.json");
 
-const { evaluate } = await import(join(root, "packages/core/dist/index.js"));
+const { semantic } = await import(join(root, "packages/core/dist/index.js"));
 const tests = join(root, "crates/core/tests");
 const programs = [
   ...JSON.parse(readFileSync(join(tests, "cases.json"), "utf8")),
@@ -43,10 +44,14 @@ const programs = [
 ];
 const lines = [];
 for (const { name, ast } of programs) {
-  const { errors } = await evaluate(ast);
-  const fields = ["message", "from", "to", "code", "category"];
-  const ordered = errors.map((e) => Object.fromEntries(fields.filter((k) => e[k] !== undefined).map((k) => [k, e[k]])));
-  lines.push(JSON.stringify({ name, errors: ordered }));
+  const { errors, board } = await semantic(ast);
+  if (errors.length > 0) {
+    const fields = ["message", "from", "to", "code", "category"];
+    const ordered = errors.map((e) => Object.fromEntries(fields.filter((k) => e[k] !== undefined).map((k) => [k, e[k]])));
+    lines.push(JSON.stringify({ name, errors: ordered }));
+  } else {
+    lines.push(JSON.stringify({ name, board }));
+  }
 }
 writeFileSync(join(here, "cases.json"), `[\n${lines.join(",\n")}\n]\n`);
 console.log(`wrote crates/core/tests/conformance/cases.json (${lines.length} programs)`);

@@ -1,0 +1,1 @@
+board [ page [ section [ group [ group [ section [ sticky id "a" text "A" {} ] id "inner" name "I" {} ] id "g2" {} ] id "g1" {} ] id "outer" name "O" {} ] id "p1" name "P" {} ] {}..

@@ -22,8 +22,10 @@ in phases (`docs/l0187-typescript-mirror-plan.md`, #647). Phase 1: the vocabular
 written from `spec/spec.md`, not from `vocab.rs`) and the lexicon, checked against the spec's
 tables and `generated/lexicon.json`. Phase 2: the evaluator (`evaluate.ts`, `values.ts`), stage S
 before resolution, written from the spec, the design doc and `tests/expected.json` without reading
-the Rust. It writes `crates/core/tests/conformance/cases.json` (every program's evaluation errors,
-or `[]`), which `tests/conformance.rs` compares exactly with the Rust's `evaluated(code)`, only
+the Rust. Phase 3: the semantic board and resolution (`semantic.ts`), in the shape of
+`crates/core/tests/conformance/semantic-board.md` (a shared data contract: fields and types, no
+rules). It writes `crates/core/tests/conformance/cases.json` (every program's stage S errors, or
+its semantic board), which `tests/conformance.rs` compares exactly with the Rust's `semantic(code)`, only
 under the differential (`LANG_DIFFERENTIAL=1`, set by `scripts/lang-differential.sh`; a plain
 `cargo test`, the deploy's included, skips it and never reads the fixture);
 `tests/stages.rs` checks that `evaluated` and `semantic` report exactly the compile's errors at

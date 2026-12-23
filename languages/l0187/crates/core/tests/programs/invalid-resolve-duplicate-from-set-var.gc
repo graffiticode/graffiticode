@@ -1,0 +1,1 @@
+let s = sticky id "a" text "A" {}.. board [ page [ s s ] id "p1" name "P" {} ] {}..

@@ -1,0 +1,1 @@
+board [ page [ group [ shape id "a" text "A" {} section [ sticky id "b" text "B" {} ] id "s" name "S" layout FLOW {} ] id "g" {} connector id "c" from "a" to "b" {} ] id "p1" name "P" {} ] {}..

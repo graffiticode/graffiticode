@@ -1,6 +1,8 @@
 # L0187 TypeScript mirror: plan
 
-Status: phases 1 (#654) and 2 implemented; phases 3–7 to do. Phase 2 found that the 77-program
+Status: phases 1 (#654), 2 (#669) and 3 implemented; phases 4–7 to do. Phase 3 shares the
+semantic board's shape as a data contract (`crates/core/tests/conformance/semantic-board.md`) and
+pinned 21 resolution probes as reviewed programs; both implementations agreed on all of them. Phase 2 found that the 77-program
 corpus left many evaluation rules unexercised: probing them with both implementations, 23 of 42
 probes disagreed (wording the mirror had to invent, and four behaviours), so the 42 probes joined
 `tests/programs/` as reviewed snapshots, and the mirror follows them. Later phases should probe the

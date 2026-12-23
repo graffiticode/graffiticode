@@ -1,0 +1,1 @@
+board [ page [ sticky id "a" text "A" before ["b"] {} sticky id "b" text "B" before ["a"] {} sticky id "c" text "C" before ["d"] {} sticky id "d" text "D" before ["c"] {} ] id "p1" name "P" layout FLOW {} ] {}..
