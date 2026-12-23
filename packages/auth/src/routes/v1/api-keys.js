@@ -2,14 +2,13 @@ import { InvalidArgumentError, UnauthorizedError, UnauthenticatedError } from "@
 import { isNonEmptyString } from "@graffiticode/common/utils";
 import { buildHttpHandler, sendSuccessResponse } from "@graffiticode/common/http";
 import { Router } from "express";
+import { refuseNonSessionToken } from "../credential-guard.js";
 
 const buildCreate = ({ apiKeyService }) => buildHttpHandler(async (req, res) => {
   if (!req.auth) {
     throw new UnauthorizedError();
   }
-  if (req.auth.token.apiKey) {
-    throw new UnauthorizedError();
-  }
+  refuseNonSessionToken(req, "manage API keys");
   const { uid } = req.auth;
 
   const { id, token } = await apiKeyService.create({ uid });
@@ -21,9 +20,7 @@ const buildDelete = ({ apiKeyService }) => buildHttpHandler(async (req, res) => 
   if (!req.auth) {
     throw new UnauthorizedError();
   }
-  if (req.auth.token.apiKey) {
-    throw new UnauthorizedError();
-  }
+  refuseNonSessionToken(req, "manage API keys");
   const { uid } = req.auth;
 
   const { id } = req.params;

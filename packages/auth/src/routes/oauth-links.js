@@ -2,15 +2,14 @@ import { InvalidArgumentError, UnauthorizedError } from "@graffiticode/common/er
 import { isNonEmptyString } from "@graffiticode/common/utils";
 import { buildHttpHandler, sendSuccessResponse } from "@graffiticode/common/http";
 import { Router } from "express";
+import { refuseNonSessionToken } from "./credential-guard.js";
 import { verifyGoogleIdToken } from "./google-id-token.js";
 
 const buildCreate = ({ firebaseAuth, oauthService }) => buildHttpHandler(async (req, res) => {
   if (!req.auth) {
     throw new UnauthorizedError();
   }
-  if (req.auth.token.apiKey) {
-    throw new UnauthorizedError("Cannot create OAuth link with API key");
-  }
+  refuseNonSessionToken(req, "create OAuth link");
   const { uid } = req.auth;
 
   // The linked-emails registry holds only addresses their owner proved: sign-in and connection sharing both trust it.
@@ -61,9 +60,7 @@ const buildDelete = ({ oauthService }) => buildHttpHandler(async (req, res) => {
   if (!req.auth) {
     throw new UnauthorizedError();
   }
-  if (req.auth.token.apiKey) {
-    throw new UnauthorizedError("Cannot delete OAuth link with API key");
-  }
+  refuseNonSessionToken(req, "delete OAuth link");
   const { uid } = req.auth;
 
   const { provider } = req.params;

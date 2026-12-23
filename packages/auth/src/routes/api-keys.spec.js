@@ -1,6 +1,8 @@
 import { startAuthApp } from "../testing/app.js";
 import { signInAndGetIdToken } from "../testing/firebase.js";
 
+const actAsClaims = { act: { sub: "console-run@example.iam.gserviceaccount.com", purpose: "generation", subject: "s-1", installation: "graffiticode" } };
+
 describe("routes/api-keys", () => {
   let authApp;
   let client;
@@ -64,6 +66,24 @@ describe("routes/api-keys", () => {
     const apiKeyAccessToken = await signInAndGetIdToken(firebaseCustomToken);
 
     await expect(client.apiKeys.remove({ token: apiKeyAccessToken, id })).rejects.toThrow("Forbidden");
+  });
+
+  // A delegated (act-as) token is short-lived and for a named purpose; it may not mint or remove a lasting credential.
+  it("should return unauthorized when calling create with a delegated (act-as) token", async () => {
+    const uid = "abc123";
+    const delegated = await authApp.authService.createAccessToken({ uid, additionalClaims: actAsClaims });
+
+    await expect(client.apiKeys.create(delegated)).rejects.toThrow("Forbidden");
+  });
+
+  it("should return unauthorized when calling remove with a delegated (act-as) token, and keep the key", async () => {
+    const uid = "abc123";
+    const { accessToken } = await authApp.authService.generateTokens({ uid });
+    const { id, token } = await client.apiKeys.create(accessToken);
+    const delegated = await authApp.authService.createAccessToken({ uid, additionalClaims: actAsClaims });
+
+    await expect(client.apiKeys.remove({ token: delegated, id })).rejects.toThrow("Forbidden");
+    await expect(client.apiKeys.authenticate({ token })).resolves.toHaveProperty("firebaseCustomToken");
   });
 
   it("should return unauthorized when calling remove for another user", async () => {

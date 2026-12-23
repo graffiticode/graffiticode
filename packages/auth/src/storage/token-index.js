@@ -8,11 +8,18 @@ import { createHash } from "node:crypto";
 // Entries written before this were named by the raw token. They are still
 // found, and each is moved to its hashed name when it is (best effort; auth
 // runs as auth-run, which may delete). Removals delete both names.
+//
+// Only a token that could have been a raw name is looked up by it. A token in
+// the hashed names' own form (`h:...`) would otherwise find the hashed entry
+// by name, so a hash would work as the credential, and the move would then
+// take that entry away from the real token. A token with a `/` was never a
+// document name and would address another document.
 
 export const hashedTokenId = token => `h:${createHash("sha256").update(String(token)).digest("hex")}`;
 
 // `base` is the index collection, e.g. "api-keys/-indexes-/token-to-id".
 export const tokenIndexRef = (db, base, token) => db.doc(`${base}/${hashedTokenId(token)}`);
+const mayBeLegacyName = token => !String(token).startsWith("h:") && !String(token).includes("/");
 const legacyTokenIndexRef = (db, base, token) => db.doc(`${base}/${token}`);
 
 // The index entry's data for `token`, or null.
@@ -20,6 +27,7 @@ export const readTokenIndex = async (db, base, token) => {
   const hashed = tokenIndexRef(db, base, token);
   const found = await hashed.get();
   if (found.exists) return found.data();
+  if (!mayBeLegacyName(token)) return null;
   const legacy = legacyTokenIndexRef(db, base, token);
   const old = await legacy.get();
   if (!old.exists) return null;
@@ -38,9 +46,9 @@ export const readTokenIndex = async (db, base, token) => {
 };
 
 // Deletes both names of `token`'s index entry in `writer` (a batch or a
-// transaction): writes 2 documents.
+// transaction): writes 2 documents (1 for a token that can't have a raw name).
 export const deleteTokenIndex = (writer, db, base, token) => {
   writer.delete(tokenIndexRef(db, base, token));
-  writer.delete(legacyTokenIndexRef(db, base, token));
+  if (mayBeLegacyName(token)) writer.delete(legacyTokenIndexRef(db, base, token));
   return writer;
 };

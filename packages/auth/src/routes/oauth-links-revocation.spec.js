@@ -13,7 +13,9 @@ describe("POST /oauth-links: body ID-token revocation", () => {
   let writes;
   let verify;
   let app;
+  let callerToken;
   beforeEach(() => {
+    callerToken = {};
     calls = [];
     writes = [];
     verify = async () => ({ uid: "google-sub-1", email: "a@example.com", email_verified: true });
@@ -26,7 +28,7 @@ describe("POST /oauth-links: body ID-token revocation", () => {
     const linkedEmailsService = { addVerified: async rec => { writes.push(["linked-email", rec]); } };
     const oauthService = buildOAuthService({ oauthLinkStorer, linkedEmailsService });
     app = createHttpApp(a => {
-      a.use((req, _res, next) => { Object.assign(req, { auth: { uid: "caller", token: {} } }); next(); }); // the separately authenticated caller
+      a.use((req, _res, next) => { Object.assign(req, { auth: { uid: "caller", token: callerToken } }); next(); }); // the separately authenticated caller
       a.use("/oauth-links", buildOAuthLinksRouter({ firebaseAuth, oauthService }));
     });
   });
@@ -37,6 +39,21 @@ describe("POST /oauth-links: body ID-token revocation", () => {
     expect(res.status).toBe(200);
     expect(calls).toEqual([["id-token", true]]);
     expect(writes.map(([kind]) => kind)).toEqual(["oauth-link", "linked-email"]);
+  });
+
+  it("refuses a delegated (act-as) caller as 403, before verifying anything, and writes neither record", async () => {
+    callerToken = { act: { sub: "console-run@example.iam.gserviceaccount.com", purpose: "generation", subject: "s-1" } };
+    const res = await post();
+    expect(res.status).toBe(403);
+    expect(calls).toEqual([]);
+    expect(writes).toEqual([]);
+  });
+
+  it("refuses a caller signed in with an API key as 403 and writes neither record", async () => {
+    callerToken = { apiKey: true };
+    const res = await post();
+    expect(res.status).toBe(403);
+    expect(writes).toEqual([]);
   });
 
   it("refuses an email with no ID token as 400 and writes neither record", async () => {

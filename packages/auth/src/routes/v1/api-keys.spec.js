@@ -33,6 +33,18 @@ describe("routes/v1/api-keys", () => {
         .expect(403);
     });
 
+    it("should return unauthorized if the access token is delegated (act-as)", async () => {
+      const accessToken = await authApp.authService.createAccessToken({
+        uid,
+        additionalClaims: { act: { sub: "console-run@example.iam.gserviceaccount.com", purpose: "generation", subject: "s-1", installation: "graffiticode" } },
+      });
+
+      await request(authApp.app)
+        .post("/v1/api-keys")
+        .set("Authorization", accessToken)
+        .expect(403);
+    });
+
     it("should return create an API key with", async () => {
       const { accessToken } = await authApp.authService.generateTokens({ uid });
 
@@ -65,6 +77,20 @@ describe("routes/v1/api-keys", () => {
         .delete(`/v1/api-keys/${id}`)
         .set("Authorization", accessToken)
         .expect(403);
+    });
+
+    it("should return unauthorized if the access token is delegated (act-as), and keep the key", async () => {
+      const { id, token } = await authApp.apiKeyService.create({ uid });
+      const accessToken = await authApp.authService.createAccessToken({
+        uid,
+        additionalClaims: { act: { sub: "console-run@example.iam.gserviceaccount.com", purpose: "generation", subject: "s-1", installation: "graffiticode" } },
+      });
+
+      await request(authApp.app)
+        .delete(`/v1/api-keys/${id}`)
+        .set("Authorization", accessToken)
+        .expect(403);
+      await expect(authApp.apiKeyService.authenticateWithId({ id, token })).resolves.toHaveProperty("uid", uid);
     });
 
     it("should return not found for non-exist api key", async () => {
