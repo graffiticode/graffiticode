@@ -28,7 +28,7 @@
 // Math.random() always 0, so an id naming several versions takes the first untaken one; the
 // Rust test does the same.
 //
-// Needs `npm ci && npm run -w packages/core build` here; `npm run rust:fixtures` does the
+// Needs `npm run mirror:install && npm --prefix packages/core run build` here; `npm run rust:fixtures` does the
 // build. `cargo test` reads the committed output.
 import { readFileSync, rmSync, writeFileSync, readdirSync } from "fs";
 import { tmpdir } from "os";
@@ -40,13 +40,13 @@ const root = join(here, "..", "..", "..", "..");
 const core = join(root, "packages/core");
 const load = (path) => import(pathToFileURL(join(root, path)).href);
 
-const { parser } = await load("node_modules/@graffiticode/parser/src/index.js");
+const { parser } = await load("packages/core/node_modules/@graffiticode/parser/src/index.js");
 const { compiler, lexicon, setSource, resetDraws, attributeFields, validAttributes, PRESETS } =
   await load("packages/core/dist/index.js");
 const { DEFAULT_INSTRUCTIONS, DEFAULT_RATING_INSTRUCTIONS } = await load(
   "packages/core/dist/survey.js",
 );
-const { lexicon: base } = await load("node_modules/@graffiticode/l0000/dist/index.js");
+const { lexicon: base } = await load("packages/core/node_modules/@graffiticode/l0000/dist/index.js");
 
 const additions = Object.fromEntries(
   Object.entries(lexicon).filter(
@@ -93,10 +93,10 @@ async function recordSuite() {
   rmSync(out, { force: true });
   process.env.L0182_RECORD = out;
   const { startVitest } = await import(
-    pathToFileURL(join(root, "node_modules/vitest/dist/node.js")).href
+    pathToFileURL(join(core, "node_modules/vitest/dist/node.js")).href
   );
   const cwd = process.cwd();
-  // docs.test.ts reads spec/ relative to the package, as the workspace script runs it.
+  // docs.test.ts reads ../../spec/ relative to the package, as `npm run test:mirror` runs it.
   process.chdir(core);
   const vitest = await startVitest("test", [], {
     root: core,
@@ -121,7 +121,7 @@ console.log(`recorded ${recorded.length} programs from the TypeScript suite`);
 function fences(path) {
   const out = [];
   let current = null;
-  for (const line of readFileSync(join(core, path), "utf8").split("\n")) {
+  for (const line of readFileSync(join(root, path), "utf8").split("\n")) {
     if (line.trim().startsWith("```")) {
       if (current) {
         out.push(current.join("\n"));
@@ -137,7 +137,7 @@ const spec = ["spec/spec.md", "spec/instructions.md", "spec/usage-guide.md"]
   .flatMap(fences)
   .map((block) => block.trim())
   .filter((src) => src.endsWith(".."))
-  .concat([readFileSync(join(core, "spec/template.gc"), "utf8")]);
+  .concat([readFileSync(join(root, "spec/template.gc"), "utf8")]);
 
 /* ------------------------------------------------------------- compiling */
 
@@ -190,7 +190,7 @@ async function value(src, fixture = undefined) {
 /* --------------------------------------------- generated from the surveys */
 
 const q = (s) => JSON.stringify(s);
-const files = readdirSync(join(core, "data"))
+const files = readdirSync(join(root, "data"))
   .filter((f) => f.endsWith(".json"))
   .map((f) => f.replace(/\.json$/, ""))
   .sort();

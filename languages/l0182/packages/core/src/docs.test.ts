@@ -6,8 +6,8 @@
  * retrieves from examples.md, so a wrong example is reproduced verbatim into generated
  * programs — and unlike a wrong sentence, it is learned.
  *
- * Read paths are relative (spec/ and data/), so these run with packages/core as the cwd (`npm run -w
- * packages/core test`), which is what the workspace script does.
+ * Read paths are relative (../../spec/ and ../../data/, the language's), so these run with
+ * packages/core as the cwd, as `npm run test:mirror` does.
  */
 import { test, describe, expect } from "vitest";
 import { readFileSync, readdirSync } from "fs";
@@ -27,7 +27,7 @@ import { compiler, lexicon, loadSurvey, validAttributes } from "./index.js";
 // draws one at random, so a selection written here would match only sometimes.
 
 /** Files whose fenced blocks are programs. examples.md holds prompts and is checked separately. */
-const SPEC_FILES = ["spec/spec.md", "spec/instructions.md", "spec/usage-guide.md"];
+const SPEC_FILES = ["../../spec/spec.md", "../../spec/instructions.md", "../../spec/usage-guide.md"];
 
 function blocks(path: string): string[] {
   const out: string[] = [];
@@ -95,7 +95,7 @@ describe("spec programs", () => {
   test("the starter template carries the session, which is what holds an answer to its survey", () => {
     // A program that omits it draws again on the turn that answers, and the answer is then
     // checked against options its taker never saw.
-    expect(readFileSync("spec/template.gc", "utf-8")).toContain(
+    expect(readFileSync("../../spec/template.gc", "utf-8")).toContain(
       'session-id get-val-public "itemId"',
     );
   });
@@ -103,7 +103,7 @@ describe("spec programs", () => {
   test("the starter template shows the WHOLE shape, survey and response", async () => {
     // It is what the generator starts from, so a template that stops at the survey teaches half
     // the language — and the half it leaves out is the one a client always has to produce.
-    const out: any = await compileSrc(readFileSync("spec/template.gc", "utf-8"));
+    const out: any = await compileSrc(readFileSync("../../spec/template.gc", "utf-8"));
     expect(out.survey.options.length).toBeGreaterThan(1);
     expect(out.response.choices.length).toBeGreaterThan(0);
     expect(out.response.writeIn).toBeTruthy();
@@ -112,14 +112,14 @@ describe("spec programs", () => {
   test("the starter template leaves the choice bounds to their defaults", () => {
     // Pinning them taught the generator to always write them, and the numbers it copied were
     // not even the defaults.
-    const src = readFileSync("spec/template.gc", "utf-8");
+    const src = readFileSync("../../spec/template.gc", "utf-8");
     expect(src).not.toMatch(/min-choices|max-choices/);
   });
 
   test("the starter template names its options by text, not by id or position", async () => {
     // The options live in the survey, so whoever writes the response has not seen an id or a
     // position. Copying a positional selection out of here is exactly the mistake that shipped.
-    const src = readFileSync("spec/template.gc", "utf-8");
+    const src = readFileSync("../../spec/template.gc", "utf-8");
     const selection = src.match(/choices \[([^\]]*)\]/)?.[1] ?? "";
     expect(selection.trim()).toBeTruthy();
     expect(selection).not.toMatch(/\d/);
@@ -150,7 +150,7 @@ describe("spec and lexicon agree", () => {
   });
 
   test("every L0182 word is documented in instructions.md", () => {
-    const documented = documentedWords("spec/instructions.md");
+    const documented = documentedWords("../../spec/instructions.md");
     const undocumented = dialect.filter((w) => !documented.includes(w));
     expect(undocumented, `in the lexicon but undocumented: ${undocumented.join(", ")}`).toEqual([]);
   });
@@ -170,7 +170,7 @@ describe("schema.json describes what the compiler actually emits", () => {
   // schema.json is served to agents and to the console as the contract for compiled output.
   // Validated against REAL compiled output, so `additionalProperties: false` catches a field
   // the compiler emits and the schema never learned about.
-  const schema = JSON.parse(readFileSync("spec/schema.json", "utf-8"));
+  const schema = JSON.parse(readFileSync("../../spec/schema.json", "utf-8"));
   const ajv = new (Ajv as any)({ strict: false, allErrors: true });
   const validate = ajv.compile(schema);
 
@@ -225,7 +225,7 @@ describe("schema.json describes what the compiler actually emits", () => {
   });
 
   test("every installed survey validates awaiting a response", async () => {
-    for (const f of readdirSync("data")) {
+    for (const f of readdirSync("../../data")) {
       const instance = f.replace(/\.json$/, "");
       check(await compileSrc(`survey [ id "${instance}" ]..`), instance);
     }
@@ -242,7 +242,7 @@ describe("the container tables match validAttributes", () => {
   // The generator reads this table to decide where a word goes; the compiler rejects on
   // validAttributes. If they disagree, the docs teach a program the compiler refuses.
   test("instructions.md lists exactly the words each container accepts", () => {
-    const text = readFileSync("spec/instructions.md", "utf-8");
+    const text = readFileSync("../../spec/instructions.md", "utf-8");
     // Scoped to its own section — the tables above have identically shaped rows.
     const section = text.split(/^## Which words each container takes$/m)[1]?.split(/^## /m)[0];
     expect(section, "instructions.md is missing the container-table section").toBeTruthy();
@@ -270,11 +270,11 @@ describe("the surveys installed in data/", () => {
   // They vary on purpose: both styles; options and items as records with ids and as bare strings;
   // every form a scale can take. That spread is the point; a corpus of one shape teaches the
   // generator one shape.
-  const files = readdirSync("data").sort();
+  const files = readdirSync("../../data").sort();
   const instances = files.map((f) => f.replace(/\.json$/, ""));
 
   /** The whole file. Every survey is one JSON envelope — see "every survey says what it is". */
-  const envelope = (f: string): any => JSON.parse(readFileSync(join("data", f), "utf-8"));
+  const envelope = (f: string): any => JSON.parse(readFileSync(join("../../data", f), "utf-8"));
   /** What a response answers: a ranked-choice survey's options, or a rating survey's items. */
   const read = (f: string): any[] => {
     const parsed = envelope(f);
@@ -421,11 +421,11 @@ describe("the surveys installed in data/", () => {
   test("every survey the docs name is installed", () => {
     // A documented id that nobody installed is a program that fails for whoever copies it.
     const docs = [
-      readFileSync("spec/instructions.md", "utf-8"),
-      readFileSync("spec/spec.md", "utf-8"),
-      readFileSync("spec/examples.md", "utf-8"),
-      readFileSync("spec/usage-guide.md", "utf-8"),
-      readFileSync("spec/template.gc", "utf-8"),
+      readFileSync("../../spec/instructions.md", "utf-8"),
+      readFileSync("../../spec/spec.md", "utf-8"),
+      readFileSync("../../spec/examples.md", "utf-8"),
+      readFileSync("../../spec/usage-guide.md", "utf-8"),
+      readFileSync("../../spec/template.gc", "utf-8"),
     ].join("\n");
     const ids = new Set<string>();
     for (const m of docs.matchAll(/\bid "([a-z0-9][a-z0-9-]*)"/g)) ids.add(m[1]);
@@ -438,7 +438,7 @@ describe("the surveys installed in data/", () => {
 });
 
 describe("examples.md numbering is coherent", () => {
-  const text = readFileSync("spec/examples.md", "utf-8");
+  const text = readFileSync("../../spec/examples.md", "utf-8");
   const lines = text.split("\n");
   const numbered = lines
     .map((l) => l.match(/^(\d+)\.\s+\S/))
@@ -473,8 +473,8 @@ describe("examples.md numbering is coherent", () => {
 });
 
 describe("scope.json and language-info.json know which items exist", () => {
-  const scope = JSON.parse(readFileSync("spec/scope.json", "utf-8"));
-  const info = JSON.parse(readFileSync("spec/language-info.json", "utf-8"));
+  const scope = JSON.parse(readFileSync("../../spec/scope.json", "utf-8"));
+  const info = JSON.parse(readFileSync("../../spec/language-info.json", "utf-8"));
 
   test("both files claim the same dialect", () => {
     expect(scope.id).toBe("0182");
