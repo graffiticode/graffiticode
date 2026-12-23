@@ -100,11 +100,11 @@ ${sections.join("\n")}`;
 
 const START = "<!-- BEGIN attribute-reference -->";
 const END = "<!-- END attribute-reference -->";
-const spec = readFileSync("spec/spec.md", "utf-8");
+const spec = readFileSync("../../spec/spec.md", "utf-8");
 const block = `${START}\n${body}${END}`;
 const next = spec.includes(START)
   ? spec.slice(0, spec.indexOf(START)) + block + spec.slice(spec.indexOf(END) + END.length)
   : spec.replace("## Program Examples", `${block}\n\n## Program Examples`);
-writeFileSync("spec/spec.md", next);
+writeFileSync("../../spec/spec.md", next);
 const counts = GROUPS.map(([k, t]) => `${words.filter((w) => groupOf(w) === k).length} ${t}`);
 console.log(`spec.md updated: ${counts.join(", ")}`);

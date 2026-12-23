@@ -2,23 +2,22 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-> **Two implementations live here.** `crates/` is L0176 in Rust, which production runs: service `l0176r`, behind `l0176.graffiticode.org`, switched on 2026-11-03/04 (interpreter plan A5). `packages/` is the TypeScript L0176, kept as a test mirror. Its service `l0176` was retired on 2026-12-22 (A7, IAM review Step 36), after its pinned revisions were retired. Everything down to "The Rust implementation" describes the TypeScript side.
+> **Two implementations live here.** `crates/` is L0176 in Rust, which production runs: service `l0176r`, behind `l0176.graffiticode.org`, switched on 2026-11-03/04 (interpreter plan A5). `packages/core` is the TypeScript compiler, kept as a test mirror of the Rust (`docs/typescript-reference-compilers.md`); it is its own npm project, which the release image never installs. The TypeScript server that ran it (service `l0176`) was retired on 2026-12-22 (A7, IAM review Step 36), after its pinned revisions were retired, and is deleted. `packages/view` is the `/form` page and the only npm workspace. `spec/` is at this directory's root. Everything down to "The Rust implementation" describes the TypeScript side.
 
 ## Commands
 
 ### Development
-- **Start dev server**: `npm run dev` (starts API server on port 50176; expects Firestore emulator at 127.0.0.1:8080 and local auth at 127.0.0.1:4100)
-- **Build project**: `npm run build` (builds `core` → `api` → `view`, then assembles static bundle into `packages/api/static/`)
-- **Start production**: `npm run start` (runs the built API server)
+- **Install**: `npm ci` (root: the view and tooling), then `npm run mirror:install` (`packages/core`, its own npm project with its own lockfile, not a workspace)
+- **Build**: `npm run build` (the View only: its library and embed bundle)
+- **Run the server**: `npm run rust:dev` (the Rust server on port 50176, `AUTH_URL=http://127.0.0.1:4100`; there is no TypeScript server any more)
 
 ### Testing
-Vitest, in `packages/core`, `packages/api` (the server through `supertest`, against the
-core's sources via an alias in its `vitest.config.ts`) and `packages/view` (jsdom, with
+Vitest, in `packages/core` (the mirror) and `packages/view` (jsdom, with
 `@testing-library/react`; the Learnosity SDK and `fetch` are stubbed at their boundaries).
-- **Run all**: `npm test` (`npm -w packages/core test`, `npm -w packages/api test`, then `npm -w packages/view test`)
-- **One file**: `npm -w packages/core exec vitest run src/docs.test.ts`
-- **One test by name**: `npm -w packages/core exec vitest run -t "questions path"`
-- **Watch**: `npm -w packages/core exec vitest`
+- **Run all**: `npm test` (`test:mirror`, i.e. `npm --prefix packages/core test`, then `npm -w packages/view test`, then `test:differential`)
+- **One file**: `npm --prefix packages/core exec vitest run src/docs.test.ts`
+- **One test by name**: `npm --prefix packages/core exec vitest run -t "questions path"`
+- **Watch**: `npm --prefix packages/core exec vitest`
 
 The core tests run straight off `src/` — no build needed. Only
 `tools/gen-attribute-reference.mjs` reads `dist/`, so build before regenerating
@@ -26,17 +25,17 @@ the spec table.
 
 ### Linting
 - **Lint repo**: `npm run lint` (ESLint over the whole monorepo)
-- **Lint a package**: `npm -w packages/<core|api|view> run lint`
-- **Fix lint errors**: `npm run lint:fix` (or `:fix` on a workspace script)
+- **Lint a package**: `npm --prefix packages/core run lint` or `npm -w packages/view run lint`
+- **Fix lint errors**: `npm run lint:fix`
 - **Format**: `npm run format` (Prettier across the repo)
 
 ### Package Management
 - **Build and pack**: `npm run pack` (builds, then packs `packages/view`)
-- **Publish**: `npm run publish` (publishes `@graffiticode/l0176` and `@graffiticode/l0176-view` with public access)
+- **Publish**: `npm run publish` (publishes `@graffiticode/l0176-view` with public access). The mirror, `@graffiticode/l0176`, is not published (it never was).
 
 ### Deployment
-- **Release**: from the graffiticode repository root, `npm run deploy -- l0176r` (the Rust server; see "The Rust implementation"). The TypeScript service `l0176` (`configs/Dockerfile.l0176.yaml`, runtime `l0176-run`) is retired; the rest of this bullet describes how it was released. It tests, builds, deploys a no-traffic candidate, checks `/` and `/lexicon.json`, then promotes. Env and pinned secret versions live in that `deploy.json` entry.
-- **View logs**: `npm run gcp:logs`
+- **Release**: from the graffiticode repository root, `npm run deploy -- l0176r` (the Rust server; see "Deploying the Rust server"). It tests, builds, deploys a no-traffic candidate, checks `/` and `/lexicon.json`, then promotes. Env and pinned secret versions live in that `deploy.json` entry. The TypeScript service `l0176` (runtime `l0176-run`) is retired, and its server, `Dockerfile` and `configs/Dockerfile.l0176.yaml` are deleted.
+- **View logs**: `npm run gcp:logs` (reads `l0176r`)
 
 ## Architecture
 
@@ -45,7 +44,8 @@ assessment integrations**. It compiles Graffiticode programs into Learnosity API
 (Items and Questions APIs) and renders them via a React frontend that loads the
 Learnosity browser SDK. It is the modern-architecture successor to **L0158** (which was
 built on the old `@graffiticode/basis` compiler); the vocabulary and compiled output are a
-faithful, byte-compatible port of L0158. It's an npm-workspaces monorepo with three packages.
+faithful, byte-compatible port of L0158. Its TypeScript side is two packages: the mirror
+(`packages/core`, its own npm project) and the View (`packages/view`, the only workspace).
 
 L0176 signs no Author API sessions: `author` was removed with protected-registry v7
 (AUTHOR-01, closed by removal). It makes items and activities for the item bank; an Author
@@ -54,7 +54,7 @@ An Author activity arriving as data is a compile error pointing to L0177.
 
 ### Structure
 
-- **`packages/core/`** — `@graffiticode/l0176`: the language itself. Pure TypeScript.
+- **`packages/core/`** — `@graffiticode/l0176` (unpublished): the language itself, the test mirror of the Rust. Pure TypeScript.
   - `src/lexicon.ts`: merges L0000's base lexicon with L0176's Learnosity vocabulary
     (`init`, `items`, `item`, `questions`; the question-type keywords
     `mcq`/`shorttext`/`clozetext`/`choicematrix`/`bowtie`/`token-highlight`/… ; attribute keywords
@@ -74,22 +74,20 @@ An Author activity arriving as data is a compile error pointing to L0177.
     `tools/gen-attribute-reference.mjs` both read
   - `src/{items,questions}.ts`: build the unsigned activities and save plans (their
     `buildInit*` local signers are no longer called by the compiler)
-  - `spec/`: language documentation, examples, schema, RAG training prompts — **executable
-    documentation**, see below
-  - `tools/build-static.js`: emits `dist/static/` for the API to serve — merged
-    `lexicon.json` (minus deprecated aliases), L0000+L0176 `instructions.md`, `spec.html`,
-    `language-info.json`, `scope.json`, `schema.json`, `template.gc`, `usage-guide.md`
-  - `tools/gen-attribute-reference.mjs`: regenerates spec.md's Attribute Reference (a
-    heading per word) from the registries in `dist/question-types.js` joined to the
-    descriptions in `tools/attribute-docs.mjs`; fails on a word in one and not the other
-    (build first)
+  - `tools/gen-attribute-reference.mjs`: regenerates `spec/spec.md`'s Attribute Reference (a
+    heading per word; run from `packages/core`, it reads and writes `../../spec/spec.md`) from
+    the registries in `dist/question-types.js` joined to the descriptions in
+    `tools/attribute-docs.mjs`; fails on a word in one and not the other (build first)
 
-- **`packages/api/`** — `@graffiticode/api-l0176`: Express language server. TypeScript, run via `tsx` in dev and compiled to `dist/` for prod.
-  - Routes (`src/routes/`): `compile`, `auth`, `root` (`/form`), plus `index` and shared `utils`
-  - `src/protection.ts`: wires the policy/broker client into the compiler when `POLICY_URL`
-    and `BROKER_URL` are set, including `POST /v1/preview-session` for system sessions
-  - Auth integration with `@graffiticode/auth`
-  - Port: 50176 (dev) or `process.env.PORT`
+- **`spec/`** (this directory's root, not published) — language documentation, examples,
+  schema, RAG training prompts — **executable documentation**, see below. The mirror's
+  `src/docs.test.ts` reads it as `../../spec/`.
+
+- **`tools/build-static.mjs <out dir>`** — emits the public spec assets from `spec/` alone (no
+  compiler imported; spec-md is a root devDependency): L0000+L0176 `instructions.md` (the
+  parent's from the root devDependency `@graffiticode/l0000`'s `./spec/*` export), `spec.html`,
+  `language-info.json`, `scope.json`, `schema.json`, `template.gc`, `usage-guide.md`. No
+  `lexicon.json`: the Rust server serves `/lexicon.json` from its binary.
 
 - **`packages/view/`** — `@graffiticode/l0176-view`: React view component. Vite + TypeScript + Tailwind.
   - `src/components/form/Form.tsx`: language-specific form rendering
@@ -98,16 +96,16 @@ An Author activity arriving as data is a compile error pointing to L0177.
   - The shared View (l0000-view 0.5.0) carries the `generation` of the `?url=` the api's `/form`
     redirect passes onto its data load and recompiles itself (`src/form-load.test.tsx` checks it
     for an L0158 item); L0176's own middleware for it was retired
-  - `embed/`: standalone HTML entry built by `vite.embed.config.ts` for embedding in the API's static bundle
+  - `embed/`: standalone HTML entry built by `vite.embed.config.ts` into `dist-embed/`, assembled into `./static` for the Rust server
   - Built on top of `@graffiticode/l0000-view`
 
 ### Build pipeline
 
-`npm run build` composes the packages in order:
-1. `core` compiles TypeScript and copies spec content to `core/dist/static/`
-2. `api` compiles TypeScript to `api/dist/`
-3. `view` builds both the library (`dist/`) and the embed bundle (`dist-embed/`)
-4. `assemble` clears `packages/api/static/` and copies `core/dist/static/` + `view/dist-embed/` into it — this is what the API serves
+`npm run build` builds the View only: the library (`dist/`) and the embed bundle
+(`dist-embed/`). `npm run rust:static` (`tools/assemble-static.mjs`) builds the View, runs
+`tools/build-static.mjs` and writes both into `./static`, which the Rust server serves. The
+mirror is built only for its own tests and `npm run rust:fixtures` (`npm --prefix packages/core
+run build`); nothing writes `packages/core/dist/static` any more.
 
 ### Learnosity credentials
 
@@ -125,8 +123,8 @@ credential broker under a policy-minted token:
   signs Author: those check `isBrokered`, which needs a connection.
 - **Gateway-only** (plan system-preview-rate-limit): the system path signs only for a
   compile whose `X-Caller-Identity` verifies as the api's (`urn:graffiticode:0176`, a
-  `PREFLIGHT_GATEWAYS` account; the verifier `/preflight` uses). `routes/compile.ts` sets
-  `identity.systemPreview` from that alone (never from the body), and `L0176Compiler.compile`
+  `PREFLIGHT_GATEWAYS` account; the verifier `/preflight` uses). The retired server's
+  `routes/compile.ts` set `identity.systemPreview` from that alone (never from the body), and `L0176Compiler.compile`
   dispatches such a compile to a `SystemSigningTransformer`; any other no-connection compile
   (a direct caller on `l0176.graffiticode.org` or `*.run.app`) gets its activity back
   unsigned, `signing: { unsigned: "gateway-only" }`, without asking policy. On by default;
@@ -152,7 +150,7 @@ the Form verbatim, so the compile output must already carry a signed `request`. 
 in `PROG` signs the `{type, data}` activity; without it the Form renders blank.
 
 Each signing stamps a fresh `user_id`/`signature`/`timestamp` on an expiring token, so the
-compile envelope answers **`cache: false`** (`packages/api/src/compile.ts`). The api strips
+compile envelope answers **`cache: false`** (in Rust, `Dialect::cacheable_in`; see "The protected path"). The api strips
 the directive, skips the Firestore `compiles/{id}` write, and sends `Cache-Control: no-store`.
 Two consequences: L0176 wants `min-instances=1` on Cloud Run (cold start is on every render
 path), and the Form must key its one-time `LearnosityApp.init` on stable question content
@@ -277,7 +275,7 @@ Learnosity's fields.
 
 Because the language transcribes rather than derives, L0176 validates very little of what it
 emits: no index is range-checked, no `method` is recognised, no `options` key is known. See
-`packages/core/spec/conflict-resolution.md` for where the Learnosity documentation contradicts
+`spec/conflict-resolution.md` for where the Learnosity documentation contradicts
 itself, and `docs/learnosity-audit.md` for the per-type record of what was decided.
 
 ### spec/ is executable documentation
@@ -311,11 +309,14 @@ block keywords — treat `spec/` and the lexicon as authoritative.
 
 **Retiring a word.** A word removed from the lexicon breaks already-saved sources. The escape
 hatch is `deprecatedAliases` in `lexicon.ts`: the alias still lexes and maps onto the current
-keyword's AST name (one node type, one builder), but `build-static.js` strips it from the
-published `lexicon.json`, so nothing advertises it. `hot-text` → `token-highlight` is the one
+keyword's AST name (one node type, one builder), but the served `/lexicon.json` leaves it out
+(`DEPRECATED_WORDS` in `crates/core/src/lib.rs`, which must list it too), so nothing advertises it. `hot-text` → `token-highlight` is the one
 live example.
 
 ### Environment Variables
+These were the retired TypeScript server's; the Rust server reads `PORT`, `AUTH_URL`,
+`POLICY_URL`, `BROKER_URL`, `PREFLIGHT_GATEWAYS` and `SYSTEM_PREVIEW_DIRECT` with the same
+meanings (see `languages/l0000/CLAUDE.md`).
 - `PORT`: API port (default 50176)
 - `POLICY_URL` / `BROKER_URL`: policy authority and credential broker; every Learnosity
   signature goes through them (without them, previews come back unsigned and a selected
@@ -330,15 +331,16 @@ live example.
   system path; the gateway-only rollout window only, then removed
 
 ### Dependencies
-- `@graffiticode/l0000` (published) — base language, inherited by `core`
+- `@graffiticode/l0000` (published) — base language, inherited by `core`; also a root
+  devDependency (the same range, `^0.10.2`), whose `spec/instructions.md` the static build
+  prepends to L0176's
 - `@graffiticode/l0000-view` (published) — base view, inherited by `view`
-- `@graffiticode/auth` — auth service client used by `api`
 - `learnosity-sdk-nodejs` — still a `core` dependency for the unused `buildInit*` signers; the
   broker does the signing
 
 ## The Rust implementation (`crates/`)
 
-This directory holds **two implementations of L0176**. `packages/core` and `packages/api` are the TypeScript compiler and server (Cloud Run service `l0176`, pinnable, retired 2026-12-22), which production ran until 2026-11-03. `crates/` is the same language in Rust, released to its own pinnable service `l0176r`, which production runs since A5. `packages/view` and the spec are shared by both.
+This directory holds **two implementations of L0176**. `packages/core` is the TypeScript compiler, kept as a test mirror; with its server (`packages/api`, Cloud Run service `l0176`, pinnable, retired 2026-12-22 and now deleted) it was production until 2026-11-03. `crates/` is the same language in Rust, released to its own pinnable service `l0176r`, which production runs since A5. `packages/view` and `spec/` are shared by both.
 
 - `crates/core` (`graffiticode-l0176`) — the language:
   - `src/lib.rs` — `L0176` implements `Dialect` from `graffiticode-l0000`: the block words (`items`, `item`, `questions`, `init`, `save-to-itembank`), the question types and attribute words, and the `PROG` override that signs the program's activity.
@@ -348,9 +350,9 @@ This directory holds **two implementations of L0176**. `packages/core` and `pack
   - `src/lowering.rs` — `save-lowering.ts`, as `Dialect::normalize`.
   - `src/plain.rs` — values as the JSON the rest works on, with JavaScript's key order and `String()`.
 - `crates/server` (`l0176r-server`, binary `l0176r`) — `l0000r_server::serve(L0176::new(), lexicon())`.
-- `tools/assemble-static.mjs` — builds the static assets and `/form` bundle into `./static` for the Rust server.
+- `tools/assemble-static.mjs` — builds the `/form` bundle and runs `tools/build-static.mjs`, writing both into `./static` for the Rust server. `cargo run -q --example lexicon` prints the lexicon the server serves.
 
-**Not ported:** the unused `buildInit*` local signers (and with them `learnosity-sdk-nodejs`), and the authoring tools (`tools/gen-attribute-reference.mjs`, `tools/attribute-docs.mjs`, `tools/build-static.js`).
+**Not ported:** the unused `buildInit*` local signers (and with them `learnosity-sdk-nodejs`), and the authoring tools (`packages/core/tools/gen-attribute-reference.mjs`, `packages/core/tools/attribute-docs.mjs`).
 
 **The Rust side depends on `languages/l0000` by relative path.** Read "The Rust implementation" in `languages/l0000/CLAUDE.md` for evaluation, values, admission and the `Dialect` trait.
 
@@ -359,7 +361,7 @@ cargo test            # unit, conformance and brokered-path tests; needs no Node
 npm run rust:build    # rust:static, then cargo build --release -p l0176r-server
 npm run rust:dev      # cargo run -p l0176r-server on :50176 with AUTH_URL=http://127.0.0.1:4100
 npm run rust:lint     # cargo clippy --all-targets -- -D warnings
-npm run rust:fixtures # build packages/core, then regenerate tests/conformance/* and src/lexicon-additions.json
+npm run rust:fixtures # build packages/core (npm --prefix packages/core run build), then regenerate tests/conformance/* and src/lexicon-additions.json
 ```
 
 ### The protected path
@@ -378,7 +380,7 @@ These five kernel hooks were added for L0176 and are documented in `languages/l0
 
 ### Conformance
 
-`crates/core/tests/conformance/generate.mjs` compiles, with the TypeScript compiler and no policy client, every program fragment in `spec/spec.md` and `spec/instructions.md` (each again with an id set), the programs in `src/compiler.test.ts`, and hand-written cases; `tests/conformance.rs` requires the same JSON text, field order included, or the same error messages, for all 202 but the two deliberate differences below that a fixture case shows (each has its own test). UUIDs and the timestamped dynamic-content references are masked on both sides; an activity's `data.id` and `data.session_id` are compared field by field instead (`activity_fields`: where the TypeScript's id is a random UUID the Rust one must be the generated digest; the TypeScript's `session_id` must be absent here). Programs that `use` another language are left out: the TypeScript fetches its schema over the network. `programs.json` holds ASTs for `tests/brokered.rs`, which follows `brokered.test.ts` against a fake policy and broker (30 tests).
+`crates/core/tests/conformance/generate.mjs` (which loads the parser and the kernel from `packages/core/node_modules`; `npm run mirror:install`) compiles, with the TypeScript compiler and no policy client, every program fragment in `spec/spec.md` and `spec/instructions.md` (each again with an id set), the programs in `src/compiler.test.ts`, and hand-written cases; `tests/conformance.rs` requires the same JSON text, field order included, or the same error messages, for all 202 but the two deliberate differences below that a fixture case shows (each has its own test). UUIDs and the timestamped dynamic-content references are masked on both sides; an activity's `data.id` and `data.session_id` are compared field by field instead (`activity_fields`: where the TypeScript's id is a random UUID the Rust one must be the generated digest; the TypeScript's `session_id` must be absent here). Programs that `use` another language are left out: the TypeScript fetches its schema over the network. `programs.json` holds ASTs for `tests/brokered.rs`, which follows `brokered.test.ts` against a fake policy and broker (30 tests).
 
 Deliberate differences:
 
@@ -407,7 +409,7 @@ reason appended. `tests/brokered.rs` covers each.
 
 ### Deploying the Rust server
 
-`deploy.json` has an `l0176r` entry: its own service, `l0176r-run@graffiticode.iam.gserviceaccount.com`, image from `configs/Dockerfile.l0176r.yaml`, snapshot this directory and `languages/l0000`, build step `cargo test --locked`. Since A5 it stands where `l0176` stands:
+`deploy.json` has an `l0176r` entry: its own service, `l0176r-run@graffiticode.iam.gserviceaccount.com`, image from `configs/Dockerfile.l0176r.yaml`, snapshot this directory and `languages/l0000`, build step `cargo test --locked`. Its Node stage builds `./static` from the root npm project (the View) and `spec/`, never installing the mirror. Since A5 it stands where `l0176` stood:
 - **Pinnable** for `0176`, with contract versions 1 and 2, `l0176`'s baselines plus `rust-parity`, and the `forbiddenEnv` list.
 - **Env:** `AUTH_URL`, `POLICY_URL`, `BROKER_URL` and `PREFLIGHT_GATEWAYS=api-run`.
 - **Network:** subnet `compilers-l0176`.

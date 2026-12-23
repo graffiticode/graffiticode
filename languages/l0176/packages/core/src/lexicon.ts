@@ -211,8 +211,9 @@ const additions = {
 
 // Retired spellings. They still lex — a source saved before the rename must keep
 // compiling — but each maps onto the current keyword's AST name, so there is one
-// node type and one builder downstream. They are stripped from the published
-// lexicon.json (see tools/build-static.js), so nothing advertises them: no
+// node type and one builder downstream. They are stripped from the served
+// lexicon (the Rust server's DEPRECATED_WORDS; its tests check none is served),
+// so nothing advertises them: no
 // autocomplete entry, no spec row, no generator prompt. Removing one is a
 // breaking change for already-saved sources.
 const deprecatedAliases: Record<string, string> = {
@@ -226,7 +227,7 @@ const aliasEntries = Object.fromEntries(
   ]),
 );
 
-// The alias words, for build-static.js to filter out of the public lexicon.json.
+// The alias words, which the served lexicon leaves out (see above).
 export const deprecatedWords = Object.keys(deprecatedAliases);
 
 export const lexicon = { ...base, ...additions, ...aliasEntries };

@@ -12,7 +12,7 @@ function blocks(path: string) {
 }
 test("every program fragment in spec/ parses against the current lexicon", async () => {
   let ok = 0; const bad: string[] = [];
-  for (const f of ["spec/spec.md", "spec/instructions.md"]) {
+  for (const f of ["../../spec/spec.md", "../../spec/instructions.md"]) {
     for (const b of blocks(f)) {
       const src = b.trim();
       if (!src || src.includes("...") || src.startsWith("{") || src.startsWith("|")) continue;
@@ -31,7 +31,7 @@ test("the starter template parses", async () => {
   // spec/template.gc is what a new task opens with, and build-static copies it
   // verbatim into the served bundle. A syntax change silently invalidates it.
   await expect(
-    parser.parse(176, readFileSync("spec/template.gc", "utf-8"), lexicon),
+    parser.parse(176, readFileSync("../../spec/template.gc", "utf-8"), lexicon),
   ).resolves.toBeTruthy();
 });
 
@@ -64,9 +64,9 @@ test("no retired keyword is still documented", () => {
       .join("\n");
 
   const offences: string[] = [];
-  for (const f of readdirSync("spec")) {
+  for (const f of readdirSync("../../spec")) {
     if (!/\.(md|json|gc)$/.test(f)) continue;
-    const text = readFileSync(`spec/${f}`, "utf-8");
+    const text = readFileSync(`../../spec/${f}`, "utf-8");
     const haystack = f.endsWith(".gc") ? text.replace(/"[^"]*"/g, '""') : code(text);
     for (const word of RETIRED) {
       // Not preceded or followed by a word char, hyphen or slash: `learnosity`
@@ -104,7 +104,7 @@ test("every program fragment in spec/ compiles, not merely parses", async () => 
   // behind a parse-only guard, and the code generator wrote from them.
   const bad: string[] = [];
   let ok = 0;
-  for (const f of ["spec/spec.md", "spec/instructions.md"]) {
+  for (const f of ["../../spec/spec.md", "../../spec/instructions.md"]) {
     for (const b of blocks(f)) {
       const src = b.trim();
       if (!src || src.includes("...")) continue;
@@ -151,7 +151,7 @@ const CLOZE = /\b(clozeformula|clozetext|clozedropdown|clozeassociation)\s*\[/;
 
 test("no spec example puts a cloze blank in the stimulus", () => {
   const offences: string[] = [];
-  for (const f of ["spec/spec.md", "spec/instructions.md"]) {
+  for (const f of ["../../spec/spec.md", "../../spec/instructions.md"]) {
     for (const b of blocks(f)) {
       if (!CLOZE.test(b)) continue;
       for (const m of b.matchAll(/stimulus\s+"((?:[^"\\]|\\.)*)"/g)) {
@@ -169,7 +169,7 @@ test("no spec example puts a cloze blank in the stimulus", () => {
 
 test("no clozeformula example leaves the formula in the stimulus", () => {
   const offences: string[] = [];
-  for (const f of ["spec/spec.md", "spec/instructions.md"]) {
+  for (const f of ["../../spec/spec.md", "../../spec/instructions.md"]) {
     for (const b of blocks(f)) {
       if (!/\bclozeformula\s*\[/.test(b) || /←/.test(b)) continue;
       const template = b.match(/template\s+"((?:[^"\\]|\\.)*)"/);
@@ -194,7 +194,7 @@ test("no clozeformula example leaves the formula in the stimulus", () => {
 // breaks the first time an expression needs `\times`.
 test("every LaTeX backslash in a spec program is doubled", () => {
   const offences: string[] = [];
-  for (const f of ["spec/spec.md", "spec/instructions.md"]) {
+  for (const f of ["../../spec/spec.md", "../../spec/instructions.md"]) {
     for (const b of blocks(f)) {
       // Annotated counter-examples are prose showing a mistake, not programs.
       if (/←/.test(b)) continue;
@@ -217,7 +217,7 @@ test("every LaTeX backslash in a spec program is doubled", () => {
 // still claimed 100 prompts when there were 170. None of that breaks a build,
 // which is exactly why it rotted.
 describe("the RAG example corpus is coherently numbered", () => {
-  const text = () => readFileSync("spec/examples.md", "utf-8");
+  const text = () => readFileSync("../../spec/examples.md", "utf-8");
 
   const parse = () => {
     const examples: { n: number; category: number | null }[] = [];
@@ -310,7 +310,7 @@ describe("the RAG example corpus is coherently numbered", () => {
 // generated from the registries by tools/gen-attribute-reference.mjs.
 test("every attribute the compiler accepts appears in the spec's reference", async () => {
   const { memberFields } = await import("./question-types.js");
-  const spec = readFileSync("spec/spec.md", "utf-8");
+  const spec = readFileSync("../../spec/spec.md", "utf-8");
   const names = new Set(Object.keys(memberFields));
   const missing: string[] = [];
   for (const [word, entry] of Object.entries(lexicon as Record<string, any>)) {
@@ -349,7 +349,7 @@ describe("spec.md's keyword tables agree with the lexicon", () => {
       }
       cur = null;
     };
-    for (const l of readFileSync("spec/spec.md", "utf-8").split("\n")) {
+    for (const l of readFileSync("../../spec/spec.md", "utf-8").split("\n")) {
       if (l.startsWith("|")) (cur ??= []).push(l);
       else flush();
     }

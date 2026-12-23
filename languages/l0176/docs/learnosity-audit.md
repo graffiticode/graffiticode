@@ -27,7 +27,7 @@ explicitly when a change alters existing output.
 The docs are cached at `~/work/learnosity/question-types-docs/` (51 articles,
 retrieved 2026-08-20, regenerate with `node fetch.mjs`). Where the articles contradict *each
 other* rather than contradicting L0176, the conflict is recorded in
-`packages/core/spec/conflict-resolution.md` and referenced from here by number. Per-type sections below
+`spec/conflict-resolution.md` and referenced from here by number. Per-type sections below
 name the file. Learnosity's public pages 403 non-browser clients; the cache came
 from the Zendesk Help Center JSON API — see that folder's `README.md`.
 
@@ -356,7 +356,7 @@ Nothing enforces the list either way — see [A](#a-registries-are-declared-but-
 **Closed by rendering.** Chemistry's six were neither: the real set is the eleven
 scoring methods Learnosity's own scorer names (plus five math-engine actions), and
 all three of L0176's supposedly-invented methods are real. `question-types.ts`
-now enforces it — see **C1** in `packages/core/spec/conflict-resolution.md`.
+now enforces it — see **C1** in `spec/conflict-resolution.md`.
 Superseded guidance follows; do not widen or narrow
 `METHOD.allowed` until that closes.
 
@@ -394,7 +394,7 @@ for this type. `ignoreOrder` and `setThousandsSeparator` appear only in the
 `multistepmath` example; `inverseResult` only on the `chemistry` page. All three
 are real, just not documented for `clozeformulaV2`.
 
-Tracked as **C2** in `packages/core/spec/conflict-resolution.md`, where the full split is laid
+Tracked as **C2** in `spec/conflict-resolution.md`, where the full split is laid
 out: the `options` bag is documented as two disjoint sets and neither table matches its own
 article's examples. C2 gates the `clozeformula` redesign.
 
@@ -503,7 +503,7 @@ L0176 computes cumulative offsets across the groups
 output already passed golden parity against L0158. **Recording only — do not
 "fix" toward the example.**
 
-Tracked as **C8** in `packages/core/spec/conflict-resolution.md`, now **RESOLVED** by
+Tracked as **C8** in `spec/conflict-resolution.md`, now **RESOLVED** by
 rendering: cumulative global indexing is confirmed, and the article's example is
 wrong. The parity gate proved agreement with L0158; the render proves agreement
 with Learnosity.
@@ -679,7 +679,7 @@ C1 (which scoring methods exist), C2 (which `options` keys they honour) and C8
 (how bow-tie response indices are numbered) were all questions no amount of
 further reading would answer. A render session against the live Questions API
 answered all three, and overturned the corpus on each — see
-`packages/core/spec/conflict-resolution.md`, which now records the measurements
+`spec/conflict-resolution.md`, which now records the measurements
 and the technique.
 
 - **C1**: Learnosity's scorer, handed an impossible method name, printed its own

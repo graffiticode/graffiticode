@@ -45,9 +45,8 @@ use crate::protection::is_brokered;
 const ADDITIONS_JSON: &str = include_str!("lexicon-additions.json");
 
 /// Retired spellings (`deprecatedAliases` in `packages/core/src/lexicon.ts`). A saved source that
-/// uses one still compiles, because the parser maps it onto the current word's AST name. But like
-/// the TypeScript's published `lexicon.json` (`tools/build-static.js`), the lexicon served here
-/// never advertises one: no autocomplete entry, no spec row, no generator prompt.
+/// uses one still compiles, because the parser maps it onto the current word's AST name. But the
+/// lexicon served here (as the retired TypeScript server's was) never advertises one: no autocomplete entry, no spec row, no generator prompt.
 pub const DEPRECATED_WORDS: &[&str] = &["hot-text"];
 
 static LEXICON: LazyLock<Lexicon> = LazyLock::new(|| {
