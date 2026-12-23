@@ -22,9 +22,16 @@ use serde_json::json;
 /// holds still for far longer than the camera's probes.
 const HOLD_MS: u64 = 2_000;
 
-/// Shows "Loading…", and after `HOLD_MS` replaces it with `content`. With `signals`, it takes
+/// How long an older View's placeholder holds. The camera judges such a View by its pixels and
+/// photographs whatever first holds still, so the placeholder must outlast that judgement: two
+/// full-page samples after the page has loaded, which under parallel load (each test launches its
+/// own Chrome) took longer than `HOLD_MS` and photographed the content instead. The camera
+/// returns as soon as it has decided, so a long hold costs the test nothing.
+const LEGACY_HOLD_MS: u64 = 20_000;
+
+/// Shows "Loading…", and after `hold` ms replaces it with `content`. With `signals`, it takes
 /// part in the protocol: `loading` before anything paints, `ready` after the content commits.
-fn page(content: &str, signals: bool) -> String {
+fn page(content: &str, signals: bool, hold: u64) -> String {
     let (loading, ready) = if signals {
         (
             "window.__graffiticodeCapture.signal('loading');",
@@ -37,7 +44,7 @@ fn page(content: &str, signals: bool) -> String {
         r#"<!doctype html><html><head><script>{loading}</script></head>
 <body style="margin:0;background:#fff;font:16px sans-serif">
 <div id="root"><div style="text-align:center;padding-top:24px">Loading…</div></div>
-<script>setTimeout(() => {{ document.getElementById('root').innerHTML = `{content}`; {ready} }}, {HOLD_MS});</script>
+<script>setTimeout(() => {{ document.getElementById('root').innerHTML = `{content}`; {ready} }}, {hold});</script>
 </body></html>"#
     )
 }
@@ -49,9 +56,10 @@ const DIGIT: &str =
 fn form(task: &str) -> String {
     match task {
         // A View taking part, whose content is a lone digit.
-        "digit" => page(DIGIT, true),
-        // The same form from an older View: it says nothing.
-        "digit-legacy" => page(DIGIT, false),
+        "digit" => page(DIGIT, true, HOLD_MS),
+        // The same form from an older View: it says nothing, and holds its placeholder past the
+        // camera's judgement (`LEGACY_HOLD_MS`).
+        "digit-legacy" => page(DIGIT, false, LEGACY_HOLD_MS),
         // Loading, then failed: it can't render.
         "fails" => r#"<!doctype html><html><head><script>window.__graffiticodeCapture.signal('loading');</script></head>
 <body><div>Loading…</div><script>setTimeout(() => window.__graffiticodeCapture.signal('failed', 'no such task'), 500);</script></body></html>"#
@@ -261,7 +269,9 @@ async fn a_view_that_fails_stops_the_capture_with_its_reason() {
     let started = Instant::now();
     let error = render("fails").await.unwrap_err().to_string();
     assert_eq!(error, "the form could not render: no such task");
-    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+    // Stopped by the signal, not the render deadline (30 s); with room for Chrome's launch under
+    // parallel load.
+    assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -313,7 +323,9 @@ mod deadlines {
         let outcome = render_within(form, SHORT).await;
         eprintln!("{form}: {:?} after {:?}", outcome.as_ref().map(Vec::len), started.elapsed());
         assert_eq!(outcome.err().map(|e| e.to_string()).as_deref(), Some(expected), "{form}");
-        assert!(started.elapsed() < Duration::from_secs(12), "{form}: {:?}", started.elapsed());
+        // Well under the production render bound (30 s), so the short timeouts were the ones
+        // applied; with room for Chrome's launch under parallel load, which alone took over 12 s.
+        assert!(started.elapsed() < Duration::from_secs(25), "{form}: {:?}", started.elapsed());
     }
 
     #[tokio::test(flavor = "multi_thread")]
