@@ -126,7 +126,7 @@ describe("round trip against the shipping rule set", () => {
     // proves the artifact we actually keep is correct, which is a different
     // claim: spec/latex-to-latex.gc is hand-editable from here on, and this is
     // what stops an edit silently changing the rule set.
-    const src = readFileSync(new URL("../spec/latex-to-latex.gc", import.meta.url), "utf-8");
+    const src = readFileSync(new URL("../../../spec/latex-to-latex.gc", import.meta.url), "utf-8");
     const out = await compileSrc(src);
     expect(JSON.stringify(out.options)).toBe(JSON.stringify(shipped));
   });
@@ -136,7 +136,7 @@ describe("round trip against the shipping rule set", () => {
     // github.com/artcompiler/L120, and mapped onto the target's own order. They
     // are what makes the file readable as source rather than as a dump, and
     // they are regenerable (tools/gen-latex-rules.mjs) rather than hand-placed.
-    const src = readFileSync(new URL("../spec/latex-to-latex.gc", import.meta.url), "utf-8");
+    const src = readFileSync(new URL("../../../spec/latex-to-latex.gc", import.meta.url), "utf-8");
     const headings = [...src.matchAll(/^\s*\/\* (\w[\w ]*) \*\/$/gm)].map((m) => m[1]);
     expect(headings).toEqual([
       "Sets", "Logarithm", "Matrices", "Derivative", "Integral",

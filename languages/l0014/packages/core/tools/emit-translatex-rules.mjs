@@ -40,7 +40,7 @@ const out = resolve(outIdx >= 0
   ? argv[outIdx + 1]
   : join(pkg, "../../../translatex/src/rules.js"));
 
-const src = readFileSync(join(pkg, "spec/latex-to-latex.gc"), "utf-8");
+const src = readFileSync(join(pkg, "../../spec/latex-to-latex.gc"), "utf-8");
 const code = await parser.parse(14, src, lexicon);
 const compiled = await new Promise((res, rej) =>
   compiler.compile(code, {}, {}, (e, v) => {
