@@ -363,7 +363,7 @@ describe("compose — vocabulary", () => {
   // use, the title of a dual-text set's `stimulus`; the spec must not teach it anywhere else.
   it("keeps title in the lexicon, and in the spec only on a stimulus", () => {
     expect((lexicon as any).title).toMatchObject({ name: "TITLE", arity: 2 });
-    const instructions = readFileSync(new URL("../spec/instructions.md", import.meta.url), "utf8");
+    const instructions = readFileSync(new URL("../../../spec/instructions.md", import.meta.url), "utf8");
     const lines = instructions.split("\n").filter((l) => /\btitle\b/.test(l));
     expect(lines.length).toBeGreaterThan(0);
     for (const l of lines) expect(l, l).toMatch(/\bstimulus\b[^\n]*\btitle\b|`title` \(the two must differ\)/);
@@ -950,7 +950,7 @@ describe("compose — grade level & readability", () => {
 describe("output shape", () => {
   it("a composed item carries the schema's required top-level keys", async () => {
     const required = JSON.parse(
-      readFileSync(new URL("../spec/schema.json", import.meta.url), "utf8"),
+      readFileSync(new URL("../../../spec/schema.json", import.meta.url), "utf8"),
     ).$defs.item.required;
     const { item } = await one(Q1);
     for (const key of required) expect(item, `missing ${key}`).toHaveProperty(key);
@@ -961,7 +961,7 @@ describe("output shape", () => {
 // Target 13 — Text Structures & Features. The shipped examples are the fixtures; each test edits
 // one in a single place, so a failure points at the one rule it breaks.
 // ---------------------------------------------------------------------------------------------
-const example = (name: string) => readFileSync(new URL(`../spec/examples/${name}.gc`, import.meta.url), "utf8");
+const example = (name: string) => readFileSync(new URL(`../../../spec/examples/${name}.gc`, import.meta.url), "utf8");
 const T13_MC = example("c1-t13-tm1-multiplechoice");
 const T13_MS = example("c1-t13-tm2-multiselect");
 const T13_DUAL = example("c1-t13-dual-informational");

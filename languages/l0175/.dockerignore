@@ -2,7 +2,6 @@ node_modules
 **/node_modules
 **/dist
 **/dist-embed
-packages/api/static
 .git
 *.log
 .DS_Store

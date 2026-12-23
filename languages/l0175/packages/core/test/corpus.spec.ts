@@ -19,7 +19,7 @@ async function compile(src: string): Promise<{ errors: any[]; data: any }> {
   );
 }
 
-const examplesDir = join(dirname(fileURLToPath(import.meta.url)), "..", "spec", "examples");
+const examplesDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "spec", "examples");
 const gcFiles = existsSync(examplesDir)
   ? readdirSync(examplesDir).filter((f) => f.endsWith(".gc"))
   : [];

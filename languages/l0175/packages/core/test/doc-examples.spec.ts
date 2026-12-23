@@ -20,7 +20,7 @@ async function compile(src: string): Promise<{ errors: any[]; data: any }> {
   );
 }
 
-const specDir = join(dirname(fileURLToPath(import.meta.url)), "..", "spec");
+const specDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "spec");
 
 // (file, index-within-file, code) for every fenced block that is a complete L0175 program.
 const examples: Array<[string, number, string]> = [];
