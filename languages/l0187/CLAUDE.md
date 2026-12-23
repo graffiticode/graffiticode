@@ -23,7 +23,9 @@ in phases (`docs/l0187-typescript-mirror-plan.md`, #647); so far phase 1: the vo
 spec's tables and `generated/lexicon.json`. It is **its own npm project**, not a workspace, so the
 release image's `npm ci` never installs it: `npm run mirror:install` installs it. The shared profile
 constants are `crates/core/tests/conformance/profile.json`, printed by the test-path example
-`cargo run --example profile` (not by `emit`); `tests/profile.rs` checks it is current.
+`cargo run --example profile` (not by `emit`). Only the differential test
+(`npm run test:differential`) checks it is current, by regenerating it: no `cargo test` does, so a
+stale mirror fixture can't fail the deploy's `cargo test --locked`.
 
 ## Layout
 

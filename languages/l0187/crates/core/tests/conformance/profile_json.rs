@@ -3,8 +3,9 @@
 //! The profile constants the TypeScript mirror shares, as JSON (docs/l0187-typescript-mirror-plan.md,
 //! "Independence rules": the profile's constants are shared declaratively). Built here, on the
 //! test path, so a mirror fixture can never fail a release: `examples/profile.rs` prints it, the
-//! mirror's `npm run rust:fixtures` writes it to `tests/conformance/profile.json`, and
-//! `tests/profile.rs` checks the committed file is current. `emit` and `generated/` are not
+//! mirror's `npm run rust:fixtures` writes it to `tests/conformance/profile.json`, and the
+//! differential test (`scripts/lang-differential.sh`) checks the committed file is current; no
+//! `cargo test` does, since the deploy runs `cargo test --locked`. `emit` and `generated/` are not
 //! involved.
 //!
 //! Constants and the preset tables only. The per-kind content-box rules (`profile::shape::
