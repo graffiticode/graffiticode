@@ -13,7 +13,7 @@
   "packageManager": "npm@10.9.2",
   "scripts": {
     "build": "npm run -w packages/view build && npm run -w packages/view build:embed",
-    "test": "npm run test:mirror && npm run -w packages/view test && npm run test:differential",
+    "test": "npm run test:mirror && npm run -w packages/view test && node --test tools/ensure-mirror.test.mjs && npm run test:differential",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
@@ -21,7 +21,7 @@
     "publish": "npm -w packages/view publish --access=public",
     "gcp:logs": "gcloud run services logs read l0186r --project graffiticode --region us-central1",
     "typecheck": "npm --prefix packages/core run typecheck && npm run -w packages/view typecheck",
-    "check-corpus": "npm --prefix packages/core run -s build && tsx packages/view/tools/check-corpus.ts",
+    "check-corpus": "node tools/ensure-mirror.mjs && npm --prefix packages/core run -s build && tsx packages/view/tools/check-corpus.ts",
     "rust:static": "node tools/assemble-static.mjs",
     "rust:build": "npm run rust:static && cargo build --release -p l0186r-server",
     "rust:dev": "AUTH_URL=\"http://127.0.0.1:4100\" PORT=50186 cargo run -p l0186r-server",

@@ -110,9 +110,10 @@ FigJam change, repeat that: create a scratch board, draw the fixture, compare, a
 boards with `packages/view/src/lib/lint.ts`, on the routes the preview draws. The console's
 `generate-embeddings-from-examples` runs it automatically on the rows it is about to write (found
 through this script's name, `console/scripts/lang-gate.ts`) and stores nothing when it fails;
-`--skip-gate` overrides. It compiles with the built code, so build both first
-(`npm --prefix packages/core run build && npm run build`) — a gate that cannot run blocks the
-embedding. Run it by hand on `create-items-from-prompts --output <file>` to
+`--skip-gate` overrides. It compiles with the mirror (`packages/core`, its own npm project), and
+provisions it itself: `tools/ensure-mirror.mjs` runs `npm ci` in `packages/core` when the install is
+missing or doesn't match its lockfile, then the script builds the mirror. A checkout prepared with
+`npm ci && npm run build` here is enough; a gate that cannot run blocks the embedding. Run it by hand on `create-items-from-prompts --output <file>` to
 check a batch early, or on the embeddings log (`console/training/l0186-embeddings.json`).
 Exit 1 = do not embed: a line through a node it does
 not join, a line that runs through its own end node or doubles back on itself at a waypoint, a
