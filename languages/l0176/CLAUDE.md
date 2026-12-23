@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-> **Two implementations live here.** `crates/` is L0176 in Rust, which production runs: service `l0176r`, behind `l0176.graffiticode.org`, switched on 2026-11-03/04 (interpreter plan A5). `packages/` is the TypeScript L0176. Its service `l0176` stays deployed at min 0 for plans that pin its revisions. Everything down to "The Rust implementation" describes the TypeScript side.
+> **Two implementations live here.** `crates/` is L0176 in Rust, which production runs: service `l0176r`, behind `l0176.graffiticode.org`, switched on 2026-11-03/04 (interpreter plan A5). `packages/` is the TypeScript L0176, kept as a test mirror. Its service `l0176` was retired on 2026-12-22 (A7, IAM review Step 36), after its pinned revisions were retired. Everything down to "The Rust implementation" describes the TypeScript side.
 
 ## Commands
 
@@ -35,7 +35,7 @@ the spec table.
 - **Publish**: `npm run publish` (publishes `@graffiticode/l0176` and `@graffiticode/l0176-view` with public access)
 
 ### Deployment
-- **Release**: from the graffiticode repository root, `npm run deploy -- l0176` (deploy CLI; config in root `deploy.json`, image from `configs/Dockerfile.l0176.yaml`, runtime `l0176-run`, port `50176`). It tests, builds, deploys a no-traffic candidate, checks `/` and `/lexicon.json`, then promotes. Env and pinned secret versions live in that `deploy.json` entry.
+- **Release**: from the graffiticode repository root, `npm run deploy -- l0176r` (the Rust server; see "The Rust implementation"). The TypeScript service `l0176` (`configs/Dockerfile.l0176.yaml`, runtime `l0176-run`) is retired; the rest of this bullet describes how it was released. It tests, builds, deploys a no-traffic candidate, checks `/` and `/lexicon.json`, then promotes. Env and pinned secret versions live in that `deploy.json` entry.
 - **View logs**: `npm run gcp:logs`
 
 ## Architecture
@@ -338,7 +338,7 @@ live example.
 
 ## The Rust implementation (`crates/`)
 
-This directory holds **two implementations of L0176**. `packages/core` and `packages/api` are the TypeScript compiler and server (Cloud Run service `l0176`, pinnable), which production ran until 2026-11-03. `crates/` is the same language in Rust, released to its own pinnable service `l0176r`, which production runs since A5. `packages/view` and the spec are shared by both.
+This directory holds **two implementations of L0176**. `packages/core` and `packages/api` are the TypeScript compiler and server (Cloud Run service `l0176`, pinnable, retired 2026-12-22), which production ran until 2026-11-03. `crates/` is the same language in Rust, released to its own pinnable service `l0176r`, which production runs since A5. `packages/view` and the spec are shared by both.
 
 - `crates/core` (`graffiticode-l0176`) — the language:
   - `src/lib.rs` — `L0176` implements `Dialect` from `graffiticode-l0000`: the block words (`items`, `item`, `questions`, `init`, `save-to-itembank`), the question types and attribute words, and the `PROG` override that signs the program's activity.

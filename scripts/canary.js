@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The W0 canary (scripts/lib/canary.js): end-to-end protected execution as the
 // dedicated canary account through its sandbox connection. Run it after a
-// release of policy, broker, api or l0176, typically while protected execution
+// release of policy, broker, api or l0176r, typically while protected execution
 // is paused with the canary configured (docs/protected-execution.md).
 //
 //   node scripts/canary.js --uid <canary uid> --connection <canary connection id>
@@ -9,7 +9,7 @@
 // Needs, with the operator's gcloud credentials:
 //   - Secret Manager `canary-api-key` (project graffiticode): the canary
 //     account's API key. Never VERIFY_UID's.
-//   - permission to mint ID tokens for the gateway (api) and compiler (l0176)
+//   - permission to mint ID tokens for the gateway (api) and compiler (l0176r)
 //     runtime accounts (roles/iam.serviceAccountOpenIdTokenCreator on each),
 //     for the direct token- and receipt-replay checks. Grant it for the
 //     release window only if preferred. Minted through the IAM Credentials
@@ -167,7 +167,7 @@ if (uid === VERIFY_UID) {
 }
 
 const deploy = await loadDeployServices();
-const authUrl = deploy.l0176.env.AUTH_URL;
+const authUrl = deploy.l0176r.env.AUTH_URL;
 // `parse` reads L0176's lexicon from the api URL, once it's known.
 // A private api's invoker token (--api-invoker), for the lexicon fetch; the
 // canary's own api requests add it in runCanary.
@@ -209,14 +209,18 @@ const apiEnv = apiRevision
   : deploy.api?.env;
 const domains = domainServices(JSON.parse(await gcloud(["beta", "run", "domain-mappings", "list", `--region=${region}`, "--format=json"])));
 const route = lang => languageRoute(lang, apiEnv, domains);
-// L0176's compiler is wherever that api routes it: l0176, or l0176r once it is
-// switched (interpreter plan A5). Its runtime account mints the compiler's
-// tokens, and its URL serves /preflight.
+// L0176's compiler is wherever that api routes it: l0176r since the A5 switch
+// (the TypeScript l0176 was retired, A7). Its runtime account mints the
+// compiler's tokens, and its URL serves /preflight.
 const l0176Service = route("0176").service;
+if (!deploy[l0176Service]) {
+  console.error(`the api routes L0176 to ${l0176Service}, which deploy.json does not configure`);
+  process.exit(2);
+}
 const config = {
   apiUrl,
-  policyUrl: deploy.l0176.env.POLICY_URL,
-  brokerUrl: deploy.l0176.env.BROKER_URL,
+  policyUrl: deploy.l0176r.env.POLICY_URL,
+  brokerUrl: deploy.l0176r.env.BROKER_URL,
   gatewayAccount: deploy.api.runtimeServiceAccount,
   compilerAccount: deploy[l0176Service].runtimeServiceAccount,
   consoleAccount: flag("--console-account") ?? "console-run@graffiticode-app.iam.gserviceaccount.com",

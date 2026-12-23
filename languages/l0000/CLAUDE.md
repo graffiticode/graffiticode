@@ -116,7 +116,9 @@ Arithmetic uses `decimal.js`. A number value is a JS number when that number is 
 
 ## Deployment
 
-The server ships as a single Docker image deployed to Cloud Run as service `l0000` in project `graffiticode`, running as `l0000-run` (no roles). The image: `npm ci` from the lockfile → `npm run build` (the full core→static→api→view→embed→assemble chain) → `npm prune --omit=dev` (runtime only runs compiled JS, so devDeps are dropped) → `npm start`. Cloud Run injects `PORT`; the server reads it (default `50000`). `AUTH_URL=https://auth.graffiticode.org`. The service is public, matching the app's own "static assets and `/compile` are public" posture.
+> **Retired 2026-12-22 (A7, IAM review Step 36).** The TypeScript service `l0000` described in this section is deleted; production runs `l0000r` ("The Rust implementation" below), released with `npm run deploy -- l0000r`. `configs/Dockerfile.l0000.yaml` and `packages/api` remain until the mirror release-isolation plan (#655) removes them.
+
+The server shipped as a single Docker image deployed to Cloud Run as service `l0000` in project `graffiticode`, running as `l0000-run` (no roles). The image: `npm ci` from the lockfile → `npm run build` (the full core→static→api→view→embed→assemble chain) → `npm prune --omit=dev` (runtime only runs compiled JS, so devDeps are dropped) → `npm start`. Cloud Run injects `PORT`; the server reads it (default `50000`). `AUTH_URL=https://auth.graffiticode.org`. The service is public, matching the app's own "static assets and `/compile` are public" posture.
 
 Release it with the monorepo's deploy CLI, from the repository root: `npm run deploy -- l0000` (config in root `deploy.json`, image from `configs/Dockerfile.l0000.yaml`). It tests, builds, deploys a no-traffic candidate, checks `/` and `/lexicon.json`, then promotes. `npm run gcp:logs` tails the Cloud Run logs. The local `Dockerfile` builds the same image from this directory.
 
@@ -129,7 +131,7 @@ Release it with the monorepo's deploy CLI, from the repository root: `npm run de
 
 ## The Rust implementation (`crates/`)
 
-This directory holds **two implementations of L0000**. `packages/core` and `packages/api` are the TypeScript compiler and server (Cloud Run service `l0000`, pinnable, still deployed for plans pinned to its revisions), and `@graffiticode/l0000` on npm is what TypeScript child languages extend; production L0000 runs on `l0000r` since 2026-10-29. `crates/` is the same language in Rust, released to its own service `l0000r` so it can be vetted and soaked before it replaces the TypeScript. `packages/view` (the React `/form` view) and the spec are shared by both. The intended end state is this one directory with the Rust server and the TypeScript view; until then, a language change goes into the TypeScript first, then `npm run rust:fixtures`, then the Rust until `cargo test` passes.
+This directory holds **two implementations of L0000**. `packages/core` and `packages/api` are the TypeScript compiler and server (Cloud Run service `l0000`, retired 2026-12-22 after its pinned revisions were retired), and `@graffiticode/l0000` on npm is what TypeScript child languages extend; production L0000 runs on `l0000r` since 2026-10-29. `crates/` is the same language in Rust, released to its own service `l0000r` so it can be vetted and soaked before it replaces the TypeScript. `packages/view` (the React `/form` view) and the spec are shared by both. The intended end state is this one directory with the Rust server and the TypeScript view; until then, a language change goes into the TypeScript first, then `npm run rust:fixtures`, then the Rust until `cargo test` passes.
 
 - `crates/core` (`graffiticode-l0000`) — the language: AST, values, evaluator, lexicon, and the `Dialect` trait that Rust child languages implement.
 - `crates/server` (`l0000r-server`, binary `l0000r`) — axum language server. `/compile`, `/interpret`, `/preflight`, `/form`, and the public static assets.

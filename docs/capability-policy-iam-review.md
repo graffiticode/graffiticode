@@ -3310,6 +3310,23 @@ Each step needs its own approval, after Steps 32a and 33. Before step 1 (state r
 
 **Unchanged:** the legacy command `c:f54ea9f1…` stays held; Broker's `objectUser` on the new bucket; public read of the new bucket; the old bucket's objects (deleting them is out of scope).
 
+### Step 36: the last TypeScript services, `l0000` and `l0176`, are retired (interpreter plan A7) [LIVE]
+
+The owner had the two pinnable TypeScript services retired *(2026-12-22)*. Step 19 had kept them for the admitted plans that pinned their revisions. Production serves both languages from `l0000r` and `l0176r`, behind their domains. Evidence is in `.gc-deploy/evidence/ts-retirement-2026-12-22/`: the retire logs and each service's configuration before deletion.
+
+- **Pinned revisions.** Four TypeScript revisions were still `approved`: `l0000-rmvpfi6qb-d4d645`, and `l0176-rmvpfpy2g-38df14`, `-rmvu5zsuh-8b885d` and `-rmvv31tuj-fa4690`. 190 admitted plans named them, the newest from 2026-11-04.
+  - The recovery report flagged 45 plans. All 45 belong to the canary account (sandbox Learnosity connection). None had an uncertain or unfinished write: all of their broker receipts have a final outcome. Each was flagged only because its invocation's artifact was never stored.
+  - The owner accepted that loss. Each revision was retired with `node scripts/revisions.js retire … --confirm-unrecoverable`, which fenced 40 admissions recorded as in flight (17, 4, 19 and 0). The two serving revisions were retired after their services were deleted, with `--service-deleted` (#657).
+  - Every TypeScript revision of both languages is now `retired`. The Rust revisions are untouched.
+- **Before deleting.**
+  - The api's `BASE_URL_L0000` and `BASE_URL_L0176`, both domains and both domain mappings named the Rust services.
+  - No tester override named either TypeScript service.
+  - `l0176` had no request in 30 days. `l0000` had 1,180 direct `POST /compile` requests to its `run.app` host, on 2026-11-29 and 2026-12-04, from one residential /64 network, and none after. The owner identified them as our own operator runs.
+- **After.** Three conformance cases of each language, compiled through `api.graffiticode.org` as the verify account, came back without errors and equal to their committed fixtures. Both domains serve `/`, `/lexicon.json` and `/form` with 200.
+- **Images.** Each service's last serving image (`services/l0000@sha256:c5bc9ed7…` and `services/l0176@sha256:7431b094…`) is retained in Artifact Registry. Nothing new is pushed to those repositories, so the cleanup policy won't prune them.
+- **Config.** The `deploy.json` and `production/network.json` entries are removed. `step1-checklist.md` and the AT-11 step 7 configs are regenerated, leaving out the retired services' accounts as Step 19 did. `scripts/at10-provider.js` and `scripts/c7-inventory.js` now use the Rust services.
+- **Kept, deliberately.** The `l0000-run` and `l0176-run` accounts remain, as in Step 19. `l0000r` and `l0176r` keep their `r`: they are pinnable, and plans pin their revisions. The TypeScript source (`packages/core`, `packages/api`) stays until the mirror release-isolation plan (#655).
+
 ## 4. Verification (read-only)
 
 | After step | Check | Expected |

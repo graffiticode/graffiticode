@@ -47,7 +47,8 @@ const out = flag("--out") ?? path.join(ROOT, ".gc-deploy", "inventory", `c7-inve
 const run = promisify(execFile);
 const revisions = async ({ signal }) => {
   const out = [];
-  for (const service of ["l0000", "l0000r"]) {
+  // The TypeScript l0000 was retired (A7, 2026-12-22); its revisions went with it.
+  for (const service of ["l0000r"]) {
     const { stdout } = await run("gcloud", ["run", "revisions", "list", `--service=${service}`, `--region=${region}`, `--project=${project}`, "--format=value(metadata.name)"], { encoding: "utf8", signal, timeout: 120_000 });
     out.push(...stdout.split("\n").map(s => s.trim()).filter(Boolean).map(name => ({ service, name })));
   }
