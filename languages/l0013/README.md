@@ -16,43 +16,29 @@ L0013 adds the following on top of the L0000 base lexicon:
 | `theme`  | 2 | `theme DARK hello "world"..` | Wraps a UI expression in a theme (`DARK` or `LIGHT`) with a toggle |
 | `id`     | 2 | `id "tag" expr..` | Tags an expression with a stable identifier |
 
-See [`packages/core/spec/`](packages/core/spec/) for the full language specification, examples, and authoring guide.
+See [`spec/`](spec/) for the full language specification, examples, and authoring guide.
 
 ## Structure
 
-This is an npm workspaces monorepo with three packages:
-
-- **`packages/core`** — `@graffiticode/l0013`: the language itself (lexicon, checker, transformer). Pure TypeScript, depends on `@graffiticode/l0000`.
-- **`packages/api`** — `@graffiticode/api-l0013`: the L0013 language server. Express app exposing `/compile`, `/form`, and static assets. Runs on port `50013`.
-- **`packages/view`** — `@graffiticode/l0013-view`: the React view component (Form) used to render compiled output. Built with Vite + Tailwind, layered on top of `@graffiticode/l0000-view`.
-
-The top-level build composes all three: `core` and `view` are built and bundled into `packages/api/static/`, which the API serves.
+- **`crates/`** — L0013 in Rust: the dialect, the headless-Chrome capture pipeline and the language server (`l0013r`), which production runs.
+- **`packages/view`** — `@graffiticode/l0013-view`, the one npm workspace: the React view component (Form) used to render compiled output. Built with Vite + Tailwind, layered on top of `@graffiticode/l0000-view`.
+- **`packages/core`** — `@graffiticode/l0013`: the TypeScript compiler, kept as a test mirror of the Rust. It is its own npm project, not a workspace, so the release image never installs it.
+- **`spec/`** — the language specification. `tools/build-static.mjs` turns it into the public spec assets the Rust server serves.
 
 ## Getting started
 
 ```bash
-# Install dependencies
-npm install
-
-# Build everything (core → api → view → static bundle)
-npm run build
-
-# Start the dev server (API on :50013, Firestore emulator on :8080)
-npm run dev
+npm ci                   # root: view and tooling
+npm run mirror:install   # packages/core, its own npm project
+npm run build            # the view library and its embed bundle
+npm test                 # the mirror's suite, then the differential test
 ```
 
 Other useful scripts:
 
 - `npm run lint` — lint the whole monorepo
 - `npm run pack` — build and pack the view package for distribution
-- deploy: `npm run deploy -- l0013` from the graffiticode repository root
-
-## Environment
-
-- `PORT` — API port (default `50013`)
-- `AUTH_URL` — auth service URL (default `https://auth.graffiticode.org`; dev uses `http://127.0.0.1:4100`)
-- `FIRESTORE_EMULATOR_HOST` — local Firestore emulator (dev: `127.0.0.1:8080`)
-- `NODE_ENV` — `development` or `production`
+- deploy: `npm run deploy -- l0013r` from the graffiticode repository root
 
 ## License
 
@@ -64,7 +50,7 @@ Code is licensed under MIT. Documentation and specifications are licensed under 
 
 `crates/` holds L0013 in Rust: the dialect (`crates/core`), the headless-Chrome capture pipeline
 (`crates/capture`) and a language server (`crates/server`, binary `l0013r`) on the kernel in
-`languages/l0000/crates`. The TypeScript in `packages/` remains production.
+`languages/l0000/crates`. It is production.
 
 ```bash
 cargo test            # the Chrome tests skip where no Chrome is installed

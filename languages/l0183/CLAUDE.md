@@ -14,28 +14,33 @@ It is also the base of a **Learnosity custom question type**, embedded from L017
 `custom [lang "0183" …]`, exactly as L0179 is. That fixes the compiled output's shape; see
 "The output contract".
 
-> **Two implementations live here.** `crates/` is L0183 in Rust, which production runs (`l0183r`, since 2026-10-30); `packages/` is the TypeScript L0183, still deployed as `l0183` (min 0) as the switch's rollback target, and still the source of the static assets and the conformance fixtures. Everything down to "The Rust implementation" describes the TypeScript side.
+> **Rust is production.** `crates/` is L0183 in Rust, which serves production (Cloud Run service `l0183r`). `packages/core` is the TypeScript compiler, kept as a test mirror of the Rust (`docs/typescript-reference-compilers.md`); it is its own npm project, which the release image never installs. `packages/view` (the Form and `./scoring`) and `packages/integrations/learnosity` are the npm workspaces.
 
 ## Commands
 
 ```bash
-npm run build      # core → build-static → api → view → view:embed → learnosity → assemble
-npm run dev        # API on :50183 (expects Firestore emulator :8080, local auth :4100)
-npm test           # core + api + view suites
-npm run lint       # ESLint over the monorepo
+npm ci                   # root: view, Learnosity integration and tooling
+npm run mirror:install   # packages/core, its own npm project (not a workspace)
+npm run build            # view → view:embed → learnosity
+npm test                 # test:mirror (core), view, test:differential
+npm run lint             # ESLint over the directory
 npm run -w packages/view dev   # the renderer on Vite alone; /dev.html is the fixture page
+npm run rust:build && npm run rust:dev   # the Rust server on :50183 (local auth :4100)
 ```
 
-Node 22, npm workspaces. `npm run assemble` wipes and repopulates `packages/api/static/` from
-`core/dist/static`, `view/dist-embed` and `integrations/learnosity/dist`.
+Node 22, npm workspaces. `npm run rust:static` (`tools/assemble-static.mjs`) wipes and
+repopulates `./static` from `tools/build-static.mjs` (the spec assets, from `spec/` alone),
+`view/dist-embed` and `integrations/learnosity/dist`.
 
-Tests are Vitest, per workspace. **The core suite must run with `packages/core` as the cwd**
-(`npm run -w packages/core test -- src/errors.test.ts`): `docs.test.ts` reads `spec/*` relatively.
-Core tests compile through `src/harness.ts` (`compile(src, data)`, `errorOf(src)`), which runs
-the real parser against the real lexicon. **`packages/api`'s suite reads the assembled
-`static/`**, so build first.
+`test:differential` regenerates the conformance fixtures from the TypeScript mirror, fails if they
+differ, and runs `crates/core`'s tests against them; it also needs `npm ci` in `../l0000`.
 
-Deploying: release with `npm run deploy -- l0183` from the graffiticode repository root (deploy CLI; entry in root `deploy.json`, image from `configs/Dockerfile.l0183.yaml`, runtime `l0183-run`). It updates env additively and carries the live
+Tests are Vitest, per package. **The mirror's suite must run with `packages/core` as the cwd**
+(`npm --prefix packages/core test -- src/errors.test.ts`): `docs.test.ts` reads `../../spec/*`
+(the language root's `spec/`) relatively. Core tests compile through `src/harness.ts`
+(`compile(src, data)`, `errorOf(src)`), which runs the real parser against the real lexicon.
+
+Deploying: release with `npm run deploy -- l0183r` from the graffiticode repository root (deploy CLI; entry in root `deploy.json`, image from `configs/Dockerfile.l0183r.yaml`, runtime `l0183r-run`; see "Deploying the Rust server"). It updates env additively and carries the live
 `--max-instances` forward (see L0182's "Deploying"). The `/form` cache headers
 and the Cloudflare zone rule are documented in L0182's CLAUDE.md, and apply here unchanged.
 
@@ -252,7 +257,7 @@ dev build ships and runs). `question.ts` passes a `suggestedAnswerLabel` that sh
 alone, because cqt's default `key: expected` would show blank ids like `n3`.
 
 Check the scorer in bare Node by stubbing `LearnosityAmd.define`, evaluating
-`packages/api/static/scorer.js`, and calling `new Scorer({data}, response).score()`.
+`static/scorer.js` (after `npm run rust:static`), and calling `new Scorer({data}, response).score()`.
 
 ## Spec is tested
 
@@ -264,8 +269,8 @@ every `scope.json` `out_of_scope` sentence carries a keyword the MCP router keep
 (`ONLY when | do NOT | does NOT | not built yet | never`).
 
 `usage-guide.md`'s `## Overview` is injected into `language-info.json` as `authoring_guide`;
-the build fails without it. `build-static.js` also serves `examples.md`, which the console's
-corpus scripts read.
+the build fails without it. `tools/build-static.mjs` also publishes `examples.md`, which the
+console's corpus scripts read.
 
 ## Relationship to L0169
 
@@ -299,7 +304,7 @@ Defects in L0169 deliberately not reproduced — don't reintroduce them by copyi
 
 ## The Rust implementation (`crates/`)
 
-This directory holds **two implementations of L0183**. `packages/core` and `packages/api` are the TypeScript compiler and server (Cloud Run service `l0183`, min 0, kept as the switch's rollback target). `crates/` is the same language in Rust, released to its own service `l0183r`, which production runs: the api routes L0183 there (`BASE_URL_L0183`, interpreter plan A1, 2026-10-30; evidence in `docs/evidence/track-a-batch-l0174-l0175-l0183/`). `packages/view` (the Form and `./scoring`), `packages/integrations/learnosity` (`question.js`, `scorer.js`, `question.css`) and the spec are shared by both: the Rust server serves the bundles they build.
+This directory holds **two implementations of L0183**. `crates/` is the language in Rust, which production runs (`l0183r`): the api routes L0183 there (`BASE_URL_L0183`, interpreter plan A1, 2026-10-30; evidence in `docs/evidence/track-a-batch-l0174-l0175-l0183/`). `packages/core` is the TypeScript compiler, kept as its test mirror; the TypeScript server that ran it is retired and deleted. `packages/view` (the Form and `./scoring`), `packages/integrations/learnosity` (`question.js`, `scorer.js`, `question.css`) and `spec/` are what the Rust server serves.
 
 - `crates/core` (`graffiticode-l0183`) — `L0183` implements `Dialect` from `graffiticode-l0000` and claims `PROG`.
   - `src/attributes.rs` — the vocabulary tables, read from `src/attributes.json`, which is **generated from `src/attributes.ts`** by `npm run rust:fixtures` (`chainFields`, `memberFields`, `assessFields`, `validAttributes`, `validSettings`); `attributes.ts` stays the single source of truth. `check_value`, `merge_attributes`, `assert_known_attributes`/`assert_known_settings` and the "belongs in" hints, word for word.
@@ -307,9 +312,10 @@ This directory holds **two implementations of L0183**. `packages/core` and `pack
   - `src/web.rs` — `build_web`: ids, edge references, blanks, trays, pools, the learner's answers from upstream data, and every web-level error.
   - `src/js.rs`, `src/text.rs` — the JavaScript readings of values (as in `languages/l0178`).
 - `crates/server` (`l0183r-server`, binary `l0183r`) — `l0000r_server::serve(L0183, lexicon())`.
-- `tools/assemble-static.mjs` — builds what `npm run build` assembles into `packages/api/static` (core's static assets, the `/form` embed, and the Learnosity bundles) into `./static` for the Rust server. The two directories are identical.
+- `tools/assemble-static.mjs` — writes the spec assets (`tools/build-static.mjs`, from `spec/` alone), the `/form` embed and the Learnosity bundles into `./static` for the Rust server. There is no `lexicon.json` in it: the server serves `/lexicon.json` from the lexicon in its binary.
+- `crates/core/examples/lexicon.rs` — test path only: prints the lexicon the server serves at `/lexicon.json` (`cargo run -q --example lexicon`).
 
-Not ported, deliberately: the view, the Learnosity integration and its scorer (browser and Learnosity-side JavaScript, served as static files), `build-static.js` and the spec, and the TypeScript tests. Nothing on the compile path calls a JavaScript library, so no Node worker is needed.
+Not ported, deliberately: the view, the Learnosity integration and its scorer (browser and Learnosity-side JavaScript, served as static files), `tools/build-static.mjs` and the spec, and the TypeScript tests. Nothing on the compile path calls a JavaScript library, so no Node worker is needed.
 
 **The Rust side depends on `languages/l0000` by relative path.** Read "The Rust implementation" in `languages/l0000/CLAUDE.md`.
 
@@ -343,6 +349,6 @@ Not reproduced, and not in the corpus: a number literal no double holds exactly 
 
 ### Deploying the Rust server
 
-`deploy.json` has an `l0183r` entry (own service, `l0183r-run@graffiticode.iam.gserviceaccount.com`, image from `configs/Dockerfile.l0183r.yaml`, snapshot this directory and `languages/l0000`, build step `cargo test --locked`, env `AUTH_URL` only). Its static stage also installs the `packages/integrations/learnosity` workspace, because L0176's `custom [lang "0183" …]` loads `question.js`/`scorer.js`/`question.css` from this language's host. Compiling makes no network call and needs no secret. Run the deploy with `CLOUDSDK_PYTHON` pointing at Python 3.10 or later (see `languages/l0000/CLAUDE.md`). The account needs no roles.
+`deploy.json` has an `l0183r` entry (own service, `l0183r-run@graffiticode.iam.gserviceaccount.com`, image from `configs/Dockerfile.l0183r.yaml`, snapshot this directory and `languages/l0000`, build step `cargo test --locked`, env `AUTH_URL` only). Its static stage installs the `packages/view` and `packages/integrations/learnosity` workspaces (never the mirror), because L0176's `custom [lang "0183" …]` loads `question.js`/`scorer.js`/`question.css` from this language's host. Compiling makes no network call and needs no secret. Run the deploy with `CLOUDSDK_PYTHON` pointing at Python 3.10 or later (see `languages/l0000/CLAUDE.md`). The account needs no roles.
 
 Rust conventions: `cargo fmt` (`rustfmt.toml`, 120 columns) and `cargo clippy --all-targets -- -D warnings` clean; `static/` and `target/` are gitignored build outputs; `src/attributes.json`, `src/lexicon-additions.json` and `tests/conformance/cases.json` are generated, not edited.

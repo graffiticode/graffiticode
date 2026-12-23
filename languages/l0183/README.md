@@ -30,30 +30,31 @@ concept-web [
   `custom [lang "0183" …]`, served from this repo's `question.js` / `scorer.js`.
 - Drag with mouse or touch, or select-then-place from the keyboard.
 
-See [`packages/core/spec/spec.md`](packages/core/spec/spec.md) for the language and
+See [`spec/spec.md`](spec/spec.md) for the language and
 [`CLAUDE.md`](CLAUDE.md) for how the repo fits together.
 
 ## Packages
 
 | Package | Published as | What it is |
 | :------ | :----------- | :--------- |
-| `packages/core` | `@graffiticode/l0183` | The compiler and the spec |
 | `packages/view` | `@graffiticode/l0183-view` | The Form, and DOM-free scoring on `./scoring` |
-| `packages/api` | private | The language server: `/compile`, `/form`, static assets |
 | `packages/integrations/learnosity` | private | The Learnosity custom question type |
+| `packages/core` | not published from here | The TypeScript compiler, a test mirror of the Rust; its own npm project, not a workspace |
+
+The spec is in `spec/` at this directory's root.
 
 ```bash
-npm install
-npm run build
-npm test
-npm run dev    # the language server on :50183
+npm ci
+npm run mirror:install   # packages/core
+npm run build            # the view and the Learnosity bundles
+npm test                 # the mirror, the view, the differential test
 ```
 
 ## Rust implementation
 
 `crates/` holds L0183 in Rust: a `Dialect` on the kernel in `languages/l0000/crates`, with a
-language server (`crates/server`, binary `l0183r`). The TypeScript in `packages/` remains
-production; `attributes.ts` remains the single source of truth for the vocabulary, and the view
+language server (`crates/server`, binary `l0183r`), which production runs. `attributes.ts` in the
+TypeScript mirror remains the single source of truth for the vocabulary, and the view
 and Learnosity bundles are served unchanged.
 
 ```bash

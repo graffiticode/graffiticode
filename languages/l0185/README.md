@@ -13,20 +13,21 @@ fetch "https://l0185.graffiticode.org/data/sales.csv"
 {}..
 ```
 
-| Package | Published as | What |
+| Directory | Published as | What |
 | --- | --- | --- |
-| `packages/core` | `@graffiticode/l0185` | Lexicon, compiler, spec, sample data |
-| `packages/api` | private | The language server: `/compile`, `/form`, the guarded fetcher, public assets |
+| `crates/` | — | L0185 in Rust: the compiler, the guarded fetcher and the language server production runs |
 | `packages/view` | `@graffiticode/l0185-view` | The Form (a record table or a JSON tree), for the shared View |
+| `packages/core` | not published from here | The TypeScript compiler, a test mirror of the Rust; its own npm project, not a workspace |
+| `spec/`, `data/` | — | The spec, and the sample data served at `/data/<file>` |
 
-See `CLAUDE.md` for how it is built, and `packages/core/spec/` for the language.
+See `CLAUDE.md` for how it is built, and `spec/` for the language.
 
 ## Rust implementation
 
 `crates/` holds L0185 in Rust: a `Dialect` on the kernel in `languages/l0000/crates`, with a
 language server (`crates/server`, binary `l0185r`) that fetches through the same guarded HTTPS
-fetcher. The TypeScript in `packages/` remains production; `attributes.ts` remains the single
-source of truth for the vocabulary.
+fetcher. It is production. `attributes.ts` in the TypeScript mirror remains the single source of
+truth for the vocabulary.
 
 ```bash
 cargo test            # needs no Node and no network

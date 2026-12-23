@@ -147,7 +147,7 @@ schedule cell has its own `$`, so the screenshot doesn't show propagation either
   full of `#NAME!` compiles with `errors: []`. The console's repair loop only sees compile errors,
   so it had nothing to fix. `check-corpus.mjs` and `check-published.mjs` have the same hole: they
   compile, and they never evaluate.
-- **The instructions only name what exists.** `packages/core/spec/instructions.md` says
+- **The instructions only name what exists.** `spec/instructions.md` says
   "Available in formulas: `SUM`, `AVERAGE`, `ROUND`, `POWER`, `IF`, and arithmetic." It says nothing
   about `$`, string literals, bare comparisons or `^`, and those are the syntax a model reaches for by
   default.

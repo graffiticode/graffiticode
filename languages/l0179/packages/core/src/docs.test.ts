@@ -13,7 +13,7 @@ import { parser } from "@graffiticode/parser";
 import { compiler, lexicon } from "./index.js";
 
 // examples.md holds PROMPTS, not programs — it is checked by the numbering guards below.
-const SPEC_FILES = ["spec/spec.md", "spec/instructions.md"];
+const SPEC_FILES = ["../../spec/spec.md", "../../spec/instructions.md"];
 
 function blocks(path: string): string[] {
   const out: string[] = [];
@@ -68,7 +68,7 @@ test("every program fragment in spec/ compiles, not merely parses", async () => 
 test("the starter template compiles", async () => {
   // spec/template.gc is what a new task opens with, and build-static copies it verbatim into the
   // served bundle. A syntax change silently invalidates it.
-  await expect(compileSrc(readFileSync("spec/template.gc", "utf-8"))).resolves.toBeTruthy();
+  await expect(compileSrc(readFileSync("../../spec/template.gc", "utf-8"))).resolves.toBeTruthy();
 });
 
 /**
@@ -85,14 +85,14 @@ test("no retired keyword is still documented", () => {
       .map((m) => m[0].replace(/"[^"]*"/g, '""'))
       .join("\n");
   const offences: string[] = [];
-  for (const f of readdirSync("spec")) {
+  for (const f of readdirSync("../../spec")) {
     if (!/\.(md|json|gc)$/.test(f)) continue;
-    const text = readFileSync(`spec/${f}`, "utf-8");
+    const text = readFileSync(`../../spec/${f}`, "utf-8");
     const haystack = f.endsWith(".gc") ? text.replace(/"[^"]*"/g, '""') : code(text);
     for (const word of RETIRED) {
       const re = new RegExp(`(?<![\\w/-])${word}(?![\\w/-])`, "g");
       const n = (haystack.match(re) || []).length;
-      if (n > 0) offences.push(`spec/${f}: ${word} (${n})`);
+      if (n > 0) offences.push(`../../spec/${f}: ${word} (${n})`);
     }
   }
   expect(offences, `retired keywords still documented:\n${offences.join("\n")}`).toEqual([]);
@@ -105,7 +105,7 @@ test("every attribute in the table is reachable from the lexicon", async () => {
   const words = new Set(Object.keys(attributeFields).map((n) => n.toLowerCase().replace(/_/g, "-")));
   // Only the leading cell of a table row — `fx` in the prose "hides the `fx` input" is English,
   // not a word this language defines, and scanning every backtick makes the check unrunnable.
-  const documented = [...readFileSync("spec/spec.md", "utf-8").matchAll(/^\| `([a-z][a-z-]+)`/gm)]
+  const documented = [...readFileSync("../../spec/spec.md", "utf-8").matchAll(/^\| `([a-z][a-z-]+)`/gm)]
     .flatMap((m) => m[1].split(/`,\s*`/));
   const structural = new Set([
     "sheets", "sheet", "cells", "cell", "columns", "column", "rows", "row", "params", "assess",
@@ -120,7 +120,7 @@ test("every attribute in the table is reachable from the lexicon", async () => {
 // header still claiming 100 prompts when there were 170. None of that breaks a build. L0166,
 // where this list came from, has no such guard — so these ran against it for the first time here.
 describe("the RAG example corpus is coherently numbered", () => {
-  const text = () => readFileSync("spec/examples.md", "utf-8");
+  const text = () => readFileSync("../../spec/examples.md", "utf-8");
 
   const parse = () => {
     const examples: { n: number; category: number | null }[] = [];
