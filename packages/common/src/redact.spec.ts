@@ -200,3 +200,40 @@ describe("createHttpApp and errorHandler", () => {
     expect(leaks(logged[0])).toBe(false);
   });
 });
+
+describe("redactText: JWTs in linear time", () => {
+  // The previous pattern, which took time quadratic in a run of `eyJ`s.
+  const OLD_JWT_RE = /eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g;
+  const oldRedact = (text: string) => text.replace(OLD_JWT_RE, REDACTED);
+  // Inputs with no credential parameters or Bearer, so only the JWT step applies.
+  const pieces = ["eyJ", "eyJhbGci", "a", "abcde", "abcdefgh", ".", ".", "..", "_", "-", " ", "/", "x9", "eyJ.", "%2E"];
+
+  it("redacts exactly what the previous pattern did, on 20,000 random inputs", () => {
+    let seed = 12345;
+    const rand = (n: number) => { seed = (seed * 1103515245 + 12345) % 2 ** 31; return seed % n; };
+    for (let k = 0; k < 20000; k++) {
+      let text = "";
+      const len = 1 + rand(14);
+      for (let j = 0; j < len; j++) text += pieces[rand(pieces.length)];
+      expect(redactText(text)).toBe(oldRedact(text));
+    }
+  });
+
+  it("keeps the known cases", () => {
+    const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl";
+    expect(redactText(`x ${jwt} y`)).toBe(`x ${REDACTED} y`);
+    expect(redactText(`a.b.${jwt}.tail`)).toBe(`a.b.${REDACTED}.tail`);
+    expect(redactText(`pre${jwt}`)).toBe(`pre${REDACTED}`);
+    expect(redactText(`${jwt}.${jwt}`)).toBe(`${REDACTED}.${REDACTED}`);
+    expect(redactText("eyJabcd.abcdefgh.x")).toBe("eyJabcd.abcdefgh.x"); // header too short
+    expect(redactText("eyJabcdefgh.abcd.x")).toBe("eyJabcdefgh.abcd.x"); // payload too short
+    expect(redactText("eyJabcdefgh.abcdefgh")).toBe("eyJabcdefgh.abcdefgh"); // no signature dot
+  });
+
+  it("redacts 200 KB of repeated `eyJ` in well under the time the pattern took for 15 KB", () => {
+    const text = "eyJ".repeat(200_000 / 3);
+    const t = performance.now();
+    expect(redactText(text)).toBe(text);
+    expect(performance.now() - t).toBeLessThan(50);
+  });
+});

@@ -38,8 +38,32 @@ const PARAM_RE = new RegExp(
   `((?:^|[?&#;]|%3F|%26|%23|%253F|%2526|%2523)(?:${names})(?:=|%3D|%253D))([^&#;\\s"'<>]*?)(?=$|[&#;\\s"'<>]|%26|%23|%2526|%2523)`,
   "gi",
 );
-// A JWT (header.payload.signature, base64url, the header starting `{"`).
-const JWT_RE = /eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g;
+// A JWT (header.payload.signature, base64url, the header starting `{"`):
+// what `eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*` matches,
+// found in linear time. As a regular expression it tries every `eyJ` as a
+// start and runs each to the end of its segment, so a string of `eyJ`s costs
+// time quadratic in its length (about 60 ms for 15 KB). Instead each maximal
+// run of base64url characters and dots is read once, as its `.`-separated
+// segments: a match starts at the first `eyJ` of a segment with at least 5
+// characters after it, takes the next segment (at least 5) and the one after
+// that (any length), and the search goes on after them.
+const RUN_RE = /[A-Za-z0-9_.-]+/g;
+const redactJwts = (run: string): string => {
+  if (!run.includes("eyJ")) return run;
+  const segments = run.split(".");
+  const parts: string[] = [];
+  for (let i = 0; i < segments.length; i++) {
+    const s = segments[i];
+    const p = s.indexOf("eyJ");
+    if (p >= 0 && s.length - p - 3 >= 5 && i + 2 < segments.length && segments[i + 1].length >= 5) {
+      parts.push(s.slice(0, p) + REDACTED); // the match's three segments
+      i += 2;
+    } else {
+      parts.push(s);
+    }
+  }
+  return parts.join(".");
+};
 const BEARER_RE = /\b(Bearer)\s+[^\s"',;]+/gi;
 
 export const redactText = (text: unknown): string => {
@@ -47,7 +71,7 @@ export const redactText = (text: unknown): string => {
   return String(text)
     .replace(PARAM_RE, (_m, name) => `${name}${REDACTED}`)
     .replace(BEARER_RE, (_m, scheme) => `${scheme} ${REDACTED}`)
-    .replace(JWT_RE, REDACTED);
+    .replace(RUN_RE, redactJwts);
 };
 
 export const redactUrl = (url: unknown): string => redactText(url);
