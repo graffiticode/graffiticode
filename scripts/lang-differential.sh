@@ -85,7 +85,9 @@ for L in "${LANGS[@]}"; do
       fi
     done <"$WORK/after"
     FIX=$([ -z "$CHANGED" ] && echo same || echo DIFFERS)
-    if (cd "$D" && cargo test --manifest-path crates/core/Cargo.toml --no-fail-fast --quiet) >>"$LOG" 2>&1; then RUST=pass; else RUST=FAIL; fi
+    # LANG_DIFFERENTIAL=1 runs the tests a language keeps out of the deploy's `cargo test --locked`
+    # because they compare the Rust with mirror-written fixtures (L0187: tests/conformance.rs).
+    if (cd "$D" && LANG_DIFFERENTIAL=1 cargo test --manifest-path crates/core/Cargo.toml --no-fail-fast --quiet) >>"$LOG" 2>&1; then RUST=pass; else RUST=FAIL; fi
   else
     FIX=GEN-FAIL; RUST=-; CHANGED=""
   fi

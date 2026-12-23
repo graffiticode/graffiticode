@@ -46,15 +46,28 @@ use crate::vocab::{REMOVED_GEOMETRY, REMOVED_OTHER, SAVE_TO_FIGJAM};
 #[derive(Clone, Copy, Debug, Default)]
 pub struct L0187;
 
-/// L0187 stopped after resolution: compiles to the semantic board, for tests and tools that
-/// examine a stage on its own (`semantic`).
-#[derive(Clone, Copy, Debug, Default)]
-struct SemanticStage;
+/// L0187 stopped after an early stage, for tests and tools that examine a stage on its own
+/// (`evaluated`, `semantic`). It reports the production source diagnostics (`source_checks`), as
+/// [`L0187`] does, so a stage's errors are the errors a compile reports at that stage.
+#[derive(Clone, Copy, Debug)]
+struct StageOnly(Stage);
+
+/// The program's evaluation alone (stage S before resolution): every word's value checks,
+/// descriptions, containers and layout rules, and PROG's shape, with no board built. The errors
+/// are those a compile reports when it stops in evaluation; `Ok` means evaluation passed. The
+/// TypeScript mirror's evaluator is compared with this
+/// (`tests/conformance.rs`, docs/l0187-typescript-mirror-plan.md phase 2).
+pub async fn evaluated(code: &serde_json::Value) -> Result<(), Vec<Diagnostic>> {
+    let compiled = graffiticode_l0000::Compiler::new(StageOnly(Stage::Evaluated))
+        .compile(code, &serde_json::json!({}), &serde_json::json!({}), graffiticode_l0000::Identity::default())
+        .await;
+    compiled.result.map(|_| ())
+}
 
 /// The semantic board a program declares, resolved and with defaults filled, before any
 /// measurement or geometry.
 pub async fn semantic(code: &serde_json::Value) -> Result<ir::Board, Vec<Diagnostic>> {
-    let compiled = graffiticode_l0000::Compiler::new(SemanticStage)
+    let compiled = graffiticode_l0000::Compiler::new(StageOnly(Stage::Semantic))
         .compile(code, &serde_json::json!({}), &serde_json::json!({}), graffiticode_l0000::Identity::default())
         .await;
     let value = compiled.result?;
@@ -63,7 +76,7 @@ pub async fn semantic(code: &serde_json::Value) -> Result<ir::Board, Vec<Diagnos
 }
 
 #[async_trait]
-impl Dialect for SemanticStage {
+impl Dialect for StageOnly {
     fn lang_id(&self) -> &str {
         "0187"
     }
@@ -72,13 +85,19 @@ impl Dialect for SemanticStage {
         *op == Op::Prog
     }
 
+    fn check(&self, ast: &Ast, errors: &mut graffiticode_l0000::Findings) {
+        source_checks(ast, errors);
+    }
+
     async fn eval(&self, cx: &mut Evaluator<'_>, id: NodeId, op: &Op, elts: &[NodeId]) -> Option<Value> {
-        word(cx, id, op, elts, Stage::Semantic).await
+        word(cx, id, op, elts, self.0).await
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Where a compile stops: after evaluation, after resolution (the semantic board), or at the end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stage {
+    Evaluated,
     Semantic,
     Positioned,
 }
@@ -126,14 +145,20 @@ impl Dialect for L0187 {
     }
 
     fn check(&self, ast: &Ast, errors: &mut graffiticode_l0000::Findings) {
-        explain_removed_words(errors);
-        explain_missing_terminator(errors);
-        early_close(ast, errors);
+        source_checks(ast, errors);
     }
 
     async fn eval(&self, cx: &mut Evaluator<'_>, id: NodeId, op: &Op, elts: &[NodeId]) -> Option<Value> {
         word(cx, id, op, elts, Stage::Positioned).await
     }
+}
+
+/// The source diagnostics added after parsing (early `{}`, hints on removed words and missing
+/// terminators, which reach us as parser errors). Every stage reports them.
+fn source_checks(ast: &Ast, errors: &mut graffiticode_l0000::Findings) {
+    explain_removed_words(errors);
+    explain_missing_terminator(errors);
+    early_close(ast, errors);
 }
 
 /// A word L0187 removed reaches the parser as an undefined reference. Say where placement went
@@ -254,6 +279,9 @@ async fn prog(cx: &mut Evaluator<'_>, id: NodeId, elts: &[NodeId], stage: Stage)
         },
         _ => None,
     });
+    if stage == Stage::Evaluated {
+        return Value::Record(Default::default());
+    }
     let Value::Record(board) = boards[0] else { unreachable!() };
     let board = match ir::build(board.get(&key("board")).expect("a board"), file_key) {
         Ok(board) => board,
