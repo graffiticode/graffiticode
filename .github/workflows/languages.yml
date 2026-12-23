@@ -59,9 +59,8 @@ jobs:
           # Languages whose mirror is its own npm project get their Rust release image checked
           # to build without it, when the language, languages/l0000 (whose crates every Rust
           # image builds), its release Dockerfile or deploy.json (which maps the service to the
-          # Dockerfile) changes. The Rust service's entry
-          # (lNNNNr) is preferred, so L0000's and L0176's legacy TypeScript images are never
-          # picked; an L0184-style rename (plain lNNNN, Rust image) is used when there's no r.
+          # Dockerfile) changes. The Rust service's entry (lNNNNr) is preferred; an L0184-style
+          # rename (plain lNNNN, Rust image) is used when there's no r.
           isolated=$(node -e '
             const fs = require("fs"), { services } = require("./deploy.json");
             const files = process.argv[1] === "ALL" ? null : process.argv[1].split("\n");

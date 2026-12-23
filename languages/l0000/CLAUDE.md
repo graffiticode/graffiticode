@@ -2,49 +2,44 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-> **Two implementations live here.** `crates/` is L0000 in Rust, which production runs (`l0000r`, since 2026-10-29); `packages/` is the TypeScript L0000, still deployed as `l0000` (pinned plans, rollback) and published as `@graffiticode/l0000`, which the TypeScript child languages extend. Everything from "Repo shape" down to "The Rust implementation" describes the TypeScript side.
+> **Rust is production.** `crates/` is L0000 in Rust, which serves production (Cloud Run service `l0000r`, since 2026-10-29). `packages/core` is the TypeScript L0000, kept as a test mirror of the Rust (`docs/typescript-reference-compilers.md`) and published as `@graffiticode/l0000`, which every language's TypeScript mirror extends; it is its own npm project, which the release image never installs. The TypeScript server that ran it (`l0000`) is retired (2026-12-22) and deleted. `packages/view` is the `/form` page and the only npm workspace. L0000's spec stays in `packages/core/spec`, unlike other languages' (`spec/` at their root), because the published kernel ships it. Everything from "Repo shape" down to "The Rust implementation" describes the TypeScript side.
 
 ## Repo shape
 
-npm workspaces monorepo. Node `>=22`, npm `10.9.2`, ESM throughout (`"type": "module"`), TypeScript with `NodeNext` resolution (extends `tsconfig.base.json`). Three packages:
+Node `>=22`, npm `10.9.2`, ESM throughout (`"type": "module"`), TypeScript with `NodeNext` resolution (extends `tsconfig.base.json`). Two packages:
 
-- `packages/core` (`@graffiticode/l0000`) — publishable language core: compiler, lexicon, JSON Form spec.
-- `packages/api` (`@graffiticode/api-l0000`) — Express language server. Mounts `/compile`, `/form`, and the public static assets.
-- `packages/view` (`@graffiticode/l0000-view`) — React View harness (library) + the embeddable `/form` bundle.
+- `packages/core` (`@graffiticode/l0000`) — the published language core: compiler, lexicon, JSON Form spec (`packages/core/spec`). Its own npm project with its own lockfile, not a workspace.
+- `packages/view` (`@graffiticode/l0000-view`) — React View harness (library) + the embeddable `/form` bundle. The only npm workspace.
 
 ## Commands
 
 Run from repo root:
 
 ```bash
-npm run build      # core (tsc) → core static → api (tsc) → view (vite lib) → view embed (vite) → assemble
-npm run dev        # api in watch mode (tsx) against local emulators — see "Dev environment"
-npm start          # run built api server
-npm test           # core tests (vitest run) — builds core first
-npm run lint       # eslint across workspace
+npm ci                 # root: the view and tooling
+npm run mirror:install # packages/core, its own npm project (npm ci --prefix packages/core)
+npm run build          # the view library and its embed bundle (the View only)
+npm test               # test:mirror (packages/core's vitest, after its tsc build), then test:differential
+npm run lint           # eslint across the directory
 npm run lint:fix
-npm run format     # prettier --write .
+npm run format         # prettier --write .
+npm run publish:kernel # build packages/core, then npm publish it as @graffiticode/l0000 (manual, owner)
+npm run publish:view   # build the View, then npm publish @graffiticode/l0000-view (manual, owner)
+# release: npm run deploy -- l0000r, from the graffiticode repository root (read "Deploying the Rust server")
+npm run gcp:logs       # Cloud Run logs for l0000r
 ```
 
-The `assemble` step copies `packages/core/dist/static/` and `packages/view/dist-embed/` into `packages/api/static/`. The API serves everything from that directory unauthenticated.
+Per-package scripts:
+- core (`npm --prefix packages/core run <script>`): `build`, `test`, `lint`
+- view (`npm run -w packages/view <script>`): `build` (lib), `build:embed` (the `/form` bundle), `dev` (vite on the embed entry), `preview`, `lint`
 
-Per-package scripts (use `npm run -w packages/<name> <script>`):
-- core: `build`, `build-static`, `test`, `lint`
-- api: `build`, `dev`, `start`, `lint`
-- view: `build` (lib), `build:embed` (the `/form` bundle), `dev` (vite on the embed entry), `preview`, `lint`
-
-Single test: `npm run -w packages/core test -- -t "<pattern>"` (forwards to vitest). Core's `test` script runs `npm run build && vitest run`, so source changes are picked up only via the build — when iterating on `compiler.ts`, run `npx vitest -t "..."` directly inside `packages/core` and have a separate `tsc -w` running, or accept the rebuild.
+Single test: `npm --prefix packages/core test -- -t "<pattern>"` (forwards to vitest). Core's `test` script runs `npm run build && vitest run`, so source changes are picked up only via the build — when iterating on `compiler.ts`, run `npx vitest -t "..."` directly inside `packages/core` and have a separate `tsc -w` running, or accept the rebuild.
 
 ## Dev environment
 
-`npm run dev` (delegated to `packages/api`) hardcodes:
-- `FIRESTORE_EMULATOR_HOST=127.0.0.1:8080`
-- `AUTH_URL=http://127.0.0.1:4100` (Graffiticode auth service)
+There is no TypeScript server any more; run the Rust one with `npm run rust:dev` (`AUTH_URL=http://127.0.0.1:4100`, port `50000`; see "The Rust implementation").
 
-Both must be running locally or auth/static-only paths still work but `/compile` integration will be degraded.
-
-Runtime env vars consumed elsewhere:
-- `PORT` (default `50000`)
+Env vars the TypeScript core reads:
 - `GRAFFITICODE_API_URL` — base for cross-language schema fetches in `core/src/schema-validator.ts` (default `https://api.graffiticode.org`)
 - `GRAFFITICODE_SECRET_KEY` — AES-256-CBC key for `GET_VAL_PRIVATE` decryption in `core/src/compiler.ts`
 
@@ -60,7 +55,7 @@ parser → nodePool (AST) → Checker.check → Transformer.transform → Render
 - `Visitor` is pure dispatch: `this[node.tag]` lookup, with async tail-call avoidance via `setTimeout(..., 0)` unless `options.SYNC === true`. Carries no semantics.
 - `Checker` and `Transformer` extend `Visitor`. Every node type is a method named after its tag (`PROG`, `ADD`, `RECORD`, `MAP`, `USE`, `DATA`, …). Methods are CPS — each takes `(node, options, resume)` and calls `resume(err, val)` exactly once. `err` is always an array (concatenated, not short-circuited) so multiple compile errors accumulate.
 - `Renderer` flattens the internal Record representation to plain JSON via `deepConvertRecords`.
-- `Compiler.compile(code, data, config, resume)` runs the three phases and `normalizeErrors` between each. The api server wraps this in the `{ data, errors }` envelope (`packages/api/src/compile.ts`).
+- `Compiler.compile(code, data, config, resume)` runs the three phases and `normalizeErrors` between each. The retired TypeScript server wrapped this in the `{ data, errors }` envelope; the Rust server's `/compile` answers the same envelope.
 
 A child language's core looks like:
 ```ts
@@ -87,14 +82,7 @@ Arithmetic uses `decimal.js`. A number value is a JS number when that number is 
 
 ## API server
 
-`createApp({ authUrl })` in `packages/api/src/app.ts` constructs the Express app. Notable ordering:
-
-1. HTTPS redirect (production, non-localhost).
-2. `express.static(STATIC_DIR, { index: false })` — **before** auth. Public assets (`lexicon.json`, `schema.json`, `spec.html`, `instructions.md`, `language-info.json`, `usage-guide.md`, `scope.json`, `template.gc`, and the hashed `/form` bundle assets) are unauthenticated. `index: false` keeps `GET /` as a health check.
-3. Auth middleware attaches `req.auth` but does **not** reject anonymous requests.
-4. Routes: `/`, `/compile`, `GET /form` (serves `static/index.html` from the assembled view embed).
-
-`POST /compile` accepts `{ code, data, config }` and returns `{ data, errors }`. Missing `code` or `data` → 400.
+The TypeScript Express server (`packages/api`) is retired (2026-12-22) and deleted. The language server is the Rust one: see "The server (`crates/server`)" below.
 
 ## View harness
 
@@ -105,37 +93,35 @@ Arithmetic uses `decimal.js`. A number value is a JS number when that number is 
 - Treats responses as `{ data, errors }` envelopes — successful output replaces the form data model; errors are threaded to the Form alongside it.
 - Posts state to the parent window via `postMessage` when an `origin` is provided (iframe-embed path) and announces `onload`/`data-updated`.
 
-`packages/view/embed/main.tsx` is both the dev entry and the production bundle entry — it mounts `<View Form={Form} />` and is built by `vite.embed.config.ts` into `dist-embed/`, which is then assembled into `packages/api/static/`. The library build (`vite.config.ts`, not the embed config) emits `dist/` for consumption by child language view packages.
+`packages/view/embed/main.tsx` is both the dev entry and the production bundle entry — it mounts `<View Form={Form} />` and is built by `vite.embed.config.ts` into `dist-embed/`, which `npm run rust:static` assembles into `./static` for the Rust server. The library build (`vite.config.ts`, not the embed config) emits `dist/` for consumption by child language view packages.
 
 ## Static asset pipeline
 
-`packages/core/tools/build-static.js` emits L0000's public assets into `packages/core/dist/static/`. Note these constraints enforced by the script — don't undo them:
+`tools/build-static.mjs <out dir>` emits L0000's public assets from `packages/core/spec` alone (spec-md is a root devDependency; no compiler is imported), so the release image builds them without installing the mirror. `npm run rust:static` (`tools/assemble-static.mjs`) builds the View and runs it into `./static`. Nothing writes `packages/core/dist/static` any more. Note these constraints — don't undo them:
 
-1. The lexicon is emitted as plain JSON in `lexicon.json`, and served only under that name. The `/lexicon.js` alias the old console needed was removed on 2026-10-29, after no client had requested it for 14 days. Don't reintroduce the `export const` JS wrapper.
-2. `language-info.json` is enriched with an `authoring_guide` extracted from the `## Overview` section of `spec/usage-guide.md`. The build fails if the section is missing or under 100 chars, or if `spec/language-info.json` already contains an `authoring_guide` key. Treat the usage guide's `## Overview` as the source of truth for the authoring guide.
+1. The lexicon is served as plain JSON at `/lexicon.json`, from the lexicon in the Rust binary (`cargo run -q --example lexicon` prints it); the static build writes no `lexicon.json`. The `/lexicon.js` alias the old console needed was removed on 2026-10-29, after no client had requested it for 14 days. Don't reintroduce the `export const` JS wrapper.
+2. `language-info.json` is enriched with an `authoring_guide` extracted from the `## Overview` section of `packages/core/spec/usage-guide.md`. The build fails if the section is missing or under 100 chars, or if `spec/language-info.json` already contains an `authoring_guide` key. Treat the usage guide's `## Overview` as the source of truth for the authoring guide.
 
 ## Deployment
 
-> **Retired 2026-12-22 (A7, IAM review Step 36).** The TypeScript service `l0000` described in this section is deleted; production runs `l0000r` ("The Rust implementation" below), released with `npm run deploy -- l0000r`. `configs/Dockerfile.l0000.yaml` and `packages/api` remain until the mirror release-isolation plan (#655) removes them.
+> **Retired 2026-12-22 (A7, IAM review Step 36).** The TypeScript service `l0000` is deleted, and so are its server (`packages/api`), `Dockerfile` and `configs/Dockerfile.l0000.yaml` (mirror release isolation, wave 4). Production runs `l0000r`, released with `npm run deploy -- l0000r` ("Deploying the Rust server" below); `npm run gcp:logs` reads its logs.
 
-The server shipped as a single Docker image deployed to Cloud Run as service `l0000` in project `graffiticode`, running as `l0000-run` (no roles). The image: `npm ci` from the lockfile → `npm run build` (the full core→static→api→view→embed→assemble chain) → `npm prune --omit=dev` (runtime only runs compiled JS, so devDeps are dropped) → `npm start`. Cloud Run injects `PORT`; the server reads it (default `50000`). `AUTH_URL=https://auth.graffiticode.org`. The service is public, matching the app's own "static assets and `/compile` are public" posture.
-
-Release it with the monorepo's deploy CLI, from the repository root: `npm run deploy -- l0000` (config in root `deploy.json`, image from `configs/Dockerfile.l0000.yaml`). It tests, builds, deploys a no-traffic candidate, checks `/` and `/lexicon.json`, then promotes. `npm run gcp:logs` tails the Cloud Run logs. The local `Dockerfile` builds the same image from this directory.
+Publishing the npm packages is separate and manual (an owner step; the deploy CLI never publishes): `npm run publish:kernel` builds `packages/core` and publishes `@graffiticode/l0000`; `npm run publish:view` builds and publishes `@graffiticode/l0000-view`. The kernel packs `dist` and `spec`; every language's mirror consumes it, and every isolated language's root static build reads the parent `instructions.md` from its `./spec/*` export.
 
 ## Conventions
 
 - SPDX `// SPDX-License-Identifier: MIT` headers on `.ts` source files.
 - `@typescript-eslint/no-explicit-any` is **off** project-wide — the compiler is intentionally dynamic (index-signature dispatch, CPS callbacks). Don't introduce strict types that fight the AST dispatch pattern.
 - Prettier governs formatting (`.prettierrc`).
-- `dist/`, `dist-embed/`, and `packages/api/static/` are build outputs — gitignored.
+- `dist/`, `dist-embed/`, and `static/` are build outputs — gitignored.
 
 ## The Rust implementation (`crates/`)
 
-This directory holds **two implementations of L0000**. `packages/core` and `packages/api` are the TypeScript compiler and server (Cloud Run service `l0000`, retired 2026-12-22 after its pinned revisions were retired), and `@graffiticode/l0000` on npm is what TypeScript child languages extend; production L0000 runs on `l0000r` since 2026-10-29. `crates/` is the same language in Rust, released to its own service `l0000r` so it can be vetted and soaked before it replaces the TypeScript. `packages/view` (the React `/form` view) and the spec are shared by both. The intended end state is this one directory with the Rust server and the TypeScript view; until then, a language change goes into the TypeScript first, then `npm run rust:fixtures`, then the Rust until `cargo test` passes.
+This directory holds **two implementations of L0000**. `packages/core` is the TypeScript compiler, kept as a test mirror of the Rust, and `@graffiticode/l0000` on npm is what every language's TypeScript mirror extends; the TypeScript server that ran it (Cloud Run service `l0000`) was retired on 2026-12-22, after its pinned revisions were retired, and is deleted. Production L0000 runs on `l0000r` since 2026-10-29. `crates/` is the same language in Rust. `packages/view` (the React `/form` view) and the spec (`packages/core/spec`) are shared by both. A language change goes into the TypeScript first, then `npm run rust:fixtures`, then the Rust until `cargo test` passes; `scripts/lang-differential.sh l0000` (in `npm test`) checks the committed fixtures still match the TypeScript.
 
 - `crates/core` (`graffiticode-l0000`) — the language: AST, values, evaluator, lexicon, and the `Dialect` trait that Rust child languages implement.
 - `crates/server` (`l0000r-server`, binary `l0000r`) — axum language server. `/compile`, `/interpret`, `/preflight`, `/form`, and the public static assets.
-- `tools/assemble-static.mjs` — builds `packages/core`'s static assets and `packages/view`'s embed bundle and copies them into `./static`, which the Rust server serves. (The TypeScript server's copy is `packages/api/static`, assembled by `npm run build`.)
+- `tools/assemble-static.mjs` — builds `packages/view`'s embed bundle and runs `tools/build-static.mjs` (the spec assets, from `packages/core/spec`), writing both into `./static`, which the Rust server serves. The Rust server serves `/lexicon.json` from its binary.
 
 ```bash
 cargo test            # all Rust tests; needs no Node and no network
@@ -144,7 +130,7 @@ npm run rust:build    # rust:static, then cargo build --release -p l0000r-server
 npm run rust:static   # node tools/assemble-static.mjs → ./static
 npm run rust:dev      # cargo run -p l0000r-server on :50000 with AUTH_URL=http://127.0.0.1:4100
 npm run rust:lint     # cargo clippy --all-targets -- -D warnings
-npm run rust:fixtures # build packages/core, then regenerate crates/core/tests/conformance/* and crates/core/src/lexicon.json
+npm run rust:fixtures # build packages/core (npm --prefix packages/core run build), then regenerate crates/core/tests/conformance/* and crates/core/src/lexicon.json
 ```
 
 Rust server env vars: `PORT` (default `50000`), `AUTH_URL` (default `https://auth.graffiticode.org`), `STATIC_DIR` (default `static`, relative to the working directory), `LOG_LEVEL` (a `tracing` filter, default `info`), `GRAFFITICODE_API_URL`, `GRAFFITICODE_SECRET_KEY` / `GRAFFITICODE_SECRET_KEYS`. For egress (ISOLATE-01): `HTTPS_PROXY`/`HTTP_PROXY` and the CA in `NODE_EXTRA_CA_CERTS` or `SSL_CERT_FILE` (see `egress.rs`). For chain admission: `POLICY_URL` (without it a planned stage is refused), `BROKER_URL` (only a language with protected functions needs it), `PREFLIGHT_GATEWAYS` (gateway accounts allowed to call `/preflight`, and, for a gateway-only dialect, the only callers whose no-connection compiles may open a system session; none means every preflight is refused), `SYSTEM_PREVIEW_DIRECT` (`1` lifts a gateway-only dialect's gate, for a rollout window only), and the revision identity `K_REVISION` and `GC_IMAGE_DIGEST`.
@@ -181,7 +167,7 @@ Function application: functions are not values with bodies. `Evaluator::apply` e
 
 #### Conformance
 
-`crates/core/tests/conformance/generate.mjs` loads the parser from this directory's `node_modules` and the built TypeScript core from `packages/core/dist`, parses a corpus, compiles it with the TypeScript `Compiler`, and writes `cases.json` (AST + expected result), `programs.json` (ASTs for the toy dialect in `tests/kernel.rs`), `manifests.json` (stage manifests the TypeScript compiler computed, which the Rust one must reproduce digest for digest) and `src/lexicon.json`. `tests/conformance.rs` requires the same data for every case. Deliberate differences are listed in its `divergence` function with the reason — add to it rather than editing a fixture. Current ones: `equiv` is structural, a nested upstream object has a `length`, and a function returned from a function is a function value (TypeScript applied it to the outer call's arguments). The generator skips a case the TypeScript compiler never answers (`json` of invalid text throws from a timer); here that is an ordinary compile error.
+`crates/core/tests/conformance/generate.mjs` loads the parser from `packages/core/node_modules` (install it with `npm run mirror:install`) and the built TypeScript core from `packages/core/dist`, parses a corpus, compiles it with the TypeScript `Compiler`, and writes `cases.json` (AST + expected result), `programs.json` (ASTs for the toy dialect in `tests/kernel.rs`), `manifests.json` (stage manifests the TypeScript compiler computed, which the Rust one must reproduce digest for digest) and `src/lexicon.json`. `tests/conformance.rs` requires the same data for every case. Deliberate differences are listed in its `divergence` function with the reason — add to it rather than editing a fixture. Current ones: `equiv` is structural, a nested upstream object has a `length`, and a function returned from a function is a function value (TypeScript applied it to the outer call's arguments). The generator skips a case the TypeScript compiler never answers (`json` of invalid text throws from a timer); here that is an ordinary compile error.
 
 Error positions (error handling proposal, PR 2d): `crates/core/tests/conformance/positions.mjs` writes `positions.json`, every failing corpus program plus non-ASCII and multiline ones (BMP, astral emoji, combining marks, a ZWJ sequence, LF/blank lines/CRLF), with each error's `from`/`to` as TypeScript reported them; `tests/positions.rs` requires the same from Rust. **`from`/`to` are UTF-16 code units of the source** (JavaScript string indices), `to` exclusive, `-1` for none: both kernels take them from the parser's AST and never recompute them (documented on `Diagnostic` in `src/error.rs`). Two differences are pinned, not absorbed. Rust positions a runtime error (an operation refusing its arguments) at the raising function's name where TypeScript gives `-1`: by owner decision (2026-11-29) Rust's positions are kept and TypeScript's `-1` is legacy; each one is pinned in `PINNED` by program, error and exact span, so a shortened, shifted or new span fails (it is what lang-parity's `error-presentation` rule allows). `@graffiticode/parser` before 1.11.2 placed a list element that is neither first nor last one unit right of its start (`[1 foo bar]` reported `foo` at 4); 1.11.2 fixed it, and `positions.json` was regenerated with the corrected spans.
 
@@ -229,10 +215,10 @@ Everything is public and CORS-open, with `Cross-Origin-Resource-Policy: cross-or
 
 ### Deploying the Rust server
 
-`l0000r` is its own Cloud Run service in project `graffiticode`, public, running as `l0000r-run@graffiticode.iam.gserviceaccount.com` (no roles). Release it from the repository root with `npm run deploy -- l0000r` (entry in root `deploy.json`, image `services/l0000r` from `configs/Dockerfile.l0000r.yaml`): a Node stage assembles `./static` from this directory's npm packages, a Rust stage builds `l0000r-server`, and the distroless runtime holds only the binary and `static/`. The only build step is `cargo test --locked`. The service and its account were provisioned by hand. The deploy CLI parses `gcloud run deploy --format=json`; gcloud on Python 3.9 appends a non-JSON line to that output, so run it with `CLOUDSDK_PYTHON` pointing at Python 3.10 or later.
+`l0000r` is its own Cloud Run service in project `graffiticode`, public, running as `l0000r-run@graffiticode.iam.gserviceaccount.com` (no roles). Release it from the repository root with `npm run deploy -- l0000r` (entry in root `deploy.json`, image `services/l0000r` from `configs/Dockerfile.l0000r.yaml`): a Node stage assembles `./static` from this directory's root npm project (the View) and `packages/core/spec`, never installing the mirror, a Rust stage builds `l0000r-server`, and the distroless runtime holds only the binary and `static/`. The only build step is `cargo test --locked`. The service and its account were provisioned by hand. The deploy CLI parses `gcloud run deploy --format=json`; gcloud on Python 3.9 appends a non-JSON line to that output, so run it with `CLOUDSDK_PYTHON` pointing at Python 3.10 or later.
 
-**`l0000r` is pinnable like `l0000`** (interpreter plan A4, `deploy.json`): `pinnable` for `0000` with contract versions 1 and 2, the W4 baseline, `POLICY_URL`, `PREFLIGHT_GATEWAYS`, and `l0000`'s network class (`compilers-l0000`). It is still a separate service, with its own runtime account `l0000r-run`, which Policy must list as a `0000` compiler before admitted-plan stages and `/preflight` work there (`docs/capability-policy-iam-review.md`, Step 15). Every reachable revision of either service must be recorded as approved; an admitted plan pins whichever revision answered its preflight.
+**`l0000r` is pinnable, as `l0000` was** (interpreter plan A4, `deploy.json`): `pinnable` for `0000` with contract versions 1 and 2, the W4 baseline, `POLICY_URL`, `PREFLIGHT_GATEWAYS`, and `l0000`'s network class (`compilers-l0000`). It has its own runtime account `l0000r-run`, which Policy must list as a `0000` compiler before admitted-plan stages and `/preflight` work there (`docs/capability-policy-iam-review.md`, Step 15). Every reachable revision must be recorded as approved; an admitted plan pins whichever revision answered its preflight.
 
-**Production runs `l0000r`** since 2026-10-29 (interpreter plan A4): the API's `BASE_URL_L0000` names it, with `COMPILE_GENERATION_L0000=rust-1`. The TypeScript `l0000` stays deployed, for admitted plans pinned to its revisions and as the switch's rollback target. L0000 is not interpreted until C7. The Rust server is not byte-identical to the TypeScript one (see the divergences under "Conformance", and reworded error messages).
+**Production runs `l0000r`** since 2026-10-29 (interpreter plan A4): the API's `BASE_URL_L0000` names it, with `COMPILE_GENERATION_L0000=rust-1`. The TypeScript `l0000`, kept for admitted plans pinned to its revisions and as the switch's rollback target, was retired on 2026-12-22. L0000 is not interpreted until C7. The Rust server is not byte-identical to the TypeScript one (see the divergences under "Conformance", and reworded error messages).
 
-Rust conventions: `cargo fmt` (`rustfmt.toml`, 120 columns) and `cargo clippy --all-targets -- -D warnings` clean; SPDX headers; `static/` and `target/` are gitignored build outputs (which also keeps them out of both services' deploy snapshots); `crates/core/src/lexicon.json` and the conformance JSON are generated, not edited. `.prettierignore` keeps `npm run format` off them.
+Rust conventions: `cargo fmt` (`rustfmt.toml`, 120 columns) and `cargo clippy --all-targets -- -D warnings` clean; SPDX headers; `static/` and `target/` are gitignored build outputs (which also keeps them out of the deploy snapshot); `crates/core/src/lexicon.json` and the conformance JSON are generated, not edited. `.prettierignore` keeps `npm run format` off them.

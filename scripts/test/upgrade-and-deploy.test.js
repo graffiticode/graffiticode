@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { deployTargets, gateCommands, selectLanguages } from "../lib/upgrade-and-deploy.js";
+import { deployTargets, gateCommands, installCommands, selectLanguages } from "../lib/upgrade-and-deploy.js";
 
 const repoServices = () => JSON.parse(readFileSync(new URL("../../deploy.json", import.meta.url), "utf8")).services;
 const languagesDir = new URL("../../languages/", import.meta.url).pathname;
@@ -100,4 +100,44 @@ test("the upgrade gate installs a separate mirror before the language's tests", 
   // L0184's mirror is its own npm project, and its test runs the mirror's suite.
   const l0184 = JSON.parse(readFileSync(path.join(languagesDir, "l0184/package.json"), "utf8")).scripts;
   assert.deepEqual(gateCommands(l0184), ["npm run mirror:install", "npm run test"]);
+});
+
+test("an upgrade also bumps the kernel the language root declares for its static build", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "upgrade-install-"));
+  try {
+    const at = (manifest) => {
+      writeFileSync(path.join(dir, "package.json"), JSON.stringify(manifest));
+      return installCommands(dir, { PKG_NAME: "@graffiticode/l0000", TARGET_PKG: "packages/core", version: "0.12.0" });
+    };
+    const mirror = { cwd: "packages/core", command: "npm i @graffiticode/l0000@0.12.0" };
+    assert.deepEqual(at({ devDependencies: { "@graffiticode/l0000": "^0.8.0" } }), [
+      mirror,
+      { cwd: ".", command: "npm i -D @graffiticode/l0000@0.12.0" },
+    ]);
+    assert.deepEqual(at({ dependencies: { "@graffiticode/l0000": "^0.8.0" } }), [
+      mirror,
+      { cwd: ".", command: "npm i @graffiticode/l0000@0.12.0" },
+    ]);
+    assert.deepEqual(at({ devDependencies: { "spec-md": "^3.1.0" } }), [mirror]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("every isolated language's root kernel range is the one its mirror declares", () => {
+  // The root's @graffiticode/l0000 supplies the parent instructions production serves; the mirror's
+  // is what the fixtures are generated with. installCommands bumps both together; this keeps
+  // a hand edit from splitting them.
+  // Known, reviewed exceptions. L0187's mirror (phase 1, test-only) was written against 0.8.0 while
+  // its static build already used 0.10; moving the mirror changes its base lexicon and fixture,
+  // which belongs to L0187's phase 2 (docs/l0187-typescript-mirror-plan.md).
+  const known = new Set(["l0187: root ^0.10.1, mirror ^0.8.0"]);
+  const split = [];
+  for (const name of readdirSync(languagesDir).filter((n) => /^l\d{4}$/.test(n))) {
+    const read = (p) => { try { return JSON.parse(readFileSync(path.join(languagesDir, name, p), "utf8")); } catch { return null; } };
+    const root = read("package.json")?.devDependencies?.["@graffiticode/l0000"];
+    const mirror = read("packages/core/package.json")?.dependencies?.["@graffiticode/l0000"];
+    if (root && mirror && root !== mirror) split.push(`${name}: root ${root}, mirror ${mirror}`);
+  }
+  assert.deepEqual(split.filter((s) => !known.has(s)), []);
 });

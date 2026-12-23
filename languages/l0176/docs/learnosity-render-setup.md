@@ -34,8 +34,9 @@ record, the browser (`Cache-Control: …immutable`), and the Cloudflare cache ru
 on `api.graffiticode.org/data`.
 
 L0176 defuses all three by answering **`cache: false`** in its compile envelope
-(`packages/api/src/compile.ts`) — a language declaring that its own output goes
-stale. The api (`packages/api/src/data.js`) strips the directive, skips the
+(`Dialect::cacheable_in` in `crates/core`; the retired TypeScript server's was
+`packages/api/src/compile.ts`) — a language declaring that its own output goes
+stale. The api (graffiticode `packages/api/src/data.js`) strips the directive, skips the
 Firestore write, and sends `Cache-Control: no-store` instead of the immutable
 headers. Every render therefore recompiles and re-signs.
 

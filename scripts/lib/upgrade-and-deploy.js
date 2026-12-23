@@ -112,11 +112,30 @@ export function gateCommands(scripts) {
   return [...(scripts["mirror:install"] ? ["npm run mirror:install"] : []), `npm run ${gate}`];
 }
 
+// Where an upgrade installs the new version, relative to the language's directory: TARGET_PKG,
+// which depends on it, and the language root too when the root's own package.json declares it.
+// A language whose mirror is its own npm project builds its static assets at the root, reading
+// the parent's instructions from a root devDependency on @graffiticode/l0000
+// (docs/mirror-release-isolation-plan.md); bumping only the mirror would leave production
+// serving the old kernel's instructions.
+export function installCommands(dir, { PKG_NAME, TARGET_PKG, version }) {
+  const commands = [{ cwd: TARGET_PKG, command: `npm i ${PKG_NAME}@${version}` }];
+  const root = JSON.parse(readFileSync(resolve(dir, "package.json"), "utf-8"));
+  if (TARGET_PKG !== "." && root.devDependencies?.[PKG_NAME]) {
+    commands.push({ cwd: ".", command: `npm i -D ${PKG_NAME}@${version}` });
+  } else if (TARGET_PKG !== "." && root.dependencies?.[PKG_NAME]) {
+    commands.push({ cwd: ".", command: `npm i ${PKG_NAME}@${version}` });
+  }
+  return commands;
+}
+
 async function upgrade(name, version, { PKG_NAME, TARGET_PKG }) {
   const dir = resolve(LANGUAGES_DIR, name);
   try {
     console.log(`[${name}] Upgrading to ${PKG_NAME}@${version}...`);
-    await run(`npm i ${PKG_NAME}@${version}`, resolve(dir, TARGET_PKG));
+    for (const { cwd, command } of installCommands(dir, { PKG_NAME, TARGET_PKG, version })) {
+      await run(command, resolve(dir, cwd));
+    }
     const changed = Boolean((await run("git status --porcelain -- .", dir)).trim());
     if (changed) {
       // Gate locally so a breaking upgrade is never committed. Cloud Build runs the
@@ -181,9 +200,10 @@ async function inBatches(names, fn) {
   return results;
 }
 
-// `pkg` is the package to upgrade; `targetPkg` is the workspace member, in each language,
-// that depends on it. Installing there updates the language's one root package-lock.json,
-// which is what its Dockerfile's `npm ci` installs from.
+// `pkg` is the package to upgrade; `targetPkg` is the package, in each language, that depends on
+// it: a workspace member, whose install updates the language's root package-lock.json, or a
+// mirror that is its own npm project with its own lockfile. installCommands adds the language
+// root when it declares the package itself.
 export async function upgradeAndDeploy({ pkg, targetPkg }) {
   const PKG_NAME = pkg;
   const TARGET_PKG = targetPkg;

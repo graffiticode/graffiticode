@@ -1042,11 +1042,10 @@ console.log(`recorded ${suite.length} compiles from the TypeScript suite`);
 /* ------------------------------------------------------------------ compile */
 
 // `data use "0185"` reads L0185's published schema; serve this repository's copy instead of
-// fetching it.
-const schemaPath = join(root, "..", "l0185", "packages", "core", "spec", "schema.json");
-const schema185 = existsSync(schemaPath)
-  ? JSON.parse(readFileSync(schemaPath, "utf8"))
-  : { title: "L0185 compiled output" };
+// fetching it. A missing copy is an error, not a stub: a stub silently changes every such case.
+const schemaPath = join(root, "..", "l0185", "spec", "schema.json");
+if (!existsSync(schemaPath)) throw new Error(`L0185's schema is not at ${schemaPath}`);
+const schema185 = JSON.parse(readFileSync(schemaPath, "utf8"));
 setSchemaFetcher(async (url) => {
   if (!url.endsWith("/L0185/schema.json"))
     return { ok: false, status: 404, statusText: "Not Found", json: async () => ({}) };
