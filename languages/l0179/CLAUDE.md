@@ -30,11 +30,16 @@ npm run mirror:install # packages/core, its own npm project (not a workspace)
 npm run build          # view lib → view embed → Learnosity bundles
 npm test               # test:mirror (packages/core), packages/view (scoring), test:differential
 npm run lint           # eslint (flat config, the whole directory); lint:fix / format also available
-npm run diff-test      # L0166 ↔ L0179 equivalence over the shared corpus
+npm run diff-test      # L0166 ↔ L0179 equivalence over the shared corpus (needs a local L0166)
 
-node packages/core/tools/check-corpus.mjs <mapping.json>          # gate one generated batch
-node packages/core/tools/check-published.mjs <training-examples.md>  # gate the corpus being embedded
+npm run gate:batch -- <mapping.json>              # gate one generated batch
+npm run gate:published -- <training-examples.md>  # gate the corpus being embedded
 ```
+
+`diff-test` and the two corpus gates compile with the mirror, so each builds it first
+(`npm --prefix packages/core run build`); install it once with `npm run mirror:install`. The
+gates don't need L0166. They are deliberately not named `check-corpus`: the console's embedding
+script runs a language's `check-corpus` script automatically, and L0179 isn't gated there.
 
 Node >= 22 (`.nvmrc`: 22), npm workspaces.
 
@@ -59,8 +64,8 @@ npm run diff-test -- --limit 20
 ```
 
 Requires the sibling `l0166` checkout and the `console` corpus, and requires `packages/core/dist/`
-to be built (it imports `../dist/index.js`): `npm run mirror:install`, then
-`npm --prefix packages/core run build`. For each corpus example it parses the L0166 source,
+to be built (it imports `../dist/index.js`): run `npm run mirror:install` once; the script builds
+it. For each corpus example it parses the L0166 source,
 translates the AST to L0179 source, compiles both, and deep-compares. It reports only — it writes
 no files, and nothing here generates `spec/examples.md`, which is a hand-maintained list of
 prompts.
@@ -70,16 +75,17 @@ that compile to the wrong thing.
 
 ### Corpus integrity gates
 
-Two scripts in `packages/core/tools/`, both importing `../dist/index.js` (install and build the
-mirror first, as for the differential test), both
-exiting non-zero rather than passing vacuously on an empty input:
+Two scripts in `packages/core/tools/`, both importing `../dist/index.js`, both exiting non-zero
+rather than passing vacuously on an empty input. Run them as `npm run gate:batch` and
+`npm run gate:published`, which build the mirror first (install it once with
+`npm run mirror:install`):
 
-- **`check-corpus.mjs <mapping.json>`** — gates one generated batch *before* it is embedded. Per
+- **`check-corpus.mjs <mapping.json>`** (`gate:batch`) — gates one generated batch *before* it is embedded. Per
   entry: the pipeline claims success with a taskId and item; it parses **and compiles** against
   this repo's compiler (never trusting the pipeline's status flag); the output has
   `interaction.type === "table"`; and it is written in L0179's surface, with no L0166 chained
   syntax (`cell A1 text "x"`).
-- **`check-published.mjs <training-examples.md>`** — gates the *downloaded* corpus. The per-batch
+- **`check-published.mjs <training-examples.md>`** (`gate:published`) — gates the *downloaded* corpus. The per-batch
   gate has a hole: items are written to Firestore before the gate runs, so a rejected batch's
   items still get swept into the next download. Checking the exact text that becomes
   `training_examples` closes it.

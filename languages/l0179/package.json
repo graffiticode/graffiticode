@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "version": "0.0.0",
-  "description": "L0179 \u2014 a Graffiticode dialect for interactive spreadsheets, in the attribute-list style",
+  "description": "L0179 — a Graffiticode dialect for interactive spreadsheets, in the attribute-list style",
   "workspaces": [
     "packages/view",
     "packages/integrations/learnosity"
@@ -18,7 +18,9 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
-    "diff-test": "node packages/core/tools/differential-test.mjs",
+    "diff-test": "npm --prefix packages/core run -s build && node packages/core/tools/differential-test.mjs",
+    "gate:batch": "npm --prefix packages/core run -s build && node packages/core/tools/check-corpus.mjs",
+    "gate:published": "npm --prefix packages/core run -s build && node packages/core/tools/check-published.mjs",
     "bench": "npm run -w packages/view bench",
     "gcp:logs": "gcloud run services logs read l0179r --project graffiticode --region us-central1",
     "rust:static": "node tools/assemble-static.mjs",
