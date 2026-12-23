@@ -19,7 +19,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 export const l0175Dir = (): string =>
   resolve(process.env.L0175_DIR || join(here, "../../../../../l0175"));
 
-export const examplesDir = (): string => join(l0175Dir(), "packages/core/spec/examples");
+export const examplesDir = (): string => join(l0175Dir(), "spec/examples");
 
 export async function compileExample(name: string): Promise<any> {
   const dist = join(l0175Dir(), "packages/core/dist/index.js");
