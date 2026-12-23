@@ -13,7 +13,7 @@
 // kind merged over a deck. Then the spec's programs, the TypeScript suite's, and hand-written
 // cases.
 //
-// Needs `npm ci && npm run -w packages/core build` here; `npm run rust:fixtures` does the
+// Needs `npm run mirror:install && npm --prefix packages/core run build` here; `npm run rust:fixtures` does the
 // build. `cargo test` reads the committed output.
 import { readFileSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
@@ -23,9 +23,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..", "..", "..");
 const load = (path) => import(pathToFileURL(join(root, path)).href);
 
-const { parser } = await load("node_modules/@graffiticode/parser/src/index.js");
+const { parser } = await load("packages/core/node_modules/@graffiticode/parser/src/index.js");
 const { compiler, lexicon } = await load("packages/core/dist/index.js");
-const { lexicon: base } = await load("node_modules/@graffiticode/l0000/dist/index.js");
+const { lexicon: base } = await load("packages/core/node_modules/@graffiticode/l0000/dist/index.js");
 
 const additions = Object.fromEntries(
   Object.entries(lexicon).filter(

@@ -351,10 +351,11 @@ describe("instructions.md keeps the canonical knowledge honest", () => {
 
 describe("the directive actually ships", () => {
   test("build-static copies spec-directive.md into the served bundle", () => {
-    // build-static.js copies under an existsSync() guard, so a rename or deletion would silently
-    // stop publishing the directive rather than failing the build.
+    // The Rust image's static assets come from tools/build-static.mjs at the language root,
+    // which copies under an existsSync() guard, so a rename or deletion would silently stop
+    // publishing the directive rather than failing the build.
     const buildStatic = readFileSync(
-      fileURLToPath(new URL("../tools/build-static.js", import.meta.url)),
+      fileURLToPath(new URL("../../../tools/build-static.mjs", import.meta.url)),
       "utf-8",
     );
     expect(buildStatic).toContain("spec-directive.md");
