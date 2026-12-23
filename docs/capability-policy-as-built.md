@@ -30,7 +30,8 @@ metadata, not independent evidence of an npm publication or deployed revision.
 Evidence: [gateway execution](../packages/api/src/data.js),
 [compiler admission](../languages/l0000/packages/core/src/protected-functions.ts),
 [Policy](../packages/policy/src/policy.ts), [Broker](../packages/broker/src/broker.ts),
-[L0176 protection](../languages/l0176/packages/api/src/protection.ts), and
+[L0176 protection](https://github.com/graffiticode/graffiticode/blob/cb2a90e4/languages/l0176/packages/api/src/protection.ts)
+(retired TypeScript server, since deleted), and
 [L0176 dependency manifest](../languages/l0176/packages/core/package.json).
 
 ## 2. Conformance by subsystem
