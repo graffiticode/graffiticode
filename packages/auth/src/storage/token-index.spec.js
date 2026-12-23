@@ -45,6 +45,34 @@ describe("storage/token-index", () => {
     expect((await tokenIndexRef(db, BASE, "old").get()).exists).toBe(false);
   });
 
+  it("a hashed name presented as a token finds nothing, and leaves the real entry where it is", async () => {
+    const db = getFirestore();
+    const storer = buildApiKeyStorer();
+    const { id, token } = await storer.create({ uid: "user-1" });
+    const name = hashedTokenId(token);
+
+    await expect(readTokenIndex(db, BASE, name)).resolves.toBeNull();
+    await expect(storer.findByToken(name)).rejects.toThrow();
+
+    // The real key is untouched: its entry is still under its own hashed name, and nothing was made under the hash of the hash.
+    expect((await tokenIndexRef(db, BASE, token).get()).data()).toEqual({ id });
+    expect((await tokenIndexRef(db, BASE, name).get()).exists).toBe(false);
+    await expect(storer.findByToken(token)).resolves.toMatchObject({ id, uid: "user-1" });
+  });
+
+  it("deleting by a hashed name never deletes the real entry", async () => {
+    const db = getFirestore();
+    await tokenIndexRef(db, BASE, "real").set({ id: "a" });
+    await deleteTokenIndex(db.batch(), db, BASE, hashedTokenId("real")).commit();
+    expect((await tokenIndexRef(db, BASE, "real").get()).data()).toEqual({ id: "a" });
+  });
+
+  it("a token with a slash is never looked up by its raw name", async () => {
+    const db = getFirestore();
+    await db.doc(`${BASE}/x/sub/y`).set({ id: "elsewhere" });
+    await expect(readTokenIndex(db, BASE, "x/sub/y")).resolves.toBeNull();
+  });
+
   it("an API key keeps working across the change: a legacy key authenticates, and a new key is never named by its token", async () => {
     const db = getFirestore();
     const storer = buildApiKeyStorer();
