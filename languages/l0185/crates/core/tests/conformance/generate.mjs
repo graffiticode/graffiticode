@@ -10,7 +10,7 @@
 //   ../../src/vocab.json              the words, from packages/core/src/attributes.ts
 //
 // Fetching is a fixture, never the network: https://example.org/<file> and
-// https://l0185.graffiticode.org/data/<file> read packages/core/data/<file> (or fixtures/),
+// https://l0185.graffiticode.org/data/<file> read data/<file> (or fixtures/),
 // as the TypeScript test harness does, and https://example.org/t/<name> the bodies below.
 // tests/conformance.rs installs the same fetcher.
 //
@@ -30,11 +30,11 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..", "..", "..");
 const load = (path) => import(pathToFileURL(join(root, path)).href);
 
-const { parser } = await load("node_modules/@graffiticode/parser/src/index.js");
+const { parser } = await load("packages/core/node_modules/@graffiticode/parser/src/index.js");
 const { compiler, lexicon, setFetcher, stepFields, TAGS } = await load(
   "packages/core/dist/index.js",
 );
-const { lexicon: base } = await load("node_modules/@graffiticode/l0000/dist/index.js");
+const { lexicon: base } = await load("packages/core/node_modules/@graffiticode/l0000/dist/index.js");
 
 const additions = Object.fromEntries(
   Object.entries(lexicon).filter(
@@ -59,8 +59,8 @@ writeFileSync(
 
 /* ------------------------------------------------------------------ fetcher */
 
-const DATA = join(root, "packages/core/data/");
-const FIXTURES = join(root, "packages/core/fixtures/");
+const DATA = join(root, "data/");
+const FIXTURES = join(root, "fixtures/");
 
 // Test-only bodies: CSV and JSON edge cases, and pages that are not data.
 const csv = (text) => ({ text, contentType: "text/csv" });
@@ -457,7 +457,7 @@ generated.push(
 generated.push('format {d: "yyyy"} fetch "https://example.org/t/typed.csv" {}');
 
 const handwritten = [
-  readFileSync(join(root, "packages/core/spec/template.gc"), "utf8"),
+  readFileSync(join(root, "spec/template.gc"), "utf8"),
   // Program shape.
   "42..",
   "{}..",
@@ -770,9 +770,9 @@ function blocks(path) {
   return out;
 }
 const fragments = [
-  "packages/core/spec/spec.md",
-  "packages/core/spec/instructions.md",
-  "packages/core/spec/usage-guide.md",
+  "spec/spec.md",
+  "spec/instructions.md",
+  "spec/usage-guide.md",
 ]
   .flatMap(blocks)
   .map((block) => block.trim())

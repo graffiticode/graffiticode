@@ -6,7 +6,7 @@
  * retrieves from examples.md, so a wrong example is reproduced verbatim into generated
  * programs — and unlike a wrong sentence, it is learned.
  *
- * Read paths are relative (spec/), so these run with packages/core as the cwd
+ * Read paths are relative (../../spec/, the language's spec/), so these run with packages/core as the cwd
  * (`npm run -w packages/core test`), which is what the workspace script does.
  */
 import { describe, expect, test } from "vitest";
@@ -17,7 +17,7 @@ import { compile } from "./harness.js";
 import { lexicon, validAttributes, validSettings } from "./index.js";
 
 /** Files whose fenced blocks are programs. examples.md holds prompts and is checked separately. */
-const SPEC_FILES = ["spec/spec.md", "spec/instructions.md", "spec/usage-guide.md"];
+const SPEC_FILES = ["../../spec/spec.md", "../../spec/instructions.md", "../../spec/usage-guide.md"];
 
 /** Every fenced block in a markdown file, dedented by its fence's indentation. */
 function blocks(path: string): string[] {
@@ -48,7 +48,7 @@ const isProgram = (src: string): boolean => !!src && src.trim().endsWith("..");
 
 describe("spec programs", () => {
   test("no spec file has silently stopped carrying programs", () => {
-    for (const f of SPEC_FILES.filter((f) => f !== "spec/usage-guide.md")) {
+    for (const f of SPEC_FILES.filter((f) => f !== "../../spec/usage-guide.md")) {
       expect(blocks(f).filter(isProgram).length, `${f} has no programs`).toBeGreaterThan(0);
     }
   });
@@ -62,14 +62,14 @@ describe("spec programs", () => {
   });
 
   test("the starter template compiles and shows a blank and a tray", async () => {
-    const out = await compile(readFileSync("spec/template.gc", "utf-8"));
+    const out = await compile(readFileSync("../../spec/template.gc", "utf-8"));
     expect(Object.keys(out.validation.cells).length).toBeGreaterThan(0);
     expect(out.interaction.trays.nodes.items.length).toBeGreaterThan(0);
   });
 
   test("spec.md's claim about the starter web's pools holds", async () => {
     // spec.md says the two blank spokes of "Parts of a cell" accept each other's answers.
-    const src = blocks("spec/spec.md").filter(isProgram)[0];
+    const src = blocks("../../spec/spec.md").filter(isProgram)[0];
     const out = await compile(src);
     const pools = Object.values(out.validation.cells).map((c: any) => c.pool);
     expect(new Set(pools).size).toBe(1);
@@ -92,7 +92,7 @@ describe("spec and lexicon agree", () => {
   const dialect = Object.keys(lexicon).filter((w) => !(w in base) && lexicon[w].cls === "function");
 
   test("every documented word exists, with the signature the lexicon gives it", () => {
-    for (const f of ["spec/spec.md", "spec/instructions.md"]) {
+    for (const f of ["../../spec/spec.md", "../../spec/instructions.md"]) {
       for (const [w, sig] of documented(f)) {
         expect(lexicon[w], `${f} documents \`${w}\`, which is not in the lexicon`).toBeDefined();
         expect(lexicon[w].type, `${f}: \`${w}\` signature drift`).toBe(sig);
@@ -101,7 +101,7 @@ describe("spec and lexicon agree", () => {
   });
 
   test("every L0183 word is documented in instructions.md and spec.md", () => {
-    for (const f of ["spec/spec.md", "spec/instructions.md"]) {
+    for (const f of ["../../spec/spec.md", "../../spec/instructions.md"]) {
       const words = documented(f);
       expect(dialect.filter((w) => !words.has(w)), `${f} is missing words`).toEqual([]);
     }
@@ -112,7 +112,7 @@ describe("the container tables match the compiler", () => {
   // The generator reads these tables to decide where a word goes; the compiler rejects on
   // validAttributes and validSettings. If they disagree, the docs teach a refused program.
   function table(heading: string): Map<string, string[]> {
-    const text = readFileSync("spec/instructions.md", "utf-8");
+    const text = readFileSync("../../spec/instructions.md", "utf-8");
     const section = text.split(new RegExp(`^## ${heading}$`, "m"))[1]?.split(/^## /m)[0];
     expect(section, `instructions.md is missing "## ${heading}"`).toBeTruthy();
     const out = new Map<string, string[]>();
@@ -141,7 +141,7 @@ describe("the container tables match the compiler", () => {
 });
 
 describe("schema.json describes what the compiler actually emits", () => {
-  const schema = JSON.parse(readFileSync("spec/schema.json", "utf-8"));
+  const schema = JSON.parse(readFileSync("../../spec/schema.json", "utf-8"));
   const ajv = new (Ajv as any)({ strict: false, allErrors: true });
   const validate = ajv.compile(schema);
   const check = (out: any, where: string) =>
@@ -151,25 +151,25 @@ describe("schema.json describes what the compiler actually emits", () => {
     for (const f of SPEC_FILES) {
       for (const src of blocks(f).filter(isProgram)) check(await compile(src), `${f}:\n${src}`);
     }
-    check(await compile(readFileSync("spec/template.gc", "utf-8")), "template.gc");
+    check(await compile(readFileSync("../../spec/template.gc", "utf-8")), "template.gc");
   });
 
   test("a web carrying learner answers validates", async () => {
-    const out = await compile(readFileSync("spec/template.gc", "utf-8"), {
+    const out = await compile(readFileSync("../../spec/template.gc", "utf-8"), {
       interaction: { cells: { n2: { value: "Idea C" }, n3: { value: "Idea B" } } },
     });
     check(out, "answered");
   });
 
   test("rejects output the compiler could not have produced", async () => {
-    const out = await compile(readFileSync("spec/template.gc", "utf-8"));
+    const out = await compile(readFileSync("../../spec/template.gc", "utf-8"));
     out.interaction.hub.nonsense = true;
     expect(validate(out), "additionalProperties:false is not doing its job").toBe(false);
   });
 });
 
 describe("examples.md", () => {
-  const text = readFileSync("spec/examples.md", "utf-8");
+  const text = readFileSync("../../spec/examples.md", "utf-8");
   const lines = text.split("\n");
   const numbered = lines.map((l) => l.match(/^(\d+)\.\s+\S/)).filter(Boolean).map((m) => Number(m![1]));
   const prompts = lines.filter((l) => /^\d+\.\s/.test(l));
@@ -211,7 +211,7 @@ describe("examples.md", () => {
 });
 
 describe("image URLs in the docs are real", () => {
-  const FILES = ["spec/spec.md", "spec/instructions.md", "spec/usage-guide.md", "spec/examples.md"];
+  const FILES = ["../../spec/spec.md", "../../spec/instructions.md", "../../spec/usage-guide.md", "../../spec/examples.md"];
   const PLACEHOLDER =
     /^https?:\/\/([^/]*\.)?(example\.(com|org|net)|placeholder\S*|localhost|127\.0\.0\.1|your-\S*|my-\S*)(\/|:|$)/i;
   for (const f of FILES) {
@@ -228,7 +228,7 @@ describe("scope.json carries the words the MCP router keeps", () => {
   // graffiticode-mcp-server's limitSentences() inlines only sentences matching this into its
   // instructions. A negative clause without one of these words never reaches the router.
   const KEEP = /\b(ONLY when|do NOT|does NOT|are not built|not built yet|EARLY|never)\b/i;
-  const scope = JSON.parse(readFileSync("spec/scope.json", "utf-8"));
+  const scope = JSON.parse(readFileSync("../../spec/scope.json", "utf-8"));
 
   test("every out_of_scope sentence survives the router's filter", () => {
     expect(scope.out_of_scope.filter((s: string) => !KEEP.test(s))).toEqual([]);

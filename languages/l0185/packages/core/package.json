@@ -12,17 +12,13 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    },
-    "./spec/*": "./spec/*"
+    }
   },
   "files": [
-    "dist",
-    "spec",
-    "data"
+    "dist"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "build-static": "node tools/build-static.js",
     "test": "vitest run",
     "lint": "eslint src tools",
     "typecheck": "tsc -p tsconfig.json --noEmit"
@@ -34,9 +30,10 @@
   },
   "devDependencies": {
     "@graffiticode/parser": "^1.11.2",
+    "@types/node": "^22.7.0",
+    "@types/papaparse": "^5.3.14",
     "ajv": "^8.20.0",
-    "spec-md": "^3.1.0",
-    "vitest": "^5.0.1",
-    "@types/papaparse": "^5.3.14"
+    "typescript": "^5.6.3",
+    "vitest": "^5.0.1"
   }
 }

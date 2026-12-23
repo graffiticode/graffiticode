@@ -2,7 +2,8 @@
 # `docker build -f configs/Dockerfile.l0013r.yaml .`). languages/l0013 holds both
 # implementations: this image is the Rust server (crates/), which builds on the kernel and
 # server crates in languages/l0000, with the static assets this language's npm packages build.
-# configs/Dockerfile.l0013.yaml builds the TypeScript server from the same directory.
+# The TypeScript compiler in packages/core is a test mirror, its own npm project that this
+# image never installs; the TypeScript server it replaced is retired.
 #
 # Unlike the other Rust language servers, the runtime is not distroless: `snap` drives a
 # headless Chromium, which the image must carry. libnss3-tools (certutil) builds the NSS
@@ -14,13 +15,12 @@ WORKDIR /src
 # The TypeScript core depends on puppeteer; its browser download is not needed to build.
 ENV PUPPETEER_SKIP_DOWNLOAD=true
 COPY languages/l0013/package*.json ./
-COPY languages/l0013/packages/core/package*.json ./packages/core/
-COPY languages/l0013/packages/api/package*.json ./packages/api/
 COPY languages/l0013/packages/view/package*.json ./packages/view/
 RUN npm ci
 COPY languages/l0013/tsconfig.base.json ./
 COPY languages/l0013/packages ./packages
 COPY languages/l0013/tools ./tools
+COPY languages/l0013/spec ./spec
 RUN node tools/assemble-static.mjs --skip-install
 
 FROM rust:1.99-bookworm AS server

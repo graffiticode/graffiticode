@@ -2,7 +2,7 @@
 /**
  * Shared test harness: parse with the real parser against the real lexicon, then compile, with
  * a fixture fetcher installed — `https://example.org/<file>` and the served sample data
- * `https://l0185.graffiticode.org/data/<file>` both read `data/<file>` (the served sample data), or `fixtures/<file>` for test-only files. Tests never
+ * `https://l0185.graffiticode.org/data/<file>` both read the language's `data/<file>` (the served sample data), or `fixtures/<file>` for test-only files. Tests never
  * touch the network.
  */
 import { readFileSync, existsSync } from "fs";
@@ -10,8 +10,8 @@ import { fileURLToPath } from "url";
 import { parser } from "@graffiticode/parser";
 import { compiler, lexicon, setFetcher } from "./index.js";
 
-const DATA = fileURLToPath(new URL("../data/", import.meta.url));
-const FIXTURES = fileURLToPath(new URL("../fixtures/", import.meta.url));
+const DATA = fileURLToPath(new URL("../../../data/", import.meta.url));
+const FIXTURES = fileURLToPath(new URL("../../../fixtures/", import.meta.url));
 
 /** URLs the fixture fetcher was asked for, in order — tests assert deduplication with it. */
 export const fetched: string[] = [];

@@ -20,31 +20,40 @@ is *testable* rather than asserted — see the differential test below.
 Output contract (built in `Transformer.PROG`):
 `{title, instructions, templateVariablesRecords, validation, interaction: {type: "table", rows, columns, cells}, errors}`.
 
-> **Two implementations live here.** `packages/` is the TypeScript L0179 that production runs; `crates/` is the L0179 compiler in Rust. Everything down to "The Rust implementation" describes the TypeScript side.
+> **Rust is production.** `crates/` is the L0179 compiler in Rust, which serves production (Cloud Run service `l0179r`). `packages/core` is the TypeScript compiler, kept as a test mirror of the Rust (`docs/typescript-reference-compilers.md`); it is its own npm project, which the release image never installs. `packages/view` (the grid and its scoring) and `packages/integrations/learnosity` are the npm workspaces.
 
 ## Commands
 
 ```bash
-npm run build          # core tsc → build-static → api tsc → view lib → view embed → assemble
-npm run dev            # language server on :50179 with tsx watch (api workspace)
-npm start              # run the built server
-npm test               # vitest in packages/core, then packages/view (scoring)
-npm run lint           # eslint (flat config, all workspaces); lint:fix / format also available
-npm run diff-test      # L0166 ↔ L0179 equivalence over the shared corpus
+npm ci                 # root: the view, the Learnosity integration and tooling
+npm run mirror:install # packages/core, its own npm project (not a workspace)
+npm run build          # view lib → view embed → Learnosity bundles
+npm test               # test:mirror (packages/core), packages/view (scoring), test:differential
+npm run lint           # eslint (flat config, the whole directory); lint:fix / format also available
+npm run diff-test      # L0166 ↔ L0179 equivalence over the shared corpus (needs a local L0166)
 
-node packages/core/tools/check-corpus.mjs <mapping.json>          # gate one generated batch
-node packages/core/tools/check-published.mjs <training-examples.md>  # gate the corpus being embedded
+npm run gate:batch -- <mapping.json>              # gate one generated batch
+npm run gate:published -- <training-examples.md>  # gate the corpus being embedded
 ```
+
+`diff-test` and the two corpus gates compile with the mirror, so each builds it first
+(`npm --prefix packages/core run build`); install it once with `npm run mirror:install`. The
+gates don't need L0166. They are deliberately not named `check-corpus`: the console's embedding
+script runs a language's `check-corpus` script automatically, and L0179 isn't gated there.
 
 Node >= 22 (`.nvmrc`: 22), npm workspaces.
 
-Single test: `npm run -w packages/core test -- -t "the starter template compiles"`.
-Vitest must run with `packages/core` as cwd — the tests read `spec/*` by relative path.
+`test:differential` regenerates the conformance fixtures from the TypeScript mirror, fails if they
+differ, and runs `crates/core`'s tests against them; it also needs `npm ci` in `../l0000`.
 
-`npm run assemble` (part of `build`) wipes and repopulates `packages/api/static/` from
-`packages/core/dist/static/` + `packages/view/dist-embed/` + `packages/integrations/learnosity/dist/`.
-It is generated output, gitignored; never edit files there — edit `packages/core/spec/`, the view
-sources, or the integration sources.
+Single test: `npm --prefix packages/core test -- -t "the starter template compiles"`.
+Vitest must run with `packages/core` as cwd — the tests read `../../spec/*` (the language root's
+`spec/`) by relative path.
+
+`npm run rust:static` (`tools/assemble-static.mjs`) wipes and repopulates `./static` from
+`tools/build-static.mjs` (the spec assets, from `spec/` alone) + `packages/view/dist-embed/` +
+`packages/integrations/learnosity/dist/`. It is generated output, gitignored; never edit files
+there — edit `spec/`, the view sources, or the integration sources.
 
 ### Differential test
 
@@ -55,7 +64,8 @@ npm run diff-test -- --limit 20
 ```
 
 Requires the sibling `l0166` checkout and the `console` corpus, and requires `packages/core/dist/`
-to be built (it imports `../dist/index.js`). For each corpus example it parses the L0166 source,
+to be built (it imports `../dist/index.js`): run `npm run mirror:install` once; the script builds
+it. For each corpus example it parses the L0166 source,
 translates the AST to L0179 source, compiles both, and deep-compares. It reports only — it writes
 no files, and nothing here generates `spec/examples.md`, which is a hand-maintained list of
 prompts.
@@ -65,15 +75,17 @@ that compile to the wrong thing.
 
 ### Corpus integrity gates
 
-Two scripts in `packages/core/tools/`, both importing `../dist/index.js` (build core first), both
-exiting non-zero rather than passing vacuously on an empty input:
+Two scripts in `packages/core/tools/`, both importing `../dist/index.js`, both exiting non-zero
+rather than passing vacuously on an empty input. Run them as `npm run gate:batch` and
+`npm run gate:published`, which build the mirror first (install it once with
+`npm run mirror:install`):
 
-- **`check-corpus.mjs <mapping.json>`** — gates one generated batch *before* it is embedded. Per
+- **`check-corpus.mjs <mapping.json>`** (`gate:batch`) — gates one generated batch *before* it is embedded. Per
   entry: the pipeline claims success with a taskId and item; it parses **and compiles** against
   this repo's compiler (never trusting the pipeline's status flag); the output has
   `interaction.type === "table"`; and it is written in L0179's surface, with no L0166 chained
   syntax (`cell A1 text "x"`).
-- **`check-published.mjs <training-examples.md>`** — gates the *downloaded* corpus. The per-batch
+- **`check-published.mjs <training-examples.md>`** (`gate:published`) — gates the *downloaded* corpus. The per-batch
   gate has a hole: items are written to Firestore before the gate runs, so a rejected batch's
   items still get swept into the next download. Checking the exact text that becomes
   `training_examples` closes it.
@@ -83,17 +95,11 @@ later generation and teaches the mistake.
 
 ## Architecture
 
-Three workspaces:
+Two workspaces and the mirror:
 
-- **`packages/core`** (`@graffiticode/l0179`) — the compiler. Extends `@graffiticode/l0000`
-  (`Compiler`, `Checker`, `Transformer`, `lexicon`).
-- **`packages/api`** (private) — Express language server: `POST /compile`, `GET /form`,
-  `GET /` health, and public static assets mounted *before* auth so they need no token
-  (`index: false`, so `GET /` stays a health check rather than serving the embed's index.html).
-  Auth attaches `req.auth` but does not reject anonymous requests. Every response carries
-  `Cross-Origin-Resource-Policy: cross-origin` — without it the `/form` embed is blocked inside
-  COEP-isolated hosts (claude.ai / chatgpt.com widget iframes). `npm run dev` presets
-  `FIRESTORE_EMULATOR_HOST=127.0.0.1:8080` and `AUTH_URL=http://127.0.0.1:4100`.
+- **`packages/core`** (`@graffiticode/l0179`) — the TypeScript compiler, a test mirror of the
+  Rust. Extends `@graffiticode/l0000` (`Compiler`, `Checker`, `Transformer`, `lexicon`). Its own
+  npm project (own `package-lock.json`), not a workspace. Nothing in production imports it.
 - **`packages/view`** (`@graffiticode/l0179-view`) — the spreadsheet renderer and its scoring,
   both L0179's own. `Form` is injected into the shared `View` from `@graffiticode/l0000-view` as
   `<View Form={Form} reduce={reduce} />`. Two Vite builds: the library (`vite.config.ts`, React
@@ -274,7 +280,7 @@ discards its continuation, a transcribed L0166 quirk, so anything after it is dr
 
 ## Spec is tested, not decorative
 
-`packages/core/spec/` holds the published language surface: `spec.md` (rendered to `spec.html` by
+`spec/` (at the language root) holds the published language surface: `spec.md` (rendered to `spec.html` by
 spec-md), `instructions.md` (concatenated onto L0000's at build time), `usage-guide.md`,
 `examples.md` (the RAG prompt corpus), `template.gc`, `scope.json`, `schema.json`,
 `language-info.json`.
@@ -299,16 +305,16 @@ trap), `points` rejecting a negative while preserving zero, a sheet with no cell
 rather than an empty grid, and a misplaced attribute's error naming where the word belongs.
 
 `language-info.json`'s `authoring_guide` is **injected at build time** from `usage-guide.md`'s
-`## Overview` section (`tools/build-static.js` fails the build if it's missing or under 100
+`## Overview` section (`tools/build-static.mjs` fails the build if it's missing or under 100
 chars). Edit the Overview, not the JSON.
 
 ## Deploy
 
-Cloud Run, project `graffiticode`, service `l0179`, region `us-central1`, port 50179.
-Release with `npm run deploy -- l0179` from the graffiticode repository root (deploy CLI; entry in root `deploy.json`, image from `configs/Dockerfile.l0179.yaml`, runtime `l0179-run`); `npm run gcp:logs` for logs. `AUTH_URL` is the only runtime env
+Cloud Run, project `graffiticode`, service `l0179r`, region `us-central1`; port 50179 locally.
+Release with `npm run deploy -- l0179r` from the graffiticode repository root (deploy CLI; entry in root `deploy.json`, image from `configs/Dockerfile.l0179r.yaml`, runtime `l0179r-run`); `npm run gcp:logs` for logs. See "Deploying the Rust server" below. `AUTH_URL` is the only runtime env
 var — spreadsheets read task data via `get-val-public` and params, never `get-val-private`, so no
 `GRAFFITICODE_SECRET_KEY` is needed. If a private value is ever introduced, add it (pinned to a version) to
-the `l0179` entry's `secrets` in the root `deploy.json`, grant `l0179-run` access to it, **and** propagate it with `console/scripts/set-compiler-secret.sh 0179`.
+the `l0179r` entry's `secrets` in the root `deploy.json`, grant `l0179r-run` access to it, **and** propagate it with `console/scripts/set-compiler-secret.sh 0179`.
 
 ## docs/
 
@@ -340,11 +346,12 @@ Two decision records, not API docs:
 
 ## The Rust implementation (`crates/`)
 
-This directory holds **two implementations of the L0179 compiler**. `packages/core` and `packages/api` are the TypeScript compiler and server, which production runs (Cloud Run service `l0179`). `crates/` is the same compiler in Rust, released to its own service `l0179r` so it can be vetted before it replaces the TypeScript. Everything else is shared by both and stays TypeScript: `packages/view` (the grid, its spreadsheet engine and its scoring — they run in the browser), `packages/integrations/learnosity` (the custom question type L0176 items load), the spec, and the tooling (`differential-test.mjs`, the corpus gates). The Rust compiles programs; it does not evaluate formulas or score answers, and neither does the TypeScript compiler.
+This directory holds **two implementations of the L0179 compiler**. `crates/` is the compiler in Rust, which production runs (Cloud Run service `l0179r`). `packages/core` is the TypeScript compiler, kept as its test mirror; the TypeScript server that ran it is retired and deleted. Everything else stays TypeScript: `packages/view` (the grid, its spreadsheet engine and its scoring — they run in the browser), `packages/integrations/learnosity` (the custom question type L0176 items load), the spec, and the tooling (`differential-test.mjs`, the corpus gates). The Rust compiles programs; it does not evaluate formulas or score answers, and neither does the TypeScript compiler.
 
 - `crates/core` (`graffiticode-l0179`) — `src/lib.rs`: `L0179` implements `Dialect` from `graffiticode-l0000` and claims `PROG`. The attribute words are driven by `src/attributes.json`, **generated from `src/attributes.ts`** by `npm run rust:fixtures` (each row's field, shape, type, arity, and its coercion and validator by name; the generator refuses a coercion it does not recognize); `attributes.ts` stays the single source of truth. The containers (`SHEETS`/`SHEET`, `CELLS`/`CELL`, `COLUMNS`/`COLUMN`, `ROWS`/`ROW`), `PARAMS` and `PROG` are written by hand, as in TypeScript. `src/attributes.rs` is `checkValue`/`assertKnownAttributes`/`mergeAttributes`; `src/validation.rs` is `validation.ts`; `src/params.rs` is `params.ts`, stepping ranges in decimal over `bigdecimal` as `decimal.js` does; `src/js.rs` is a model of the plain JavaScript values the TypeScript handlers work on (see below). `src/lexicon-additions.json` is generated too, including the regex-keyed `TAG` entries (`^[A-Z][0-9]+$`, `^[A-Z]$`) that make `A1` and `A` barewords.
 - `crates/server` (`l0179r-server`, binary `l0179r`) — `l0000r_server::serve(L0179, lexicon())`.
-- `tools/assemble-static.mjs` — builds the spec assets, the `/form` bundle **and the Learnosity bundles** (`question.js`, `scorer.js`, `question.css`, whose URLs on `l0179.graffiticode.org` are a published contract) into `./static`, exactly what `npm run assemble` puts in `packages/api/static`.
+- `tools/assemble-static.mjs` — builds the spec assets, the `/form` bundle **and the Learnosity bundles** (`question.js`, `scorer.js`, `question.css`, whose URLs on `l0179.graffiticode.org` are a published contract) into `./static`. The spec assets come from `tools/build-static.mjs`, which reads `spec/` alone and writes no `lexicon.json`: the server serves `/lexicon.json` from the lexicon in its binary.
+- `crates/core/examples/lexicon.rs` — test path only: prints the lexicon the server serves at `/lexicon.json` (`cargo run -q --example lexicon`).
 
 **The Rust side depends on `languages/l0000` by relative path.** Read "The Rust implementation" in `languages/l0000/CLAUDE.md`.
 
@@ -379,6 +386,6 @@ Deliberate differences:
 
 ### Deploying the Rust server
 
-`deploy.json` has an `l0179r` entry (own service, `l0179r-run@graffiticode.iam.gserviceaccount.com`, image from `configs/Dockerfile.l0179r.yaml`, snapshot this directory and `languages/l0000`, build step `cargo test --locked`, env `AUTH_URL` only — no secrets, no protected functions, no network at compile time). The Dockerfile's static stage installs all four workspaces, including `packages/integrations/learnosity`, so `/question.js`, `/scorer.js` and `/question.css` are served as the TypeScript serves them. Run the deploy with `CLOUDSDK_PYTHON` pointing at Python 3.10 or later (see `languages/l0000/CLAUDE.md`). The account needs no roles.
+`deploy.json` has an `l0179r` entry (own service, `l0179r-run@graffiticode.iam.gserviceaccount.com`, image from `configs/Dockerfile.l0179r.yaml`, snapshot this directory and `languages/l0000`, build step `cargo test --locked`, env `AUTH_URL` only — no secrets, no protected functions, no network at compile time). The Dockerfile's static stage installs both workspaces, `packages/view` and `packages/integrations/learnosity`, so `/question.js`, `/scorer.js` and `/question.css` are served at their published URLs; it never installs the mirror. Run the deploy with `CLOUDSDK_PYTHON` pointing at Python 3.10 or later (see `languages/l0000/CLAUDE.md`). The account needs no roles.
 
 Rust conventions: `cargo fmt` (`rustfmt.toml`, 120 columns) and `cargo clippy --all-targets -- -D warnings` clean; `static/` and `target/` are gitignored build outputs; `src/attributes.json`, `src/lexicon-additions.json` and `tests/conformance/*.json` are generated, not edited.

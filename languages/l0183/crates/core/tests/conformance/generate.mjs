@@ -14,7 +14,7 @@
 // word with good and wrong values. Then the spec's programs, the TypeScript suite's, the
 // learner's answers carried in upstream data, and hand-written cases.
 //
-// Needs `npm ci && npm run -w packages/core build` here; `npm run rust:fixtures` does the
+// Needs `npm run mirror:install && npm --prefix packages/core run build` here; `npm run rust:fixtures` does the
 // build. `cargo test` reads the committed output.
 import { readFileSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
@@ -24,7 +24,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..", "..", "..");
 const load = (path) => import(pathToFileURL(join(root, path)).href);
 
-const { parser } = await load("node_modules/@graffiticode/parser/src/index.js");
+const { parser } = await load("packages/core/node_modules/@graffiticode/parser/src/index.js");
 const core = await load("packages/core/dist/index.js");
 const {
   compiler,
@@ -35,7 +35,7 @@ const {
   validAttributes,
   validSettings,
 } = core;
-const { lexicon: base } = await load("node_modules/@graffiticode/l0000/dist/index.js");
+const { lexicon: base } = await load("packages/core/node_modules/@graffiticode/l0000/dist/index.js");
 
 const additions = Object.fromEntries(
   Object.entries(lexicon).filter(
@@ -355,9 +355,9 @@ function blocks(path) {
   return out;
 }
 const fragments = [
-  "packages/core/spec/spec.md",
-  "packages/core/spec/instructions.md",
-  "packages/core/spec/usage-guide.md",
+  "spec/spec.md",
+  "spec/instructions.md",
+  "spec/usage-guide.md",
 ]
   .flatMap(blocks)
   .map((block) => block.trim())
@@ -401,7 +401,7 @@ function testPrograms(path) {
   return found;
 }
 
-const template = readFileSync(join(root, "packages/core/spec/template.gc"), "utf8");
+const template = readFileSync(join(root, "spec/template.gc"), "utf8");
 const CELL = `concept-web [
   hub text "The Cell" {}
   nodes [

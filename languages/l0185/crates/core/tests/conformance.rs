@@ -10,7 +10,7 @@
 //!
 //! Nothing is fetched from the network. The fixture fetcher is the TypeScript harness's:
 //! `https://example.org/<file>` and `https://l0185.graffiticode.org/data/<file>` read
-//! `packages/core/data/<file>` (or `fixtures/`), and `https://example.org/t/<name>` the
+//! `data/<file>` (or `fixtures/`), and `https://example.org/t/<name>` the
 //! bodies in `conformance/fetches.json`.
 
 use graffiticode_l0000::{Compiler, Identity};

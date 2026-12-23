@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 //! The conformance fixtures' fetcher, shared by the tests: `https://example.org/<file>` and
-//! `https://l0185.graffiticode.org/data/<file>` read `packages/core/data/<file>` (or
+//! `https://l0185.graffiticode.org/data/<file>` read the language's `data/<file>` (or
 //! `fixtures/`), and `https://example.org/t/<name>` the bodies in `conformance/fetches.json`.
 //! Nothing is fetched from the network.
 
@@ -68,9 +68,9 @@ impl Fetcher for Fixtures {
         else {
             return missing();
         };
-        let core = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../packages/core");
-        let data = core.join("data").join(file);
-        let path = if data.is_file() { data } else { core.join("fixtures").join(file) };
+        let lang = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let data = lang.join("data").join(file);
+        let path = if data.is_file() { data } else { lang.join("fixtures").join(file) };
         let Ok(text) = std::fs::read_to_string(&path) else { return missing() };
         let content_type = if file.ends_with(".csv") {
             "text/csv"

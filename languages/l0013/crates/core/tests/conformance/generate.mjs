@@ -7,7 +7,7 @@
 //                                    @graffiticode/l0013, with the AST and the result
 //   ../../src/lexicon-additions.json  the words L0013 adds to the base lexicon
 //
-// Needs `npm ci && npm run -w packages/core build` here, and ../l0000 installed for the
+// Needs `npm run mirror:install && npm --prefix packages/core run build` here, and ../l0000 installed for the
 // parser; `npm run rust:fixtures` does the build. `cargo test` reads the committed output.
 import { writeFileSync } from "fs";
 import { dirname, join } from "path";
@@ -17,9 +17,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "..", "..", "..");
 const load = (path) => import(pathToFileURL(join(root, "..", path)).href);
 
-const { parser } = await load("l0000/node_modules/@graffiticode/parser/src/index.js");
+const { parser } = await load("l0013/packages/core/node_modules/@graffiticode/parser/src/index.js");
 const { compiler, lexicon } = await load("l0013/packages/core/dist/index.js");
-const { lexicon: base } = await load("l0013/node_modules/@graffiticode/l0000/dist/index.js");
+const { lexicon: base } = await load("l0013/packages/core/node_modules/@graffiticode/l0000/dist/index.js");
 
 const additions = Object.fromEntries(Object.entries(lexicon).filter(([word]) => !(word in base)));
 writeFileSync(

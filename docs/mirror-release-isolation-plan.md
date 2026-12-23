@@ -25,11 +25,11 @@ dependencies has to move before the mirror can leave the workspaces:
 | L0014 | `build-static.js` | The image's TransLaTeX worker stage installs the mirror's runtime dependencies (`npm ci --omit=dev --workspace packages/core`) |
 | L0175 | `build-static.js`, plus `targets.json` and the spec's task-model table generated from `src/targets.ts` | none |
 | L0176 | `build-static.js` | none |
-| L0179 | `build-static.js` | none known (the integrations workspace still needs checking) |
+| L0179 | `build-static.js` | none (the integrations workspace imports only the View and `@graffiticode/learnosity-cqt`) |
 | L0180 | `build-static.js` | The `/form` View imports `@graffiticode/l0180/matching` (answer normalization for scoring) |
 | L0182 | `build-static.js` | `crates/core/build.rs` embeds `packages/core/data/*.json` (the installed surveys) in the binary |
-| L0183 | `build-static.js` | none known (the integrations workspace still needs checking) |
-| L0185 | `build-static.js` | none |
+| L0183 | `build-static.js` | none (the integrations workspace imports only the View and `@graffiticode/learnosity-cqt`) |
+| L0185 | `build-static.js`, plus the sample data in `packages/core/data`, served at `/data/<file>` | none |
 
 In all ten, `tools/assemble-static.mjs` runs the mirror's `build` and `build-static` and copies
 `packages/core/dist/static` into the image. That directory holds:
@@ -90,6 +90,17 @@ differential, View), and a byte-for-byte static comparison against `main`.
 - **Wave 2: static only.** Items 1 and 6 for L0013, L0179, L0183 and L0185 (no other coupling).
   Before this wave, check L0179's and L0183's `packages/integrations/learnosity` workspaces for
   imports of the mirror.
+
+  **Wave 2 status:** implemented in this PR. Three findings the plan did not anticipate or had
+  open:
+  - In all four languages `spec/` lived inside the mirror (`packages/core/spec`). It moved to the
+    language root, so the static build reads nothing from the mirror.
+  - L0185's static build also copied the mirror's `packages/core/data` into `static/`, served at
+    `/data/<file>` (the table above said "none"). It moved to `data/` at the language root, with
+    the test-only `fixtures/` beside it, following item 5's precedent for L0182. The mirror's
+    harness and the Rust tests read both from there.
+  - L0179's and L0183's `packages/integrations/learnosity` workspaces import only
+    `@graffiticode/lNNNN-view` and `@graffiticode/learnosity-cqt`, never the mirror.
 - **Wave 3: shared data and code.** Items 1–6 for L0175, L0180, L0182 and L0014, one language a
   commit. L0180 needs the View published and its consumers moved to the new version.
 - **Wave 4: L0000 and L0176.** Items 1, 6 and 7. Both TypeScript services are retired (#658), so

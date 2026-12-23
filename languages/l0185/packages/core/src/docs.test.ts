@@ -5,7 +5,7 @@
  * in the docs compiles (against the served sample data, read from `data/`), the word tables are
  * the lexicon, every tag is documented, and the corpus prompts are well formed.
  *
- * Paths are relative (spec/): run with packages/core as the cwd, as the workspace script does.
+ * Paths are relative (../../spec/, the language's spec/): run with packages/core as the cwd, as `npm run test:mirror` does.
  */
 import { describe, expect, test } from "vitest";
 import { readFileSync } from "fs";
@@ -13,7 +13,7 @@ import { lexicon as base } from "@graffiticode/l0000";
 import { compile } from "./harness.js";
 import { TAGS, lexicon, stepFields, wordOf } from "./index.js";
 
-const SPEC_FILES = ["spec/spec.md", "spec/instructions.md"];
+const SPEC_FILES = ["../../spec/spec.md", "../../spec/instructions.md"];
 
 /** Every fenced block in a markdown file. */
 function blocks(path: string): string[] {
@@ -57,7 +57,7 @@ describe("spec programs", () => {
   });
 
   test("the template compiles to data", async () => {
-    const out = await compile(readFileSync("spec/template.gc", "utf-8"));
+    const out = await compile(readFileSync("../../spec/template.gc", "utf-8"));
     expect(Array.isArray(out) && out.length).toBeTruthy();
   });
 });
@@ -77,13 +77,13 @@ describe("spec and lexicon agree", () => {
   });
 
   test("every tag is documented in spec.md", () => {
-    const text = readFileSync("spec/spec.md", "utf-8");
+    const text = readFileSync("../../spec/spec.md", "utf-8");
     expect(Object.keys(TAGS).filter((t) => !new RegExp(`(^|[^A-Z-])${t}([^A-Z-]|$)`).test(text))).toEqual([]);
   });
 });
 
 describe("examples.md", () => {
-  const text = readFileSync("spec/examples.md", "utf-8");
+  const text = readFileSync("../../spec/examples.md", "utf-8");
   const lines = text.split("\n");
   const numbered = lines.map((l) => l.match(/^(\d+)\.\s+\S/)).filter(Boolean).map((m) => Number(m![1]));
   const prompts = lines.filter((l) => /^\d+\.\s/.test(l));
@@ -115,7 +115,7 @@ describe("examples.md", () => {
 
 describe("scope.json carries the words the MCP router keeps", () => {
   const KEEP = /\b(ONLY when|do NOT|does NOT|are not built|not built yet|EARLY|never)\b/i;
-  const scope = JSON.parse(readFileSync("spec/scope.json", "utf-8"));
+  const scope = JSON.parse(readFileSync("../../spec/scope.json", "utf-8"));
   test("every out_of_scope sentence survives the router's filter", () => {
     expect(scope.out_of_scope.filter((s: string) => !KEEP.test(s))).toEqual([]);
   });
