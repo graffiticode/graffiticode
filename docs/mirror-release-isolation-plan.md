@@ -50,10 +50,14 @@ L0003, L0010, L0174, L0177, L0178, L0181, L0184 and L0186 already build these fr
 1. **Static assets (all ten).** Replace `packages/core/tools/build-static.js` with a root
    `tools/build-static.mjs` that reads `spec/` only, as L0186's does, and stop writing
    `lexicon.json`. Before merging, show for each language that the old and new `static/` are
-   byte-identical apart from the removed `lexicon.json`. Before removing it, `curl` the live
-   service's `/lexicon.json` and diff it with the old file, to confirm it was always served from
-   the binary. If any language serves it from the file instead, stop and decide that one
-   separately.
+   byte-identical apart from the removed `lexicon.json`. Comparing the live service's
+   `/lexicon.json` with the old file can't show which one served it, since the two can be
+   byte-identical. Instead, for each language, build the release image from the branch, confirm
+   `lexicon.json` is absent from its `static/`, run the image locally, and check that
+   `GET /lexicon.json` returns 200 with exactly the Rust lexicon,
+   the JSON of the lexicon its server passes to `serve` (`graffiticode_lNNNN::lexicon()`), printed by a test-path example in the
+   language's crates. With no file to fall back on, a match shows the binary served it. If any
+   language returns 404 or a different body, stop and decide that one separately.
 2. **L0175 targets.** `src/targets.ts` holds both data and the code that renders the task-model
    table. Move the data to `spec/targets.json` as the source of record. The static build and the
    mirror both read it, and the mirror keeps its own types over it. The Rust crate checks it
