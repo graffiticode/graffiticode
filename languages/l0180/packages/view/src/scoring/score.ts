@@ -12,11 +12,11 @@
  * inheritance to walk, no defaults to reapply. `validation.points` is the ceiling, and it was
  * summed from the same per-option numbers this sums.
  *
- * The one import is `@graffiticode/l0180/matching` — the rules for comparing a typed answer,
- * shared with the compiler so a collision it refuses cannot become a match here. A subpath on
- * purpose: the package root would drag the whole compiler into the browser.
+ * The one import is `./matching.js` — the rules for comparing a typed answer, which the compiler
+ * applies too (its copy and this one answer to `testdata/matching-cases.json`), so a collision it
+ * refuses cannot become a match here.
  */
-import { normalize, parseNumber, sameNumber } from "@graffiticode/l0180/matching";
+import { normalize, parseNumber, sameNumber } from "./matching.js";
 
 
 /** One option's entry in a compiled `validation.options`. */

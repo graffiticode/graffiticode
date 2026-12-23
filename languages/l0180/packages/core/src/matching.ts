@@ -2,16 +2,15 @@
 /**
  * How a typed answer is compared to an authored one.
  *
- * Shared deliberately. The compiler parses authored answers — to validate them, and to refuse
- * two that would recognize the same input — and the scorer parses what the candidate types. If
- * those two disagreed by so much as a rounding rule, a collision the compiler refused would
- * become a silent first-match-wins at score time. One implementation cannot disagree with
- * itself, which is why this is published as `@graffiticode/l0180/matching` rather than written
- * twice.
+ * The compiler parses authored answers — to validate them, and to refuse two that would recognize
+ * the same input — and the scorer parses what the candidate types. If those two disagreed by so
+ * much as a rounding rule, a collision the compiler refused would become a silent first-match-wins
+ * at score time.
  *
- * The subpath matters: importing `@graffiticode/l0180` would pull the compiler and
- * @graffiticode/l0000 into the browser, and the scorer is supposed to be loadable on its own.
- * Only this file and decimal.js come along.
+ * This is the mirror's copy, for its compiler. The scorer's is the View's
+ * (packages/view/src/scoring/matching.ts), which production serves; the mirror is a test mirror and
+ * the View must not import it. Both copies answer to the shared table
+ * `testdata/matching-cases.json` (matching-cases.test.ts beside each), so they cannot drift apart.
  */
 import { Decimal } from "decimal.js";
 

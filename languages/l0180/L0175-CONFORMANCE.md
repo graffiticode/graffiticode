@@ -15,7 +15,7 @@ two of its conclusions. Where they disagree, this file is right.
 
 **L0175 is a content language.** It composes SBAC-grounded Grade-5 ELA material — a passage,
 claims, evidence, error-typed distractors, stems — and *selects* foils by plausibility. Its
-pedagogy is a data table (`targets.ts`): seven learning targets, each with its own
+pedagogy is a data table (`l0175/spec/targets.json`): seven learning targets, each with its own
 dimensions, error taxonomy, standards and task-model numbering.
 
 **L0180 is an assessment language.** It authors and delivers the item that results. Agents
@@ -268,7 +268,7 @@ directly:
 - **L0175 has no `spec/spec-directive.md`**, so `get_spec` describes its *unparsed source* —
   the claims-and-evidence superset with its distractor pools — rather than the composed item.
   A faithful hand-off needs the stem, the options in order, and which is correct.
-  `l0177/packages/core/spec/spec-directive.md` is the precedent, guarded by its own
+  `l0177/spec/spec-directive.md` is the precedent, guarded by its own
   `spec-directive.test.ts`.
 - **Derived values never reach spec generation.** L0175 computes no `paths` map, so the
   compiler's distractor selection and answer key are invisible to the spec — exactly what

@@ -21,47 +21,56 @@ Ported conceptually from L0179 (the `validation` model), L0176 (the attribute ma
 L0175 (native React item rendering). No code is inherited from L0160, the previous attempt,
 which was a facade over the Learnosity Data API.
 
-> **Two implementations live here.** `packages/` is the TypeScript L0180 that production runs; `crates/` is L0180's compiler in Rust. Everything down to "The Rust implementation" describes the TypeScript side.
+> **Rust is production.** `crates/` is L0180's compiler in Rust, which serves production (Cloud Run service `l0180r`). `packages/core` is the TypeScript compiler, kept as a test mirror of the Rust (`docs/typescript-reference-compilers.md`); it is its own npm project, which the release image never installs. `packages/view` (the `Form`, the renderers and the scorer) is the only npm workspace, and imports nothing from the mirror. `spec/` and `testdata/` are at this directory's root. Everything down to "The Rust implementation" describes the TypeScript side.
 
 ## Commands
 
 ```bash
-npm run build      # core → build-static → api → view → view:embed → assemble
-npm run dev        # API on :50180 (expects Firestore emulator :8080, local auth :4100)
-npm run start      # the built API server
-npm test           # core + view suites
-npm run lint       # ESLint over the monorepo
-# release: npm run deploy -- l0180, from the graffiticode repository root
+npm ci                 # root: the view and tooling
+npm run mirror:install # packages/core, its own npm project (not a workspace)
+npm run build          # the view library and its embed bundle
+npm test               # test:mirror (packages/core), the view's suite, test:differential
+npm run lint           # ESLint over the whole directory
+# release: npm run deploy -- l0180r, from the graffiticode repository root
 
-npm run -w packages/view dev   # the /form embed app on Vite alone, no API, no auth
+npm run -w packages/view dev   # the /form embed app on Vite alone, no server, no auth
 ```
 
 `view dev` is the fast loop for renderer work: it builds `embed/` against `src/` directly, so
-a component change is visible without a compile round trip through the API.
+a component change is visible without a compile round trip through a server.
 
-`npm run assemble` wipes and repopulates `packages/api/static/` from `core/dist/static` and
-`view/dist-embed`. It is not incremental — a stale file cannot survive it, which is the point.
+`npm run rust:static` (`tools/assemble-static.mjs`) wipes and repopulates `./static` from
+`tools/build-static.mjs` (the spec assets, from `spec/` alone) and `view/dist-embed`. It is not
+incremental — a stale file cannot survive it, which is the point.
 
-Tests are Vitest, colocated as `*.test.ts`, and there is no root Vitest config — each
-workspace runs its own. Run one with
-`npm run -w packages/core test -- -t "the starter template compiles"` (or `-w packages/view`).
-**The core suite must run with `packages/core` as the cwd**, which the workspace script does:
-`docs.test.ts` reads `spec/*` by relative path.
+Tests are Vitest, colocated as `*.test.ts`, and there is no root Vitest config — the mirror and
+the view each run their own. Run one with
+`npm --prefix packages/core test -- -t "the starter template compiles"` (or
+`npm -w packages/view test -- …`). **The mirror's suite must run with `packages/core` as the
+cwd**, which its script does: `docs.test.ts` reads `../../spec/*` (the language root's `spec/`)
+by relative path. `test:differential` regenerates the conformance fixtures from the mirror, fails
+if they differ, and runs `crates/core`'s tests against them; it also needs `npm ci` in `../l0000`.
 
 ## Architecture
 
-Three workspaces on the published `@graffiticode/l0000` (^0.2.0) and `@graffiticode/l0000-view`.
+The view workspace and the mirror, on the published `@graffiticode/l0000` (^0.2.0) and
+`@graffiticode/l0000-view`.
 
-- **`packages/core`** (`@graffiticode/l0180`) — the language. `attributes.ts` is the vocabulary
-  as data; `lexicon.ts` and `compiler.ts` both generate from it; `spec/` is what agents read.
-- **`packages/api`** (`@graffiticode/api-l0180`, private) — Express: `POST /compile`,
-  `GET /form`, a health check at `/`, and the assembled static assets. Two placements are
-  load-bearing: the static mount comes **before** the auth middleware, so `lexicon.json`,
-  `schema.json`, `instructions.md` and friends need no token; and a
-  `Cross-Origin-Resource-Policy: cross-origin` header goes out on everything, without which
-  COEP-isolated hosts (the claude.ai and chatgpt.com widget iframes) block the `/form` frame
-  outright.
+- **`packages/core`** (`@graffiticode/l0180`) — the TypeScript compiler, a test mirror of the
+  Rust; its own npm project (own `package-lock.json`), not a workspace. `attributes.ts` is the
+  vocabulary as data; `lexicon.ts` and `compiler.ts` both generate from it.
 - **`packages/view`** (`@graffiticode/l0180-view`) — the `Form` and the scorer.
+- **`spec/`** (language root) — what agents read. `tools/build-static.mjs <out dir>` turns it
+  into the public spec assets; it imports no compiler and writes no `lexicon.json`: the Rust
+  server serves `/lexicon.json` from the lexicon in its binary.
+- **`testdata/matching-cases.json`** — the case table both copies of `matching.ts` are tested
+  against (see "`text-entry`: the marker names the blank" below).
+
+The Rust server (`languages/l0000/crates/server`) meters and authenticates only `/compile`,
+`/interpret` and `/preflight`, so `lexicon.json`, `schema.json`, `instructions.md` and friends
+need no token, and it sends
+`Cross-Origin-Resource-Policy: cross-origin`, without which COEP-isolated hosts (the claude.ai
+and chatgpt.com widget iframes) block the `/form` frame outright.
 
 ### The attribute table drives everything
 
@@ -320,10 +329,11 @@ and the renderer shows it only under an option the candidate actually selected.
 
 `packages/view/src/scoring/` has **no React and no DOM anywhere in its import graph**, because
 the same module has to run server-side to score without shipping the key to the browser. L0166
-exported its scorer from the same entry as its Form and could not be loaded in bare Node. It
-has exactly one import — `@graffiticode/l0180/matching`, which is DOM-free — which is what lets
-`conformance.test.ts` over in `packages/core` import it by relative path and score what it just
-compiled. Anything heavier would break that, and would ship the compiler to the browser besides.
+exported its scorer from the same entry as its Form and could not be loaded in bare Node. Its
+one import outside the folder is decimal.js, through `./matching.js` beside it, which is
+DOM-free; that is what lets `conformance.test.ts` and `activity.test.ts` over in the mirror
+import `score.ts` by relative path and score what they just compiled. Anything heavier would
+break that, and would ship a compiler to the browser besides.
 
 Points resolve at compile time, so the scorer does arithmetic and nothing else. Under
 `map_response`, `validation.points` sums only the `correct` options — a penalty must not be
@@ -520,17 +530,23 @@ Comparison is deliberately gentler than hottext's quote matching, which strips a
 so a quote can find its sentence. Here the typed string IS the answer, so only whitespace is
 normalized — `cant` must not pass for `can't`.
 
-**`core/src/matching.ts` owns every comparison rule, and is published as
-`@graffiticode/l0180/matching`.** The compiler parses authored answers to validate them and to
-refuse two that would recognize the same input; the scorer parses what the candidate types. Those
-must agree exactly, or a collision the compiler refuses becomes a silent first-match at score
-time. The rule used to be written twice with a test asserting they agreed; one implementation
-cannot disagree with itself.
+**`matching.ts` owns every comparison rule.** The compiler parses authored answers to validate
+them and to refuse two that would recognize the same input; the scorer parses what the candidate
+types. Those must agree exactly, or a collision the compiler refuses becomes a silent first-match
+at score time.
 
-The **subpath** is what makes this safe for the browser: importing `@graffiticode/l0180` would
-drag the compiler and `@graffiticode/l0000` in, while `./matching` brings only the parser and
-decimal.js. It is `score.ts`'s one and only import, and vitest in both packages aliases it to
-source so tests never require a build first.
+There are two copies. The scorer's is `packages/view/src/scoring/matching.ts` (with
+`matching.test.ts`), which production serves: the View must not import the test mirror, and
+importing `@graffiticode/l0180` would drag a compiler and `@graffiticode/l0000` into the browser
+besides, while this file brings only decimal.js. The mirror keeps its own,
+`packages/core/src/matching.ts`, for its compiler. Each copy runs `matching-cases.test.ts` beside
+it over the shared table `testdata/matching-cases.json`, so the two cannot drift apart; a change
+to a rule is a change to both copies and the table. The Rust compiler's half (`matching.rs`) is
+held to the mirror by the conformance fixtures.
+
+Answer matching in the scorer is the View's own code, so `@graffiticode/l0180-view` declares no
+dependency on `@graffiticode/l0180`; decimal.js is a devDependency because the library build
+bundles it.
 
 ### `inline-choice` is text-entry's sentence with choice's answers
 
@@ -763,13 +779,14 @@ rather than a translation.
 
 ## The Rust implementation (`crates/`)
 
-This directory holds **two implementations of L0180**. `packages/core` and `packages/api` are the TypeScript compiler and server, which production runs (Cloud Run service `l0180`). `crates/` is the same compiler in Rust, to be released to its own service `l0180r` so it can be vetted before it replaces the TypeScript. `packages/view` (the `Form`, the renderers and the DOM-free scorer) and `spec/` are shared by both.
+This directory holds **two implementations of L0180**. `crates/` is the compiler in Rust, which production runs (Cloud Run service `l0180r`). `packages/core` is the TypeScript compiler, kept as its test mirror; the TypeScript server that ran it is retired and deleted. `packages/view` (the `Form`, the renderers and the DOM-free scorer) and `spec/` are shared by both.
 
 - `crates/core` (`graffiticode-l0180`) — `L0180` implements `Dialect` from `graffiticode-l0000`, claiming `PROG`. The compile path, module for module: `lib.rs` (the containers, `PROG` and the activity: `compiler.ts` and `activity.ts`), `attributes.rs` (`checkValue`, `mergeAttributes`, `assertKnownAttributes`, `assertAssessWords`), `hottext.rs`, `textentry.rs` (with `cut_markers`, shared by inline-choice and gap-match), `inlinechoice.rs`, `order.rs`, `pairing.rs` (with `gapmatch.ts`'s `fill`), `anchors.rs` (with `labels.ts`), `matching.rs` (the half of `matching.ts` the compiler calls) and `decimal.rs` (the slice of decimal.js that half goes through). The attribute table, the activity words and the container table are read from `src/vocab.json`, which is **generated from `src/attributes.ts`** by `npm run rust:fixtures`; `attributes.ts` stays the single source of truth. Only `fieldToWord`'s seed (the container words' spellings) is restated in Rust, because it is not exported. `src/plain.rs` and `src/text.rs` are the JavaScript readings of values and strings.
 - `crates/server` (`l0180r-server`, binary `l0180r`) — `l0000r_server::serve(L0180, lexicon())`.
-- `tools/assemble-static.mjs` — builds what `npm run assemble` puts in `packages/api/static` (`core/dist/static` and `view/dist-embed`) into `./static` for the Rust server.
+- `crates/core/examples/lexicon.rs` — test path only: prints the lexicon the server serves at `/lexicon.json` (`cargo run -q --example lexicon`).
+- `tools/assemble-static.mjs` — builds the spec assets (`tools/build-static.mjs`, from `spec/` alone, no `lexicon.json`) and `view/dist-embed` into `./static` for the Rust server.
 
-**Not ported, and why.** Everything off the compile path stays TypeScript: the scorer (`packages/view/src/scoring`, which runs in the browser and on a delivery host and reads compiled output, not programs), the half of `matching.ts` only it uses (`sameNumber`), `tools/build-static.js` and the spec, the L0175 round trip (`tools/roundtrip`), and the React view. decimal.js is not kept in JavaScript behind a worker as l0014's library is: the compiler uses a handful of its operations, which `decimal.rs` reproduces exactly (`BigUint` coefficients; quotients, sums and differences rounded to twenty significant digits, half away from zero; comparisons exact).
+**Not ported, and why.** Everything off the compile path stays TypeScript: the scorer (`packages/view/src/scoring`, which runs in the browser and on a delivery host and reads compiled output, not programs), the half of `matching.ts` only it uses (`sameNumber`), `tools/build-static.mjs` and the spec, the L0175 round trip (`packages/core/tools/roundtrip`), and the React view. decimal.js is not kept in JavaScript behind a worker as l0014's library is: the compiler uses a handful of its operations, which `decimal.rs` reproduces exactly (`BigUint` coefficients; quotients, sums and differences rounded to twenty significant digits, half away from zero; comparisons exact).
 
 **The Rust side depends on `languages/l0000` by relative path.** Read "The Rust implementation" in `languages/l0000/CLAUDE.md`.
 
@@ -800,6 +817,6 @@ Deliberate differences, each pinned by its own test:
 
 ### Deploying the Rust server
 
-`deploy.json` has an `l0180r` entry (own service, `l0180r-run@graffiticode.iam.gserviceaccount.com`, image from `configs/Dockerfile.l0180r.yaml`, snapshot this directory and `languages/l0000`, build step `cargo test --locked`). Like the TypeScript it needs only `AUTH_URL`: no secrets, no protected functions, no network call at compile time. Run the deploy with `CLOUDSDK_PYTHON` pointing at Python 3.10 or later (see `languages/l0000/CLAUDE.md`). The account needs no roles.
+`deploy.json` has an `l0180r` entry (own service, `l0180r-run@graffiticode.iam.gserviceaccount.com`, image from `configs/Dockerfile.l0180r.yaml`, snapshot this directory and `languages/l0000`, build step `cargo test --locked`). It needs only `AUTH_URL`: no secrets, no protected functions, no network call at compile time. Run the deploy with `CLOUDSDK_PYTHON` pointing at Python 3.10 or later (see `languages/l0000/CLAUDE.md`). The account needs no roles.
 
 Rust conventions: `cargo fmt` (`rustfmt.toml`, 120 columns) and `cargo clippy --all-targets -- -D warnings` clean; `static/` and `target/` are gitignored build outputs; `src/vocab.json`, `src/lexicon-additions.json` and `tests/conformance/cases.json` are generated, not edited.

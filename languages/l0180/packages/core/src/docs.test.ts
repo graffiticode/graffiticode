@@ -18,7 +18,7 @@ import { lexicon as base } from "@graffiticode/l0000";
 import { attributeFields, compiler, lexicon, validAttributes, wordOf } from "./index.js";
 
 /** Files whose fenced blocks are programs. examples.md holds prompts and is checked separately. */
-const SPEC_FILES = ["spec/spec.md", "spec/instructions.md"];
+const SPEC_FILES = ["../../spec/spec.md", "../../spec/instructions.md"];
 
 function blocks(path: string): string[] {
   const out: string[] = [];
@@ -100,7 +100,7 @@ describe("spec programs", () => {
   });
 
   test("the starter template compiles and produces a scoreable item", async () => {
-    const val: any = await compileSrc(readFileSync("spec/template.gc", "utf-8"));
+    const val: any = await compileSrc(readFileSync("../../spec/template.gc", "utf-8"));
     expect(val.interaction.type).toBe("choice");
     expect(val.validation.points).toBeGreaterThan(0);
   });
@@ -130,7 +130,7 @@ describe("spec and lexicon agree", () => {
   });
 
   test("every L0180 word is documented in instructions.md", () => {
-    const documented = documentedWords("spec/instructions.md");
+    const documented = documentedWords("../../spec/instructions.md");
     const undocumented = dialect.filter((w) => !documented.includes(w));
     expect(undocumented, `in the lexicon but undocumented: ${undocumented.join(", ")}`).toEqual([]);
   });
@@ -151,7 +151,7 @@ describe("schema.json describes what the compiler actually emits", () => {
   // Nothing checked it against reality until an item shipped whose `parts` carried an `id`
   // the schema's own choice definition forbade — the prose was right and the schema was not.
   // Ajv 2020 is required: the schema is draft 2020-12, and the hoisted ajv 6 cannot read it.
-  const schema = JSON.parse(readFileSync("spec/schema.json", "utf-8"));
+  const schema = JSON.parse(readFileSync("../../spec/schema.json", "utf-8"));
 
   async function validator() {
     const { default: Ajv } = await import("ajv/dist/2020.js");
@@ -203,7 +203,7 @@ describe("the container tables match validAttributes", () => {
   // The generator reads these tables to decide where a word goes; the compiler rejects on
   // validAttributes. If they disagree, the docs teach a program the compiler refuses.
   test("instructions.md lists exactly the words each container accepts", () => {
-    const text = readFileSync("spec/instructions.md", "utf-8");
+    const text = readFileSync("../../spec/instructions.md", "utf-8");
     // Scoped to its own section — the Functions table above has identically shaped rows.
     const section = text.split(/^## Which words each container takes$/m)[1]?.split(/^## /m)[0];
     expect(section, "instructions.md is missing the container-table section").toBeTruthy();
@@ -221,7 +221,7 @@ describe("the container tables match validAttributes", () => {
 });
 
 describe("examples.md numbering is coherent", () => {
-  const text = readFileSync("spec/examples.md", "utf-8");
+  const text = readFileSync("../../spec/examples.md", "utf-8");
   const lines = text.split("\n");
   const numbered = lines
     .map((l) => l.match(/^(\d+)\.\s+\S/))
@@ -268,8 +268,8 @@ describe("scope.json and language-info.json know which interactions exist", () =
   const containers = Object.keys(lexicon).filter((w) => !(w in base) && !attributeWords.has(w));
   const interactions = containers.filter((w) => lexicon[w].arity === 1 && w !== "item").sort();
 
-  const scope = JSON.parse(readFileSync("spec/scope.json", "utf-8"));
-  const info = JSON.parse(readFileSync("spec/language-info.json", "utf-8"));
+  const scope = JSON.parse(readFileSync("../../spec/scope.json", "utf-8"));
+  const info = JSON.parse(readFileSync("../../spec/language-info.json", "utf-8"));
 
   test("the interaction set is what these tests think it is", () => {
     // A canary on the derivation itself. If a future container is arity 2, or `item` gains a

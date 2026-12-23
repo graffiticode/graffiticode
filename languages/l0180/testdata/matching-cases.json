@@ -1,0 +1,1292 @@
+{
+  "//": "How a typed answer is compared to an authored one (L0180 matching), as reviewed expectations. The View's scorer (packages/view/src/scoring/matching.ts) and the mirror's compiler (packages/core/src/matching.ts) each test themselves against this table, so the two copies cannot drift apart. A change here is a change to the language: review it.",
+  "parseNumber": [
+    {
+      "in": "",
+      "value": null
+    },
+    {
+      "in": "   ",
+      "value": null
+    },
+    {
+      "in": "  0.5  ",
+      "value": "0.5",
+      "format": "decimal"
+    },
+    {
+      "in": "  Cape   Canaveral ",
+      "value": null
+    },
+    {
+      "in": " 0.5 ",
+      "value": "0.5",
+      "format": "decimal"
+    },
+    {
+      "in": "+7",
+      "value": "7",
+      "format": "decimal"
+    },
+    {
+      "in": "-",
+      "value": null
+    },
+    {
+      "in": "-0.25",
+      "value": "-0.25",
+      "format": "decimal"
+    },
+    {
+      "in": "-0.875",
+      "value": "-0.875",
+      "format": "decimal"
+    },
+    {
+      "in": "-1.5E3",
+      "value": "-1500",
+      "format": "scientific"
+    },
+    {
+      "in": "-1/2",
+      "value": "-0.5",
+      "format": "fraction"
+    },
+    {
+      "in": "-1500",
+      "value": "-1500",
+      "format": "decimal"
+    },
+    {
+      "in": "-3",
+      "value": "-3",
+      "format": "decimal"
+    },
+    {
+      "in": "-7/8",
+      "value": "-0.875",
+      "format": "fraction"
+    },
+    {
+      "in": ".",
+      "value": null
+    },
+    {
+      "in": "./matching.js",
+      "value": null
+    },
+    {
+      "in": ".5",
+      "value": "0.5",
+      "format": "decimal"
+    },
+    {
+      "in": "0.1",
+      "value": "0.1",
+      "format": "decimal"
+    },
+    {
+      "in": "0.2",
+      "value": "0.2",
+      "format": "decimal"
+    },
+    {
+      "in": "0.3",
+      "value": "0.3",
+      "format": "decimal"
+    },
+    {
+      "in": "0.333",
+      "value": "0.333",
+      "format": "decimal"
+    },
+    {
+      "in": "0.49",
+      "value": "0.49",
+      "format": "decimal"
+    },
+    {
+      "in": "0.5",
+      "value": "0.5",
+      "format": "decimal"
+    },
+    {
+      "in": "0.50",
+      "value": "0.5",
+      "format": "decimal"
+    },
+    {
+      "in": "0.500000",
+      "value": "0.5",
+      "format": "decimal"
+    },
+    {
+      "in": "0.51",
+      "value": "0.51",
+      "format": "decimal"
+    },
+    {
+      "in": "0.511",
+      "value": "0.511",
+      "format": "decimal"
+    },
+    {
+      "in": "0.75",
+      "value": "0.75",
+      "format": "decimal"
+    },
+    {
+      "in": "0/3",
+      "value": "0",
+      "format": "fraction"
+    },
+    {
+      "in": "0/5",
+      "value": "0",
+      "format": "fraction"
+    },
+    {
+      "in": "0x10",
+      "value": null
+    },
+    {
+      "in": "1,000",
+      "value": "1000",
+      "format": "decimal"
+    },
+    {
+      "in": "1,000,000",
+      "value": "1000000",
+      "format": "decimal"
+    },
+    {
+      "in": "1,000.25",
+      "value": "1000.25",
+      "format": "decimal"
+    },
+    {
+      "in": "1,2",
+      "value": null
+    },
+    {
+      "in": "1,234,567",
+      "value": "1234567",
+      "format": "decimal"
+    },
+    {
+      "in": "1/0",
+      "value": null
+    },
+    {
+      "in": "1/10",
+      "value": "0.1",
+      "format": "fraction"
+    },
+    {
+      "in": "1/2",
+      "value": "0.5",
+      "format": "fraction"
+    },
+    {
+      "in": "1/2 + 1/3",
+      "value": null
+    },
+    {
+      "in": "1/2/3",
+      "value": null
+    },
+    {
+      "in": "1/3",
+      "value": "0.33333333333333333333",
+      "format": "fraction"
+    },
+    {
+      "in": "1/4",
+      "value": "0.25",
+      "format": "fraction"
+    },
+    {
+      "in": "1/5",
+      "value": "0.2",
+      "format": "fraction"
+    },
+    {
+      "in": "1/6",
+      "value": "0.16666666666666666667",
+      "format": "fraction"
+    },
+    {
+      "in": "1/7",
+      "value": "0.14285714285714285714",
+      "format": "fraction"
+    },
+    {
+      "in": "1/8",
+      "value": "0.125",
+      "format": "fraction"
+    },
+    {
+      "in": "100/300",
+      "value": "0.33333333333333333333",
+      "format": "fraction"
+    },
+    {
+      "in": "1000",
+      "value": "1000",
+      "format": "decimal"
+    },
+    {
+      "in": "1000.25",
+      "value": "1000.25",
+      "format": "decimal"
+    },
+    {
+      "in": "1234567",
+      "value": "1234567",
+      "format": "decimal"
+    },
+    {
+      "in": "1e400",
+      "value": "1e+400",
+      "format": "scientific"
+    },
+    {
+      "in": "2",
+      "value": "2",
+      "format": "decimal"
+    },
+    {
+      "in": "2/3",
+      "value": "0.66666666666666666667",
+      "format": "fraction"
+    },
+    {
+      "in": "3/4",
+      "value": "0.75",
+      "format": "fraction"
+    },
+    {
+      "in": "3/8",
+      "value": "0.375",
+      "format": "fraction"
+    },
+    {
+      "in": "4/2",
+      "value": "2",
+      "format": "fraction"
+    },
+    {
+      "in": "5 cm",
+      "value": null
+    },
+    {
+      "in": "5/12",
+      "value": "0.41666666666666666667",
+      "format": "fraction"
+    },
+    {
+      "in": "50%",
+      "value": null
+    },
+    {
+      "in": "5e-1",
+      "value": "0.5",
+      "format": "scientific"
+    },
+    {
+      "in": "6.02e+23",
+      "value": "6.02e+23",
+      "format": "scientific"
+    },
+    {
+      "in": "6.02e23",
+      "value": "6.02e+23",
+      "format": "scientific"
+    },
+    {
+      "in": "7",
+      "value": "7",
+      "format": "decimal"
+    },
+    {
+      "in": "7/20",
+      "value": "0.35",
+      "format": "fraction"
+    },
+    {
+      "in": "8",
+      "value": "8",
+      "format": "decimal"
+    },
+    {
+      "in": "Infinity",
+      "value": null
+    },
+    {
+      "in": "NASA",
+      "value": null
+    },
+    {
+      "in": "NaN",
+      "value": null
+    },
+    {
+      "in": "a bare point",
+      "value": null
+    },
+    {
+      "in": "a bare sign",
+      "value": null
+    },
+    {
+      "in": "a comma that is not a grouping",
+      "value": null
+    },
+    {
+      "in": "a subset is honoured in a stable order",
+      "value": null
+    },
+    {
+      "in": "a symbol",
+      "value": null
+    },
+    {
+      "in": "a third is a third",
+      "value": null
+    },
+    {
+      "in": "abc",
+      "value": null
+    },
+    {
+      "in": "an expression",
+      "value": null
+    },
+    {
+      "in": "arithmetic is decimal, not binary",
+      "value": null
+    },
+    {
+      "in": "can't",
+      "value": null
+    },
+    {
+      "in": "cant",
+      "value": null
+    },
+    {
+      "in": "cape canaveral",
+      "value": null
+    },
+    {
+      "in": "case only when it is asked to matter",
+      "value": null
+    },
+    {
+      "in": "decimal",
+      "value": null
+    },
+    {
+      "in": "decimals, however written",
+      "value": null
+    },
+    {
+      "in": "division by zero",
+      "value": null
+    },
+    {
+      "in": "each form is named",
+      "value": null
+    },
+    {
+      "in": "fraction",
+      "value": null
+    },
+    {
+      "in": "half",
+      "value": null
+    },
+    {
+      "in": "integers and a leading sign",
+      "value": null
+    },
+    {
+      "in": "nasa",
+      "value": null
+    },
+    {
+      "in": "normalize",
+      "value": null
+    },
+    {
+      "in": "nothing",
+      "value": null
+    },
+    {
+      "in": "numeric",
+      "value": null
+    },
+    {
+      "in": "parseNumber accepts",
+      "value": null
+    },
+    {
+      "in": "parseNumber rejects",
+      "value": null
+    },
+    {
+      "in": "percent, which is ambiguous",
+      "value": null
+    },
+    {
+      "in": "permittedFormats",
+      "value": null
+    },
+    {
+      "in": "sameNumber",
+      "value": null
+    },
+    {
+      "in": "scientific",
+      "value": null
+    },
+    {
+      "in": "scientific notation",
+      "value": null
+    },
+    {
+      "in": "simple fractions",
+      "value": null
+    },
+    {
+      "in": "surrounding whitespace",
+      "value": null
+    },
+    {
+      "in": "terminates",
+      "value": null
+    },
+    {
+      "in": "the same value can arrive in three forms",
+      "value": null
+    },
+    {
+      "in": "thousands groupings",
+      "value": null
+    },
+    {
+      "in": "two slashes",
+      "value": null
+    },
+    {
+      "in": "units",
+      "value": null
+    },
+    {
+      "in": "vitest",
+      "value": null
+    },
+    {
+      "in": "what it cannot analyze is not refused",
+      "value": null
+    },
+    {
+      "in": "words",
+      "value": null
+    },
+    {
+      "in": "x/2",
+      "value": null
+    }
+  ],
+  "normalize": [
+    {
+      "in": "  Cape   Canaveral ",
+      "caseSensitive": false,
+      "out": "cape canaveral"
+    },
+    {
+      "in": "  Cape   Canaveral ",
+      "caseSensitive": true,
+      "out": "Cape Canaveral"
+    },
+    {
+      "in": "NASA",
+      "caseSensitive": false,
+      "out": "nasa"
+    },
+    {
+      "in": "NASA",
+      "caseSensitive": true,
+      "out": "NASA"
+    },
+    {
+      "in": "can't",
+      "caseSensitive": false,
+      "out": "can't"
+    },
+    {
+      "in": "can't",
+      "caseSensitive": true,
+      "out": "can't"
+    },
+    {
+      "in": "cant",
+      "caseSensitive": false,
+      "out": "cant"
+    },
+    {
+      "in": "cant",
+      "caseSensitive": true,
+      "out": "cant"
+    },
+    {
+      "in": "Tab\there",
+      "caseSensitive": false,
+      "out": "tab here"
+    },
+    {
+      "in": "Tab\there",
+      "caseSensitive": true,
+      "out": "Tab here"
+    },
+    {
+      "in": " ",
+      "caseSensitive": false,
+      "out": ""
+    },
+    {
+      "in": " ",
+      "caseSensitive": true,
+      "out": ""
+    },
+    {
+      "in": "",
+      "caseSensitive": false,
+      "out": ""
+    },
+    {
+      "in": "",
+      "caseSensitive": true,
+      "out": ""
+    },
+    {
+      "in": "Ünïcode Café",
+      "caseSensitive": false,
+      "out": "ünïcode café"
+    },
+    {
+      "in": "Ünïcode Café",
+      "caseSensitive": true,
+      "out": "Ünïcode Café"
+    },
+    {
+      "in": "a\nb",
+      "caseSensitive": false,
+      "out": "a b"
+    },
+    {
+      "in": "a\nb",
+      "caseSensitive": true,
+      "out": "a b"
+    }
+  ],
+  "terminates": [
+    {
+      "in": "",
+      "out": true
+    },
+    {
+      "in": "   ",
+      "out": true
+    },
+    {
+      "in": "  0.5  ",
+      "out": true
+    },
+    {
+      "in": "  Cape   Canaveral ",
+      "out": true
+    },
+    {
+      "in": " 0.5 ",
+      "out": true
+    },
+    {
+      "in": "+7",
+      "out": true
+    },
+    {
+      "in": "-",
+      "out": true
+    },
+    {
+      "in": "-0.25",
+      "out": true
+    },
+    {
+      "in": "-0.875",
+      "out": true
+    },
+    {
+      "in": "-1.5E3",
+      "out": true
+    },
+    {
+      "in": "-1/2",
+      "out": true
+    },
+    {
+      "in": "-1500",
+      "out": true
+    },
+    {
+      "in": "-3",
+      "out": true
+    },
+    {
+      "in": "-7/8",
+      "out": true
+    },
+    {
+      "in": ".",
+      "out": true
+    },
+    {
+      "in": "./matching.js",
+      "out": true
+    },
+    {
+      "in": ".5",
+      "out": true
+    },
+    {
+      "in": "0.1",
+      "out": true
+    },
+    {
+      "in": "0.2",
+      "out": true
+    },
+    {
+      "in": "0.3",
+      "out": true
+    },
+    {
+      "in": "0.333",
+      "out": true
+    },
+    {
+      "in": "0.49",
+      "out": true
+    },
+    {
+      "in": "0.5",
+      "out": true
+    },
+    {
+      "in": "0.50",
+      "out": true
+    },
+    {
+      "in": "0.500000",
+      "out": true
+    },
+    {
+      "in": "0.51",
+      "out": true
+    },
+    {
+      "in": "0.511",
+      "out": true
+    },
+    {
+      "in": "0.75",
+      "out": true
+    },
+    {
+      "in": "0/3",
+      "out": true
+    },
+    {
+      "in": "0/5",
+      "out": true
+    },
+    {
+      "in": "0x10",
+      "out": true
+    },
+    {
+      "in": "1,000",
+      "out": true
+    },
+    {
+      "in": "1,000,000",
+      "out": true
+    },
+    {
+      "in": "1,000.25",
+      "out": true
+    },
+    {
+      "in": "1,2",
+      "out": true
+    },
+    {
+      "in": "1,234,567",
+      "out": true
+    },
+    {
+      "in": "1/0",
+      "out": true
+    },
+    {
+      "in": "1/10",
+      "out": true
+    },
+    {
+      "in": "1/2",
+      "out": true
+    },
+    {
+      "in": "1/2 + 1/3",
+      "out": true
+    },
+    {
+      "in": "1/2/3",
+      "out": true
+    },
+    {
+      "in": "1/3",
+      "out": false
+    },
+    {
+      "in": "1/4",
+      "out": true
+    },
+    {
+      "in": "1/5",
+      "out": true
+    },
+    {
+      "in": "1/6",
+      "out": false
+    },
+    {
+      "in": "1/7",
+      "out": false
+    },
+    {
+      "in": "1/8",
+      "out": true
+    },
+    {
+      "in": "100/300",
+      "out": false
+    },
+    {
+      "in": "1000",
+      "out": true
+    },
+    {
+      "in": "1000.25",
+      "out": true
+    },
+    {
+      "in": "1234567",
+      "out": true
+    },
+    {
+      "in": "1e400",
+      "out": true
+    },
+    {
+      "in": "2",
+      "out": true
+    },
+    {
+      "in": "2/3",
+      "out": false
+    },
+    {
+      "in": "3/4",
+      "out": true
+    },
+    {
+      "in": "3/8",
+      "out": true
+    },
+    {
+      "in": "4/2",
+      "out": true
+    },
+    {
+      "in": "5 cm",
+      "out": true
+    },
+    {
+      "in": "5/12",
+      "out": false
+    },
+    {
+      "in": "50%",
+      "out": true
+    },
+    {
+      "in": "5e-1",
+      "out": true
+    },
+    {
+      "in": "6.02e+23",
+      "out": true
+    },
+    {
+      "in": "6.02e23",
+      "out": true
+    },
+    {
+      "in": "7",
+      "out": true
+    },
+    {
+      "in": "7/20",
+      "out": true
+    },
+    {
+      "in": "8",
+      "out": true
+    },
+    {
+      "in": "Infinity",
+      "out": true
+    },
+    {
+      "in": "NASA",
+      "out": true
+    },
+    {
+      "in": "NaN",
+      "out": true
+    },
+    {
+      "in": "a bare point",
+      "out": true
+    },
+    {
+      "in": "a bare sign",
+      "out": true
+    },
+    {
+      "in": "a comma that is not a grouping",
+      "out": true
+    },
+    {
+      "in": "a subset is honoured in a stable order",
+      "out": true
+    },
+    {
+      "in": "a symbol",
+      "out": true
+    },
+    {
+      "in": "a third is a third",
+      "out": true
+    },
+    {
+      "in": "abc",
+      "out": true
+    },
+    {
+      "in": "an expression",
+      "out": true
+    },
+    {
+      "in": "arithmetic is decimal, not binary",
+      "out": true
+    },
+    {
+      "in": "can't",
+      "out": true
+    },
+    {
+      "in": "cant",
+      "out": true
+    },
+    {
+      "in": "cape canaveral",
+      "out": true
+    },
+    {
+      "in": "case only when it is asked to matter",
+      "out": true
+    },
+    {
+      "in": "decimal",
+      "out": true
+    },
+    {
+      "in": "decimals, however written",
+      "out": true
+    },
+    {
+      "in": "division by zero",
+      "out": true
+    },
+    {
+      "in": "each form is named",
+      "out": true
+    },
+    {
+      "in": "fraction",
+      "out": true
+    },
+    {
+      "in": "half",
+      "out": true
+    },
+    {
+      "in": "integers and a leading sign",
+      "out": true
+    },
+    {
+      "in": "nasa",
+      "out": true
+    },
+    {
+      "in": "normalize",
+      "out": true
+    },
+    {
+      "in": "nothing",
+      "out": true
+    },
+    {
+      "in": "numeric",
+      "out": true
+    },
+    {
+      "in": "parseNumber accepts",
+      "out": true
+    },
+    {
+      "in": "parseNumber rejects",
+      "out": true
+    },
+    {
+      "in": "percent, which is ambiguous",
+      "out": true
+    },
+    {
+      "in": "permittedFormats",
+      "out": true
+    },
+    {
+      "in": "sameNumber",
+      "out": true
+    },
+    {
+      "in": "scientific",
+      "out": true
+    },
+    {
+      "in": "scientific notation",
+      "out": true
+    },
+    {
+      "in": "simple fractions",
+      "out": true
+    },
+    {
+      "in": "surrounding whitespace",
+      "out": true
+    },
+    {
+      "in": "terminates",
+      "out": true
+    },
+    {
+      "in": "the same value can arrive in three forms",
+      "out": true
+    },
+    {
+      "in": "thousands groupings",
+      "out": true
+    },
+    {
+      "in": "two slashes",
+      "out": true
+    },
+    {
+      "in": "units",
+      "out": true
+    },
+    {
+      "in": "vitest",
+      "out": true
+    },
+    {
+      "in": "what it cannot analyze is not refused",
+      "out": true
+    },
+    {
+      "in": "words",
+      "out": true
+    },
+    {
+      "in": "x/2",
+      "out": true
+    }
+  ],
+  "permittedFormats": [
+    {
+      "in": [
+        "numeric"
+      ],
+      "out": [
+        "decimal",
+        "fraction",
+        "scientific"
+      ]
+    },
+    {
+      "in": null,
+      "out": [
+        "decimal",
+        "fraction",
+        "scientific"
+      ]
+    },
+    {
+      "in": [],
+      "out": [
+        "decimal",
+        "fraction",
+        "scientific"
+      ]
+    },
+    {
+      "in": [
+        "fraction"
+      ],
+      "out": [
+        "fraction"
+      ]
+    },
+    {
+      "in": [
+        "scientific",
+        "decimal"
+      ],
+      "out": [
+        "decimal",
+        "scientific"
+      ]
+    },
+    {
+      "in": [
+        "decimal",
+        "numeric"
+      ],
+      "out": [
+        "decimal",
+        "fraction",
+        "scientific"
+      ]
+    },
+    {
+      "in": [
+        "bogus"
+      ],
+      "out": []
+    }
+  ],
+  "sameNumber": [
+    {
+      "a": "0.5",
+      "b": "0.50",
+      "out": true
+    },
+    {
+      "a": "0.5",
+      "b": "0.50",
+      "tolerance": 0.01,
+      "out": true
+    },
+    {
+      "a": "0.5",
+      "b": "0.50",
+      "tolerance": 0.001,
+      "out": true
+    },
+    {
+      "a": "0.5",
+      "b": "1/2",
+      "out": true
+    },
+    {
+      "a": "0.5",
+      "b": "1/2",
+      "tolerance": 0.01,
+      "out": true
+    },
+    {
+      "a": "0.5",
+      "b": "1/2",
+      "tolerance": 0.001,
+      "out": true
+    },
+    {
+      "a": "0.5",
+      "b": "0.51",
+      "out": false
+    },
+    {
+      "a": "0.5",
+      "b": "0.51",
+      "tolerance": 0.01,
+      "out": true
+    },
+    {
+      "a": "0.5",
+      "b": "0.51",
+      "tolerance": 0.001,
+      "out": false
+    },
+    {
+      "a": "1/3",
+      "b": "1/3",
+      "out": true
+    },
+    {
+      "a": "1/3",
+      "b": "1/3",
+      "tolerance": 0.01,
+      "out": true
+    },
+    {
+      "a": "1/3",
+      "b": "1/3",
+      "tolerance": 0.001,
+      "out": true
+    },
+    {
+      "a": "1/3",
+      "b": "0.333",
+      "out": false
+    },
+    {
+      "a": "1/3",
+      "b": "0.333",
+      "tolerance": 0.01,
+      "out": true
+    },
+    {
+      "a": "1/3",
+      "b": "0.333",
+      "tolerance": 0.001,
+      "out": true
+    },
+    {
+      "a": "0.51",
+      "b": "0.5",
+      "out": false
+    },
+    {
+      "a": "0.51",
+      "b": "0.5",
+      "tolerance": 0.01,
+      "out": true
+    },
+    {
+      "a": "0.51",
+      "b": "0.5",
+      "tolerance": 0.001,
+      "out": false
+    },
+    {
+      "a": "0.49",
+      "b": "0.5",
+      "out": false
+    },
+    {
+      "a": "0.49",
+      "b": "0.5",
+      "tolerance": 0.01,
+      "out": true
+    },
+    {
+      "a": "0.49",
+      "b": "0.5",
+      "tolerance": 0.001,
+      "out": false
+    },
+    {
+      "a": "0.511",
+      "b": "0.5",
+      "out": false
+    },
+    {
+      "a": "0.511",
+      "b": "0.5",
+      "tolerance": 0.01,
+      "out": false
+    },
+    {
+      "a": "0.511",
+      "b": "0.5",
+      "tolerance": 0.001,
+      "out": false
+    },
+    {
+      "a": "1500",
+      "b": "-1.5E3",
+      "out": false
+    },
+    {
+      "a": "1500",
+      "b": "-1.5E3",
+      "tolerance": 0.01,
+      "out": false
+    },
+    {
+      "a": "1500",
+      "b": "-1.5E3",
+      "tolerance": 0.001,
+      "out": false
+    },
+    {
+      "a": "6.02e23",
+      "b": "6.02E+23",
+      "out": true
+    },
+    {
+      "a": "6.02e23",
+      "b": "6.02E+23",
+      "tolerance": 0.01,
+      "out": true
+    },
+    {
+      "a": "6.02e23",
+      "b": "6.02E+23",
+      "tolerance": 0.001,
+      "out": true
+    },
+    {
+      "a": "1,000",
+      "b": "1000",
+      "out": true
+    },
+    {
+      "a": "1,000",
+      "b": "1000",
+      "tolerance": 0.01,
+      "out": true
+    },
+    {
+      "a": "1,000",
+      "b": "1000",
+      "tolerance": 0.001,
+      "out": true
+    }
+  ]
+}
