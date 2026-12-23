@@ -1,0 +1,1 @@
+board [ page [ connector id "c" from "a" to "b" line-style DASHD {} sticky id "a" text "A" {} sticky id "b" text "B" {} ] id "p1" name "P" {} ] {}..

@@ -58,8 +58,12 @@ stale mirror fixture can't fail the deploy's `cargo test --locked`.
     same-page mark endpoints, `before` legality and strict-cycle detection, positioned through a
     source map of `id "…"` literals.
   - `src/lib.rs` — `Dialect`: dispatch, `PROG` (one board, at most one `save-to-figjam`, upstream
-    data never merged), and `check` (early `{}`, hints on removed geometry words and missing
-    terminators, which reach us as parser errors).
+    data never merged), and `check` (early `{}`, `save-to-figjam` written after the board, hints on
+    removed geometry words and missing terminators, and `unknown-word`/`unknown-tag` for any other
+    undefined reference, which reach us as parser errors).
+  - `src/suggest.rs` — "Did you mean …?" for an unknown word or tag: same spelling up to case and
+    `-`/`_`, else a tag it begins as a whole part, else the nearest within edit distance 1 (up to
+    four characters) or 2, compared folded; at most three candidates, or none.
   - `src/profile.rs` — `FIGJAM_V1`: every geometry constant, with its provenance (calibrated
     against FigJam on 2026-10-30, L0186's measurements, or L0187 policy). **Frozen** since the
     phase 7 fidelity comparison (2026-10-30): a geometry change needs a new profile tag.

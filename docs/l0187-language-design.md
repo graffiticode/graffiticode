@@ -185,7 +185,9 @@ two outgoing connections, and an `ENG_DATABASE` does not imply persistence.
 
 Colors retain L0186's three- or six-digit hex strings and named colors:
 `"red"`, `"blue"`, `"green"`, `"yellow"`, `"purple"`, `"orange"`, `"pink"`,
-`"white"`, `"black"`, and `"gray"`.
+`"white"`, `"black"`, and `"gray"`. Surrounding whitespace is ignored and a named
+color may be written in any case; the compiled board has the trimmed color, a name in
+lowercase.
 
 `FIGJAM_V1` retains the font presets 16, 24, 40, 64, and 96 pixels and stroke
 presets 4 and 8 pixels. Marks default to `MEDIUM`; connector labels default to

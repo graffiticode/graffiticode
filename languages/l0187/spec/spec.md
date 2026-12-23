@@ -121,7 +121,8 @@ required on connectors. A board requires at least one page; pages and regions ma
 
 Tags are bare and uppercase. Colors are three- or six-digit hex strings, or one of `"red"`,
 `"blue"`, `"green"`, `"yellow"`, `"purple"`, `"orange"`, `"pink"`, `"white"`, `"black"`,
-`"gray"`. Font sizes are 16, 24, 40, 64 and 96 pixels; marks default to `MEDIUM` and connector
+`"gray"`. Whitespace around a color is ignored, and a named color may be written in any case:
+`" Red "` is `"red"`. The compiled board has the trimmed color, a name in lowercase. Font sizes are 16, 24, 40, 64 and 96 pixels; marks default to `MEDIUM` and connector
 labels to `SMALL`. Strokes are 4 and 8 pixels; connectors default to `THIN`, `SOLID`, no start cap
 and an `ARROW_LINES` end cap.
 
@@ -242,7 +243,8 @@ board [
 # Saving to FigJam
 
 `save-to-figjam` takes a FigJam file key or a figma.com link, appears at most once before the
-board, and is never a property or a member. Without it the board is a preview.
+board, and is never a property or a member. Without it the board is a preview. Written after the
+board, it is an error (`save-to-figjam-placement`).
 
 ```gc
 save-to-figjam "https://www.figma.com/board/ABC123xyz/Planning"

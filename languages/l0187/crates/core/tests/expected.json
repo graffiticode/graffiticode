@@ -7462,10 +7462,21 @@
       }
     ]
   },
+  "invalid-board-title-blank": {
+    "errors": [
+      {
+        "message": "title: expected a title with characters other than white space.",
+        "from": 65,
+        "to": 70,
+        "code": "invalid-value",
+        "category": "source"
+      }
+    ]
+  },
   "invalid-board-title-not-a-string": {
     "errors": [
       {
-        "message": "title: expected a quoted name, got 5.",
+        "message": "title: expected a quoted title, got 5.",
         "from": 39,
         "to": 44,
         "code": "invalid-value",
@@ -7487,9 +7498,11 @@
   "invalid-boolean-property": {
     "errors": [
       {
-        "message": "Undefined reference 'bold'.",
+        "message": "Undefined reference 'bold'. `bold` is not an L0187 word.",
         "from": 38,
-        "to": 42
+        "to": 42,
+        "code": "unknown-word",
+        "category": "source"
       }
     ]
   },
@@ -7558,9 +7571,11 @@
   "invalid-connector-wrong-cap-tag": {
     "errors": [
       {
-        "message": "Undefined reference 'ARROW'.",
+        "message": "Undefined reference 'ARROW'. `ARROW` is not an L0187 tag. Did you mean `ARROW_LINES` or `ARROW_EQUILATERAL`?",
         "from": 74,
-        "to": 79
+        "to": 79,
+        "code": "unknown-tag",
+        "category": "source"
       }
     ]
   },
@@ -7758,6 +7773,28 @@
       }
     ]
   },
+  "invalid-lowercase-misspelled-tag": {
+    "errors": [
+      {
+        "message": "Undefined reference 'dashd'. `dashd` is not an L0187 word. Did you mean `DASHED`?",
+        "from": 59,
+        "to": 64,
+        "code": "unknown-word",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-lowercase-tag": {
+    "errors": [
+      {
+        "message": "Undefined reference 'row'. `row` is not an L0187 word. Did you mean `ROW`?",
+        "from": 67,
+        "to": 70,
+        "code": "unknown-word",
+        "category": "source"
+      }
+    ]
+  },
   "invalid-member-a-string": {
     "errors": [
       {
@@ -7860,9 +7897,33 @@
   "invalid-misspelled-property": {
     "errors": [
       {
-        "message": "Undefined reference 'colour'.",
+        "message": "Undefined reference 'colour'. `colour` is not an L0187 word. Did you mean `color`?",
         "from": 60,
-        "to": 66
+        "to": 66,
+        "code": "unknown-word",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-misspelled-tag": {
+    "errors": [
+      {
+        "message": "Undefined reference 'DASHD'. `DASHD` is not an L0187 tag. Did you mean `DASHED`?",
+        "from": 59,
+        "to": 64,
+        "code": "unknown-tag",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-misspelled-word": {
+    "errors": [
+      {
+        "message": "Undefined reference 'stikcy'. `stikcy` is not an L0187 word. Did you mean `sticky`?",
+        "from": 15,
+        "to": 21,
+        "code": "unknown-word",
+        "category": "source"
       }
     ]
   },
@@ -8082,6 +8143,17 @@
       }
     ]
   },
+  "invalid-save-after-board": {
+    "errors": [
+      {
+        "message": "save-to-figjam is written after the board. It is a statement of its own before the board, and takes only the file key: write `save-to-figjam \"https://www.figma.com/board/ABC123/Name\"` on the line above `board [ … ] {}..`.",
+        "from": 68,
+        "to": 82,
+        "code": "save-to-figjam-placement",
+        "category": "source"
+      }
+    ]
+  },
   "invalid-save-bad-key": {
     "errors": [
       {
@@ -8107,10 +8179,10 @@
   "invalid-save-key-padded": {
     "errors": [
       {
-        "message": "A `{}` ended a description early: the program has 2 top-level descriptions where one `board [ … ] {}` was expected, and the words after the early `{}` started a new one. Every description ends in exactly one `{}`, after its last word: write `sticky id \"a\" text \"A\" fill \"yellow\" {}`, not `sticky id \"a\" text \"A\" {} fill \"yellow\" {}`.",
-        "from": -1,
-        "to": -1,
-        "code": "early-close",
+        "message": "save-to-figjam is written after the board. It is a statement of its own before the board, and takes only the file key: write `save-to-figjam \"https://www.figma.com/board/ABC123/Name\"` on the line above `board [ … ] {}..`.",
+        "from": 68,
+        "to": 82,
+        "code": "save-to-figjam-placement",
         "category": "source"
       }
     ]
@@ -8118,10 +8190,10 @@
   "invalid-save-key-too-short": {
     "errors": [
       {
-        "message": "A `{}` ended a description early: the program has 2 top-level descriptions where one `board [ … ] {}` was expected, and the words after the early `{}` started a new one. Every description ends in exactly one `{}`, after its last word: write `sticky id \"a\" text \"A\" fill \"yellow\" {}`, not `sticky id \"a\" text \"A\" {} fill \"yellow\" {}`.",
-        "from": -1,
-        "to": -1,
-        "code": "early-close",
+        "message": "save-to-figjam is written after the board. It is a statement of its own before the board, and takes only the file key: write `save-to-figjam \"https://www.figma.com/board/ABC123/Name\"` on the line above `board [ … ] {}..`.",
+        "from": 68,
+        "to": 82,
+        "code": "save-to-figjam-placement",
         "category": "source"
       }
     ]
@@ -8129,10 +8201,10 @@
   "invalid-save-link": {
     "errors": [
       {
-        "message": "A `{}` ended a description early: the program has 2 top-level descriptions where one `board [ … ] {}` was expected, and the words after the early `{}` started a new one. Every description ends in exactly one `{}`, after its last word: write `sticky id \"a\" text \"A\" fill \"yellow\" {}`, not `sticky id \"a\" text \"A\" {} fill \"yellow\" {}`.",
-        "from": -1,
-        "to": -1,
-        "code": "early-close",
+        "message": "save-to-figjam is written after the board. It is a statement of its own before the board, and takes only the file key: write `save-to-figjam \"https://www.figma.com/board/ABC123/Name\"` on the line above `board [ … ] {}..`.",
+        "from": 68,
+        "to": 82,
+        "code": "save-to-figjam-placement",
         "category": "source"
       }
     ]

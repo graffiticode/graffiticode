@@ -83,8 +83,9 @@ export function valueProblems(word: string, v: unknown): string[] {
     case "text":
       return one(typeof v === "string" ? undefined : `${word}: expected a quoted string, got ${show(v)}.`);
     case "nonempty":
-      if (typeof v !== "string") return [`${word}: expected a quoted name, got ${show(v)}.`];
-      return one(v.trim() === "" ? `${word}: expected a name with characters other than white space.` : undefined);
+      // `name` or `title`, as the message calls it
+      if (typeof v !== "string") return [`${word}: expected a quoted ${word}, got ${show(v)}.`];
+      return one(v.trim() === "" ? `${word}: expected a ${word} with characters other than white space.` : undefined);
     case "tag":
       return one(tagProblem(word, p.value.set, v));
     case "positive-integer": {
