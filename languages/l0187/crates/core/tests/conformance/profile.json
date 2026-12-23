@@ -1,0 +1,81 @@
+{
+  "profiles": {
+    "FIGJAM_V1": {
+      "measuresCjk": false
+    },
+    "FIGJAM_V2": {
+      "measuresCjk": true
+    }
+  },
+  "default": "FIGJAM_V1",
+  "font": {
+    "file": "crates/core/fonts/Inter-Medium.otf",
+    "revision": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4"
+  },
+  "fontSizes": {
+    "SMALL": 16.0,
+    "MEDIUM": 24.0,
+    "LARGE": 40.0,
+    "EXTRA_LARGE": 64.0,
+    "HUGE": 96.0
+  },
+  "strokeWidths": {
+    "THIN": 4.0,
+    "THICK": 8.0
+  },
+  "lineHeight": {
+    "note": 1.5
+  },
+  "textLine": {
+    "SMALL": 19.0,
+    "MEDIUM": 29.0,
+    "LARGE": 48.0,
+    "EXTRA_LARGE": 77.0,
+    "HUGE": 116.0,
+    "section-title": 17.0
+  },
+  "sticky": {
+    "size": 240.0,
+    "wide": 416.0,
+    "padX": 17.0,
+    "padY": 24.0,
+    "tailEms": 0.5
+  },
+  "shape": {
+    "min": 176.0,
+    "max": 608.0,
+    "step": 24.0,
+    "maxAspect": 3.0
+  },
+  "textbox": {
+    "maxEms": 20.0
+  },
+  "label": {
+    "lineHeight": 1.5,
+    "padXEms": 1.0,
+    "padY": 13.0
+  },
+  "section": {
+    "padding": 24.0,
+    "titleSize": 14.0,
+    "titleBand": 28.0,
+    "titleGap": 6.0,
+    "titlePad": 16.0,
+    "empty": 240.0
+  },
+  "spacing": {
+    "gutter": 48.0,
+    "regionGutter": 72.0,
+    "emptyGroup": 48.0,
+    "repairStep": 24.0
+  },
+  "emojiAdvanceEms": 1.25,
+  "cjkAdvanceEms": 1.0,
+  "limits": {
+    "crossingSweeps": 8,
+    "repairRounds": 4,
+    "routeEvaluations": 4096,
+    "objects": 2000,
+    "textChars": 4000
+  }
+}
