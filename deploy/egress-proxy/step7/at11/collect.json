@@ -6,11 +6,6 @@
   "controlProject": "graffiticode-isolate01",
   "compilers": [
     {
-      "subject": "l0000-run",
-      "net": "at11-net-l0000",
-      "iam": "at11-iam-l0000"
-    },
-    {
       "subject": "l0000r-run",
       "net": "at11-net-l0000r",
       "iam": "at11-iam-l0000r"
@@ -174,11 +169,6 @@
       "subject": "l0175r-run",
       "net": "at11-net-l0175r",
       "iam": "at11-iam-l0175r"
-    },
-    {
-      "subject": "l0176-run",
-      "net": "at11-net-l0176",
-      "iam": "at11-iam-l0176"
     },
     {
       "subject": "l0176r-run",

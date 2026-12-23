@@ -217,6 +217,7 @@ Retirement is its own milestone for each language, after its Track A switch. It 
 
     For a pinnable language, `lNNNNr` stays until no live plan names its revisions. The rollout script, the canary and the tester overrides accept a Rust service under the plain name (`rustService` in `scripts/lib/lang-overrides.js`). L0184 is the first to be renamed.
   - **A7 for fifteen more (2026-11-05).** The TypeScript services of L0003, L0010, L0013, L0014, L0174, L0175, L0177–L0183, L0185 and L0186 are deleted (IAM review Step 19). L0000 and L0176 are pinnable and stay for the plans that pin them.
+  - **A7 for L0000 and L0176 (2026-12-22).** Owner decision. Their four approved TypeScript revisions were retired with `scripts/revisions.js retire --confirm-unrecoverable`. That made 45 canary-account plans unrecoverable, none with an uncertain or unfinished write; each was flagged only because its artifact was never stored. Then both services were deleted (IAM review Step 36). `l0000r` and `l0176r` keep their `r` while plans pin their revisions.
     - **Not done, and now never will be.** Their A6 (source removal) didn't happen and A6 is deprecated: the TypeScript stays in the repo as a test mirror, and no service is built from it.
     - **Deferred.** The owner deferred the renames of their Rust services.
 

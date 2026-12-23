@@ -39,15 +39,17 @@ const brokerEnv = async opts => {
   if (uid === VERIFY_UID) throw new Error("the deploy-check account (VERIFY_UID) must never sign for AT-10");
   const connectionId = opts.connectionId ?? CANARY_CONNECTION;
   const deploy = await loadDeployServices();
-  const env = createCanaryEnv({ uid, authUrl: deploy.l0176.env.AUTH_URL, apiUrl: () => config.apiUrl });
+  // L0176's compiler is its Rust service: the TypeScript l0176 was retired (A7, 2026-12-22).
+  const l0176 = deploy.l0176r;
+  const env = createCanaryEnv({ uid, authUrl: l0176.env.AUTH_URL, apiUrl: () => config.apiUrl });
   const config = {
     apiUrl: await env.serviceUrl("api"),
-    policyUrl: deploy.l0176.env.POLICY_URL,
-    brokerUrl: deploy.l0176.env.BROKER_URL,
+    policyUrl: l0176.env.POLICY_URL,
+    brokerUrl: l0176.env.BROKER_URL,
     gatewayAccount: deploy.api.runtimeServiceAccount,
-    compilerAccount: deploy.l0176.runtimeServiceAccount,
+    compilerAccount: l0176.runtimeServiceAccount,
     connectionId,
-    languageUrl: await env.serviceUrl("l0176"),
+    languageUrl: await env.serviceUrl("l0176r"),
   };
   const signerDeps = { http, idToken: env.idToken, accessToken: env.accessToken, parse: env.parse, config };
   return { signerDeps, caches: { http, apiUrl: config.apiUrl, userToken: await env.accessToken(), connectionId, parse: env.parse } };

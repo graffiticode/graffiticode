@@ -55,10 +55,12 @@ test("a View release deploys L0000, which owns it, without upgrading it, and its
   // L0184's TypeScript service is retired (A7), and its Rust service has taken the plain name.
   assert.ok(all.consumers.includes("l0184") && all.consumers.includes("l0176"));
   assert.deepEqual(deployTargets(["l0184"], services), ["l0184"]);
-  // --lang 0000 alone: L0000's own services, Rust included while the api routes there.
+  // --lang 0000 alone: L0000's own service. Its TypeScript service is retired (A7, 2026-12-22), so
+  // that is the Rust one, which keeps its r while plans pin its revisions.
   const only = selectLanguages({ ...view, langs: ["0000"] });
   assert.deepEqual(only, { consumers: [], owners: ["l0000"] });
-  assert.deepEqual(deployTargets([...only.owners, ...only.consumers], services), ["l0000", "l0000r"]);
+  assert.deepEqual(deployTargets([...only.owners, ...only.consumers], services), ["l0000r"]);
+  assert.deepEqual(deployTargets(["l0176"], services), ["l0176r"]);
   // The kernel package: the same owner.
   // L0184's TypeScript compiler was removed (A6) and restored as a test mirror (2026-12-22): it
   // consumes the kernel package again, like L0183's.
