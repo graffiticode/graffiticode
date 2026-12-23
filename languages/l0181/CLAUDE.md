@@ -2,43 +2,40 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-> **Two implementations live here.** `packages/` is the TypeScript L0181 that production runs; `crates/` is L0181 in Rust. Everything down to "The Rust implementation" describes the TypeScript side.
+> **Rust is production.** `crates/` is L0181 in Rust, which serves production (Cloud Run service `l0181r`). `packages/core` is the TypeScript compiler, kept as a test mirror of the Rust (`docs/typescript-reference-compilers.md`); it is its own npm project, which the release image never installs. `packages/view` is the React view.
 
 ## Commands
 
 ### Development
-- **Start dev server**: `npm run dev` (the language server on port 50181; expects the Firestore
-  emulator at 127.0.0.1:8080 and local auth at 127.0.0.1:4100)
-- **Build**: `npm run build` — `core` → `core build-static` → `api` → `view` → `view build:embed`
-  → `assemble` (copies `core/dist/static` and `view/dist-embed` into `packages/api/static/`)
-- **Start production**: `npm run start`
+- **Install**: `npm ci` (the root: view and tooling), then `npm run mirror:install` (`npm ci --prefix packages/core`; `packages/core` is not a workspace)
+- **Start dev server**: `npm run rust:build`, then `npm run rust:dev` (the Rust server on port 50181; expects local auth at 127.0.0.1:4100)
+- **Build project**: `npm run build` (the view library and its embed bundle only)
 
 ### Testing
-- **All tests**: `npm test` (vitest in `packages/core` and `packages/view`)
-- **One package**: `npm run -w packages/core test`, `npm run -w packages/view test`
-- **One file**: `npx vitest run --root packages/core errors`
+- **All tests**: `npm test` (the mirror's vitest suite, the view's, then `npm run test:differential`, which needs `npm ci` in `../l0000` and `npm run mirror:install`)
+- **One package**: `npm run test:mirror`, `npm run -w packages/view test`
+- **One file**: `npm --prefix packages/core test -- errors`
 - `packages/core` tests run with that package as cwd — `docs.test.ts` reads `spec/*` relatively.
 
 ### Linting
 - `npm run lint` / `npm run lint:fix` (ESLint over the monorepo), `npm run format` (Prettier)
 
 ### Deployment
-- Release with `npm run deploy -- l0181` from the graffiticode repository root (deploy CLI; entry in root `deploy.json`, image from `configs/Dockerfile.l0181.yaml`, runtime `l0181-run`); `npm run gcp:logs` for logs.
+- **Release**: `npm run deploy -- l0181r` from the graffiticode repository root (deploy CLI; entry in root `deploy.json`, image from `configs/Dockerfile.l0181r.yaml`, runtime `l0181r-run`). See "Deploying the Rust server" below.
+- **View logs**: `gcloud run services logs read l0181r --project graffiticode --region us-central1`
 
 ## Architecture
 
 L0181 is a Graffiticode dialect for **flashcard study decks** — two-sided cards a learner flips
-and rates. It is a child of `@graffiticode/l0000`: an npm-workspaces monorepo of three packages.
+and rates. It is a child of `@graffiticode/l0000`; `packages/view` is its only npm workspace, and `packages/core` is
+its own npm project.
 
-- **`packages/core`** — `@graffiticode/l0181`, the language.
+- **`packages/core`** — `@graffiticode/l0181`, the TypeScript mirror of the language.
   - `src/lexicon.ts` — L0000's base lexicon merged with L0181's words via `mergeLexicon`, which
     throws at import if a child word shadows a base word without a declared override.
   - `src/compiler.ts` — `Checker`/`Transformer` extending L0000's, plus `PROG`.
   - `src/cards.ts` — validating and numbering the deck, and every error message it produces.
   - `spec/` (at this directory's root since A6, not in `packages/core`) — the language spec, authoring guidance, routing descriptors, schema, template.
-  - `tools/build-static.js` — emits `dist/static/` for the API to serve.
-- **`packages/api`** — private Express language server. `/compile`, `/form`, and the static
-  assets, served before auth. Copied from L0180 and unchanged apart from the language id.
 - **`packages/view`** — `@graffiticode/l0181-view`, the card player. Vite + Tailwind.
 
 ### The language
@@ -105,15 +102,14 @@ Dark mode is `class`-based: the theme comes from the program and the learner's t
 the OS setting of whoever opens the iframe. `Form` puts `dark` on `.l0181-deck`.
 
 ### Key dependencies
-- `@graffiticode/l0000` (^0.2.0) — base compiler, inherited by `core`
-- `@graffiticode/l0000-view` (^0.1.3) — the shared `View`, inherited by `view`
-- `@graffiticode/auth` — used by `api`
+- `@graffiticode/l0000` (^0.8.0) — base compiler, inherited by `core`
+- `@graffiticode/l0000-view` (^0.6.3) — the shared `View`, inherited by `view`
 - `katex` — math rendering, applied only to `$…$` spans
 
 ### Environment variables
-- `PORT` (default 50181)
-- `AUTH_URL` (default https://auth.graffiticode.org; dev uses http://127.0.0.1:4100)
-- `FIRESTORE_EMULATOR_HOST` (dev only)
+- `PORT`: server port (`rust:dev` uses 50181)
+- `AUTH_URL`: Auth service URL (default `https://auth.graffiticode.org`; dev uses `http://127.0.0.1:4100`)
+- `STATIC_DIR`: static assets directory (default `static`)
 
 ## Relationship to L0159
 
@@ -129,15 +125,15 @@ commented out so rating was the only way to advance; a `Checker` that checked no
 
 ## The Rust implementation (`crates/`)
 
-This directory holds **two implementations of L0181**. `packages/core` and `packages/api` are the TypeScript compiler and server, which production runs (Cloud Run service `l0181`). `crates/` is the same language in Rust, released to its own service `l0181r` so it can be vetted before it replaces the TypeScript. `packages/view` (the card player) and the spec are shared by both.
+This directory holds **two implementations of L0181**. `crates/` is the language in Rust, which production runs (Cloud Run service `l0181r`). `packages/core` is the TypeScript compiler, kept as its test mirror; the TypeScript server that ran it is retired and deleted. `packages/view` (the card player) and the spec are shared by both.
 
 - `crates/core` (`graffiticode-l0181`) — `src/lib.rs`: `L0181` implements `Dialect` from `graffiticode-l0000`. `CARDS`, `TITLE`, `INSTRUCTIONS` and `THEME` evaluate as `compiler.ts` and `cards.ts` do (`cards_from_pairs`, `show`, and `plain` for `toPlainObject`); `Dialect::check` is the TypeScript Checker's one rule (`theme` takes the literal tag `DARK` or `LIGHT`); the dialect claims `Op::Prog` to merge the upstream data over the program's value. `src/lexicon-additions.json` is **generated** from `src/lexicon.ts`; L0181 redefines no base word. `src/js.rs` orders object keys as JavaScript does.
 - `crates/server` (`l0181r-server`, binary `l0181r`) — `l0000r_server::serve(L0181, lexicon())`.
-- `tools/assemble-static.mjs` — builds the static assets and the `/form` bundle into `./static` for the Rust server (the same files `npm run build` assembles into `packages/api/static`).
+- `tools/assemble-static.mjs` — builds the static assets and the `/form` bundle into `./static` for the Rust server.
 
 **The Rust side depends on `languages/l0000` by relative path.** Read "The Rust implementation" in `languages/l0000/CLAUDE.md`.
 
-Not ported, and why: the view, the spec and `tools/build-static.js` are not on the compile path (the Rust server serves what they build), and `packages/api` is replaced by the shared `l0000r-server`. Nothing on L0181's compile path calls a JavaScript library, a network service or a secret, so nothing stays behind in JavaScript.
+Not ported, and why: the view, the spec and `tools/build-static.mjs` are not on the compile path (the Rust server serves what they build). Nothing on L0181's compile path calls a JavaScript library, a network service or a secret, so nothing stays behind in JavaScript.
 
 ```bash
 cargo test            # conformance and unit tests; needs no Node and no network
@@ -168,7 +164,7 @@ Deliberate differences, each with its own test:
 
 Also different, and not in the fixture: a string spread into the chain that splits an astral character (`theme DARK "😀"..`) gives U+FFFD fields where JavaScript keeps the lone surrogates, which a Rust string cannot hold (unit-tested); and a program with both a syntax error and a bad `theme` gets the kernel's syntax errors first rather than in tree order.
 
-### Static assets and fixtures without the TypeScript (interpreter plan A6)
+### Static assets and fixtures (interpreter plan A6)
 
 - **`spec/`** (the language's spec, instructions, usage guide, schema, scope, template and examples)
   lives at this directory's root, not in `packages/core`. `tools/build-static.mjs` turns it into the
@@ -177,12 +173,13 @@ Also different, and not in the fixture: a string spread into the chain that spli
   `tools/assemble-static.mjs` adds the View bundle from `packages/view`. The Rust server serves
   `/lexicon.json` from its binary, so `static/` has no `lexicon.json`. The output is byte-identical
   to what the TypeScript build produced (checked 2026-11-03).
-- **`crates/core/src/lexicon-additions.json` and `tests/conformance/cases.json` are frozen**: the last trusted TypeScript record, with their provenance in
-  `crates/core/tests/conformance/PROVENANCE.md`. Never regenerate them from the Rust. Until the
-  TypeScript source is removed, `npm run rust:fixtures` still regenerates them from it.
+- **`crates/core/src/lexicon-additions.json` and `tests/conformance/cases.json` are never regenerated to make a failure pass**: they are reviewed expectations recorded from the TypeScript mirror, with their provenance in
+  `crates/core/tests/conformance/PROVENANCE.md`. Never regenerate them from the Rust.
+  `npm run test:differential` fails if the mirror no longer produces them; a deliberate language
+  change regenerates them with `npm run rust:fixtures`, reviewed and committed.
 
 ### Deploying the Rust server
 
-`deploy.json` has an `l0181r` entry (own service, `l0181r-run@graffiticode.iam.gserviceaccount.com`, image from `configs/Dockerfile.l0181r.yaml`, snapshot this directory and `languages/l0000`, build step `cargo test --locked`). Its only env var is `AUTH_URL`, like the TypeScript's; L0181 has no protected functions, secrets or compile-time network calls, and the account needs no roles. Run the deploy with `CLOUDSDK_PYTHON` pointing at Python 3.10 or later (see `languages/l0000/CLAUDE.md`). Nothing routes to `l0181r` by default.
+`deploy.json` has an `l0181r` entry (own service, `l0181r-run@graffiticode.iam.gserviceaccount.com`, image from `configs/Dockerfile.l0181r.yaml`, snapshot this directory and `languages/l0000`, build step `cargo test --locked`). Its only env var is `AUTH_URL`, as the TypeScript server's was; L0181 has no protected functions, secrets or compile-time network calls, and the account needs no roles. Run the deploy with `CLOUDSDK_PYTHON` pointing at Python 3.10 or later (see `languages/l0000/CLAUDE.md`). The api routes L0181 to it: `BASE_URL_L0181` names `l0181.graffiticode.org`, which is mapped to `l0181r`.
 
 Rust conventions: `cargo fmt` (`rustfmt.toml`, 120 columns) and `cargo clippy --all-targets -- -D warnings` clean; `static/` and `target/` are gitignored build outputs; `src/lexicon-additions.json` and `tests/conformance/cases.json` are generated, not edited.

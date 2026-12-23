@@ -15,11 +15,14 @@
  * Exit 0 = safe to embed; exit 1 = findings, a program that does not compile, or an empty input
  * (never a vacuous pass); exit 2 = usage.
  *
- * Usage (from languages/l0186, after `npm run build`): npm run check-corpus -- <file> [--quiet]
+ * Usage (from languages/l0186, after `npm run mirror:install`; the script builds the mirror):
+ *   npm run check-corpus -- <file> [--quiet]
  */
 import { readFileSync } from "fs";
-import { parser } from "@graffiticode/parser";
-import { compiler, lexicon } from "@graffiticode/l0186";
+// The compiler is the TypeScript mirror, its own npm project (packages/core, not a workspace, so
+// the release image never installs it): loaded from its build and its own install.
+import { parser } from "../../core/node_modules/@graffiticode/parser/src/index.js";
+import { compiler, lexicon } from "../../core/dist/index.js";
 import { lintPage } from "../src/lib/lint";
 import { estimate } from "../src/lib/text";
 

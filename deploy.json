@@ -1955,6 +1955,7 @@
     "l0187": {
       "image": "us-central1-docker.pkg.dev/graffiticode/services/l0187",
       "dockerfile": "configs/Dockerfile.l0187.yaml",
+      "build": { "timeoutSeconds": 3600, "machineType": "E2_HIGHCPU_8" },
       "port": 8080,
       "access": "public",
       "retireTags": true,

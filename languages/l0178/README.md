@@ -71,39 +71,39 @@ See [`spec/`](spec/) for the specification, scope boundaries, and authoring guid
 
 ## Structure
 
-This is an npm workspaces monorepo with three packages:
-
-- **`packages/core`** — `@graffiticode/l0178`: the language itself (lexicon, checker, transformer). Pure TypeScript, depends on `@graffiticode/l0000`.
-- **`packages/api`** — `@graffiticode/api-l0178`: the L0178 language server. Express app exposing `/compile`, `/form`, and static assets. Runs on port `50178`.
+- **`crates/`** — L0178 in Rust, which serves production (Cloud Run service `l0178r`).
+- **`packages/core`** — `@graffiticode/l0178`: the language (lexicon, checker, transformer). Pure TypeScript, depends on `@graffiticode/l0000`. The TypeScript test mirror of the Rust (`docs/typescript-reference-compilers.md`); its own npm project, not published.
 - **`packages/view`** — `@graffiticode/l0178-view`: the React view component (Form) used to render compiled output. Built with Vite + Tailwind, layered on top of `@graffiticode/l0000-view`.
 
-The top-level build composes all three: `core` and `view` are built and bundled into `packages/api/static/`, which the API serves.
+`npm run build` builds the view; `npm run rust:static` puts its embed bundle and the spec assets in `./static`, which the Rust server serves.
 
 ## Getting started
 
 ```bash
-# Install dependencies
-npm install
+# Install dependencies: the view and tooling, then the TypeScript mirror
+npm ci
+npm run mirror:install
 
-# Build everything (core → api → view → static bundle)
+# Build the view
 npm run build
 
-# Start the dev server (API on :50178, Firestore emulator on :8080)
-npm run dev
+# Build ./static and the Rust server, then run it on :50178 (local auth on :4100)
+npm run rust:build
+npm run rust:dev
 ```
 
 Other useful scripts:
 
+- `npm test` — the mirror's tests, then the differential test (needs `npm ci` in `../l0000`)
 - `npm run lint` — lint the whole monorepo
 - `npm run pack` — build and pack the view package for distribution
-- deploy: `npm run deploy -- l0178` from the graffiticode repository root
+- deploy: `npm run deploy -- l0178r` from the graffiticode repository root
 
 ## Environment
 
-- `PORT` — API port (default `50178`)
+- `PORT` — server port (`rust:dev` uses `50178`)
 - `AUTH_URL` — auth service URL (default `https://auth.graffiticode.org`; dev uses `http://127.0.0.1:4100`)
-- `FIRESTORE_EMULATOR_HOST` — local Firestore emulator (dev: `127.0.0.1:8080`)
-- `NODE_ENV` — `development` or `production`
+- `STATIC_DIR` — static assets directory (default `static`)
 
 ## License
 
@@ -114,8 +114,8 @@ Code is licensed under MIT. Documentation and specifications are licensed under 
 ## Rust implementation
 
 `crates/` holds L0178 in Rust: a `Dialect` on the kernel in `languages/l0000/crates`, with a
-language server (`crates/server`, binary `l0178r`). The TypeScript in `packages/` remains
-production; `vocab.ts` remains the single source of truth for the vocabulary.
+language server (`crates/server`, binary `l0178r`). It is production, released as the Cloud Run
+service `l0178r`; `packages/core` is its TypeScript test mirror.
 
 ```bash
 cargo test            # needs no Node and no network

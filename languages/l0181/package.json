@@ -5,8 +5,6 @@
   "version": "0.0.0",
   "description": "L0181 \u2014 a Graffiticode dialect for flashcard study decks",
   "workspaces": [
-    "packages/core",
-    "packages/api",
     "packages/view"
   ],
   "engines": {
@@ -14,25 +12,23 @@
   },
   "packageManager": "npm@10.9.2",
   "scripts": {
-    "build": "npm run -w packages/core build && npm run -w packages/core build-static && npm run -w packages/api build && npm run -w packages/view build && npm run -w packages/view build:embed && npm run assemble",
-    "assemble": "shx rm -rf packages/api/static && shx mkdir -p packages/api/static && shx cp -r packages/core/dist/static/. packages/api/static/ && shx cp -r packages/view/dist-embed/. packages/api/static/",
-    "dev": "npm run -w packages/api dev",
-    "start": "npm run -w packages/api start",
-    "test": "npm run -w packages/core test && npm run -w packages/view test && npm run test:differential",
+    "build": "npm run -w packages/view build && npm run -w packages/view build:embed",
+    "test": "npm run test:mirror && npm run -w packages/view test && npm run test:differential",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "pack": "npm run build && npm -w packages/view pack",
-    "publish": "npm -w packages/core publish --access=public && npm -w packages/view publish --access=public",
-    "gcp:logs": "gcloud run services logs read l0181 --project graffiticode --region us-central1",
+    "publish": "npm -w packages/view publish --access=public",
+    "gcp:logs": "gcloud run services logs read l0181r --project graffiticode --region us-central1",
     "rust:static": "node tools/assemble-static.mjs",
     "rust:build": "npm run rust:static && cargo build --release -p l0181r-server",
     "rust:dev": "AUTH_URL=\"http://127.0.0.1:4100\" PORT=50181 cargo run -p l0181r-server",
     "rust:test": "cargo test",
     "rust:lint": "cargo clippy --all-targets -- -D warnings",
-    "rust:fixtures": "npm run -w packages/core build && node crates/core/tests/conformance/generate.mjs",
+    "rust:fixtures": "npm --prefix packages/core run build && node crates/core/tests/conformance/generate.mjs",
     "test:differential": "../../scripts/lang-differential.sh l0181",
-    "test:mirror": "npm run -w packages/core test"
+    "test:mirror": "npm --prefix packages/core test",
+    "mirror:install": "npm ci --prefix packages/core"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

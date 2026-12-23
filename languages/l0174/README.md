@@ -20,39 +20,39 @@ See [`spec/`](spec/) for the full language specification, examples, and authorin
 
 ## Structure
 
-This is an npm workspaces monorepo with three packages:
-
-- **`packages/core`** — `@graffiticode/l0174`: the language itself (lexicon, checker, transformer). Pure TypeScript, depends on `@graffiticode/l0000`.
-- **`packages/api`** — `@graffiticode/api-l0174`: the L0174 language server. Express app exposing `/compile`, `/form`, and static assets. Runs on port `50174`.
+- **`crates/`** — L0174 in Rust, which serves production (Cloud Run service `l0174r`).
+- **`packages/core`** — `@graffiticode/l0174`: the language (lexicon, checker, transformer). Pure TypeScript, depends on `@graffiticode/l0000`. The TypeScript test mirror of the Rust (`docs/typescript-reference-compilers.md`); its own npm project, not published.
 - **`packages/view`** — `@graffiticode/l0174-view`: the React view component (Form) used to render compiled output. Built with Vite + Tailwind, layered on top of `@graffiticode/l0000-view`.
 
-The top-level build composes all three: `core` and `view` are built and bundled into `packages/api/static/`, which the API serves.
+`npm run build` builds the view; `npm run rust:static` puts its embed bundle and the spec assets in `./static`, which the Rust server serves.
 
 ## Getting started
 
 ```bash
-# Install dependencies
-npm install
+# Install dependencies: the view and tooling, then the TypeScript mirror
+npm ci
+npm run mirror:install
 
-# Build everything (core → api → view → static bundle)
+# Build the view
 npm run build
 
-# Start the dev server (API on :50174, Firestore emulator on :8080)
-npm run dev
+# Build ./static and the Rust server, then run it on :50174 (local auth on :4100)
+npm run rust:build
+npm run rust:dev
 ```
 
 Other useful scripts:
 
+- `npm test` — the mirror's and view's tests, then the differential test (needs `npm ci` in `../l0000`)
 - `npm run lint` — lint the whole monorepo
 - `npm run pack` — build and pack the view package for distribution
-- deploy: `npm run deploy -- l0174` from the graffiticode repository root
+- deploy: `npm run deploy -- l0174r` from the graffiticode repository root
 
 ## Environment
 
-- `PORT` — API port (default `50174`)
+- `PORT` — server port (`rust:dev` uses `50174`)
 - `AUTH_URL` — auth service URL (default `https://auth.graffiticode.org`; dev uses `http://127.0.0.1:4100`)
-- `FIRESTORE_EMULATOR_HOST` — local Firestore emulator (dev: `127.0.0.1:8080`)
-- `NODE_ENV` — `development` or `production`
+- `STATIC_DIR` — static assets directory (default `static`)
 
 ## License
 
@@ -63,8 +63,8 @@ Code is licensed under MIT. Documentation and specifications are licensed under 
 ## Rust implementation
 
 `crates/` holds L0174 in Rust: a `Dialect` on the kernel in `languages/l0000/crates`, with a
-language server (`crates/server`, binary `l0174r`). The TypeScript in `packages/` remains
-production.
+language server (`crates/server`, binary `l0174r`). It is production, released as the Cloud Run
+service `l0174r`; `packages/core` is its TypeScript test mirror.
 
 ```bash
 cargo test            # needs no Node and no network

@@ -19,17 +19,18 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "build-static": "node tools/build-static.js",
     "test": "vitest run",
-    "lint": "eslint src tools"
+    "lint": "eslint src"
   },
   "dependencies": {
     "@graffiticode/l0000": "^0.8.0"
   },
   "devDependencies": {
     "@graffiticode/parser": "^1.11.2",
+    "@types/node": "^22.7.0",
     "ajv": "^8.20.0",
     "spec-md": "^3.1.0",
+    "typescript": "^5.6.3",
     "vitest": "^5.0.1"
   }
 }

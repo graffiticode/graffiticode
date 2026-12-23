@@ -37,7 +37,11 @@ export const SETTINGS = Object.freeze([
   "smokeServiceAccount", "steps", "smoke", "verify", "env", "secrets", "removeSecrets", "removeEnv", "forbiddenEnv",
   "minInstances", "maxInstances", "concurrency", "retireTags", "pinnable", "baselines", "enforcesSwitch", "contractMinimum", "network",
   "protectedExecution", "requires", "exclude", "include", "blocked", "profile", "profileHealth", "profileValidate", "releaseCompletion",
+  "build",
 ]);
+// Cloud Build machine types a service may request in `build.machineType`; omitted, the build
+// runs on Cloud Build's default machine.
+export const BUILD_MACHINE_TYPES = Object.freeze(["E2_MEDIUM", "E2_HIGHCPU_8", "E2_HIGHCPU_32", "N1_HIGHCPU_8", "N1_HIGHCPU_32"]);
 
 export function parseArgs(args) {
   const options = { command: "deploy", env: "production", config: "deploy.json" };
@@ -129,6 +133,14 @@ export async function loadConfig(options, cwd = process.cwd(), env = process.env
   requireValue(typeof config.dockerfile === "string" && !path.isAbsolute(config.dockerfile) && !config.dockerfile.split(/[\\/]/).includes(".."), "dockerfile must be relative to the workspace");
   requireValue(Array.isArray(config.steps) && config.steps.length, "steps must contain build/test steps");
   for (const step of config.steps) requireValue(typeof step.name === "string" && Array.isArray(step.args), "Each build step requires name and args");
+  if (config.build !== undefined) {
+    requireValue(object(config.build), "build must be an object");
+    const extra = Object.keys(config.build).filter(key => !["timeoutSeconds", "machineType"].includes(key));
+    requireValue(extra.length === 0, `Unknown build setting(s): ${extra.join(", ")}`);
+    const { timeoutSeconds, machineType } = config.build;
+    requireValue(timeoutSeconds === undefined || (Number.isInteger(timeoutSeconds) && timeoutSeconds >= 600 && timeoutSeconds <= 7200), "build.timeoutSeconds must be an integer from 600 to 7200");
+    requireValue(machineType === undefined || BUILD_MACHINE_TYPES.includes(machineType), `build.machineType must be one of ${BUILD_MACHINE_TYPES.join(", ")}`);
+  }
   requireValue(Array.isArray(config.smoke) && config.smoke.length, "At least one smoke check is required");
   for (const check of config.smoke) {
     requireValue(typeof check.path === "string" && check.path.startsWith("/") && !check.path.startsWith("//") && !check.path.includes("\\"), "Smoke paths must be local URL paths");
