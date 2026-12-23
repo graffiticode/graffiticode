@@ -1,0 +1,1 @@
+board [ page [ connector id "c" from "a" to "b" line-style SOLID from-cap ARROW {} ] id "p1" name "P" {} ] {}..

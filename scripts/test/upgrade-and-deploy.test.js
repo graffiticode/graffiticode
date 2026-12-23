@@ -128,10 +128,6 @@ test("every isolated language's root kernel range is the one its mirror declares
   // The root's @graffiticode/l0000 supplies the parent instructions production serves; the mirror's
   // is what the fixtures are generated with. installCommands bumps both together; this keeps
   // a hand edit from splitting them.
-  // Known, reviewed exceptions. L0187's mirror (phase 1, test-only) was written against 0.8.0 while
-  // its static build already used 0.10; moving the mirror changes its base lexicon and fixture,
-  // which belongs to L0187's phase 2 (docs/l0187-typescript-mirror-plan.md).
-  const known = new Set(["l0187: root ^0.10.1, mirror ^0.8.0"]);
   const split = [];
   for (const name of readdirSync(languagesDir).filter((n) => /^l\d{4}$/.test(n))) {
     const read = (p) => { try { return JSON.parse(readFileSync(path.join(languagesDir, name, p), "utf8")); } catch { return null; } };
@@ -139,5 +135,5 @@ test("every isolated language's root kernel range is the one its mirror declares
     const mirror = read("packages/core/package.json")?.dependencies?.["@graffiticode/l0000"];
     if (root && mirror && root !== mirror) split.push(`${name}: root ${root}, mirror ${mirror}`);
   }
-  assert.deepEqual(split.filter((s) => !known.has(s)), []);
+  assert.deepEqual(split, []);
 });

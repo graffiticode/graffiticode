@@ -5889,6 +5889,276 @@
       }
     }
   },
+  "fill-capitalized": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V1",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V1"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 240,
+          "height": 240,
+          "nodes": [
+            {
+              "type": "sticky",
+              "id": "a",
+              "x": 0,
+              "y": 0,
+              "width": 240,
+              "height": 240,
+              "wide": false,
+              "fill": "red",
+              "opacity": 100,
+              "text": "A",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "A",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 206,
+                "h": 192
+              }
+            }
+          ],
+          "groups": []
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 0,
+          "route_length": 0
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 0
+        }
+      }
+    }
+  },
+  "fill-leading-space": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V1",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V1"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 240,
+          "height": 240,
+          "nodes": [
+            {
+              "type": "sticky",
+              "id": "a",
+              "x": 0,
+              "y": 0,
+              "width": 240,
+              "height": 240,
+              "wide": false,
+              "fill": "red",
+              "opacity": 100,
+              "text": "A",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "A",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 206,
+                "h": 192
+              }
+            }
+          ],
+          "groups": []
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 0,
+          "route_length": 0
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 0
+        }
+      }
+    }
+  },
   "flow-lifted": {
     "data": {
       "type": "board",
@@ -6794,6 +7064,140 @@
       }
     }
   },
+  "font-size-huge": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V1",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V1"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 240,
+          "height": 240,
+          "nodes": [
+            {
+              "type": "sticky",
+              "id": "a",
+              "x": 0,
+              "y": 0,
+              "width": 240,
+              "height": 240,
+              "wide": false,
+              "opacity": 100,
+              "text": "A",
+              "fontSize": 96,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "A",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 206,
+                "h": 192
+              }
+            }
+          ],
+          "groups": []
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 0,
+          "route_length": 0
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 0
+        }
+      }
+    }
+  },
   "invalid-before-descendant": {
     "errors": [
       {
@@ -6809,6 +7213,17 @@
     "errors": [
       {
         "message": "before: \"b\" is listed twice.",
+        "from": 38,
+        "to": 44,
+        "code": "invalid-value",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-before-empty-list": {
+    "errors": [
+      {
+        "message": "before: expected a nonempty list of ids, like before [\"b\" \"c\"]; got [].",
         "from": 38,
         "to": 44,
         "code": "invalid-value",
@@ -6838,6 +7253,28 @@
       }
     ]
   },
+  "invalid-before-non-id-item": {
+    "errors": [
+      {
+        "message": "before: item 2 is not an id: an id is a quoted string, like \"idea\"; got 3.",
+        "from": 38,
+        "to": 44,
+        "code": "invalid-value",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-before-not-a-list": {
+    "errors": [
+      {
+        "message": "before: expected a list of ids in [brackets], like before [\"b\"].",
+        "from": 38,
+        "to": 44,
+        "code": "invalid-value",
+        "category": "source"
+      }
+    ]
+  },
   "invalid-before-self": {
     "errors": [
       {
@@ -6846,6 +7283,46 @@
         "to": 24,
         "code": "before-reference",
         "category": "source"
+      }
+    ]
+  },
+  "invalid-board-missing-settings": {
+    "errors": [
+      {
+        "message": "Too few arguments for BOARD. Expected 2.",
+        "from": 0,
+        "to": 5
+      }
+    ]
+  },
+  "invalid-board-title-not-a-string": {
+    "errors": [
+      {
+        "message": "title: expected a quoted name, got 5.",
+        "from": 39,
+        "to": 44,
+        "code": "invalid-value",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-board-without-pages": {
+    "errors": [
+      {
+        "message": "A board needs at least one page, e.g. board [ page [ ] id \"p1\" name \"Page 1\" {} ] {}.",
+        "from": -1,
+        "to": -1,
+        "code": "empty-board",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-boolean-property": {
+    "errors": [
+      {
+        "message": "Undefined reference 'bold'.",
+        "from": 38,
+        "to": 42
       }
     ]
   },
@@ -6871,6 +7348,17 @@
       }
     ]
   },
+  "invalid-connector-cap-from-line-styles": {
+    "errors": [
+      {
+        "message": "from-cap: expected one of NONE, ARROW_LINES, ARROW_EQUILATERAL, TRIANGLE_FILLED, CIRCLE_FILLED, DIAMOND_FILLED, got SOLID. SOLID is a line-style tag.",
+        "from": 48,
+        "to": 56,
+        "code": "invalid-value",
+        "category": "source"
+      }
+    ]
+  },
   "invalid-connector-in-section": {
     "errors": [
       {
@@ -6879,6 +7367,33 @@
         "to": 22,
         "code": "not-a-member",
         "category": "source"
+      }
+    ]
+  },
+  "invalid-connector-without-endpoints": {
+    "errors": [
+      {
+        "message": "connector \"c\": needs `from`, e.g. connector id \"a-b\" from \"a\" to \"b\" {}.",
+        "from": 15,
+        "to": 24,
+        "code": "missing-property",
+        "category": "source"
+      },
+      {
+        "message": "connector \"c\": needs `to`, e.g. connector id \"a-b\" from \"a\" to \"b\" {}.",
+        "from": 15,
+        "to": 24,
+        "code": "missing-property",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-connector-wrong-cap-tag": {
+    "errors": [
+      {
+        "message": "Undefined reference 'ARROW'.",
+        "from": 74,
+        "to": 79
       }
     ]
   },
@@ -6977,6 +7492,17 @@
       }
     ]
   },
+  "invalid-flow-with-columns": {
+    "errors": [
+      {
+        "message": "page \"p1\": `columns` is legal only with `layout GRID`, e.g. `page [ … ] id \"cards\" layout GRID columns 3 {}`. The legal settings of a page are: id, name, background, layout, direction, columns.",
+        "from": 8,
+        "to": 12,
+        "code": "misplaced-setting",
+        "category": "source"
+      }
+    ]
+  },
   "invalid-forbidden-evaluated": {
     "errors": [
       {
@@ -6999,6 +7525,17 @@
       }
     ]
   },
+  "invalid-grid-negative-columns": {
+    "errors": [
+      {
+        "message": "columns: expected a whole number of columns, 1 or more, got -2.",
+        "from": 72,
+        "to": 79,
+        "code": "invalid-value",
+        "category": "source"
+      }
+    ]
+  },
   "invalid-grid-without-columns": {
     "errors": [
       {
@@ -7006,6 +7543,83 @@
         "from": 8,
         "to": 12,
         "code": "missing-property",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-grid-zero-columns": {
+    "errors": [
+      {
+        "message": "columns: expected a whole number of columns, 1 or more, got 0.",
+        "from": 72,
+        "to": 79,
+        "code": "invalid-value",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-group-without-id": {
+    "errors": [
+      {
+        "message": "group: needs `id`, e.g. group [ sticky id \"a\" text \"A\" {} ] id \"cards\" layout ROW {}.",
+        "from": 15,
+        "to": 20,
+        "code": "missing-property",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-id-empty": {
+    "errors": [
+      {
+        "message": "id: an id must have characters other than white space; got \"\".",
+        "from": 22,
+        "to": 24,
+        "code": "invalid-value",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-id-whitespace-only": {
+    "errors": [
+      {
+        "message": "id: an id must have characters other than white space; got \"  \".",
+        "from": 22,
+        "to": 24,
+        "code": "invalid-value",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-member-a-string": {
+    "errors": [
+      {
+        "message": "page \"p1\": item 1 is \"hello\", which is not a member of page. It holds: sticky, shape, textbox, section, group, connector.",
+        "from": 8,
+        "to": 12,
+        "code": "not-a-member",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-member-from-record": {
+    "errors": [
+      {
+        "message": "page \"p1\": item 1 is a description (id, text) with no member word in front of it, which is not a member of page. It holds: sticky, shape, textbox, section, group, connector.",
+        "from": 8,
+        "to": 12,
+        "code": "not-a-member",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-member-not-a-description": {
+    "errors": [
+      {
+        "message": "page \"p1\": item 2 is 7, which is not a member of page. It holds: sticky, shape, textbox, section, group, connector.",
+        "from": 8,
+        "to": 12,
+        "code": "not-a-member",
         "category": "source"
       }
     ]
@@ -7076,6 +7690,15 @@
       }
     ]
   },
+  "invalid-misspelled-property": {
+    "errors": [
+      {
+        "message": "Undefined reference 'colour'.",
+        "from": 60,
+        "to": 66
+      }
+    ]
+  },
   "invalid-no-board": {
     "errors": [
       {
@@ -7120,6 +7743,61 @@
       }
     ]
   },
+  "invalid-opacity-as-string": {
+    "errors": [
+      {
+        "message": "opacity: expected a number from 0 to 100, got \"50\".",
+        "from": 38,
+        "to": 45,
+        "code": "invalid-value",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-opacity-negative": {
+    "errors": [
+      {
+        "message": "opacity: expected a number from 0 to 100, got -1.",
+        "from": 38,
+        "to": 45,
+        "code": "invalid-value",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-page-direction-without-flow": {
+    "errors": [
+      {
+        "message": "page \"p1\": `direction` is legal only with `layout FLOW`, e.g. `page [ … ] id \"steps\" layout FLOW direction DOWN {}`.",
+        "from": 8,
+        "to": 12,
+        "code": "misplaced-setting",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-page-missing-settings": {
+    "errors": [
+      {
+        "message": "Too few arguments for NAME. Expected 2. `name` takes a value and then the rest of its description: every description ends in `{}` after its last word, e.g. `sticky id \"a\" text \"A\" {}`.",
+        "from": 51,
+        "to": 55,
+        "code": "unterminated-description",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-page-name-empty": {
+    "errors": [
+      {
+        "message": "name: expected a name with characters other than white space.",
+        "from": 51,
+        "to": 55,
+        "code": "invalid-value",
+        "category": "source"
+      }
+    ]
+  },
   "invalid-page-navigation": {
     "errors": [
       {
@@ -7153,12 +7831,34 @@
       }
     ]
   },
+  "invalid-removed-geometry-x": {
+    "errors": [
+      {
+        "message": "Undefined reference 'x'. L0187 computes placement, so `x` is not a word: arrange content with `layout` (ROW, COLUMN, GRID with `columns`, or FLOW with `direction` and `before`) on the page, section or group that holds it, e.g. `group [ … ] id \"cards\" layout GRID columns 3 {}`.",
+        "from": 38,
+        "to": 39,
+        "code": "removed-geometry",
+        "category": "source"
+      }
+    ]
+  },
   "invalid-removed-stamp": {
     "errors": [
       {
         "message": "Undefined reference 'stamp'. `stamp` is not part of L0187.",
         "from": 15,
         "to": 20,
+        "code": "removed-word",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-removed-stamp-property": {
+    "errors": [
+      {
+        "message": "Undefined reference 'stamp'. `stamp` is not part of L0187.",
+        "from": 38,
+        "to": 43,
         "code": "removed-word",
         "category": "source"
       }
@@ -7208,6 +7908,39 @@
       }
     ]
   },
+  "invalid-save-key-padded": {
+    "errors": [
+      {
+        "message": "A `{}` ended a description early: the program has 2 top-level descriptions where one `board [ … ] {}` was expected, and the words after the early `{}` started a new one. Every description ends in exactly one `{}`, after its last word: write `sticky id \"a\" text \"A\" fill \"yellow\" {}`, not `sticky id \"a\" text \"A\" {} fill \"yellow\" {}`.",
+        "from": -1,
+        "to": -1,
+        "code": "early-close",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-save-key-too-short": {
+    "errors": [
+      {
+        "message": "A `{}` ended a description early: the program has 2 top-level descriptions where one `board [ … ] {}` was expected, and the words after the early `{}` started a new one. Every description ends in exactly one `{}`, after its last word: write `sticky id \"a\" text \"A\" fill \"yellow\" {}`, not `sticky id \"a\" text \"A\" {} fill \"yellow\" {}`.",
+        "from": -1,
+        "to": -1,
+        "code": "early-close",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-save-link": {
+    "errors": [
+      {
+        "message": "A `{}` ended a description early: the program has 2 top-level descriptions where one `board [ … ] {}` was expected, and the words after the early `{}` started a new one. Every description ends in exactly one `{}`, after its last word: write `sticky id \"a\" text \"A\" fill \"yellow\" {}`, not `sticky id \"a\" text \"A\" {} fill \"yellow\" {}`.",
+        "from": -1,
+        "to": -1,
+        "code": "early-close",
+        "category": "source"
+      }
+    ]
+  },
   "invalid-save-twice": {
     "errors": [
       {
@@ -7215,6 +7948,17 @@
         "from": -1,
         "to": -1,
         "code": "save-to-figjam",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-second-board": {
+    "errors": [
+      {
+        "message": "A `{}` ended a description early: the program has 2 top-level descriptions where one `board [ … ] {}` was expected, and the words after the early `{}` started a new one. Every description ends in exactly one `{}`, after its last word: write `sticky id \"a\" text \"A\" fill \"yellow\" {}`, not `sticky id \"a\" text \"A\" {} fill \"yellow\" {}`.",
+        "from": 68,
+        "to": 73,
+        "code": "early-close",
         "category": "source"
       }
     ]
@@ -7241,6 +7985,35 @@
       }
     ]
   },
+  "invalid-section-without-id-or-name": {
+    "errors": [
+      {
+        "message": "section: needs `id`, e.g. section [ sticky id \"shipped\" text \"Shipped\" {} ] id \"went-well\" name \"Went well\" {}.",
+        "from": 15,
+        "to": 22,
+        "code": "missing-property",
+        "category": "source"
+      },
+      {
+        "message": "section: needs `name`, e.g. section [ sticky id \"shipped\" text \"Shipped\" {} ] id \"went-well\" name \"Went well\" {}.",
+        "from": 15,
+        "to": 22,
+        "code": "missing-property",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-shape-without-text": {
+    "errors": [
+      {
+        "message": "shape \"a\": needs `text`, e.g. shape id \"valid\" text \"Valid?\" kind DIAMOND {}.",
+        "from": 15,
+        "to": 20,
+        "code": "missing-property",
+        "category": "source"
+      }
+    ]
+  },
   "invalid-star-id": {
     "errors": [
       {
@@ -7248,6 +8021,17 @@
         "from": 22,
         "to": 24,
         "code": "invalid-value",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-sticky-without-text": {
+    "errors": [
+      {
+        "message": "sticky \"a\": needs `text`, e.g. sticky id \"idea\" text \"Idea\" {}.",
+        "from": 15,
+        "to": 21,
+        "code": "missing-property",
         "category": "source"
       }
     ]
@@ -7274,6 +8058,17 @@
       }
     ]
   },
+  "invalid-text-not-a-string": {
+    "errors": [
+      {
+        "message": "text: expected a quoted string, got 5.",
+        "from": 29,
+        "to": 33,
+        "code": "invalid-value",
+        "category": "source"
+      }
+    ]
+  },
   "invalid-text-too-long": {
     "errors": [
       {
@@ -7282,6 +8077,39 @@
         "to": 25,
         "code": "resource-limit",
         "category": "resource"
+      }
+    ]
+  },
+  "invalid-textbox-without-text": {
+    "errors": [
+      {
+        "message": "textbox \"a\": needs `text`, e.g. textbox id \"heading\" text \"Agenda\" {}.",
+        "from": 15,
+        "to": 22,
+        "code": "missing-property",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-top-level-sticky": {
+    "errors": [
+      {
+        "message": "A program is one board, ending in `..`: e.g. board [ page [ sticky id \"a\" text \"Hello\" {} ] id \"p1\" name \"Page 1\" {} ] {}..",
+        "from": -1,
+        "to": -1,
+        "code": "program-shape",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-two-missing-properties": {
+    "errors": [
+      {
+        "message": "sticky: needs `id`, e.g. sticky id \"idea\" text \"Idea\" {}.",
+        "from": 15,
+        "to": 21,
+        "code": "missing-property",
+        "category": "source"
       }
     ]
   },
@@ -7317,6 +8145,140 @@
         "category": "source"
       }
     ]
+  },
+  "member-from-binding": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V1",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V1"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 240,
+          "height": 240,
+          "nodes": [
+            {
+              "type": "sticky",
+              "id": "a",
+              "x": 0,
+              "y": 0,
+              "width": 240,
+              "height": 240,
+              "wide": false,
+              "opacity": 100,
+              "text": "A",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "A",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 206,
+                "h": 192
+              }
+            }
+          ],
+          "groups": []
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 0,
+          "route_length": 0
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 0
+        }
+      }
+    }
   },
   "name-collision": {
     "data": {

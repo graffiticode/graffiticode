@@ -1,6 +1,10 @@
 # L0187 TypeScript mirror: plan
 
-Status: plan, for review. Implements the last item of #647 under the reference-mirror policy
+Status: phases 1 (#654) and 2 implemented; phases 3–7 to do. Phase 2 found that the 77-program
+corpus left many evaluation rules unexercised: probing them with both implementations, 23 of 42
+probes disagreed (wording the mirror had to invent, and four behaviours), so the 42 probes joined
+`tests/programs/` as reviewed snapshots, and the mirror follows them. Later phases should probe the
+same way before trusting a `same`. Implements the last item of #647 under the reference-mirror policy
 (`docs/typescript-reference-compilers.md`, #646). Nothing here changes a deployment: the mirror is
 a test dependency only, as every language's is.
 

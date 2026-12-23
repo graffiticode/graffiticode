@@ -18,9 +18,14 @@ everything else in the Rust is derived from it. npm here holds the frontend view
 (`packages/view`) and dev tools (`tools/`).
 
 A **TypeScript mirror** is being built in `packages/core` (`@graffiticode/l0187`, never released),
-in phases (`docs/l0187-typescript-mirror-plan.md`, #647); so far phase 1: the vocabulary
-(`vocab.ts`, written from `spec/spec.md`, not from `vocab.rs`) and the lexicon, checked against the
-spec's tables and `generated/lexicon.json`. It is **its own npm project**, not a workspace, so the
+in phases (`docs/l0187-typescript-mirror-plan.md`, #647). Phase 1: the vocabulary (`vocab.ts`,
+written from `spec/spec.md`, not from `vocab.rs`) and the lexicon, checked against the spec's
+tables and `generated/lexicon.json`. Phase 2: the evaluator (`evaluate.ts`, `values.ts`), stage S
+before resolution, written from the spec, the design doc and `tests/expected.json` without reading
+the Rust. It writes `crates/core/tests/conformance/cases.json` (every program's evaluation errors,
+or `[]`), which `tests/conformance.rs` compares exactly with the Rust's `evaluated(code)`;
+`tests/stages.rs` checks that `evaluated` and `semantic` report exactly the compile's errors at
+their stage (both run the production `check` hook). It is **its own npm project**, not a workspace, so the
 release image's `npm ci` never installs it: `npm run mirror:install` installs it. The shared profile
 constants are `crates/core/tests/conformance/profile.json`, printed by the test-path example
 `cargo run --example profile` (not by `emit`). Only the differential test
@@ -115,7 +120,8 @@ stale mirror fixture can't fail the deploy's `cargo test --locked`.
     the section rule) also gets those rounds, on the regions of the tangled connectors, and keeps
     its least tangled layout; then lower and validate. Only an accepted board is returned, with its
     `report` (checks, quality, repair). Exhausting the bounds is a `layout` error saying it is a
-    compiler limitation. `semantic(code)` compiles to the semantic board alone, for tests.
+    compiler limitation. `semantic(code)` compiles to the semantic board alone, and
+    `evaluated(code)` stops after evaluation, for tests and the mirror comparison.
   - `src/schema.rs` — the output's JSON Schema, emitted to `generated/schema.json`.
   - `src/bin/emit.rs` — writes the vocabulary-derived files to `generated/`, or `--check`s them.
   - `examples/` — `dump` (`cargo run -q --example dump -- <case> [out.svg]`: one test program's
