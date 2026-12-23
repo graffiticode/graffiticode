@@ -39,8 +39,13 @@ export function buildConfig(config, image) {
     steps: [...config.steps, { name: "gcr.io/cloud-builders/docker", args: ["build", "-t", image, "-f", config.dockerfile, "."] }],
     images: [image],
     serviceAccount: `projects/${config.project}/serviceAccounts/${config.buildServiceAccount}`,
-    options: { requestedVerifyOption: "VERIFIED", logging: "GCS_ONLY", defaultLogsBucketBehavior: "REGIONAL_USER_OWNED_BUCKET" },
-    timeout: "1800s",
+    options: {
+      requestedVerifyOption: "VERIFIED",
+      logging: "GCS_ONLY",
+      defaultLogsBucketBehavior: "REGIONAL_USER_OWNED_BUCKET",
+      ...(config.build?.machineType ? { machineType: config.build.machineType } : {}),
+    },
+    timeout: `${config.build?.timeoutSeconds ?? 1800}s`,
   };
 }
 
