@@ -23,7 +23,9 @@ written from `spec/spec.md`, not from `vocab.rs`) and the lexicon, checked again
 tables and `generated/lexicon.json`. Phase 2: the evaluator (`evaluate.ts`, `values.ts`), stage S
 before resolution, written from the spec, the design doc and `tests/expected.json` without reading
 the Rust. It writes `crates/core/tests/conformance/cases.json` (every program's evaluation errors,
-or `[]`), which `tests/conformance.rs` compares exactly with the Rust's `evaluated(code)`;
+or `[]`), which `tests/conformance.rs` compares exactly with the Rust's `evaluated(code)`, only
+under the differential (`LANG_DIFFERENTIAL=1`, set by `scripts/lang-differential.sh`; a plain
+`cargo test`, the deploy's included, skips it and never reads the fixture);
 `tests/stages.rs` checks that `evaluated` and `semantic` report exactly the compile's errors at
 their stage (both run the production `check` hook). It is **its own npm project**, not a workspace, so the
 release image's `npm ci` never installs it: `npm run mirror:install` installs it. The shared profile

@@ -8,9 +8,10 @@
 //! code and category, or `[]` when evaluation passes. Phase 2 compares stage S's evaluation; the
 //! semantic board (phase 3) joins it later.
 //!
-//! The fixture is checked for freshness only by the differential test
-//! (`scripts/lang-differential.sh l0187`), which regenerates it: `cargo test` compares the Rust with
-//! the committed copy, so the deploy's `cargo test --locked` never runs the mirror.
+//! Runs only under the differential test (`scripts/lang-differential.sh l0187`, which regenerates the
+//! fixture and sets `LANG_DIFFERENTIAL=1`). A plain `cargo test`, the deploy's `cargo test --locked`
+//! included, skips it and never reads the fixture, so a missing or stale mirror fixture cannot block
+//! a Rust release. The Rust-only stage checks (`tests/stages.rs`) stay in the deploy gate.
 
 use graffiticode_l0187::evaluated;
 use serde::Deserialize;
@@ -30,9 +31,15 @@ struct Mirrored {
 
 #[tokio::test]
 async fn evaluation_matches_the_mirror() {
+    if std::env::var_os("LANG_DIFFERENTIAL").is_none() {
+        eprintln!("skipped: compares with the mirror's fixture; run scripts/lang-differential.sh l0187");
+        return;
+    }
     let mut cases: Vec<Case> = serde_json::from_str(include_str!("cases.json")).unwrap();
     cases.extend(serde_json::from_str::<Vec<Case>>(include_str!("doc-cases.json")).unwrap());
-    let mirrored: Vec<Mirrored> = serde_json::from_str(include_str!("conformance/cases.json")).unwrap();
+    let fixture = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/conformance/cases.json");
+    let text = std::fs::read_to_string(fixture).expect("conformance/cases.json; run `npm run rust:fixtures`");
+    let mirrored: Vec<Mirrored> = serde_json::from_str(&text).unwrap();
     let names = |v: &mut dyn Iterator<Item = &String>| v.cloned().collect::<Vec<_>>();
     assert_eq!(
         names(&mut mirrored.iter().map(|m| &m.name)),

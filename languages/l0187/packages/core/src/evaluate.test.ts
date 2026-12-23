@@ -122,6 +122,12 @@ describe("values (spec Properties, Tags, Identity)", () => {
     expect(await messages(flow('["b" "*"]'))).toEqual(['before: item 2 is not an id: "*" is reserved and cannot be an id or a reference.']);
   });
 
+  it("a list reports its first problem only, in list order", async () => {
+    const flow = (b: string) => board(`sticky id "a" text "A" before ${b} {}`, 'id "p1" name "Page" layout FLOW');
+    expect(await messages(flow('["c" "c" " d"]'))).toEqual(['before: "c" is listed twice.']);
+    expect(await messages(flow('["c" " d" "c"]'))).toEqual(['before: item 2 is not an id: an id must not start or end with white space; write "d".']);
+  });
+
   it("booleans are bare", async () => {
     const tabs = (v: string) => `board [ page [ ] id "p1" name "Page" {} ] show-page-tabs ${v} {}..`;
     expect(await codes(tabs("true"))).toEqual([]);
@@ -153,6 +159,27 @@ describe("descriptions (design §2–3)", () => {
     expect(await codes(board('connector id "c" from "a" {}'))).toEqual(["missing-property"]);
     expect(await codes(board('section [ ] id "s" {}'))).toEqual(["missing-property"]);
     expect(await codes(board('group [ ] name "G" {}'))).toEqual(["unknown-property", "missing-property"]);
+  });
+
+  it("errors come inner first: the rest of a chain before the property in front of it", async () => {
+    expect((await errorsOf(board('shape id "a" text "A" kind ROW stroke "nope" {}'))).map((e) => e.message.split(":")[0])).toEqual([
+      "stroke",
+      "kind",
+    ]);
+  });
+
+  it("a repeated property is reported only when the rest of the description is clean", async () => {
+    expect(await codes(board('sticky id "a" text 1 text "B" {}'))).toEqual(["invalid-value", "repeated-property"]);
+    expect(await codes(board('sticky id "a" text "A" text 1 {}'))).toEqual(["invalid-value"]);
+  });
+
+  it("a member with a bad property is not checked further", async () => {
+    expect(await codes(board('textbox opacity 101 {}'))).toEqual(["invalid-value"]);
+    expect(await codes(board('textbox opacity 50 {}'))).toEqual(["missing-property", "missing-property"]);
+  });
+
+  it("a container with a bad setting is not checked further", async () => {
+    expect(await codes(board("", 'id "p1" name "P" background "nope" columns 2'))).toEqual(["invalid-value"]);
   });
 
   it("a container is checked once what it holds is right", async () => {
@@ -213,6 +240,11 @@ describe("the program (spec Program, Saving to FigJam)", () => {
     expect(await codes('save-to-figjam "https://www.figma.com/board/ABC123xyz/Planning"\n' + board(""))).toEqual([]);
     expect(await codes('board [ ] {} sticky id "a" text "A" {}..')).toEqual(["early-close"]);
     expect(await codes('board [ ] title "T" {} {}..')).toEqual(["early-close"]);
+  });
+
+  it("other top-level values are ignored; a program still needs its one board", async () => {
+    expect(await codes('"note" 7\n' + board(""))).toEqual([]);
+    expect(await codes('7..')).toEqual(["program-shape"]);
   });
 
   it("bindings are statements, not part of the board", async () => {

@@ -15,7 +15,8 @@
 //   checked by a property valid, every required property present;
 // - a container checks its items (what it may hold) and its settings the same way, with the
 //   layout rules (`columns` only with GRID, which needs it; `direction` only with FLOW);
-// - PROG: exactly one board, at most one `save-to-figjam`, before it. Upstream data is never read.
+// - PROG: exactly one board and at most one `save-to-figjam`; other top-level values are ignored.
+//   Upstream data is never read.
 //
 // Values that did not come from a property (records, bindings, evaluated values) are checked
 // where they are used, so a forbidden field cannot slip in through a record. Ids, endpoints,
@@ -364,7 +365,8 @@ class L0187Transformer extends Transformer {
     this.visit(node.elts[0], options, (e0: any[], value: unknown) => {
       this.visit(node.elts[1], options, (e1: any[], rest: unknown) => {
         const at = coordOf(node);
-        const errors = [...e0, ...valueProblems(word, value).map((p) => source(p, at, "invalid-value")), ...e1];
+        // Inner first: the rest of the description's errors, then this property's own.
+        const errors = [...e0, ...e1, ...valueProblems(word, value).map((p) => source(p, at, "invalid-value"))];
         const fields = descriptionFields(rest);
         if (!fields) {
           errors.push(
@@ -373,7 +375,9 @@ class L0187Transformer extends Transformer {
           resume(errors, new Chain(word, new Map([[word, { value, checked: true }]])));
           return;
         }
-        if (fields.has(word)) {
+        // Its value is always checked; that it is given twice, only once the rest of the
+        // description is clean (as for members and containers).
+        if (fields.has(word) && e1.length === 0) {
           errors.push(source(`${word}: is given twice. Each property appears once in a description.`, at, "repeated-property"));
         }
         resume(errors, new Chain(word, new Map([[word, { value, checked: true }], ...fields])));
@@ -396,8 +400,13 @@ class L0187Transformer extends Transformer {
         return;
       }
       const label = labelOf(word, plainFields(fields));
+      // A description already in error is reported as it is: the member's own checks run once
+      // its properties are right.
+      if (e0.length > 0) {
+        resume(e0, new MemberValue(word, at, plainFields(fields)));
+        return;
+      }
       const errors = [
-        ...e0,
         ...checkFields(label, word, spec.properties, fields, at, false),
         ...checkRequired(label, word, spec.required, fields, at),
       ];
@@ -418,11 +427,10 @@ class L0187Transformer extends Transformer {
         if (!Array.isArray(items)) {
           errors.push(source(`${label}: expected a list of its members in [ ], got ${show(items)}.`, at, "not-a-member"));
         }
-        const itemErrors = [...e0, ...checkItems(label, word, spec.children, list, at)];
-        errors.push(...itemErrors.slice(e0.length));
-        // A container whose items are in error is not checked further: its own settings are
-        // checked once what it holds is right (design §11, one member at a time).
-        if (itemErrors.length > 0) {
+        errors.push(...checkItems(label, word, spec.children, list, at));
+        // A container whose items or settings are in error is not checked further: what it holds
+        // is always checked, its own settings rules once everything beneath it is right.
+        if (errors.length > 0) {
           resume(errors, new RegionValue(word, at, list, plainFields(fields)));
           return;
         }
@@ -469,8 +477,8 @@ class L0187Transformer extends Transformer {
       const shown = statements.filter((s: any) => s.tag !== "SET_VAR").map((s: any) => s.value);
       const boards = shown.filter((v: unknown) => v instanceof RegionValue && v.word === "board");
       const saves = shown.filter((v: unknown) => v instanceof SaveValue) as SaveValue[];
-      const others = shown.filter((v: unknown) => !boards.includes(v) && !(v instanceof SaveValue));
-      if (boards.length !== 1 || others.length > 0) {
+      // Other top-level values (`7`, a string) are not part of the board, and are ignored.
+      if (boards.length !== 1) {
         errors.push(
           source(
             'A program is one board, ending in `..`: e.g. board [ page [ sticky id "a" text "Hello" {} ] id "p1" name "Page 1" {} ] {}..',
@@ -488,16 +496,7 @@ class L0187Transformer extends Transformer {
           ),
         );
       }
-      const board = boards[0];
-      const boardAt = shown.indexOf(board);
-      for (const save of saves) {
-        if (board !== undefined && shown.indexOf(save) > boardAt) {
-          errors.push(
-            source("save-to-figjam: write it on its own line before the board, not after it.", save.coord, "save-to-figjam"),
-          );
-        }
-      }
-      resume(errors, { board, save: saves[0] });
+      resume(errors, { board: boards[0], save: saves[0] });
     });
   }
 }

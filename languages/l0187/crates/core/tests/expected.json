@@ -5889,6 +5889,140 @@
       }
     }
   },
+  "extra-top-level-value": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V1",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V1"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 240,
+          "height": 240,
+          "nodes": [
+            {
+              "type": "sticky",
+              "id": "a",
+              "x": 0,
+              "y": 0,
+              "width": 240,
+              "height": 240,
+              "wide": false,
+              "opacity": 100,
+              "text": "A",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "A",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 206,
+                "h": 192
+              }
+            }
+          ],
+          "groups": []
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 0,
+          "route_length": 0
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 0
+        }
+      }
+    }
+  },
   "fill-capitalized": {
     "data": {
       "type": "board",
@@ -7198,6 +7332,17 @@
       }
     }
   },
+  "invalid-bad-value-and-missing-property": {
+    "errors": [
+      {
+        "message": "fill: expected a hex colour like \"#ffcc00\" or one of red, blue, green, yellow, purple, orange, pink, white, black, gray, got \"chartreuse\".",
+        "from": 29,
+        "to": 33,
+        "code": "invalid-value",
+        "category": "source"
+      }
+    ]
+  },
   "invalid-before-descendant": {
     "errors": [
       {
@@ -7210,6 +7355,17 @@
     ]
   },
   "invalid-before-duplicate": {
+    "errors": [
+      {
+        "message": "before: \"b\" is listed twice.",
+        "from": 38,
+        "to": 44,
+        "code": "invalid-value",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-before-duplicate-then-non-id": {
     "errors": [
       {
         "message": "before: \"b\" is listed twice.",
@@ -7257,6 +7413,17 @@
     "errors": [
       {
         "message": "before: item 2 is not an id: an id is a quoted string, like \"idea\"; got 3.",
+        "from": 38,
+        "to": 44,
+        "code": "invalid-value",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-before-non-id-then-duplicate": {
+    "errors": [
+      {
+        "message": "before: item 2 is not an id: an id is a quoted string, like \"idea\"; got 7.",
         "from": 38,
         "to": 44,
         "code": "invalid-value",
@@ -7875,6 +8042,35 @@
       }
     ]
   },
+  "invalid-repeated-property-bad-inner-value": {
+    "errors": [
+      {
+        "message": "fill: expected a hex colour like \"#ffcc00\" or one of red, blue, green, yellow, purple, orange, pink, white, black, gray, got \"chartreuse\".",
+        "from": 38,
+        "to": 42,
+        "code": "invalid-value",
+        "category": "source"
+      },
+      {
+        "message": "fill: is given twice. Each property appears once in a description.",
+        "from": 38,
+        "to": 42,
+        "code": "repeated-property",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-repeated-property-bad-outer-value": {
+    "errors": [
+      {
+        "message": "fill: expected a hex colour like \"#ffcc00\" or one of red, blue, green, yellow, purple, orange, pink, white, black, gray, got \"chartreuse\".",
+        "from": 49,
+        "to": 53,
+        "code": "invalid-value",
+        "category": "source"
+      }
+    ]
+  },
   "invalid-rtl-text": {
     "errors": [
       {
@@ -8098,6 +8294,53 @@
         "from": -1,
         "to": -1,
         "code": "program-shape",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-two-bad-items": {
+    "errors": [
+      {
+        "message": "fill: expected a hex colour like \"#ffcc00\" or one of red, blue, green, yellow, purple, orange, pink, white, black, gray, got \"chartreuse\".",
+        "from": 38,
+        "to": 42,
+        "code": "invalid-value",
+        "category": "source"
+      },
+      {
+        "message": "opacity: expected a number from 0 to 100, got 150.",
+        "from": 82,
+        "to": 89,
+        "code": "invalid-value",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-two-bad-settings": {
+    "errors": [
+      {
+        "message": "columns: expected a whole number of columns, 1 or more, got 1.5.",
+        "from": 72,
+        "to": 79,
+        "code": "invalid-value",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-two-bad-values": {
+    "errors": [
+      {
+        "message": "opacity: expected a number from 0 to 100, got 150.",
+        "from": 56,
+        "to": 63,
+        "code": "invalid-value",
+        "category": "source"
+      },
+      {
+        "message": "fill: expected a hex colour like \"#ffcc00\" or one of red, blue, green, yellow, purple, orange, pink, white, black, gray, got \"chartreuse\".",
+        "from": 38,
+        "to": 42,
+        "code": "invalid-value",
         "category": "source"
       }
     ]

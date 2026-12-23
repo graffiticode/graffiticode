@@ -72,7 +72,7 @@ function tagProblem(word: string, set: TagSetName, v: unknown): string | undefin
   return `${word}: expected one of ${tags.join(", ")}, got ${show(v)}.${hint}`;
 }
 
-/** Every problem with `v` as the value of property `word`; empty when it is valid. */
+/** The problem with `v` as the value of property `word` (at most one); empty when it is valid. */
 export function valueProblems(word: string, v: unknown): string[] {
   const p = property(word);
   if (!p) return [];
@@ -112,18 +112,16 @@ export function valueProblems(word: string, v: unknown): string[] {
     case "id-list": {
       if (!Array.isArray(v)) return [`${word}: expected a list of ids in [brackets], like ${word} ["b"].`];
       if (v.length === 0) return [`${word}: expected a nonempty list of ids, like ${word} ["b" "c"]; got ${show(v)}.`];
-      const problems: string[] = [];
+      // The first problem in list order: a non-id item, or an id listed a second time.
       const seen = new Set<string>();
-      const twice = new Set<string>();
       for (const [i, item] of v.entries()) {
         // "before: item 2 is not an id: " and the id's own problem
         const problem = idProblem("", item);
-        if (problem) problems.push(`${word}: item ${i + 1} is not an id:${problem.slice(1)}`);
-        else if (seen.has(item)) twice.add(item);
-        else seen.add(item);
+        if (problem) return [`${word}: item ${i + 1} is not an id:${problem.slice(1)}`];
+        if (seen.has(item as string)) return [`${word}: ${JSON.stringify(item)} is listed twice.`];
+        seen.add(item as string);
       }
-      for (const item of twice) problems.push(`${word}: ${JSON.stringify(item)} is listed twice.`);
-      return problems;
+      return [];
     }
   }
 }
