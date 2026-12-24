@@ -502,9 +502,6 @@ interior. A child's **extent** in its region is a mark's box, a section's box
 grown upwards by `section.titleBand` + `section.titleGap` (its title band
 included), or a group's frame.
 
-Some obligations are marked *(follow-up)*: the Rust validator does not check
-them yet, and a follow-up adds them.
-
 - **preservation.** Pages are the program's, in order, with their ids and
   names. Every section, mark and connector appears exactly once, and nothing
   else does. A mark keeps its type, text, font size (the preset's pixels),
@@ -513,26 +510,27 @@ them yet, and a follow-up adds them.
   groups). A connector keeps its endpoints, label, caps and whether it is
   dashed. Each group lists exactly its descendants (marks, sections and nested
   groups, depth first), and each lies inside the group's frame. The board's
-  title and its page-navigation settings are kept *(follow-up)*. Other
+  title and its page-navigation settings are kept. Other
   presentation fields (a shape's stroke width, a section's fill and opacity, a
   page's background, a connector's stroke, stroke width, opacity and font size)
   and the board's `profile` and `fileKey` are not checked.
 - **geometry.** The box of every mark and section is finite, positive and on
-  whole pixels (route points and label boxes need not be). Every page's width
-  and height hold its marks, sections, title bands, route points and label
-  boxes, measured from the page's origin *(follow-up)*.
+  whole pixels (route points and label boxes need not be), and every section
+  has a title band. Every page's width and height are finite and not negative
+  (an empty page is 0 × 0), and hold its marks, sections, title bands, route
+  points and label boxes, measured from the page's origin.
 - **text-fit.** Each mark's lines re-join to its text exactly. Every line's
   re-measured advance fits the content box, and the lines fit its height at the
   profile's line height for the mark: `lineHeight.note` for stickies and shapes,
-  `textLine[size]` for a textbox. The `lineHeight` the candidate states equals
-  that ratio *(follow-up)*. The content box is the one the kind and size give: a
-  sticky's padding (`sticky.padX`, `sticky.padY`), a shape's calibrated text
-  area, a textbox's whole box. A sticky is `sticky.size` or `sticky.wide` wide
-  and exactly as tall as FigJam grows it for its lines. A connector label's
-  lines re-join to its label *(follow-up)*. A section's title band is at least
-  its title's advance at `section.titleSize` plus `section.titlePad` wide
-  *(follow-up)*; layout makes a section at least that wide, so this and
-  containment's limit can both hold.
+  `textLine[size]` for a textbox. The `lineHeight` the candidate states is a
+  number equal to that ratio; a missing one fails. The content box is the one
+  the kind and size give: a sticky's padding (`sticky.padX`, `sticky.padY`), a
+  shape's calibrated text area, a textbox's whole box. A sticky is
+  `sticky.size` or `sticky.wide` wide and exactly as tall as FigJam grows it for
+  its lines. A connector label's lines re-join to its label. A section's title
+  band is at least its title's advance at `section.titleSize` plus
+  `section.titlePad` wide; layout makes a section at least that wide, so this
+  and containment's limit can both hold.
 - **peer-clearance.** In every region, the extents of every two children are at
   least `spacing.gutter` apart on at least one axis.
 - **containment.** A section's children's extents lie inside its box inset by
@@ -551,10 +549,11 @@ them yet, and a follow-up adds them.
   stroke plus a clearance of 8 px. A connector's first leg may meet its start
   mark and its last leg its end mark, but neither passes through that mark's
   interior; every other band overlaps no mark, the connector's own ends
-  included. Each capped end has a cap box: from the route's end point back along
-  its leg `L = max(16, 5 × stroke)`, and `L / 2` to either side across the leg's
-  dominant axis (the bounding box, for a leg that is not exactly axis-aligned),
-  grown by the 8 px clearance. It overlaps no mark other than the one that end attaches to. No
+  included. Each capped end has a cap box, always axis-aligned: the bounding box
+  of the route's end point and the point `L = max(16, 5 × stroke)` back along
+  its leg, widened by `L / 2` on both sides across the leg's dominant axis (the
+  axis it moves further along; horizontal on a tie), then grown by the 8 px
+  clearance. It overlaps no mark other than the one that end attaches to. No
   band overlaps a section's title band. Two connectors never use one magnet (a
   mark and side) where one arrives and the other leaves. No two connectors'
   axis-aligned legs lie on one line sharing more than a pixel of it, except the

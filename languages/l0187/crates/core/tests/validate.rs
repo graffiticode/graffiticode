@@ -197,6 +197,81 @@ async fn a_mark_outside_its_lowered_group_is_rejected() {
 }
 
 #[tokio::test]
+async fn a_changed_board_title_is_rejected() {
+    let (board, mut c) = compiled("planning").await;
+    c["title"] = json!("Another board");
+    fails(&board, &c, "preservation");
+}
+
+#[tokio::test]
+async fn changed_page_navigation_is_rejected() {
+    let (board, mut c) = compiled("planning").await;
+    c["showPageMenu"] = json!(!c["showPageMenu"].as_bool().unwrap());
+    fails(&board, &c, "preservation");
+}
+
+#[tokio::test]
+async fn a_page_too_small_for_its_nodes_is_rejected() {
+    let (board, mut c) = compiled("planning").await;
+    c["pages"][0]["width"] = json!(100);
+    fails(&board, &c, "geometry");
+}
+
+#[tokio::test]
+async fn a_changed_line_height_is_rejected() {
+    let (board, mut c) = compiled("agenda").await;
+    node(&mut c, 0, "heading")["lineHeight"] = json!(1.5);
+    fails(&board, &c, "text-fit");
+}
+
+#[tokio::test]
+async fn a_missing_or_nonnumeric_line_height_is_rejected() {
+    let (board, mut c) = compiled("agenda").await;
+    node(&mut c, 0, "heading").as_object_mut().unwrap().remove("lineHeight");
+    fails(&board, &c, "text-fit");
+    let (board, mut c) = compiled("agenda").await;
+    node(&mut c, 0, "heading")["lineHeight"] = json!("tall");
+    fails(&board, &c, "text-fit");
+}
+
+#[tokio::test]
+async fn a_section_without_its_title_band_is_rejected() {
+    let (board, mut c) = compiled("retro").await;
+    node(&mut c, 0, "improve").as_object_mut().unwrap().remove("titleFrame");
+    fails(&board, &c, "geometry");
+}
+
+#[tokio::test]
+async fn an_empty_page_without_a_valid_size_is_rejected() {
+    let (board, mut c) = compiled("empty-template").await;
+    assert!(c["pages"][1]["nodes"].as_array().unwrap().is_empty(), "page 2 of empty-template is empty");
+    c["pages"][1]["width"] = json!("wide");
+    fails(&board, &c, "geometry");
+}
+
+#[tokio::test]
+async fn an_empty_page_with_a_negative_size_is_rejected() {
+    let (board, mut c) = compiled("empty-template").await;
+    assert!(c["pages"][1]["nodes"].as_array().unwrap().is_empty(), "page 2 of empty-template is empty");
+    c["pages"][1]["width"] = json!(-1);
+    fails(&board, &c, "geometry");
+}
+
+#[tokio::test]
+async fn label_lines_that_do_not_re_join_are_rejected() {
+    let (board, mut c) = compiled("planning").await;
+    node(&mut c, 0, "idea-plan")["labelLines"][0]["text"] = json!("dev");
+    fails(&board, &c, "text-fit");
+}
+
+#[tokio::test]
+async fn a_title_band_narrower_than_its_title_is_rejected() {
+    let (board, mut c) = compiled("retro").await;
+    node(&mut c, 0, "improve")["titleFrame"]["w"] = json!(40);
+    fails(&board, &c, "text-fit");
+}
+
+#[tokio::test]
 async fn reordered_pages_are_rejected() {
     let (board, mut c) = compiled("empty-template").await;
     c["pages"].as_array_mut().unwrap().swap(0, 1);

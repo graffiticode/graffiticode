@@ -3,7 +3,7 @@
 Status: phases 1 (#654), 2 (#669), 3 (#671), 4 (#672) and 5 implemented; phases 6–7 to do. Phase 5
 wrote the validator's obligations into design §8 (owner decision 2026-12-23) and the mirror
 re-derived its validator from them; its probes found five obligations the Rust validator does not
-check yet, marked *(follow-up)* in §8 and fixed in a separate PR. Phase 4 found
+check yet; the Rust validator checks them since the follow-up PR. Phase 4 found
 two undocumented sizing rules (shape size selection, the grid header's width), now in the design
 doc and spec (owner decision 2026-12-23), and line-break differences between Unicode 15.0 (Rust)
 and 18.0 (mirror) in 7 marks, allowlisted with both versions and the rule (owner decision). Phase 3 shares the
