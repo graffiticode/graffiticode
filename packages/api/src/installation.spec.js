@@ -70,6 +70,11 @@ const appWith = ({ registry = THREE, env = {}, policy = fakePolicy() } = {}) => 
   app.use(buildHttpHandler(id.middleware));
   app.use((req, _res, next) => {
     /** @type {any} */ (req).auth = { context: req.get("X-Test-Act") ? { uid: "u", act: JSON.parse(req.get("X-Test-Act")) } : { uid: "u" } };
+    // A preview grant's request (preview-grant.js): no user, the grant's installation.
+    if (req.get("X-Test-Grant-Installation")) {
+      /** @type {any} */ (req).auth = { context: null };
+      /** @type {any} */ (req).previewGrant = { sub: "u", tsk: "t", lang: "0000", jti: "j", installation: req.get("X-Test-Grant-Installation") };
+    }
     next();
   });
   app.use(buildHttpHandler(id.actCheck));
@@ -84,6 +89,25 @@ const appWith = ({ registry = THREE, env = {}, policy = fakePolicy() } = {}) => 
   }));
   return { app, policy, id };
 };
+
+describe("a preview grant's installation", () => {
+  it("must be the request's attested installation, exactly as a user token's act-as is", async () => {
+    const { app } = appWith();
+    const as = (grant, caller) => {
+      const req = request(app).get("/task/1").set("X-Test-Grant-Installation", grant);
+      return caller ? req.set("X-Caller-Identity", identity(SA(`${caller}-frontend`))) : req;
+    };
+    expect((await as(GRAFFITICODE)).status).toBe(200);
+    expect((await as(GRAFFITICODE, GRAFFITICODE)).status).toBe(200);
+    expect((await as("alpha", "alpha")).body).toEqual({ installation: "alpha" });
+    // Issued for another installation than the request's: refused.
+    for (const [grant, caller] of [["alpha", null], ["alpha", GRAFFITICODE], [GRAFFITICODE, "alpha"], ["alpha", "beta"]]) {
+      const res = await as(grant, caller);
+      expect(res.status).toBe(401);
+      expect(JSON.stringify(res.body)).toContain("issued for another installation");
+    }
+  });
+});
 
 describe("the inbound service identity", () => {
   it("reads a registered frontend's installation, and Graffiticode's", async () => {

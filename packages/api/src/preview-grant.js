@@ -29,11 +29,16 @@
 // - Nothing else runs as `sub`: the compile runs with no user context or
 //   token, so it reaches no connection and no command, and no stage that can
 //   write outside Policy and Broker command control is ever dispatched.
-// - Every answer under a grant is no-store, and the grant is never logged:
-//   only its id (`jti`).
+// - It is its installation's: Policy names the installation the request for
+//   it was attested as (`ins`; absent, Graffiticode), and a request under it
+//   must be attested as that installation, or it is refused (installation.js
+//   actCheck), exactly as a user token's act-as installation is.
+// - Nothing a grant's compile makes is kept: no compile store, stage cache or
+//   command write (data.js `persist`). Its answers are no-store, and the
+//   grant is never logged: only its id (`jti`).
 
 import { writesOutsideCommandControl } from "@graffiticode/common/protected-registry";
-import { verifyToken } from "@graffiticode/policy/tokens";
+import { claimedInstallation, verifyToken } from "@graffiticode/policy/tokens";
 import { buildPolicyRequest, PolicyRefused } from "@graffiticode/policy/client";
 import { HttpError } from "./errors/http.js";
 import { budgetedPolicyRequest } from "./deadline.js";
@@ -127,7 +132,9 @@ export const previewGrantMiddleware = ({ verify, log = line => console.log(line)
     const claims = await verify(header.trim());
     const chain = namedChain(route, req);
     if (chain !== undefined && chain !== claims.tsk) throw new PreviewGrantRefused(403, "grant-scope-mismatch");
-    req.previewGrant = Object.freeze({ sub: claims.sub, tsk: claims.tsk, lang: claims.lang, jti: claims.jti });
+    // The installation Policy issued it for (absent: Graffiticode), which the
+    // request's own attested installation must be (installation.js actCheck).
+    req.previewGrant = Object.freeze({ sub: claims.sub, tsk: claims.tsk, lang: claims.lang, jti: claims.jti, installation: claimedInstallation(claims) });
     log(`preview grant ${claims.jti}: ${req.method} ${req.path}`);
     next();
   } catch (e) {

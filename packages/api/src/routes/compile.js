@@ -48,24 +48,26 @@ const buildPostCompileHandler = ({ taskStorer, compileStorer, dataApi, signingLi
   const postTasks = buildPostTasks({ taskStorer });
   const withData = buildChainWithData({ postTasks });
   // Under a preview grant (preview-grant.js, which admitted exactly
-  // { id: <its chain>, data?, generation? }): the form's data becomes a data
-  // task written as the grant's subject (private, as the user's own
-  // recompile's is), joined to exactly the grant's chain as any recompile's is. The new chain's
-  // tasks are read under the subject's ACLs and compiled with no user context
-  // or token: no connection, no command, no idempotency key, and no stage
-  // that could act outside Policy.
+  // { id: <its chain>, data?, generation? }). Everything that can refuse runs
+  // before anything is written: the grant's chain is read under its subject's
+  // ACLs (not found, nothing is written), checked previewable, its generation
+  // checked and its signing charged. Only then does the form's data become a
+  // data task written as the subject's (private, as the user's own
+  // recompile's is), joined to exactly that chain as any recompile's is. The
+  // new chain is compiled with no user context or token (no connection, no
+  // command, no idempotency key), and nothing the compile makes is kept.
   const previewCompile = async (req, res) => {
     const auth = previewGrantAuth(req.previewGrant);
     const { id: chain, data, generation: requested } = req.body;
     const generation = parseGenerationParam(requested);
-    if (generation !== undefined) {
-      checkGeneration({ generation, active: getActiveGeneration(), tasks: await taskStorer.get({ id: chain, auth }) });
-    }
+    const original = await taskStorer.get({ id: chain, auth });
+    requirePreviewableChain(original);
+    if (generation !== undefined) checkGeneration({ generation, active: getActiveGeneration(), tasks: original });
+    // The data task is L0000's, which never signs: the chain's stages are all.
+    if (signingLimiter) await signingLimiter.charge(req, countSigningStages(original));
     const chained = await withData({ auth, id: chain, data, req });
     const id = chained.id;
     const tasks = await taskStorer.get({ id, auth });
-    requirePreviewableChain(tasks);
-    if (signingLimiter) await signingLimiter.charge(req, countSigningStages(tasks));
     const answer = await getData({
       auth: null,
       authToken: null,
@@ -74,6 +76,7 @@ const buildPostCompileHandler = ({ taskStorer, compileStorer, dataApi, signingLi
       generationDataTask: chained.appended && generation !== undefined,
       preloadedTasks: [tasks],
       client: req.get("User-Agent")?.slice(0, 120) ?? null,
+      persist: false,
     });
     setNoStoreCacheHeaders(res);
     if (answer?.status === "error") {

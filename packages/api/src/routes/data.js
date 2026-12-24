@@ -27,7 +27,9 @@ export const buildGetData = ({ taskStorer, compileStorer, dataApi }) => {
     // Each id's tasks, already loaded by the route (or undefined).
     preloadedTasks = /** @type {any[] | undefined} */ (undefined),
     // ?evidence=generations: one object per id, filled with that id's evidence.
-    evidence = /** @type {any[] | null} */ (null)
+    evidence = /** @type {any[] | null} */ (null),
+    // False under a preview grant: nothing the compile makes is kept (data.js).
+    persist = true
   }) => {
     if (ids.length < 1) {
       throw new InvalidArgumentError("must provide at least one id");
@@ -50,6 +52,7 @@ export const buildGetData = ({ taskStorer, compileStorer, dataApi }) => {
       generation,
       namedGenerations,
       generationDataTask,
+      persist,
       ...(evidence ? { evidence: evidence[i] } : {}),
       ...(preloadedTasks ? { preloadedTasks: preloadedTasks[i] } : {})
     })));
@@ -172,7 +175,10 @@ const buildGetDataHandler = ({ taskStorer, compileStorer, dataApi, signingLimite
     const generation = parseGenerationParam(req.query.generation);
     const namedGenerations = parseGenerationsParam(req.query.generations);
     const action = {};
-    const data = await getData({ auth: null, authToken: null, ids, action, read: true, generation, namedGenerations, preloadedTasks });
+    // A preview grant keeps nothing (data.js `persist`); a render grant's read
+    // is as before.
+    const persist = !req.previewGrant;
+    const data = await getData({ auth: null, authToken: null, ids, action, read: true, generation, namedGenerations, preloadedTasks, persist });
     const body = action.expiresAt !== undefined
       ? { ...createSuccessResponse({ data }), refreshAt: new Date(action.expiresAt).toISOString() }
       : createSuccessResponse({ data });

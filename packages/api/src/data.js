@@ -322,7 +322,12 @@ const buildGetData = ({
     preloadedTasks = /** @type {any} */ (undefined),
     // ?evidence=generations: an object this id's evidence is written into (the
     // generation snapshot its result came from), or null. Never part of the result.
-    evidence = /** @type {any} */ (null)
+    evidence = /** @type {any} */ (null),
+    // False under a preview grant (preview-grant.js): nothing this compile
+    // makes is kept. Its result is never written to the whole-chain store or
+    // the stage cache, and it never runs as a command (which Policy records).
+    // It may still be answered from what those caches already hold.
+    persist = true
   }) => {
     // Captured before anything else and kept for this request's read and its
     // write: a request that started without a generation, or before one was
@@ -477,7 +482,7 @@ const buildGetData = ({
     // decides). A command-only chain (commandOnlyChain: L0013's capture once
     // its commands are on) always asks the bridge, which refuses rather than
     // let it reach this legacy compile and its direct upload.
-    if (!connectionId && (scopesEnabled() || commandOnlyChain(tasks))) {
+    if (persist && !connectionId && (scopesEnabled() || commandOnlyChain(tasks))) {
       if (commandBridge) {
         const bridged = await commandBridge({ tasks, id, auth, authToken, connectionId: null, options, idempotencyKey, client });
         if (bridged) return commandAnswer(evidence, bridged);
@@ -708,7 +713,7 @@ const buildGetData = ({
         const checked = await checkShape(lang, out, baseUrl);
         if (store && checked === out) {
           try {
-            await stageResults.put({ key: store.key, data: out, cacheClass: store.cacheClass, expiresAt: store.expiresAt, lang: normalizeLang(lang), mode, revision: store.revision });
+            if (persist) await stageResults.put({ key: store.key, data: out, cacheClass: store.cacheClass, expiresAt: store.expiresAt, lang: normalizeLang(lang), mode, revision: store.revision });
           } catch (e) {
             console.log("ERROR writing the stage cache", e?.message);
           }
@@ -908,7 +913,7 @@ const buildGetData = ({
     // a refresh, since its result is specific to that user's language-server
     // revision and would pollute the shared cache for everyone else.
     // A failure is never stored, so it is never served from here.
-    if (!overriding && (!bypassCache || refresh) && cacheable && !interpretedChain && !obj.errors?.length) {
+    if (persist && !overriding && (!bypassCache || refresh) && cacheable && !interpretedChain && !obj.errors?.length) {
       await compileStorer.create({
         id: cacheKey,
         compile: {

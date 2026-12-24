@@ -13,6 +13,26 @@ import { startLangApp } from "./testing/lang.js";
 import { buildPreviewGrantVerifier, PREVIEW_GRANT_HEADER, requirePreviewableChain } from "./preview-grant.js";
 import { loggableHeaders, RENDER_GRANT_HEADER } from "./render-grant.js";
 import { buildClientKey } from "./signing-limit.js";
+import { dataTask } from "./routes/chain.js";
+import { admin } from "./storage/firebase.js";
+
+// Every document in the emulator's default database, with its update time, so
+// a test can see exactly what a request wrote. Emulator only, like
+// clearFirestore (testing/firestore.js).
+const firestoreState = async () => {
+  if (!process.env.FIRESTORE_EMULATOR_HOST) throw new Error("firestoreState: emulator only");
+  const db = admin.firestore();
+  const state = new Map();
+  const walk = async col => {
+    for (const doc of (await col.get()).docs) {
+      state.set(doc.ref.path, doc.updateTime.toMillis());
+      for (const sub of await doc.ref.listCollections()) await walk(sub);
+    }
+  };
+  for (const col of await db.listCollections()) await walk(col);
+  return state;
+};
+const writtenSince = (before, after) => [...after].filter(([path, at]) => before.get(path) !== at).map(([path]) => path.split("/")[0]).sort();
 
 const OWNER = "1";
 const OTHER = "2";
@@ -169,6 +189,26 @@ describe("preview grants", () => {
       await withGrant(request(app).get("/data").query({ id }), await grantFor(id, { sub: OTHER })).expect(404);
     });
 
+    it("keeps nothing: a read under a grant writes no document, where the user's own read stores its result", async () => {
+      const id = await privateTask();
+      const before = await firestoreState();
+      await withGrant(request(app).get("/data").query({ id }), await grantFor(id)).expect(200);
+      expect(writtenSince(before, await firestoreState())).toEqual([]);
+      // The control: the same read with the user's own token is kept.
+      const mid = await firestoreState();
+      await request(app).get("/data").set("Authorization", await tokenFor()).query({ id }).expect(200);
+      expect(writtenSince(mid, await firestoreState()).some(col => col !== "tasks" && col !== "code-hashes")).toBe(true);
+    });
+
+    it("is refused under a request attested as another installation than the grant's", async () => {
+      const id = await privateTask();
+      const res = await withGrant(request(app).get("/data").query({ id }), await grantFor(id, { ins: "alpha" }));
+      expect(res.status).toBe(401);
+      expect(res.headers["cache-control"]).toBe("no-store");
+      const compile = await withGrant(request(app).post("/compile").send({ id, data: {} }), await grantFor(id, { ins: "alpha" }));
+      expect(compile.status).toBe(401);
+    });
+
     it("refuses another chain, an altered one, and extra ids", async () => {
       const id = await privateTask();
       const other = await privateTask(TASK2);
@@ -210,6 +250,40 @@ describe("preview grants", () => {
       for (const { headers, body } of langApp.received().slice(before)) {
         expect(JSON.stringify({ headers, body })).not.toMatch(/access_token|Bearer ey/);
       }
+    });
+
+    it("writes nothing when it refuses: an unreadable chain, a stage that could upload, another chain", async () => {
+      const id = await privateTask();
+      const uploader = await privateTask({ lang: "0013", code: TASK1.code });
+      const other = await privateTask(TASK2, OTHER);
+      const attempts = [
+        [await grantFor(id, { sub: OTHER }), { id, data: { answer: 1 } }, 404],
+        [await grantFor(uploader), { id: uploader, data: { answer: 2 } }, 403],
+        [await grantFor(other), { id: other, data: { answer: 3 } }, 404],
+        [await grantFor(id), { id: other, data: { answer: 4 } }, 403],
+      ];
+      const sent = langApp.received().length;
+      for (const [grant, body, status] of attempts) {
+        const before = await firestoreState();
+        await withGrant(request(app).post("/compile").send(body), grant).expect(status);
+        expect(writtenSince(before, await firestoreState())).toEqual([]);
+      }
+      expect(langApp.received().length).toBe(sent);
+    });
+
+    it("keeps nothing but the data task, where the user's own recompile stores its result", async () => {
+      const id = await privateTask();
+      // The data task compiles too, so the chain's result is one that can be stored.
+      langApp.setData(dataTask({ answer: 42 }).code, { answer: 42 });
+      langApp.setData(dataTask({ answer: 43 }).code, { answer: 43 });
+      const before = await firestoreState();
+      await withGrant(request(app).post("/compile").send({ id, data: { answer: 42 } }), await grantFor(id)).expect(200);
+      // The data task and its code hash, as any recompile's; nothing else.
+      expect([...new Set(writtenSince(before, await firestoreState()))]).toEqual(["code-hashes", "tasks"]);
+      // The control: the user's own recompile keeps its result.
+      const mid = await firestoreState();
+      await request(app).post("/compile").set("Authorization", await tokenFor()).send({ id, data: { answer: 43 } }).expect(200);
+      expect(writtenSince(mid, await firestoreState())).toContain("compiles");
     });
 
     it("refuses another chain", async () => {
