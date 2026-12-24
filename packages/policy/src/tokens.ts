@@ -17,6 +17,9 @@
 //                                                      the gateway attests for a
 //                                                      system preview of one
 //                                                      language (I3p)
+//   preview   aud=preview typ=gc-preview+jwt  5 min   one signed-in user's
+//                                                      view of one task chain,
+//                                                      held by the form page
 //
 // PROFILES is the one schema both issuance (every signer) and verification
 // use (spec TOKEN-01): `typ`, audience, issued and maximum lifetime, and the
@@ -67,6 +70,7 @@ const isType = (value, type) => CHECKS[type](value);
 //   replay      as execution
 //   render      the API and the console, which check `sub`'s task access;
 //               tasks aren't per installation, so it is for audit
+//   preview     as render
 // A claim that disagrees with its record is that profile's bad token.
 export const installationClaim = (installation: string): { ins?: string } =>
   (installation === GRAFFITICODE ? {} : { ins: installation });
@@ -190,6 +194,21 @@ export const PROFILES = Object.freeze({
     audience: "urn:graffiticode:render",
     ttlSeconds: 5 * 60,
     required: { sub: STRING, itm: STRING, tsk: STRING, cmd: STRING, fg: NUMBER, stg: STRING, occ: STRING, cseq: NUMBER },
+  }),
+  // A preview grant. Lets a form page load and recompile exactly one task
+  // chain (`tsk`) in language `lang` as its signed-in user (`sub`), and do
+  // nothing else as that user: it is the page's credential in place of the
+  // user's own token, which never reaches the page. Issued to the gateway
+  // only, for a user whose own token Policy verified (POST /v1/preview-grants).
+  // Its own typ and audience, so it is never read as any other token, and the
+  // API accepts it only in its own header, on GET /data and POST /compile for
+  // exactly `tsk`, through no connection or publication, and on the stateless
+  // POST /preview/sign. Five minutes; the page's host asks for a fresh one.
+  preview: profile({
+    typ: "gc-preview+jwt",
+    audience: "urn:graffiticode:preview",
+    ttlSeconds: 5 * 60,
+    required: { sub: STRING, tsk: STRING, lang: STRING },
   }),
   // One admitted plan for one invocation (W4): issued to the gateway by
   // admission, and presented with each stage's snapshot. Policy's audience.

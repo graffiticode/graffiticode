@@ -3,6 +3,7 @@ import { InvalidArgumentError, NotFoundError } from "../errors/http.js";
 import { allInGenerationLang, getActiveGeneration, getLanguageGenerations, languageGenerationSuffix, GENERATION_LANG } from "../generation.js";
 import { buildGetTasks } from "./tasks.js";
 import { renderReadAuth, requireReadOnlyChain } from "../render-grant.js";
+import { namesCredential } from "../preview-grant.js";
 import {
   buildHttpHandler,
   createSuccessResponse,
@@ -32,10 +33,12 @@ const checkLangParam = async ({ lang, pingLang, uid }) => {
 // the query its /form page is opened with. GET /form redirects there and
 // GET /form/origin names its origin, from this one path so the two can't
 // disagree (a host checking the View's messages trusts that origin).
-const resolveFormTarget = async ({ req, getTasks, pingLang, getBaseUrlForLanguage }) => {
+// `credentialFree`: neither URL carries the request's token (GET /form/target,
+// whose page gets a preview grant instead).
+const resolveFormTarget = async ({ req, getTasks, pingLang, getBaseUrlForLanguage, credentialFree = false }) => {
   const ids = parseIdsFromRequest(req);
   const params = new URLSearchParams();
-  if (req.auth.token) {
+  if (req.auth.token && !credentialFree) {
     params.set("access_token", req.auth.token);
   }
   const origin = parseOriginFromRequest(req);
@@ -55,7 +58,7 @@ const resolveFormTarget = async ({ req, getTasks, pingLang, getBaseUrlForLanguag
     const id = ids[0];
     const dataParams = new URLSearchParams();
     dataParams.set("id", id);
-    if (req.auth.token) {
+    if (req.auth.token && !credentialFree) {
       dataParams.set("access_token", req.auth.token);
     }
     if (connection) {
@@ -101,7 +104,7 @@ const resolveFormTarget = async ({ req, getTasks, pingLang, getBaseUrlForLanguag
   const uid = req.auth?.uid;
   lang = await checkLangParam({ lang, pingLang, uid });
   const baseUrl = await getBaseUrlForLanguage(lang, { uid });
-  return { baseUrl, params };
+  return { baseUrl, params, id: ids[0], lang, connection, publication };
 };
 
 const buildGetFormHandler = ({ pingLang, getBaseUrlForLanguage }) => ({ taskStorer }) => {
@@ -133,10 +136,48 @@ const buildGetFormOriginHandler = ({ pingLang, getBaseUrlForLanguage }) => ({ ta
   });
 };
 
-export const buildFormRouter = ({ pingLang, getBaseUrlForLanguage }) => ({ taskStorer }) => {
+// GET /form/target: what a host frames instead of GET /form, for a page that
+// gets its credential from its host (preview-grant.js): the form URL, with no
+// credential in it or in its data URL, the origin it is served from, and, for
+// a signed-in user, a preview grant for exactly this chain. The user's token
+// comes only as Authorization: one in the query is refused, never used. Not
+// under a render or preview grant: neither allows this route. Never kept: it
+// carries a credential.
+//
+// A grant names no connection: a view through one is refused here, and stays
+// on GET /form. A publication's view is public and gets no grant.
+const buildGetFormTargetHandler = ({ pingLang, getBaseUrlForLanguage, issuePreviewGrant }) => ({ taskStorer }) => {
+  const getTasks = buildGetTasks({ taskStorer });
+  return buildHttpHandler(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (Object.keys(req.query).some(namesCredential)) {
+      throw new InvalidArgumentError("credential-in-query: send the token as Authorization");
+    }
+    const { baseUrl, params, id, lang, connection, publication } = await resolveFormTarget({ req, getTasks, pingLang, getBaseUrlForLanguage, credentialFree: true });
+    if (connection) {
+      throw new InvalidArgumentError("a preview grant can't name a connection");
+    }
+    const signedIn = Boolean(req.auth.context?.uid && req.auth.token);
+    const grant = signedIn && !publication
+      ? await issuePreviewGrant({ authToken: req.auth.token, taskId: id, lang: String(lang).replace(/^L/i, "") })
+      : null;
+    // The page asks its host for its credential (`auth=parent`) only when
+    // there is one to give.
+    if (grant) params.set("auth", "parent");
+    const url = `${baseUrl}/form?${params.toString()}`;
+    res.status(200).json(createSuccessResponse({
+      data: { url, origin: new URL(baseUrl).origin, ...(grant ? { previewGrant: grant.previewGrant, expiresAt: grant.expiresAt } : {}) },
+    }));
+  });
+};
+
+export const buildFormRouter = ({ pingLang, getBaseUrlForLanguage, issuePreviewGrant = null }) => ({ taskStorer }) => {
   // @ts-expect-error TS-MIGRATE: express Router is callable; its types reject `new`
   const router = new Router();
   router.get("/", buildGetFormHandler({ pingLang, getBaseUrlForLanguage })({ taskStorer }));
   router.get("/origin", buildGetFormOriginHandler({ pingLang, getBaseUrlForLanguage })({ taskStorer }));
+  if (issuePreviewGrant) {
+    router.get("/target", buildGetFormTargetHandler({ pingLang, getBaseUrlForLanguage, issuePreviewGrant })({ taskStorer }));
+  }
   return router;
 };

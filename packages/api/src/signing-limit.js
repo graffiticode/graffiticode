@@ -75,8 +75,10 @@ const address = value => {
 // console, the MCP server) don't share a bucket. An invalid token never gets
 // here: its route refuses it, or (public reads) treats it as anonymous, so
 // it's keyed by address like any anonymous request.
+// A preview grant's subject (preview-grant.js, verified there, its request
+// anonymous here) is that user too, so a page's signing is charged to its user.
 const verifiedUid = req => {
-  const uid = req.auth?.context?.uid;
+  const uid = req.auth?.context?.uid ?? req.previewGrant?.sub;
   return typeof uid === "string" && uid ? uid : null;
 };
 

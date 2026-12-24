@@ -147,10 +147,12 @@ export const renderGrantMiddleware = ({ verify, log = line => console.log(line) 
   try {
     const allowed = req.method === "GET" ? ALLOWED_PARAMS[req.path] : undefined;
     if (!allowed) throw new RenderGrantRefused(403, "render-grant-not-allowed");
-    // One context per request: never beside a user's credential. (The View
+    // One context per request: never beside a user's credential or a preview
+    // grant (preview-grant.js). (The View
     // sends an empty Authorization when it has no token.)
     const authorization = req.get("Authorization");
-    if ((typeof authorization === "string" && authorization.trim() !== "") || req.query.access_token !== undefined) {
+    if ((typeof authorization === "string" && authorization.trim() !== "") || req.query.access_token !== undefined ||
+        req.get("graffiticode-preview-grant") !== undefined) {
       throw new RenderGrantRefused(400, "mixed-credentials");
     }
     for (const [name, value] of Object.entries(req.query)) {
@@ -171,6 +173,9 @@ export const renderGrantMiddleware = ({ verify, log = line => console.log(line) 
 // chain's tasks only. Never a request's auth context.
 export const renderReadAuth = grant => ({ uid: grant.sub, render: grant.jti });
 
+// The render grant's header and the preview grant's (preview-grant.js).
+const GRANT_HEADERS = new Set([RENDER_GRANT_HEADER, "graffiticode-preview-grant"]);
+
 // Headers safe to log: never a credential.
 // A credential header's value is removed; every other value is redacted too
 // (common/redact), so a Referer or Location carrying a token in its URL
@@ -178,7 +183,7 @@ export const renderReadAuth = grant => ({ uid: grant.sub, render: grant.jti });
 export const loggableHeaders = headers => {
   const out = redactHeaders(headers);
   for (const name of Object.keys(out)) {
-    if (name.toLowerCase() === RENDER_GRANT_HEADER.toLowerCase()) out[name] = REDACTED;
+    if (GRANT_HEADERS.has(name.toLowerCase())) out[name] = REDACTED;
   }
   return out;
 };

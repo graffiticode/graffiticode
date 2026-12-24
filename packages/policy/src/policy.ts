@@ -1928,6 +1928,24 @@ export const createPolicy = ({
     return { previewContext };
   };
 
+  // A preview grant (tokens.ts `preview`): the gateway asks for one for a
+  // signed-in user's view of one task chain, with that user's own token, which
+  // the route verified (`uid`); the API has already read the chain under the
+  // user's ACLs. It names no connection, publication, item or invocation, and
+  // carries no authority Policy decides: the API reads the chain under `sub`'s
+  // ACLs on each use. Audited by its id, never the grant.
+  const issuePreviewGrant = async ({ caller, uid, taskId, lang, installation }) => {
+    const record: Record<string, unknown> = { event: "preview-grant", lang, registryVersion, callerRole: caller?.role, installation };
+    if (caller?.role !== "gateway") return deny("caller-rejected", record);
+    if (typeof uid !== "string" || !uid) return deny("caller-rejected", record);
+    record.uid = uid;
+    if (!isTaskId(taskId) || !isLang(lang)) return deny("bad-request", record);
+    const previewGrant = await issueToken(signer, "preview", { sub: uid, tsk: taskId, lang, ...installationClaim(installation) });
+    const payload = JSON.parse(Buffer.from(previewGrant.split(".")[1], "base64url").toString("utf8"));
+    await audit({ ...record, taskId, jti: payload.jti, outcome: "allowed", reason: "issued" });
+    return { previewGrant, expiresAt: new Date(payload.exp * 1000).toISOString() };
+  };
+
   // Is `fn` still reachable, right now, by this authority? Re-reads live
   // state on every call (spec EXEC-02, REVOKE-01): the connection, its owner
   // and backend, the grant or the owner's own restrictions, the enablement
@@ -2656,5 +2674,5 @@ export const createPolicy = ({
     return { enabled, source };
   };
 
-  return { allocateInvocation, allocateCommand, submitSave, claimSaveRetry, resolveSave, validateSaveExecution, saveExecutionState, allocateRepair, leaseCommand, getCommand, commandWrite, settleCommand, commandRead, transitionCommand, admitCommand, commandSession, commandBind, commandObserve, commandReserve, commandStage, dueCommands, createPublication, deletePublication, authorizeView, snapshot, previewSession, issuePreviewContext, mint, authorizeExecution, planLookup, admit, reconcile, protectedExecution };
+  return { allocateInvocation, allocateCommand, submitSave, claimSaveRetry, resolveSave, validateSaveExecution, saveExecutionState, allocateRepair, leaseCommand, getCommand, commandWrite, settleCommand, commandRead, transitionCommand, admitCommand, commandSession, commandBind, commandObserve, commandReserve, commandStage, dueCommands, createPublication, deletePublication, authorizeView, snapshot, previewSession, issuePreviewContext, issuePreviewGrant, mint, authorizeExecution, planLookup, admit, reconcile, protectedExecution };
 };
