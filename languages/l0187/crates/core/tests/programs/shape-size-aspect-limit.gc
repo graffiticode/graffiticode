@@ -1,0 +1,1 @@
+board [ page [ shape id "s" text "snake_case_identifier" kind ELLIPSE font-size LARGE {} ] id "p1" name "P" {} ] {}..

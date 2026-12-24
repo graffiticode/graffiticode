@@ -1,0 +1,7 @@
+board [
+  page [
+    sticky id "cn" text "业务数据各自存放，资源和故障范围互不影响。" {}
+    shape id "jp" text "ひらがなとカタカナ、漢字。" kind ROUNDED_RECTANGLE {}
+    textbox id "mixed" text "旧业务 API 与 Worker 共用连接" {}
+  ] id "p1" name "P" {}
+] layout-profile FIGJAM_V2 {}..

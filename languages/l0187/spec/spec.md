@@ -144,7 +144,9 @@ sections and groups; connectors do not occupy sequence slots.
   are packed. Source order only breaks ties.
 - `ROW`, `COLUMN`: the written order, left to right or top to bottom, without wrapping.
 - `GRID`: the written order, row by row, in exactly `columns` columns. A `textbox` written first heads the grid:
-  it takes a row of its own above the cells, wrapped to the width of the rows below.
+  it takes a row of its own above the cells, wrapped to the width of the rows below: the widest row
+  of cells at their measured widths, with the 48px gutter between neighbours, but never under 10 em
+  or over the usual 20 em. A grid that also holds a section or a group keeps its header at 20 em.
 - `FLOW`: connectors give the preferred progression along `direction` (`RIGHT` by default);
   `before` gives strict order. Declaration order only breaks ties.
 
@@ -204,6 +206,12 @@ board [
 The authoring vocabulary excludes `x`, `y`, `width`, `height`, `from-side`, `to-side`, `line-type`, `waypoints`, and `waypoint`. It also excludes numeric offsets, pinning, rotation, manual ports,
 gaps, padding and bounding boxes. Such fields are rejected however they arrive: as words, in
 records, through bindings or from upstream data.
+
+Shapes are sized by the compiler. For each width on the shape grid (176 to 608 in steps of 24 under
+`FIGJAM_V1`), it takes the smallest grid height whose content area holds the wrapped text, among
+heights at most 3 times the width and at least the width over 3 rounded up to a multiple of 24. Of those boxes it keeps the one that breaks no word,
+then has the smallest `w × h × (1 + 0.25 × |ln(w / h)|)`; a tie keeps the narrower. A text no box
+holds is a `shape-overflow` error: shorten it, choose a smaller `font-size`, or use a textbox.
 
 ```gc-invalid removed-geometry
 board [

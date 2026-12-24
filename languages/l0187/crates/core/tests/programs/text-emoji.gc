@@ -1,0 +1,7 @@
+board [
+  page [
+    sticky id "rocket" text "Launch 🚀 day" {}
+    sticky id "family" text "Team 👨‍👩‍👧 offsite 👍🏽" {}
+    sticky id "flags" text "🇵🇹 🇯🇵 🇧🇷 1️⃣ ❤️ ★ ☺" {}
+  ] id "p1" name "P" {}
+] {}..

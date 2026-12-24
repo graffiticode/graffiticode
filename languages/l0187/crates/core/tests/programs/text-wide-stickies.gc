@@ -1,0 +1,7 @@
+board [
+  page [
+    sticky id "a" text "short" {}
+    sticky id "b" text "A sticky with enough words that a square one would have to grow taller, so FigJam widens it and its sibling." {}
+    section [ sticky id "c" text "in a section" {} ] id "s" name "Section" {}
+  ] id "p1" name "P" {}
+] {}..

@@ -7332,6 +7332,409 @@
       }
     }
   },
+  "grid-header-floor": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V1",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V1"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 400,
+          "height": 480,
+          "nodes": [
+            {
+              "type": "text",
+              "id": "h",
+              "x": 0,
+              "y": 0,
+              "width": 400,
+              "height": 192,
+              "opacity": 100,
+              "text": "A heading long enough to wrap at the floor width of ten ems",
+              "fontSize": 40,
+              "lineHeight": 1.2,
+              "lines": [
+                {
+                  "text": "A heading long",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "enough to wrap at",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "the floor width of",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "ten ems",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 0,
+                "y": 0,
+                "w": 400,
+                "h": 192
+              }
+            },
+            {
+              "type": "sticky",
+              "id": "a",
+              "x": 0,
+              "y": 240,
+              "width": 240,
+              "height": 240,
+              "wide": false,
+              "opacity": 100,
+              "text": "A",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "A",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 206,
+                "h": 192
+              }
+            }
+          ],
+          "groups": []
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 0,
+          "route_length": 0
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 0
+        }
+      }
+    }
+  },
+  "grid-header-with-section": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V1",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V1"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 600,
+          "height": 481,
+          "nodes": [
+            {
+              "type": "text",
+              "id": "h",
+              "x": 0,
+              "y": 0,
+              "width": 480,
+              "height": 87,
+              "opacity": 100,
+              "text": "A heading long enough to wrap at twenty ems when the grid holds a section beside the stickies",
+              "fontSize": 24,
+              "lineHeight": 1.2083333333333333,
+              "lines": [
+                {
+                  "text": "A heading long enough to wrap at twenty",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "ems when the grid holds a section beside",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "the stickies",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 0,
+                "y": 0,
+                "w": 480,
+                "h": 87
+              }
+            },
+            {
+              "type": "sticky",
+              "id": "a",
+              "x": 0,
+              "y": 159,
+              "width": 240,
+              "height": 240,
+              "wide": false,
+              "opacity": 100,
+              "text": "A",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "A",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 206,
+                "h": 192
+              }
+            },
+            {
+              "type": "section",
+              "id": "s",
+              "name": "S",
+              "opacity": 100,
+              "x": 312,
+              "y": 193,
+              "width": 288,
+              "height": 288,
+              "titleFrame": {
+                "x": 312,
+                "y": 159,
+                "w": 26,
+                "h": 28
+              },
+              "nodes": [
+                {
+                  "type": "sticky",
+                  "id": "b",
+                  "x": 336,
+                  "y": 217,
+                  "width": 240,
+                  "height": 240,
+                  "wide": false,
+                  "opacity": 100,
+                  "text": "B",
+                  "fontSize": 24,
+                  "lineHeight": 1.5,
+                  "lines": [
+                    {
+                      "text": "B",
+                      "break": {
+                        "kind": "end",
+                        "text": ""
+                      }
+                    }
+                  ],
+                  "content": {
+                    "x": 17,
+                    "y": 24,
+                    "w": 206,
+                    "h": 192
+                  }
+                }
+              ]
+            }
+          ],
+          "groups": []
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 0,
+          "route_length": 0
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 0
+        }
+      }
+    }
+  },
   "invalid-bad-value-and-missing-property": {
     "errors": [
       {
@@ -30312,6 +30715,467 @@
       }
     }
   },
+  "shape-size-area": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V1",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V1"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 488,
+          "height": 488,
+          "nodes": [
+            {
+              "type": "shape",
+              "id": "s",
+              "x": 0,
+              "y": 0,
+              "width": 488,
+              "height": 488,
+              "shapeType": "DIAMOND",
+              "strokeWidth": 4,
+              "opacity": 100,
+              "text": "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo.",
+              "fontSize": 16,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "Lorem ipsum dolor sit amet,",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "consectetur adipiscing elit,",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "sed do eiusmod tempor",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "incididunt ut labore et dolore",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "magna aliqua. Ut enim ad",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "minim veniam, quis nostrud",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "exercitation ullamco laboris",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "nisi ut aliquip ex ea commodo.",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 128.10000000000002,
+                "y": 144,
+                "w": 231.79999999999998,
+                "h": 200
+              }
+            }
+          ],
+          "groups": []
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 0,
+          "route_length": 0
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 0
+        }
+      }
+    }
+  },
+  "shape-size-aspect-limit": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V1",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V1"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 584,
+          "height": 224,
+          "nodes": [
+            {
+              "type": "shape",
+              "id": "s",
+              "x": 0,
+              "y": 0,
+              "width": 584,
+              "height": 224,
+              "shapeType": "ELLIPSE",
+              "strokeWidth": 4,
+              "opacity": 100,
+              "text": "snake_case_identifier",
+              "fontSize": 40,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "snake_case_identifier",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 83.22,
+                "y": 33.60000000000001,
+                "w": 417.56,
+                "h": 156.79999999999998
+              }
+            }
+          ],
+          "groups": []
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 0,
+          "route_length": 0
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 0
+        }
+      }
+    }
+  },
+  "shape-size-squareness": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V1",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V1"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 416,
+          "height": 176,
+          "nodes": [
+            {
+              "type": "shape",
+              "id": "s",
+              "x": 0,
+              "y": 0,
+              "width": 416,
+              "height": 176,
+              "shapeType": "DOCUMENT_SINGLE",
+              "strokeWidth": 4,
+              "opacity": 100,
+              "text": "the quick brown fox jumps over the lazy",
+              "fontSize": 40,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "the quick brown fox",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "jumps over the lazy",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 18.5,
+                "y": 22.879999999999995,
+                "w": 379,
+                "h": 130.24
+              }
+            }
+          ],
+          "groups": []
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 0,
+          "route_length": 0
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 0
+        }
+      }
+    }
+  },
   "sticky-grows": {
     "data": {
       "type": "board",
@@ -35242,6 +36106,2639 @@
         "repair": {
           "rounds": 0,
           "evaluations": 70
+        }
+      }
+    }
+  },
+  "text-cjk-v2": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V2",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V2"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 464,
+          "height": 317,
+          "nodes": [
+            {
+              "type": "sticky",
+              "id": "cn",
+              "x": 0,
+              "y": 0,
+              "width": 240,
+              "height": 240,
+              "wide": false,
+              "opacity": 100,
+              "text": "业务数据各自存放，资源和故障范围互不影响。",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "业务数据各自存",
+                  "break": {
+                    "kind": "soft",
+                    "text": ""
+                  }
+                },
+                {
+                  "text": "放，资源和故障范",
+                  "break": {
+                    "kind": "soft",
+                    "text": ""
+                  }
+                },
+                {
+                  "text": "围互不影响。",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 206,
+                "h": 192
+              }
+            },
+            {
+              "type": "shape",
+              "id": "jp",
+              "x": 288,
+              "y": 0,
+              "width": 176,
+              "height": 176,
+              "shapeType": "ROUNDED_RECTANGLE",
+              "strokeWidth": 4,
+              "opacity": 100,
+              "text": "ひらがなとカタカナ、漢字。",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "ひらがなと",
+                  "break": {
+                    "kind": "soft",
+                    "text": ""
+                  }
+                },
+                {
+                  "text": "カタカナ、",
+                  "break": {
+                    "kind": "soft",
+                    "text": ""
+                  }
+                },
+                {
+                  "text": "漢字。",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 18.039999999999992,
+                "y": 16,
+                "w": 139.92000000000002,
+                "h": 144
+              }
+            },
+            {
+              "type": "text",
+              "id": "mixed",
+              "x": 0,
+              "y": 288,
+              "width": 339,
+              "height": 29,
+              "opacity": 100,
+              "text": "旧业务 API 与 Worker 共用连接",
+              "fontSize": 24,
+              "lineHeight": 1.2083333333333333,
+              "lines": [
+                {
+                  "text": "旧业务 API 与 Worker 共用连接",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 0,
+                "y": 0,
+                "w": 339,
+                "h": 29
+              }
+            }
+          ],
+          "groups": []
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 0,
+          "route_length": 0
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 0
+        }
+      }
+    }
+  },
+  "text-emoji": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V1",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V1"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 528,
+          "height": 528,
+          "nodes": [
+            {
+              "type": "sticky",
+              "id": "rocket",
+              "x": 0,
+              "y": 0,
+              "width": 240,
+              "height": 240,
+              "wide": false,
+              "opacity": 100,
+              "text": "Launch 🚀 day",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "Launch 🚀 day",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 206,
+                "h": 192
+              }
+            },
+            {
+              "type": "sticky",
+              "id": "family",
+              "x": 288,
+              "y": 0,
+              "width": 240,
+              "height": 240,
+              "wide": false,
+              "opacity": 100,
+              "text": "Team 👨‍👩‍👧 offsite 👍🏽",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "Team 👨‍👩‍👧 offsite",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "👍🏽",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 206,
+                "h": 192
+              }
+            },
+            {
+              "type": "sticky",
+              "id": "flags",
+              "x": 0,
+              "y": 288,
+              "width": 240,
+              "height": 240,
+              "wide": false,
+              "opacity": 100,
+              "text": "🇵🇹 🇯🇵 🇧🇷 1️⃣ ❤️ ★ ☺",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "🇵🇹 🇯🇵 🇧🇷 1️⃣ ❤️",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "★ ☺",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 206,
+                "h": 192
+              }
+            }
+          ],
+          "groups": []
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 0,
+          "route_length": 0
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 0
+        }
+      }
+    }
+  },
+  "text-labels": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V1",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V1"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 713,
+          "height": 477,
+          "nodes": [
+            {
+              "type": "sticky",
+              "id": "a",
+              "x": 0,
+              "y": 0,
+              "width": 240,
+              "height": 240,
+              "wide": false,
+              "opacity": 100,
+              "text": "A",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "A",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 206,
+                "h": 192
+              }
+            },
+            {
+              "type": "sticky",
+              "id": "b",
+              "x": 473,
+              "y": 0,
+              "width": 240,
+              "height": 240,
+              "wide": false,
+              "opacity": 100,
+              "text": "B",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "B",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 206,
+                "h": 192
+              }
+            },
+            {
+              "type": "connector",
+              "id": "short",
+              "from": "a",
+              "to": "b",
+              "lineType": "straight",
+              "fromSide": "RIGHT",
+              "toSide": "LEFT",
+              "waypoints": [],
+              "fromCap": "NONE",
+              "toCap": "ARROW_LINES",
+              "strokeWidth": 4,
+              "opacity": 100,
+              "fontSize": 16,
+              "label": "Yes",
+              "labelLines": [
+                {
+                  "text": "Yes",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "route": [
+                {
+                  "x": 240,
+                  "y": 120
+                },
+                {
+                  "x": 473,
+                  "y": 120
+                }
+              ],
+              "labelLeg": 0,
+              "labelBox": {
+                "x": 332.5,
+                "y": 99.5,
+                "w": 48,
+                "h": 41
+              },
+              "routeKind": "straight"
+            },
+            {
+              "type": "connector",
+              "id": "two",
+              "from": "b",
+              "to": "a",
+              "lineType": "straight",
+              "fromSide": "BOTTOM",
+              "toSide": "BOTTOM",
+              "waypoints": [
+                {
+                  "x": 593,
+                  "y": 383
+                },
+                {
+                  "x": 120,
+                  "y": 383
+                }
+              ],
+              "fromCap": "NONE",
+              "toCap": "ARROW_LINES",
+              "strokeWidth": 8,
+              "opacity": 100,
+              "fontSize": 40,
+              "label": "two\nlines",
+              "labelLines": [
+                {
+                  "text": "two",
+                  "break": {
+                    "kind": "hard",
+                    "text": "\n"
+                  }
+                },
+                {
+                  "text": "lines",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "route": [
+                {
+                  "x": 593,
+                  "y": 240
+                },
+                {
+                  "x": 593,
+                  "y": 383
+                },
+                {
+                  "x": 120,
+                  "y": 383
+                },
+                {
+                  "x": 120,
+                  "y": 240
+                }
+              ],
+              "labelLeg": 1,
+              "labelBox": {
+                "x": 288,
+                "y": 312.5,
+                "w": 137,
+                "h": 141
+              },
+              "routeKind": "channel"
+            }
+          ],
+          "groups": []
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 2,
+          "route_length": 992
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 2
+        }
+      }
+    }
+  },
+  "text-long-words": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V1",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V1"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 1920,
+          "height": 588,
+          "nodes": [
+            {
+              "type": "sticky",
+              "id": "word",
+              "x": 0,
+              "y": 0,
+              "width": 416,
+              "height": 240,
+              "wide": true,
+              "opacity": 100,
+              "text": "Supercalifragilisticexpialidocious",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "Supercalifragilisticexpialidocious",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 382,
+                "h": 192
+              }
+            },
+            {
+              "type": "sticky",
+              "id": "url",
+              "x": 464,
+              "y": 0,
+              "width": 416,
+              "height": 308,
+              "wide": true,
+              "opacity": 100,
+              "text": "https://example.com/a/very/long/path/that/keeps/going",
+              "fontSize": 40,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "https://",
+                  "break": {
+                    "kind": "soft",
+                    "text": ""
+                  }
+                },
+                {
+                  "text": "example.com/a/",
+                  "break": {
+                    "kind": "soft",
+                    "text": ""
+                  }
+                },
+                {
+                  "text": "very/long/path/",
+                  "break": {
+                    "kind": "soft",
+                    "text": ""
+                  }
+                },
+                {
+                  "text": "that/keeps/going",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 382,
+                "h": 260
+              }
+            },
+            {
+              "type": "text",
+              "id": "id",
+              "x": 0,
+              "y": 356,
+              "width": 1920,
+              "height": 232,
+              "opacity": 100,
+              "text": "an_identifier_far_too_long_for_any_line_at_this_size_or_the_next",
+              "fontSize": 96,
+              "lineHeight": 1.2083333333333333,
+              "lines": [
+                {
+                  "text": "an_identifier_far_too_long_for_any_line_at",
+                  "break": {
+                    "kind": "cluster"
+                  }
+                },
+                {
+                  "text": "_this_size_or_the_next",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 0,
+                "y": 0,
+                "w": 1920,
+                "h": 232
+              }
+            }
+          ],
+          "groups": []
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 0,
+          "route_length": 0
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 0
+        }
+      }
+    }
+  },
+  "text-newlines": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V1",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V1"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 335,
+          "height": 240,
+          "nodes": [
+            {
+              "type": "text",
+              "id": "lf",
+              "x": 0,
+              "y": 0,
+              "width": 47,
+              "height": 116,
+              "opacity": 100,
+              "text": "one\ntwo\n\nfour",
+              "fontSize": 24,
+              "lineHeight": 1.2083333333333333,
+              "lines": [
+                {
+                  "text": "one",
+                  "break": {
+                    "kind": "hard",
+                    "text": "\n"
+                  }
+                },
+                {
+                  "text": "two",
+                  "break": {
+                    "kind": "hard",
+                    "text": "\n"
+                  }
+                },
+                {
+                  "text": "",
+                  "break": {
+                    "kind": "hard",
+                    "text": "\n"
+                  }
+                },
+                {
+                  "text": "four",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 0,
+                "y": 0,
+                "w": 47,
+                "h": 116
+              }
+            },
+            {
+              "type": "sticky",
+              "id": "trail",
+              "x": 95,
+              "y": 0,
+              "width": 240,
+              "height": 240,
+              "wide": false,
+              "opacity": 100,
+              "text": "ends with a newline\n",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "ends with a",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "newline",
+                  "break": {
+                    "kind": "hard",
+                    "text": "\n"
+                  }
+                },
+                {
+                  "text": "",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 206,
+                "h": 192
+              }
+            }
+          ],
+          "groups": []
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 0,
+          "route_length": 0
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 0
+        }
+      }
+    }
+  },
+  "text-scripts": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V1",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V1"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 528,
+          "height": 528,
+          "nodes": [
+            {
+              "type": "sticky",
+              "id": "latin",
+              "x": 0,
+              "y": 0,
+              "width": 240,
+              "height": 240,
+              "wide": false,
+              "opacity": 100,
+              "text": "Ünïcödé café, naïve façade — “quoted” and ‘single’ …",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "Ünïcödé café,",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "naïve façade —",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "“quoted” and",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "‘single’ …",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 206,
+                "h": 192
+              }
+            },
+            {
+              "type": "sticky",
+              "id": "greek",
+              "x": 288,
+              "y": 0,
+              "width": 240,
+              "height": 240,
+              "wide": false,
+              "opacity": 100,
+              "text": "Η γρήγορη καφέ αλεπού πηδάει πάνω από τον τεμπέλη σκύλο",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "Η γρήγορη καφέ",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "αλεπού πηδάει",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "πάνω από τον",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "τεμπέλη σκύλο",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 206,
+                "h": 192
+              }
+            },
+            {
+              "type": "sticky",
+              "id": "cyrillic",
+              "x": 0,
+              "y": 288,
+              "width": 240,
+              "height": 240,
+              "wide": false,
+              "opacity": 100,
+              "text": "Съешь же ещё этих мягких французских булок, да выпей чаю",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "Съешь же ещё",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "этих мягких",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "французских",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "булок, да выпей",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "чаю",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 206,
+                "h": 192
+              }
+            }
+          ],
+          "groups": []
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 0,
+          "route_length": 0
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 0
+        }
+      }
+    }
+  },
+  "text-section-titles": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V1",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V1"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 661,
+          "height": 322,
+          "nodes": [
+            {
+              "type": "section",
+              "id": "s1",
+              "name": "A section title far wider than its only sticky",
+              "opacity": 100,
+              "x": 0,
+              "y": 34,
+              "width": 301,
+              "height": 288,
+              "titleFrame": {
+                "x": 0,
+                "y": 0,
+                "w": 301,
+                "h": 28
+              },
+              "nodes": [
+                {
+                  "type": "sticky",
+                  "id": "a",
+                  "x": 30,
+                  "y": 58,
+                  "width": 240,
+                  "height": 240,
+                  "wide": false,
+                  "opacity": 100,
+                  "text": "A",
+                  "fontSize": 24,
+                  "lineHeight": 1.5,
+                  "lines": [
+                    {
+                      "text": "A",
+                      "break": {
+                        "kind": "end",
+                        "text": ""
+                      }
+                    }
+                  ],
+                  "content": {
+                    "x": 17,
+                    "y": 24,
+                    "w": 206,
+                    "h": 192
+                  }
+                }
+              ]
+            },
+            {
+              "type": "section",
+              "id": "s2",
+              "name": "Kurz",
+              "opacity": 100,
+              "x": 373,
+              "y": 34,
+              "width": 288,
+              "height": 288,
+              "titleFrame": {
+                "x": 373,
+                "y": 0,
+                "w": 47,
+                "h": 28
+              },
+              "nodes": [
+                {
+                  "type": "sticky",
+                  "id": "b",
+                  "x": 397,
+                  "y": 58,
+                  "width": 240,
+                  "height": 240,
+                  "wide": false,
+                  "opacity": 100,
+                  "text": "B",
+                  "fontSize": 24,
+                  "lineHeight": 1.5,
+                  "lines": [
+                    {
+                      "text": "B",
+                      "break": {
+                        "kind": "end",
+                        "text": ""
+                      }
+                    }
+                  ],
+                  "content": {
+                    "x": 17,
+                    "y": 24,
+                    "w": 206,
+                    "h": 192
+                  }
+                }
+              ]
+            }
+          ],
+          "groups": []
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 0,
+          "route_length": 0
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 0
+        }
+      }
+    }
+  },
+  "text-shape-kinds": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V1",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V1"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 888,
+          "height": 696,
+          "nodes": [
+            {
+              "type": "shape",
+              "id": "sq",
+              "x": 0,
+              "y": 0,
+              "width": 176,
+              "height": 176,
+              "shapeType": "SQUARE",
+              "strokeWidth": 4,
+              "opacity": 100,
+              "text": "Square shape with text",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "Square",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "shape with",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "text",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 18.039999999999992,
+                "y": 16,
+                "w": 139.92000000000002,
+                "h": 144
+              }
+            },
+            {
+              "type": "shape",
+              "id": "rr",
+              "x": 224,
+              "y": 0,
+              "width": 176,
+              "height": 176,
+              "shapeType": "ROUNDED_RECTANGLE",
+              "strokeWidth": 4,
+              "opacity": 100,
+              "text": "Rounded rectangle with text",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "Rounded",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "rectangle",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "with text",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 18.039999999999992,
+                "y": 16,
+                "w": 139.92000000000002,
+                "h": 144
+              }
+            },
+            {
+              "type": "shape",
+              "id": "el",
+              "x": 448,
+              "y": 0,
+              "width": 176,
+              "height": 176,
+              "shapeType": "ELLIPSE",
+              "strokeWidth": 4,
+              "opacity": 100,
+              "text": "Ellipse with some text",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "Ellipse",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "with some",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "text",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 25.080000000000005,
+                "y": 26.400000000000006,
+                "w": 125.83999999999999,
+                "h": 123.19999999999999
+              }
+            },
+            {
+              "type": "shape",
+              "id": "di",
+              "x": 0,
+              "y": 224,
+              "width": 248,
+              "height": 248,
+              "shapeType": "DIAMOND",
+              "strokeWidth": 4,
+              "opacity": 100,
+              "text": "Diamond decision?",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "Diamond",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "decision?",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 65.1,
+                "y": 84,
+                "w": 117.8,
+                "h": 80
+              }
+            },
+            {
+              "type": "shape",
+              "id": "pa",
+              "x": 296,
+              "y": 224,
+              "width": 320,
+              "height": 176,
+              "shapeType": "PARALLELOGRAM_RIGHT",
+              "strokeWidth": 4,
+              "opacity": 100,
+              "text": "Parallelogram input",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "Parallelogram",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "input",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 77.6,
+                "y": 16,
+                "w": 164.8,
+                "h": 144
+              }
+            },
+            {
+              "type": "shape",
+              "id": "pp",
+              "x": 664,
+              "y": 224,
+              "width": 224,
+              "height": 176,
+              "shapeType": "PREDEFINED_PROCESS",
+              "strokeWidth": 4,
+              "opacity": 100,
+              "text": "Predefined process step",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "Predefined",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "process",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "step",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 43.94,
+                "y": 16,
+                "w": 136.12,
+                "h": 144
+              }
+            },
+            {
+              "type": "shape",
+              "id": "do",
+              "x": 0,
+              "y": 520,
+              "width": 176,
+              "height": 176,
+              "shapeType": "DOCUMENT_SINGLE",
+              "strokeWidth": 4,
+              "opacity": 100,
+              "text": "Document with a title",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "Document",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "with a title",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 18.5,
+                "y": 22.879999999999995,
+                "w": 139,
+                "h": 130.24
+              }
+            },
+            {
+              "type": "shape",
+              "id": "db",
+              "x": 224,
+              "y": 520,
+              "width": 176,
+              "height": 176,
+              "shapeType": "ENG_DATABASE",
+              "strokeWidth": 4,
+              "opacity": 100,
+              "text": "Database of records",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "Database of",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "records",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 18.5,
+                "y": 38.896,
+                "w": 139,
+                "h": 98.208
+              }
+            }
+          ],
+          "groups": []
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 0,
+          "route_length": 0
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 0
+        }
+      }
+    }
+  },
+  "text-shape-sizes": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V1",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V1"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 592,
+          "height": 736,
+          "nodes": [
+            {
+              "type": "shape",
+              "id": "small",
+              "x": 0,
+              "y": 0,
+              "width": 176,
+              "height": 176,
+              "shapeType": "SQUARE",
+              "strokeWidth": 4,
+              "opacity": 100,
+              "text": "Small text that wraps over a few lines",
+              "fontSize": 16,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "Small text that",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "wraps over a few",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "lines",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 18.039999999999992,
+                "y": 16,
+                "w": 139.92000000000002,
+                "h": 144
+              }
+            },
+            {
+              "type": "shape",
+              "id": "large",
+              "x": 224,
+              "y": 0,
+              "width": 368,
+              "height": 464,
+              "shapeType": "DIAMOND",
+              "strokeWidth": 4,
+              "opacity": 100,
+              "text": "Large text in a diamond",
+              "fontSize": 40,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "Large",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "text in a",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "diamond",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 96.60000000000001,
+                "y": 138,
+                "w": 174.79999999999998,
+                "h": 188
+              }
+            },
+            {
+              "type": "shape",
+              "id": "huge",
+              "x": 0,
+              "y": 512,
+              "width": 344,
+              "height": 224,
+              "shapeType": "ELLIPSE",
+              "strokeWidth": 4,
+              "opacity": 100,
+              "text": "Huge",
+              "fontSize": 96,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "Huge",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 49.02000000000001,
+                "y": 33.60000000000001,
+                "w": 245.95999999999998,
+                "h": 156.79999999999998
+              }
+            }
+          ],
+          "groups": []
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 0,
+          "route_length": 0
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 0
+        }
+      }
+    }
+  },
+  "text-white-space": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V1",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V1"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 456,
+          "height": 464,
+          "nodes": [
+            {
+              "type": "text",
+              "id": "spaces",
+              "x": 0,
+              "y": 0,
+              "width": 168,
+              "height": 29,
+              "opacity": 100,
+              "text": "trailing spaces   ",
+              "fontSize": 24,
+              "lineHeight": 1.2083333333333333,
+              "lines": [
+                {
+                  "text": "trailing spaces",
+                  "break": {
+                    "kind": "end",
+                    "text": "   "
+                  }
+                }
+              ],
+              "content": {
+                "x": 0,
+                "y": 0,
+                "w": 168,
+                "h": 29
+              }
+            },
+            {
+              "type": "sticky",
+              "id": "lead",
+              "x": 216,
+              "y": 0,
+              "width": 240,
+              "height": 240,
+              "wide": false,
+              "opacity": 100,
+              "text": "   leading and  double  spaces",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "   leading and",
+                  "break": {
+                    "kind": "soft",
+                    "text": "  "
+                  }
+                },
+                {
+                  "text": "double  spaces",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 206,
+                "h": 192
+              }
+            },
+            {
+              "type": "shape",
+              "id": "only",
+              "x": 0,
+              "y": 288,
+              "width": 176,
+              "height": 176,
+              "shapeType": "SQUARE",
+              "strokeWidth": 4,
+              "opacity": 100,
+              "text": "   ",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "",
+                  "break": {
+                    "kind": "end",
+                    "text": "   "
+                  }
+                }
+              ],
+              "content": {
+                "x": 18.039999999999992,
+                "y": 16,
+                "w": 139.92000000000002,
+                "h": 144
+              }
+            }
+          ],
+          "groups": []
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 0,
+          "route_length": 0
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 0
+        }
+      }
+    }
+  },
+  "text-wide-stickies": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V1",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V1"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 904,
+          "height": 634,
+          "nodes": [
+            {
+              "type": "sticky",
+              "id": "a",
+              "x": 0,
+              "y": 0,
+              "width": 416,
+              "height": 240,
+              "wide": true,
+              "opacity": 100,
+              "text": "short",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "short",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 382,
+                "h": 192
+              }
+            },
+            {
+              "type": "sticky",
+              "id": "b",
+              "x": 488,
+              "y": 0,
+              "width": 416,
+              "height": 240,
+              "wide": true,
+              "opacity": 100,
+              "text": "A sticky with enough words that a square one would have to grow taller, so FigJam widens it and its sibling.",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "A sticky with enough words that",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "a square one would have to grow",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "taller, so FigJam widens it and its",
+                  "break": {
+                    "kind": "soft",
+                    "text": " "
+                  }
+                },
+                {
+                  "text": "sibling.",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 382,
+                "h": 192
+              }
+            },
+            {
+              "type": "section",
+              "id": "s",
+              "name": "Section",
+              "opacity": 100,
+              "x": 0,
+              "y": 346,
+              "width": 288,
+              "height": 288,
+              "titleFrame": {
+                "x": 0,
+                "y": 312,
+                "w": 67,
+                "h": 28
+              },
+              "nodes": [
+                {
+                  "type": "sticky",
+                  "id": "c",
+                  "x": 24,
+                  "y": 370,
+                  "width": 240,
+                  "height": 240,
+                  "wide": false,
+                  "opacity": 100,
+                  "text": "in a section",
+                  "fontSize": 24,
+                  "lineHeight": 1.5,
+                  "lines": [
+                    {
+                      "text": "in a section",
+                      "break": {
+                        "kind": "end",
+                        "text": ""
+                      }
+                    }
+                  ],
+                  "content": {
+                    "x": 17,
+                    "y": 24,
+                    "w": 206,
+                    "h": 192
+                  }
+                }
+              ]
+            }
+          ],
+          "groups": []
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 0,
+          "route_length": 0
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 0
         }
       }
     }

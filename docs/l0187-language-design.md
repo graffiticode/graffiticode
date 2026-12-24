@@ -246,6 +246,13 @@ fractional, zero, or negative count is invalid. `columns` is legal only with
 an unused cell is not an implicit mark. There are no explicit cell addresses,
 spans, or row-height settings.
 
+A `textbox` written first in a `GRID` with more children after it heads the grid:
+it takes a row of its own above the cells. When every other child is a mark, its
+text wraps to the width of the widest row of cells (the cells taken `columns` at a
+time, each at its measured width, with the profile's gutter, `spacing.gutter`, 48
+in `FIGJAM_V1`, between neighbours), held between 10 em and the textbox's usual 20
+em. A grid that also holds a section or a group keeps its header at 20 em.
+
 Row and column sequences are hard order, with profile-defined clearance between
 successive child bounds. Grid order fixes track membership; track widths and row
 heights grow to accommodate measured children. Reading order and containment
@@ -317,6 +324,21 @@ shape-specific content areas, borders, section titles, and minimum native sizes.
 The compiler may wrap text and grow regions. It preserves chosen font size,
 shape kind, and content; it does not truncate, summarize, split one mark into
 several marks, or substitute another kind to make the layout pass.
+
+A shape's size is chosen by the compiler, never shrunk to fit. Widths and heights
+are on the profile's shape grid (`shape.min` to `shape.max` by `shape.step`: 176,
+200, … 608 in `FIGJAM_V1`). A height is at most `shape.maxAspect` (3) times the
+width, and at least the width divided by `shape.maxAspect`, rounded up to a
+multiple of `shape.step` (so a 584-wide shape is at least 216, which is 224 on
+the grid). For each width, in increasing order, the candidate is the smallest
+such height whose content area (the kind's calibrated text width and height,
+`docs/evidence/l0187-calibration/`) holds the text wrapped to that area's width:
+no line wider, and the lines no taller. Among those, the compiler takes the one
+with the lowest score, compared in order: first whether any word had to break
+between grapheme clusters (a box that keeps every word whole wins), then
+`w × h × (1 + 0.25 × |ln(w / h)|)`, the area nudged towards square. An equal score
+keeps the narrower width. No candidate holding the text is a `shape-overflow`
+content limit.
 
 When a native mark's supported sizing rules cannot accommodate its content at
 the requested readability, report a content/target limitation with the mark ID.

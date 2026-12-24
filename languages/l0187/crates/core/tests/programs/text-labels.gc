@@ -1,0 +1,8 @@
+board [
+  page [
+    sticky id "a" text "A" {}
+    sticky id "b" text "B" {}
+    connector id "short" from "a" to "b" label "Yes" {}
+    connector id "two" from "b" to "a" label "two\nlines" font-size LARGE stroke-width THICK {}
+  ] id "p1" name "P" {}
+] {}..

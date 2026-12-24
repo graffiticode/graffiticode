@@ -1,0 +1,7 @@
+board [
+  page [
+    sticky id "latin" text "Ünïcödé café, naïve façade — “quoted” and ‘single’ …" {}
+    sticky id "greek" text "Η γρήγορη καφέ αλεπού πηδάει πάνω από τον τεμπέλη σκύλο" {}
+    sticky id "cyrillic" text "Съешь же ещё этих мягких французских булок, да выпей чаю" {}
+  ] id "p1" name "P" {}
+] {}..

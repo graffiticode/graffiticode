@@ -1,0 +1,7 @@
+board [
+  page [
+    textbox id "spaces" text "trailing spaces   " {}
+    sticky id "lead" text "   leading and  double  spaces" {}
+    shape id "only" text "   " {}
+  ] id "p1" name "P" {}
+] {}..
