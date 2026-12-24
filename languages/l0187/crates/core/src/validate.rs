@@ -388,6 +388,9 @@ pub fn validate(board: &Board, candidate: &Json) -> Report {
         }
         let v = view(json);
         let (page_w, page_h) = (num(json, "width"), num(json, "height"));
+        if !(page_w.is_finite() && page_h.is_finite() && page_w >= 0.0 && page_h >= 0.0) {
+            geometry.push(format!("page {:?} has no valid size", page.id));
+        }
         let on_page =
             |f: &Frame| f.x >= -1e-6 && f.y >= -1e-6 && f.x + f.w <= page_w + 1e-6 && f.y + f.h <= page_h + 1e-6;
         for id in &v.duplicates {
@@ -507,18 +510,20 @@ pub fn validate(board: &Board, candidate: &Json) -> Report {
             }
             let ty = n["type"].as_str().unwrap_or_default();
             if ty == "section" {
-                if let Some(t) = n.get("titleFrame").map(rect_of) {
-                    if t.y + t.h > f.y + 1e-6 || t.x < f.x - 1e-6 || t.x + t.w > f.x + f.w + 1e-6 {
-                        contained.push(format!("section {id:?}: its title band is not above its border"));
-                    }
-                    if !on_page(&t) {
-                        geometry.push(format!("section {id:?}: its title band lies outside its page"));
-                    }
-                    let name = n["name"].as_str().unwrap_or_default();
-                    let need = (advance(name, section::TITLE_SIZE) + section::TITLE_PAD).ceil();
-                    if t.w < need - 1e-6 {
-                        text.push(format!("section {id:?}: its title band is {} wide; its title needs {need}", t.w));
-                    }
+                let Some(t) = n.get("titleFrame").map(rect_of) else {
+                    geometry.push(format!("section {id:?} has no title band"));
+                    continue;
+                };
+                if t.y + t.h > f.y + 1e-6 || t.x < f.x - 1e-6 || t.x + t.w > f.x + f.w + 1e-6 {
+                    contained.push(format!("section {id:?}: its title band is not above its border"));
+                }
+                if !on_page(&t) {
+                    geometry.push(format!("section {id:?}: its title band lies outside its page"));
+                }
+                let name = n["name"].as_str().unwrap_or_default();
+                let need = (advance(name, section::TITLE_SIZE) + section::TITLE_PAD).ceil();
+                if t.w < need - 1e-6 {
+                    text.push(format!("section {id:?}: its title band is {} wide; its title needs {need}", t.w));
                 }
                 continue;
             }
@@ -558,7 +563,8 @@ pub fn validate(board: &Board, candidate: &Json) -> Report {
                 }
                 _ => (Frame { x: 0.0, y: 0.0, w: f.w, h: f.h }, profile::text_line(fs)),
             };
-            if (num(n, "lineHeight") - per_line / fs).abs() > 1e-9 {
+            let stated = num(n, "lineHeight");
+            if !stated.is_finite() || (stated - per_line / fs).abs() > 1e-9 {
                 text.push(format!("{id:?}: its line height is {}, not {}", num(n, "lineHeight"), per_line / fs));
             }
             let given = rect_of(&n["content"]);

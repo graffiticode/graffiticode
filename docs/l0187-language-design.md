@@ -515,21 +515,22 @@ included), or a group's frame.
   page's background, a connector's stroke, stroke width, opacity and font size)
   and the board's `profile` and `fileKey` are not checked.
 - **geometry.** The box of every mark and section is finite, positive and on
-  whole pixels (route points and label boxes need not be). Every page's width
-  and height hold its marks, sections, title bands, route points and label
-  boxes, measured from the page's origin.
+  whole pixels (route points and label boxes need not be), and every section
+  has a title band. Every page's width and height are finite and not negative
+  (an empty page is 0 × 0), and hold its marks, sections, title bands, route
+  points and label boxes, measured from the page's origin.
 - **text-fit.** Each mark's lines re-join to its text exactly. Every line's
   re-measured advance fits the content box, and the lines fit its height at the
   profile's line height for the mark: `lineHeight.note` for stickies and shapes,
-  `textLine[size]` for a textbox. The `lineHeight` the candidate states equals
-  that ratio. The content box is the one the kind and size give: a
-  sticky's padding (`sticky.padX`, `sticky.padY`), a shape's calibrated text
-  area, a textbox's whole box. A sticky is `sticky.size` or `sticky.wide` wide
-  and exactly as tall as FigJam grows it for its lines. A connector label's
-  lines re-join to its label. A section's title band is at least
-  its title's advance at `section.titleSize` plus `section.titlePad` wide
- ; layout makes a section at least that wide, so this and
-  containment's limit can both hold.
+  `textLine[size]` for a textbox. The `lineHeight` the candidate states is a
+  number equal to that ratio; a missing one fails. The content box is the one
+  the kind and size give: a sticky's padding (`sticky.padX`, `sticky.padY`), a
+  shape's calibrated text area, a textbox's whole box. A sticky is
+  `sticky.size` or `sticky.wide` wide and exactly as tall as FigJam grows it for
+  its lines. A connector label's lines re-join to its label. A section's title
+  band is at least its title's advance at `section.titleSize` plus
+  `section.titlePad` wide; layout makes a section at least that wide, so this
+  and containment's limit can both hold.
 - **peer-clearance.** In every region, the extents of every two children are at
   least `spacing.gutter` apart on at least one axis.
 - **containment.** A section's children's extents lie inside its box inset by
