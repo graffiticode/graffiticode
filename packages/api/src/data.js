@@ -326,7 +326,8 @@ const buildGetData = ({
     // False under a preview grant (preview-grant.js): nothing this compile
     // makes is kept. Its result is never written to the whole-chain store or
     // the stage cache, and it never runs as a command (which Policy records).
-    // It may still be answered from what those caches already hold.
+    // It may still be answered from what those caches already hold, read
+    // without writing (compileStorer.peek).
     persist = true
   }) => {
     // Captured before anything else and kept for this request's read and its
@@ -436,7 +437,12 @@ const buildGetData = ({
     // releases stored failures, so this is decided on read, not only on write.
     let storedFailure = false;
     if (!bypassCache) {
-      const cached = await compileStorer.get({ id: cacheKey, auth });
+      // A compile that keeps nothing reads without writing (a hit's get moves
+      // the doc's count and lastCompile); a store with no read-only lookup
+      // isn't read at all.
+      const cached = persist
+        ? await compileStorer.get({ id: cacheKey, auth })
+        : (typeof compileStorer.peek === "function" ? await compileStorer.peek({ id: cacheKey }) : undefined);
       if (cached && cached.data) {
         if (!cached.data.errors?.length) {
           // Stored under this snapshot's key, so it is this snapshot's result.

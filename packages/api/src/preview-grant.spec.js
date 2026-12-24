@@ -200,6 +200,27 @@ describe("preview grants", () => {
       expect(writtenSince(mid, await firestoreState()).some(col => col !== "tasks" && col !== "code-hashes")).toBe(true);
     });
 
+    it("is answered from a warm cache without changing it", async () => {
+      const id = await privateTask();
+      // Warmed by the user's own read, which stores the result.
+      await request(app).get("/data").set("Authorization", await tokenFor()).query({ id }).expect(200);
+      // The compiler now answers differently: only the cache holds DATA1.
+      langApp.setData(TASK1.code, DATA2);
+      const sent = langApp.received().length;
+      const before = await firestoreState();
+      const res = await withGrant(request(app).get("/data").query({ id }), await grantFor(id)).expect(200);
+      expect(res.body.data).toEqual(DATA1);
+      expect(langApp.received().length).toBe(sent);
+      // No document changed: not the stored result's count or lastCompile.
+      expect(writtenSince(before, await firestoreState())).toEqual([]);
+      // The control: the user's own hit moves them. (Minting the token writes
+      // auth's documents, so it is minted first.)
+      const token = await tokenFor();
+      const mid = await firestoreState();
+      await request(app).get("/data").set("Authorization", token).query({ id }).expect(200);
+      expect(writtenSince(mid, await firestoreState())).toEqual(["compiles"]);
+    });
+
     it("is refused under a request attested as another installation than the grant's", async () => {
       const id = await privateTask();
       const res = await withGrant(request(app).get("/data").query({ id }), await grantFor(id, { ins: "alpha" }));
@@ -284,6 +305,20 @@ describe("preview grants", () => {
       const mid = await firestoreState();
       await request(app).post("/compile").set("Authorization", await tokenFor()).send({ id, data: { answer: 43 } }).expect(200);
       expect(writtenSince(mid, await firestoreState())).toContain("compiles");
+    });
+
+    it("is answered from a warm cache, changing no stored result", async () => {
+      const id = await privateTask();
+      langApp.setData(dataTask({ answer: 44 }).code, { answer: 44 });
+      // Warmed by the user's own recompile of the same data.
+      const warm = await request(app).post("/compile").set("Authorization", await tokenFor()).send({ id, data: { answer: 44 } }).expect(200);
+      langApp.setData(TASK1.code, DATA2);
+      const before = await firestoreState();
+      const res = await withGrant(request(app).post("/compile").send({ id, data: { answer: 44 } }), await grantFor(id)).expect(200);
+      expect(res.body).toEqual(warm.body);
+      // The data task's existing documents (its count and ACL), as any
+      // recompile's; the stored result is untouched.
+      expect(writtenSince(before, await firestoreState())).not.toContain("compiles");
     });
 
     it("refuses another chain", async () => {
