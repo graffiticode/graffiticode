@@ -12,40 +12,50 @@ The language contract is `docs/l0187-language-design.md` (repo root); the implem
 is tracked in phases (skeleton → evaluation → measurement → layout → routing/validation → view
 and docs → plugin → deploy → ecosystem).
 
-L0187 is the **first language whose backend was written in Rust first**: production is Rust, and
-there is no `packages/api`. `crates/core/src/vocab.rs` is the source of truth for every word, and
-everything else in the Rust is derived from it. npm here holds the frontend view
-(`packages/view`) and dev tools (`tools/`).
+L0187 was the **first language whose backend was written in Rust first**. Production is Rust,
+and there is no `packages/api` and no TypeScript service. `crates/core/src/vocab.rs` is the
+source of truth for every word, and everything else in the Rust is derived from it. npm here
+holds the frontend view (`packages/view`), dev tools (`tools/`) and the TypeScript mirror
+(`packages/core`).
 
-A **TypeScript mirror** is being built in `packages/core` (`@graffiticode/l0187`, never released),
-in phases (`docs/l0187-typescript-mirror-plan.md`, #647). Phase 1: the vocabulary (`vocab.ts`,
-written from `spec/spec.md`, not from `vocab.rs`) and the lexicon, checked against the spec's
-tables and `generated/lexicon.json`. Phase 2: the evaluator (`evaluate.ts`, `values.ts`), stage S
-before resolution, written from the spec, the design doc and `tests/expected.json` without reading
-the Rust. Phase 3: the semantic board and resolution (`semantic.ts`), in the shape of
-`crates/core/tests/conformance/semantic-board.md` (a shared data contract: fields and types, no
-rules). It writes `crates/core/tests/conformance/cases.json` (every program's stage S errors, or
-its semantic board), which `tests/conformance.rs` compares exactly with the Rust's `semantic(code)`.
-Phase 4: resource limits, measurement and sizing (`text.ts`, `measure.ts`; harfbuzzjs, linebreak
-and `Intl.Segmenter`, not the Rust's crates), in the shape of `conformance/measurement.md`, written
-to `conformance/measure.json` and compared with `measured(code)` by `tests/measure.rs`, numbers to
-1e-9; `conformance/allowlist.json` (reviewed by the owner) sets aside the marks whose line breaks
-differ only by Unicode version, and an entry that stops differing fails. Phase 5: the independent
-validator (`validate.ts`), written from design §8 "Validator obligations" alone; `negatives.json` is
-written by the Rust's own `tests/validate.rs` (with `L0187_NEGATIVES` set) and every case must be
-rejected by the mirror on the same check; `examples/boards.rs` compiles the corpus to a temporary
-file, the mirror judges each board (the generator fails if it rejects one the Rust accepted), and
-`tests/verdicts.rs` compares `verdicts.json` with the Rust's report, check by check. These
-comparisons run only
-under the differential (`LANG_DIFFERENTIAL=1`, set by `scripts/lang-differential.sh`; a plain
-`cargo test`, the deploy's included, skips it and never reads the fixture);
-`tests/stages.rs` checks that `evaluated` and `semantic` report exactly the compile's errors at
-their stage (both run the production `check` hook). It is **its own npm project**, not a workspace, so the
-release image's `npm ci` never installs it: `npm run mirror:install` installs it. The shared profile
-constants are `crates/core/tests/conformance/profile.json`, printed by the test-path example
-`cargo run --example profile` (not by `emit`). Only the differential test
-(`npm run test:differential`) checks it is current, by regenerating it: no `cargo test` does, so a
-stale mirror fixture can't fail the deploy's `cargo test --locked`.
+## The TypeScript mirror
+
+`packages/core` (`@graffiticode/l0187`, never released) is an **independent TypeScript
+implementation used only as a test** (`docs/typescript-reference-compilers.md`; plan and history in
+`docs/l0187-typescript-mirror-plan.md`, #647). It was written from `spec/spec.md`,
+`docs/l0187-language-design.md`, the shared profile constants and the reviewed snapshots, never
+from the Rust (nor from the FigJam plugin or this file): a rule the docs don't state is written
+into the docs, not copied. It covers every stage but layout and routing:
+
+| Stage | Mirror | Rust entry point | Fixture | Compared by |
+|---|---|---|---|---|
+| S: evaluation, resolution, the semantic board | `evaluate.ts`, `values.ts`, `suggest.ts`, `semantic.ts` | `semantic(code)` | `cases.json` (shape: `semantic-board.md`) | `tests/conformance.rs` |
+| R, M: resource limits, measurement, sizing | `text.ts`, `measure.ts` (harfbuzzjs, linebreak, `Intl.Segmenter`) | `measured(code)` | `measure.json` (shape: `measurement.md`), `allowlist.json` | `tests/measure.rs` |
+| Validation | `validate.ts`, from design §8 "Validator obligations" | the compile's `report` | `verdicts.json`, `negatives.json` | `tests/verdicts.rs`, the mirror's suite |
+
+All in `crates/core/tests/conformance/`; `PROVENANCE.md` there says who writes each file. Layout
+and routing stay Rust-only (plan option A; option B, phase 7, needs its own decision).
+
+- **Never in the release path.** The mirror is its own npm project, not a workspace, so the
+  release image's `npm ci` never installs it (`npm run mirror:install` does). The comparisons run
+  only under the differential (`LANG_DIFFERENTIAL=1`, set by `scripts/lang-differential.sh`): a
+  plain `cargo test`, the deploy's `--locked` run included, skips them and never reads a mirror
+  fixture. `tests/stages.rs`, which needs no mirror, stays in the deploy gate: `evaluated`,
+  `semantic` and `measured` report exactly the compile's errors at their stage.
+- **Live geometry check.** `npm run rust:fixtures` has the current Rust compile the corpus
+  (`examples/boards.rs`, to a temporary file) and the mirror judge every board; it fails, and the
+  differential reports `GEN-FAIL`, if the mirror rejects a board the Rust accepted.
+- **Rejections are shared.** `tests/validate.rs` records every broken candidate it builds (with
+  `L0187_NEGATIVES` set) into `negatives.json`; the mirror must reject each on the same check. A
+  new validator obligation goes into §8, `validate.rs` and the mirror together.
+- **Allowlist.** `allowlist.json` (owner-reviewed) sets aside only the marks whose line breaks
+  differ by Unicode version (Rust 15.0, mirror 18.0), with the rule and both versions; an entry
+  that stops differing fails.
+- **Probing.** A `same` proves only what the corpus exercises. Each phase probed rules with both
+  implementations and pinned every disagreement as a reviewed program in `tests/programs/`;
+  do the same before trusting a new comparison.
+- **A language change** goes into the Rust, the docs and the mirror in one PR: review the
+  `expected.json` diff, then `npm run rust:fixtures`.
 
 ## Layout
 
@@ -143,7 +153,8 @@ stale mirror fixture can't fail the deploy's `cargo test --locked`.
     `evaluated(code)` stops after evaluation, for tests and the mirror comparison.
   - `src/schema.rs` — the output's JSON Schema, emitted to `generated/schema.json`.
   - `src/bin/emit.rs` — writes the vocabulary-derived files to `generated/`, or `--check`s them.
-  - `examples/` — `dump` (`cargo run -q --example dump -- <case> [out.svg]`: one test program's
+  - `examples/` — `profile` and `boards`, for the mirror's fixtures (test path only, never
+    `emit`); `dump` (`cargo run -q --example dump -- <case> [out.svg]`: one test program's
     marks, routes, label boxes and quality, and an SVG sketch); calibration helpers (`advances`,
     `wrap`, `shapes`, `probe_lines`); the method
     and results are in `docs/evidence/l0187-calibration/`.

@@ -1,18 +1,25 @@
 # L0187 TypeScript mirror: plan
 
-Status: phases 1 (#654), 2 (#669), 3 (#671), 4 (#672) and 5 implemented; phases 6–7 to do. Phase 5
-wrote the validator's obligations into design §8 (owner decision 2026-12-23) and the mirror
-re-derived its validator from them; its probes found five obligations the Rust validator does not
-check yet; the Rust validator checks them since the follow-up PR. Phase 4 found
-two undocumented sizing rules (shape size selection, the grid header's width), now in the design
-doc and spec (owner decision 2026-12-23), and line-break differences between Unicode 15.0 (Rust)
-and 18.0 (mirror) in 7 marks, allowlisted with both versions and the rule (owner decision). Phase 3 shares the
-semantic board's shape as a data contract (`crates/core/tests/conformance/semantic-board.md`) and
-pinned 21 resolution probes as reviewed programs; both implementations agreed on all of them. Phase 2 found that the 77-program
-corpus left many evaluation rules unexercised: probing them with both implementations, 23 of 42
-probes disagreed (wording the mirror had to invent, and four behaviours), so the 42 probes joined
-`tests/programs/` as reviewed snapshots, and the mirror follows them. Later phases should probe the
-same way before trusting a `same`. Implements the last item of #647 under the reference-mirror policy
+Status: phases 1–6 implemented (#654, #669, #671, #672, #673, and the phase 6 docs PR); phase 7
+(option B, layout and routing) is optional and needs its own decision. What the phases found, all
+settled by the owner:
+
+- **The corpus left rules unexercised.** Probing with both implementations disagreed on 23 of 42
+  evaluation probes (phase 2). Every probe, there and in phases 3–5, became a reviewed program in
+  `tests/programs/`, and the mirror follows it. Probe before trusting a `same`.
+- **Some rules were not documented.** Shape size selection and the grid header's width (phase 4),
+  and every validator obligation (phase 5), are now written into the design doc and spec. The
+  mirror re-derived them from that text, not from the Rust, the FigJam plugin or `CLAUDE.md`
+  (owner decisions, 2026-12-23).
+- **Unicode versions differ.** 7 marks in 2 programs break lines differently under Unicode 15.0
+  (Rust) and 18.0 (mirror). They are allowlisted with both versions and the rule.
+- **The Rust validator had gaps.** It accepted broken boards the mirror rejected: the board title
+  and settings, the page size, the stated line height, label lines and title band width, then
+  missing or non-numeric values. These were fixed in #675, and each has a shared rejection case.
+- **Shape contracts, not rules, are shared.** These are `semantic-board.md` and `measurement.md`.
+  `PROVENANCE.md` in `crates/core/tests/conformance/` lists every fixture and who writes it.
+
+Implements the last item of #647 under the reference-mirror policy
 (`docs/typescript-reference-compilers.md`, #646). Nothing here changes a deployment: the mirror is
 a test dependency only, as every language's is.
 
