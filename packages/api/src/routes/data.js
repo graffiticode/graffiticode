@@ -162,8 +162,9 @@ const buildGetDataHandler = ({ taskStorer, compileStorer, dataApi, signingLimite
   // Under a render grant (render-grant.js) or a preview grant
   // (preview-grant.js): the grant's chain only, its tasks read under the
   // grant's subject's ACLs, compiled with no user context or token, never
-  // refreshed, through no connection or publication, and never stored
-  // anywhere.
+  // refreshed, through no connection or publication, and answered no-store.
+  // A preview grant's compile keeps nothing either (`persist`); a render
+  // grant's still uses the compile caches, as it always has.
   async function grantData(req, res) {
     const ids = parseIdsFromRequest(req);
     const readAuth = req.renderGrant ? renderReadAuth(req.renderGrant) : previewGrantAuth(req.previewGrant);
