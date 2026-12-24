@@ -1,0 +1,7 @@
+board [
+  page [
+    shape id "small" text "Small text that wraps over a few lines" font-size SMALL {}
+    shape id "large" text "Large text in a diamond" kind DIAMOND font-size LARGE {}
+    shape id "huge" text "Huge" kind ELLIPSE font-size HUGE {}
+  ] id "p1" name "P" {}
+] {}..

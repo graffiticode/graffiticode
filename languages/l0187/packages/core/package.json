@@ -18,7 +18,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@graffiticode/l0000": "^0.10.1"
+    "@graffiticode/l0000": "^0.10.1",
+    "harfbuzzjs": "1.6.4",
+    "linebreak": "2.2.0"
   },
   "devDependencies": {
     "@graffiticode/parser": "^1.11.2",

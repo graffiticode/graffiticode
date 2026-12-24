@@ -1,0 +1,12 @@
+board [
+  page [
+    shape id "sq" text "Square shape with text" kind SQUARE {}
+    shape id "rr" text "Rounded rectangle with text" kind ROUNDED_RECTANGLE {}
+    shape id "el" text "Ellipse with some text" kind ELLIPSE {}
+    shape id "di" text "Diamond decision?" kind DIAMOND {}
+    shape id "pa" text "Parallelogram input" kind PARALLELOGRAM_RIGHT {}
+    shape id "pp" text "Predefined process step" kind PREDEFINED_PROCESS {}
+    shape id "do" text "Document with a title" kind DOCUMENT_SINGLE {}
+    shape id "db" text "Database of records" kind ENG_DATABASE {}
+  ] id "p1" name "P" {}
+] {}..

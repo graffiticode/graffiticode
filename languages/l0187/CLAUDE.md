@@ -25,7 +25,12 @@ before resolution, written from the spec, the design doc and `tests/expected.jso
 the Rust. Phase 3: the semantic board and resolution (`semantic.ts`), in the shape of
 `crates/core/tests/conformance/semantic-board.md` (a shared data contract: fields and types, no
 rules). It writes `crates/core/tests/conformance/cases.json` (every program's stage S errors, or
-its semantic board), which `tests/conformance.rs` compares exactly with the Rust's `semantic(code)`, only
+its semantic board), which `tests/conformance.rs` compares exactly with the Rust's `semantic(code)`.
+Phase 4: resource limits, measurement and sizing (`text.ts`, `measure.ts`; harfbuzzjs, linebreak
+and `Intl.Segmenter`, not the Rust's crates), in the shape of `conformance/measurement.md`, written
+to `conformance/measure.json` and compared with `measured(code)` by `tests/measure.rs`, numbers to
+1e-9; `conformance/allowlist.json` (reviewed by the owner) sets aside the marks whose line breaks
+differ only by Unicode version, and an entry that stops differing fails. Both comparisons run only
 under the differential (`LANG_DIFFERENTIAL=1`, set by `scripts/lang-differential.sh`; a plain
 `cargo test`, the deploy's included, skips it and never reads the fixture);
 `tests/stages.rs` checks that `evaluated` and `semantic` report exactly the compile's errors at

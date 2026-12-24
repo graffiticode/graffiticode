@@ -1,0 +1,6 @@
+board [
+  page [
+    textbox id "lf" text "one\ntwo\n\nfour" {}
+    sticky id "trail" text "ends with a newline\n" {}
+  ] id "p1" name "P" {}
+] {}..

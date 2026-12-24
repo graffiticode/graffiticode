@@ -65,6 +65,43 @@ pub async fn evaluated(code: &serde_json::Value) -> Result<(), Vec<Diagnostic>> 
     compiled.result.map(|_| ())
 }
 
+/// What stages R and M make of a program (docs/l0187-typescript-mirror-plan.md, phase 4): every
+/// mark's and connector label's measurement, by id, and the width each section's title needs, as
+/// `conformance/measurement.md` describes them; or the first failing stage's errors, whose
+/// category names the stage (`source`, `resource`, `content-limit`).
+pub async fn measured(code: &serde_json::Value) -> Result<serde_json::Value, Vec<Diagnostic>> {
+    let compiled = graffiticode_l0000::Compiler::new(StageOnly(Stage::Measured))
+        .compile(code, &serde_json::json!({}), &serde_json::json!({}), graffiticode_l0000::Identity::default())
+        .await;
+    Ok(compiled.result?.to_json().unwrap_or_default())
+}
+
+/// [`size::Sizes`] as `conformance/measurement.md` describes it: maps by id, and each line's
+/// measured width, which the compiled board does not carry.
+fn measurement(sizes: &size::Sizes) -> serde_json::Value {
+    let one = |m: &size::Measured| {
+        let mut json = serde_json::to_value(m).expect("a measurement serializes");
+        json["lines"] = m
+            .lines
+            .iter()
+            .map(|line| {
+                let mut l = serde_json::to_value(line).expect("a line serializes");
+                l["width"] = serde_json::json!(line.width);
+                l
+            })
+            .collect();
+        json
+    };
+    let by_id = |all: &std::collections::HashMap<String, size::Measured>| {
+        all.iter().map(|(id, m)| (id.clone(), one(m))).collect::<serde_json::Map<_, _>>()
+    };
+    serde_json::json!({
+        "marks": by_id(&sizes.marks),
+        "labels": by_id(&sizes.labels),
+        "titles": sizes.titles.iter().map(|(id, w)| (id.clone(), serde_json::json!(w))).collect::<serde_json::Map<_, _>>(),
+    })
+}
+
 /// The semantic board a program declares, resolved and with defaults filled, before any
 /// measurement or geometry.
 pub async fn semantic(code: &serde_json::Value) -> Result<ir::Board, Vec<Diagnostic>> {
@@ -100,6 +137,7 @@ impl Dialect for StageOnly {
 enum Stage {
     Evaluated,
     Semantic,
+    Measured,
     Positioned,
 }
 
@@ -362,6 +400,9 @@ async fn prog(cx: &mut Evaluator<'_>, id: NodeId, elts: &[NodeId], stage: Stage)
             return Value::Record(Default::default());
         }
     };
+    if stage == Stage::Measured {
+        return Value::from_json(&measurement(&sizes));
+    }
     match position(&board, &sizes) {
         Ok(json) => Value::from_json(&json),
         Err(diagnostic) => {

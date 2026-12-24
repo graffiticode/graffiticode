@@ -1,0 +1,23 @@
+[
+  {
+    "program": "backend-overview",
+    "marks": ["platform-api", "policy", "broker"],
+    "rule": "UAX #14 class of U+00B7 MIDDLE DOT: AI (resolved to AL) in Unicode 15.0, so a line may break before it after a space; IS in Unicode 18.0, so it stays on the line before",
+    "rust": "unicode-linebreak 0.1.5 (Unicode 15.0)",
+    "mirror": "linebreak 2.2.0 (Unicode 18.0)"
+  },
+  {
+    "program": "cjk-databases",
+    "marks": ["p1-old-nginx", "p1-new-nginx", "p2-old-jenkins"],
+    "rule": "UAX #14 class of U+00B7 MIDDLE DOT: AI (resolved to AL) in Unicode 15.0, so a line may break before it after a space; IS in Unicode 18.0, so it stays on the line before",
+    "rust": "unicode-linebreak 0.1.5 (Unicode 15.0)",
+    "mirror": "linebreak 2.2.0 (Unicode 18.0)"
+  },
+  {
+    "program": "cjk-databases",
+    "marks": ["p3-local-request"],
+    "rule": "UAX #14 LB15c (Unicode 15.1): SP ÷ IS NU, a break before \":7291\" after a space, which Unicode 15.0 does not allow",
+    "rust": "unicode-linebreak 0.1.5 (Unicode 15.0)",
+    "mirror": "linebreak 2.2.0 (Unicode 18.0)"
+  }
+]

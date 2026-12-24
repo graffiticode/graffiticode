@@ -1,6 +1,9 @@
 # L0187 TypeScript mirror: plan
 
-Status: phases 1 (#654), 2 (#669) and 3 implemented; phases 4–7 to do. Phase 3 shares the
+Status: phases 1 (#654), 2 (#669), 3 (#671) and 4 implemented; phases 5–7 to do. Phase 4 found
+two undocumented sizing rules (shape size selection, the grid header's width), now in the design
+doc and spec (owner decision 2026-12-23), and line-break differences between Unicode 15.0 (Rust)
+and 18.0 (mirror) in 7 marks, allowlisted with both versions and the rule (owner decision). Phase 3 shares the
 semantic board's shape as a data contract (`crates/core/tests/conformance/semantic-board.md`) and
 pinned 21 resolution probes as reviewed programs; both implementations agreed on all of them. Phase 2 found that the 77-program
 corpus left many evaluation rules unexercised: probing them with both implementations, 23 of 42

@@ -1,0 +1,6 @@
+board [
+  page [
+    section [ sticky id "a" text "A" {} ] id "s1" name "A section title far wider than its only sticky" {}
+    section [ sticky id "b" text "B" {} ] id "s2" name "Kurz" {}
+  ] id "p1" name "P" {}
+] {}..

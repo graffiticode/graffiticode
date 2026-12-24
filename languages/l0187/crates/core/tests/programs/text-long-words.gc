@@ -1,0 +1,7 @@
+board [
+  page [
+    sticky id "word" text "Supercalifragilisticexpialidocious" {}
+    sticky id "url" text "https://example.com/a/very/long/path/that/keeps/going" font-size LARGE {}
+    textbox id "id" text "an_identifier_far_too_long_for_any_line_at_this_size_or_the_next" font-size HUGE {}
+  ] id "p1" name "P" {}
+] {}..

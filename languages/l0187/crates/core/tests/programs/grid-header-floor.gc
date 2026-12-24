@@ -1,0 +1,1 @@
+board [ page [ textbox id "h" text "A heading long enough to wrap at the floor width of ten ems" font-size LARGE {} sticky id "a" text "A" {} ] id "p1" name "P" layout GRID columns 1 {} ] {}..

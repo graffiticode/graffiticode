@@ -206,7 +206,7 @@ interface Coord {
 }
 
 /** Where each id is written: the `id "…"` literals, in source order, by their string. */
-function idLiterals(ast: any): Map<string, Coord[]> {
+export function idLiterals(ast: any): Map<string, Coord[]> {
   const found: [string, Coord][] = [];
   for (const [nid, node] of Object.entries<any>(ast)) {
     if (nid === "root" || node?.tag !== "ID" || !node.coord) continue;
