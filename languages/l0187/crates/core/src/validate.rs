@@ -7,13 +7,16 @@
 //!
 //! Checks, in order (each `modeled` unless it says otherwise):
 //!
-//! - **preservation**: every page, section, group, mark and connector appears exactly once with
-//!   its text, kind, font size, style and endpoints; nothing extra; pages in order; each mark in
-//!   its section; each group's members inside its bounds.
-//! - **geometry**: finite numbers, positive sizes, whole pixels.
-//! - **text-fit**: each text's lines re-join to its text exactly, every line's re-measured advance
-//!   fits its content box, the lines fit its height, the content box is the one its kind and
-//!   size give, a sticky is FigJam's width and grown height.
+//! - **preservation**: the board's title and page-navigation settings; every page, section, group,
+//!   mark and connector appears exactly once with its text, kind, font size, style and endpoints;
+//!   nothing extra; pages in order; each mark in its section; each group's members inside its
+//!   bounds.
+//! - **geometry**: finite numbers, positive sizes, whole pixels; every page holds its marks,
+//!   sections, title bands, route points and label boxes.
+//! - **text-fit**: each text's lines re-join to its text exactly (a connector label's too), every
+//!   line's re-measured advance fits its content box, the lines fit its height, the stated line
+//!   height is the profile's, the content box is the one its kind and size give, a sticky is
+//!   FigJam's width and grown height, and a section's title band holds its title.
 //! - **peer-clearance**: siblings in every region keep the gutter on at least one axis.
 //! - **containment**: children inside their section's padding (its title band above it) and
 //!   their group's bounds.
@@ -367,6 +370,14 @@ pub fn validate(board: &Board, candidate: &Json) -> Report {
     let mut routes = Vec::new();
     let mut labels = Vec::new();
     let mut quality = Quality { crossings: 0, section_conflicts: 0, bends: 0, route_length: 0.0 };
+    if candidate.get("title").and_then(Json::as_str) != board.title.as_deref() {
+        preservation.push(format!("the board's title is not {:?}", board.title));
+    }
+    if candidate["showPageTabs"].as_bool() != Some(board.show_page_tabs)
+        || candidate["showPageMenu"].as_bool() != Some(board.show_page_menu)
+    {
+        preservation.push("the board's page-navigation settings changed".to_owned());
+    }
     let pages = candidate["pages"].as_array().cloned().unwrap_or_default();
     if pages.len() != board.pages.len() {
         preservation.push(format!("the board has {} pages; the candidate has {}", board.pages.len(), pages.len()));
@@ -376,6 +387,9 @@ pub fn validate(board: &Board, candidate: &Json) -> Report {
             preservation.push(format!("page {:?} is missing or out of order", page.id));
         }
         let v = view(json);
+        let (page_w, page_h) = (num(json, "width"), num(json, "height"));
+        let on_page =
+            |f: &Frame| f.x >= -1e-6 && f.y >= -1e-6 && f.x + f.w <= page_w + 1e-6 && f.y + f.h <= page_h + 1e-6;
         for id in &v.duplicates {
             preservation.push(format!("{id:?} appears more than once"));
         }
@@ -488,12 +502,23 @@ pub fn validate(board: &Board, candidate: &Json) -> Report {
             } else if [f.x, f.y, f.w, f.h].iter().any(|x| x.fract() != 0.0) {
                 geometry.push(format!("{id:?} is not on whole pixels: {f:?}"));
             }
+            if !on_page(&f) {
+                geometry.push(format!("{id:?} lies outside its page"));
+            }
             let ty = n["type"].as_str().unwrap_or_default();
             if ty == "section" {
-                if let Some(t) = n.get("titleFrame").map(rect_of)
-                    && (t.y + t.h > f.y + 1e-6 || t.x < f.x - 1e-6 || t.x + t.w > f.x + f.w + 1e-6)
-                {
-                    contained.push(format!("section {id:?}: its title band is not above its border"));
+                if let Some(t) = n.get("titleFrame").map(rect_of) {
+                    if t.y + t.h > f.y + 1e-6 || t.x < f.x - 1e-6 || t.x + t.w > f.x + f.w + 1e-6 {
+                        contained.push(format!("section {id:?}: its title band is not above its border"));
+                    }
+                    if !on_page(&t) {
+                        geometry.push(format!("section {id:?}: its title band lies outside its page"));
+                    }
+                    let name = n["name"].as_str().unwrap_or_default();
+                    let need = (advance(name, section::TITLE_SIZE) + section::TITLE_PAD).ceil();
+                    if t.w < need - 1e-6 {
+                        text.push(format!("section {id:?}: its title band is {} wide; its title needs {need}", t.w));
+                    }
                 }
                 continue;
             }
@@ -533,6 +558,9 @@ pub fn validate(board: &Board, candidate: &Json) -> Report {
                 }
                 _ => (Frame { x: 0.0, y: 0.0, w: f.w, h: f.h }, profile::text_line(fs)),
             };
+            if (num(n, "lineHeight") - per_line / fs).abs() > 1e-9 {
+                text.push(format!("{id:?}: its line height is {}, not {}", num(n, "lineHeight"), per_line / fs));
+            }
             let given = rect_of(&n["content"]);
             if (given.x - expected_box.x).abs() > 1e-6
                 || (given.y - expected_box.y).abs() > 1e-6
@@ -593,6 +621,9 @@ pub fn validate(board: &Board, candidate: &Json) -> Report {
                 ));
                 continue;
             }
+            if points.iter().any(|q| !on_page(&Frame { x: q.x, y: q.y, w: 0.0, h: 0.0 })) {
+                geometry.push(format!("connector {:?}: its route leaves its page", c.id));
+            }
             if points[1..points.len() - 1] != waypoints[..] {
                 routes.push(format!("connector {:?}: its waypoints are not its route's interior points", c.id));
             }
@@ -636,6 +667,16 @@ pub fn validate(board: &Board, candidate: &Json) -> Report {
             }
             let label_box = match c.label.as_deref().filter(|l| !l.is_empty()) {
                 Some(label) => {
+                    let label_lines: Vec<crate::measure::Line> =
+                        serde_json::from_value(j["labelLines"].clone()).unwrap_or_default();
+                    if rejoin(&label_lines) != label {
+                        text.push(format!("connector {:?}: its label's lines do not re-join to its label", c.id));
+                    }
+                    if let Some(g) = j.get("labelBox").map(rect_of)
+                        && !on_page(&g)
+                    {
+                        geometry.push(format!("connector {:?}: its label lies outside its page", c.id));
+                    }
                     let size = label_size(label, profile::font_size(&c.font_size), stroke);
                     let (leg, expect) = route::label_box(&points, &from, &to, Some(size));
                     let expect = expect.expect("a label box");
