@@ -30,7 +30,13 @@ Phase 4: resource limits, measurement and sizing (`text.ts`, `measure.ts`; harfb
 and `Intl.Segmenter`, not the Rust's crates), in the shape of `conformance/measurement.md`, written
 to `conformance/measure.json` and compared with `measured(code)` by `tests/measure.rs`, numbers to
 1e-9; `conformance/allowlist.json` (reviewed by the owner) sets aside the marks whose line breaks
-differ only by Unicode version, and an entry that stops differing fails. Both comparisons run only
+differ only by Unicode version, and an entry that stops differing fails. Phase 5: the independent
+validator (`validate.ts`), written from design §8 "Validator obligations" alone; `negatives.json` is
+written by the Rust's own `tests/validate.rs` (with `L0187_NEGATIVES` set) and every case must be
+rejected by the mirror on the same check; `examples/boards.rs` compiles the corpus to a temporary
+file, the mirror judges each board (the generator fails if it rejects one the Rust accepted), and
+`tests/verdicts.rs` compares `verdicts.json` with the Rust's report, check by check. These
+comparisons run only
 under the differential (`LANG_DIFFERENTIAL=1`, set by `scripts/lang-differential.sh`; a plain
 `cargo test`, the deploy's included, skips it and never reads the fixture);
 `tests/stages.rs` checks that `evaluated` and `semantic` report exactly the compile's errors at

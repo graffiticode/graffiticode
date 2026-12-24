@@ -4,6 +4,11 @@
 //! the compiler produced and accepted, breaks one thing about it, and requires the validator to
 //! fail the check that guards it. The obligations come from the semantic board; the geometry from
 //! the broken candidate.
+//!
+//! With `L0187_NEGATIVES=<dir>` set, every rejection also writes its case to `<dir>`: the test,
+//! the program, the check that must fail and the broken candidate. tests/conformance/generate.mjs
+//! collects them into `conformance/negatives.json`, and the TypeScript mirror's validator must
+//! reject each on the same check (docs/l0187-typescript-mirror-plan.md, phase 5).
 
 use graffiticode_l0000::{Compiler, Identity};
 use graffiticode_l0187::validate::{Status, validate};
@@ -17,7 +22,28 @@ struct Case {
     ast: Json,
 }
 
+thread_local! {
+    /// The program the running test compiled last (each test runs on its own thread).
+    static PROGRAM: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    static WRITTEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Writes a rejection case for the mirror when `L0187_NEGATIVES` names a directory.
+fn record(candidate: &Json, check: &str) {
+    let Some(dir) = std::env::var_os("L0187_NEGATIVES") else { return };
+    let test = std::thread::current().name().unwrap_or("unnamed").rsplit("::").next().unwrap().to_owned();
+    let n = WRITTEN.with(|w| {
+        w.set(w.get() + 1);
+        w.get()
+    });
+    let program = PROGRAM.with(|p| p.borrow().clone());
+    let case = json!({ "test": test, "n": n, "program": program, "check": check, "candidate": candidate });
+    let path = std::path::Path::new(&dir).join(format!("{test}-{n}.json"));
+    std::fs::write(path, serde_json::to_string(&case).unwrap()).unwrap();
+}
+
 async fn compiled(name: &str) -> (Board, Json) {
+    PROGRAM.with(|p| *p.borrow_mut() = name.to_owned());
     let all: Vec<Case> = serde_json::from_str(include_str!("cases.json")).unwrap();
     let case = all.into_iter().find(|c| c.name == name).unwrap();
     let board = semantic(&case.ast).await.unwrap();
@@ -46,6 +72,7 @@ fn node<'a>(candidate: &'a mut Json, p: usize, id: &str) -> &'a mut Json {
 }
 
 fn fails(board: &Board, candidate: &Json, check: &str) {
+    record(candidate, check);
     let report = validate(board, candidate);
     assert!(!report.accepted, "accepted a broken candidate ({check})");
     let c = report.checks.iter().find(|c| c.name == check).unwrap();
