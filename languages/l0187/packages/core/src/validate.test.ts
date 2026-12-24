@@ -6,6 +6,7 @@ import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 import { describe, expect, it } from "vitest";
 import { semantic, validate } from "./index.js";
+import { capBox } from "./validate.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const tests = join(root, "crates/core/tests");
@@ -206,4 +207,25 @@ describe("the mirror's own probes: obligations no shared negative exercises", ()
       expect(failed(v)).toContain(p.check);
       if (p.message) expect(v.checks.find((c) => c.name === p.check)!.failures!.join("\n")).toMatch(p.message);
     });
+});
+
+describe("a cap box is axis-aligned (§8 routes)", () => {
+  it("a slightly slanted capped leg: the end and the point L back, widened L / 2 across the dominant axis", () => {
+    // a THIN leg arriving at (100, 50) from (0, 40): mostly horizontal, L = max(16, 5 × 4) = 20
+    const end = { x: 100, y: 50 };
+    const toward = { x: 0, y: 40 };
+    const r = capBox(end, toward, 4);
+    const k = 20 / Math.hypot(100, 10);
+    const back = { x: 100 - 100 * k, y: 50 - 10 * k };
+    expect(r.x).toBeCloseTo(back.x, 9);
+    expect(r.w).toBeCloseTo(100 - back.x, 9);
+    expect(r.y).toBeCloseTo(back.y - 10, 9);
+    expect(r.h).toBeCloseTo(50 - back.y + 20, 9);
+    // not the bounding box of a rectangle rotated along the leg, which reaches past the end point
+    expect(r.x + r.w).toBe(100);
+  });
+  it("a tie is horizontal; a vertical leg widens across x", () => {
+    expect(capBox({ x: 0, y: 0 }, { x: 10, y: 10 }, 4)).toEqual({ x: 0, y: -10, w: 20 / Math.SQRT2, h: 20 / Math.SQRT2 + 20 });
+    expect(capBox({ x: 50, y: 100 }, { x: 50, y: 0 }, 8)).toEqual({ x: 30, y: 60, w: 40, h: 40 });
+  });
 });

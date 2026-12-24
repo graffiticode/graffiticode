@@ -549,10 +549,11 @@ included), or a group's frame.
   stroke plus a clearance of 8 px. A connector's first leg may meet its start
   mark and its last leg its end mark, but neither passes through that mark's
   interior; every other band overlaps no mark, the connector's own ends
-  included. Each capped end has a cap box: from the route's end point back along
-  its leg `L = max(16, 5 × stroke)`, and `L / 2` to either side across the leg's
-  dominant axis (the bounding box, for a leg that is not exactly axis-aligned),
-  grown by the 8 px clearance. It overlaps no mark other than the one that end attaches to. No
+  included. Each capped end has a cap box, always axis-aligned: the bounding box
+  of the route's end point and the point `L = max(16, 5 × stroke)` back along
+  its leg, widened by `L / 2` on both sides across the leg's dominant axis (the
+  axis it moves further along; horizontal on a tie), then grown by the 8 px
+  clearance. It overlaps no mark other than the one that end attaches to. No
   band overlaps a section's title band. Two connectors never use one magnet (a
   mark and side) where one arrives and the other leaves. No two connectors'
   axis-aligned legs lie on one line sharing more than a pixel of it, except the

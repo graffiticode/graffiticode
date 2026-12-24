@@ -258,7 +258,9 @@ const whole = (v: unknown) => finite(v) && Number.isInteger(v);
 
 function geometry(declared: Board, candidate: any, fail: Fail) {
   for (const p of candidate?.pages ?? []) {
-    if (!finite(p.width) || !finite(p.height)) fail(`page ${q(p.id)}: its size ${p.width}×${p.height} is not finite`);
+    // finite and not negative: an empty page is 0 × 0
+    if (!finite(p.width) || !finite(p.height) || p.width < 0 || p.height < 0)
+      fail(`page ${q(p.id)}: its size ${p.width}×${p.height} is not finite and non-negative`);
     const page: Rect = { x: 0, y: 0, w: p.width, h: p.height };
     const held = (what: string, r: Rect) => {
       if (![r.x, r.y, r.w, r.h].every(finite)) fail(`${what}: a coordinate is not finite`);
@@ -347,7 +349,7 @@ function textFit(declared: Board, candidate: any, fail: Fail) {
       const got: Rect = n.content;
       if (!got || !near(got.x, want.x) || !near(got.y, want.y) || !near(got.w, want.w) || !near(got.h, want.h))
         fail(`${what}: its content box ${JSON.stringify(got)} is not its ${n.type === "shape" ? n.shapeType : n.type} text area ${JSON.stringify(want)}`);
-      if (!near(n.lineHeight, lineHeight)) fail(`${what}: line height ${n.lineHeight}, not ${lineHeight}`);
+      if (!finite(n.lineHeight) || !near(n.lineHeight, lineHeight)) fail(`${what}: line height ${n.lineHeight}, not ${lineHeight}`);
       for (const [i, l] of lines.entries()) {
         const w = advance(l.text, size);
         if (w > want.w + EPS) fail(`${what}: line ${i + 1} ${q(l.text)} is ${w} wide, wider than its text area (${want.w})`);
@@ -576,15 +578,19 @@ function sharedRun(p: Leg, o: Leg): number {
   return Math.min(p1, o1) - Math.max(p0, o0);
 }
 
-/** A capped end's cap box: the cap, max(16, 5 × stroke) long back along its leg, as wide again. */
-function capBox(end: Pt, toward: Pt, sw: number): Rect {
+/**
+ * A capped end's cap box, always axis-aligned: the bounding box of the route's end point and the
+ * point L = max(16, 5 × stroke) back along its leg, widened by L / 2 on both sides across the
+ * leg's dominant axis (the one it moves further along, horizontal on a tie). The caller grows it
+ * by the clearance.
+ */
+export function capBox(end: Pt, toward: Pt, sw: number): Rect {
   const l = capLength(sw);
   const u = unit(end, toward);
-  const n = { x: -u.y, y: u.x };
-  const pts = [-1, 1].flatMap((side) => [0, l].map((t) => ({ x: end.x + u.x * t + (n.x * side * l) / 2, y: end.y + u.y * t + (n.y * side * l) / 2 })));
-  const xs = pts.map((p) => p.x);
-  const ys = pts.map((p) => p.y);
-  return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+  const back = { x: end.x + u.x * l, y: end.y + u.y * l };
+  const r: Rect = { x: Math.min(end.x, back.x), y: Math.min(end.y, back.y), w: Math.abs(back.x - end.x), h: Math.abs(back.y - end.y) };
+  const horizontal = Math.abs(toward.x - end.x) >= Math.abs(toward.y - end.y);
+  return horizontal ? { x: r.x, y: r.y - l / 2, w: r.w, h: r.h + l } : { x: r.x - l / 2, y: r.y, w: r.w + l, h: r.h };
 }
 
 function routes(declared: Board, candidate: any, fail: Fail) {

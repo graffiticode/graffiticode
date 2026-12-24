@@ -250,6 +250,14 @@ async fn an_empty_page_without_a_valid_size_is_rejected() {
 }
 
 #[tokio::test]
+async fn an_empty_page_with_a_negative_size_is_rejected() {
+    let (board, mut c) = compiled("empty-template").await;
+    assert!(c["pages"][1]["nodes"].as_array().unwrap().is_empty(), "page 2 of empty-template is empty");
+    c["pages"][1]["width"] = json!(-1);
+    fails(&board, &c, "geometry");
+}
+
+#[tokio::test]
 async fn label_lines_that_do_not_re_join_are_rejected() {
     let (board, mut c) = compiled("planning").await;
     node(&mut c, 0, "idea-plan")["labelLines"][0]["text"] = json!("dev");
