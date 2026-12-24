@@ -17,6 +17,7 @@
 //! compiling, but does not require one.
 
 pub mod auth;
+pub mod form_page;
 pub mod gateway;
 pub mod pool;
 
@@ -133,6 +134,7 @@ pub fn app_with(state: AppState, static_dir: impl Into<PathBuf>, caching: HttpCa
         .route_service("/form", ServeFile::new(static_dir.join("index.html")))
         .route("/lexicon.json", get(lexicon))
         .route("/egress", get(egress_status))
+        .route(form_page::REPORT_PATH, post(form_page::report).layer(DefaultBodyLimit::max(form_page::REPORT_LIMIT)))
         .fallback_service(ServeDir::new(static_dir).append_index_html_on_directories(false))
         .with_state(state)
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
@@ -143,6 +145,7 @@ pub fn app_with(state: AppState, static_dir: impl Into<PathBuf>, caching: HttpCa
             HeaderValue::from_static("cross-origin"),
         ))
         .layer(middleware::from_fn_with_state(caching, http_caching))
+        .layer(middleware::from_fn(form_page::form_page_headers))
         .layer(CorsLayer::permissive())
         .layer(middleware::from_fn(require_https))
         .layer(TraceLayer::new_for_http())
@@ -245,7 +248,7 @@ async fn http_caching(State(caching): State<HttpCaching>, request: Request, next
 /// The paths served from the static directory (the form, the lexicon, and every public file),
 /// as opposed to the routes that compute an answer.
 fn is_static_path(path: &str) -> bool {
-    !matches!(path, "/" | "/compile" | "/interpret" | "/preflight" | "/egress")
+    !matches!(path, "/" | "/compile" | "/interpret" | "/preflight" | "/egress" | form_page::REPORT_PATH)
 }
 
 /// What Express's `express.static` and `res.sendFile` add to a file they serve, so a language's
