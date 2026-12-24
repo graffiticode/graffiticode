@@ -8132,6 +8132,218 @@
       }
     ]
   },
+  "invalid-resolve-before-in-column": {
+    "errors": [
+      {
+        "message": "sticky \"a\": `before` is legal only on a direct child of a `layout FLOW` region, and page \"p1\" is COLUMN: COLUMN already keeps the children in the order they are written, so reorder them, or choose `layout FLOW`.",
+        "from": 22,
+        "to": 24,
+        "code": "before-placement",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-resolve-before-in-explicit-auto": {
+    "errors": [
+      {
+        "message": "sticky \"a\": `before` is legal only on a direct child of a `layout FLOW` region, and page \"p1\" is AUTO (the default): write `layout FLOW` on it to order its children by `before`, or use ROW, COLUMN or GRID, which keep the written order.",
+        "from": 22,
+        "to": 24,
+        "code": "before-placement",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-resolve-before-in-grid": {
+    "errors": [
+      {
+        "message": "sticky \"a\": `before` is legal only on a direct child of a `layout FLOW` region, and page \"p1\" is GRID: GRID already keeps the children in the order they are written, so reorder them, or choose `layout FLOW`.",
+        "from": 22,
+        "to": 24,
+        "code": "before-placement",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-resolve-before-missing-id": {
+    "errors": [
+      {
+        "message": "sticky \"a\": before \"nope\" names nothing on the board. `before` orders siblings in the same FLOW region: name one of \"b\".",
+        "from": 22,
+        "to": 24,
+        "code": "before-reference",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-resolve-before-no-siblings": {
+    "errors": [
+      {
+        "message": "sticky \"a\": before \"a2\" is a sticky that is not a direct child of page \"p1\". `before` orders siblings in the same FLOW region: name one of .",
+        "from": 22,
+        "to": 24,
+        "code": "before-reference",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-resolve-before-sibling-region": {
+    "errors": [
+      {
+        "message": "sticky \"a\": before \"x\" is a sticky that is not a direct child of page \"p1\". `before` orders siblings in the same FLOW region: name one of \"s\".",
+        "from": 79,
+        "to": 81,
+        "code": "before-reference",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-resolve-connector-to-connector": {
+    "errors": [
+      {
+        "message": "connector \"d\": from \"c\" is a connector. A connector joins stickies, shapes and textboxes: name a mark inside it instead.",
+        "from": 113,
+        "to": 115,
+        "code": "endpoint",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-resolve-connector-to-group": {
+    "errors": [
+      {
+        "message": "connector \"c\": from \"g\" is a group. A connector joins stickies, shapes and textboxes: name a mark inside it instead.",
+        "from": 97,
+        "to": 99,
+        "code": "endpoint",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-resolve-connector-to-page": {
+    "errors": [
+      {
+        "message": "connector \"c\": from \"p1\" is a page. A connector joins stickies, shapes and textboxes: name a mark inside it instead.",
+        "from": 51,
+        "to": 53,
+        "code": "endpoint",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-resolve-cycle-later-child": {
+    "errors": [
+      {
+        "message": "The `before` orders in page \"p1\" form a cycle: b -> c -> b. Strict order cannot loop. Remove `before` from one of \"b\", \"c\"; a connector can still show the return path, e.g. connector id \"c-b\" from \"c\" to \"b\" {}.",
+        "from": 48,
+        "to": 50,
+        "code": "strict-cycle",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-resolve-duplicate-from-set-var": {
+    "errors": [
+      {
+        "message": "id \"a\" is used by a sticky on page \"p1\" and again by a sticky on page \"p1\". Ids are unique across the whole board: rename one, e.g. id \"a-2\".",
+        "from": 15,
+        "to": 17,
+        "code": "duplicate-id",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-resolve-explicit-navigation-off": {
+    "errors": [
+      {
+        "message": "A board with more than one page cannot hide both its page tabs and its page menu: drop `show-page-tabs false` or write `show-page-menu true`.",
+        "from": -1,
+        "to": -1,
+        "code": "page-navigation",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-resolve-id-across-pages": {
+    "errors": [
+      {
+        "message": "id \"a\" is used by a sticky on page \"p1\" and again by a sticky on page \"p2\". Ids are unique across the whole board: rename one, e.g. id \"a-2\".",
+        "from": 77,
+        "to": 79,
+        "code": "duplicate-id",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-resolve-id-from-concat": {
+    "errors": [
+      {
+        "message": "id \"ab\" is used by a sticky on page \"p1\" and again by a sticky on page \"p1\". Ids are unique across the whole board: rename one, e.g. id \"ab-2\".",
+        "from": 59,
+        "to": 61,
+        "code": "duplicate-id",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-resolve-page-id-reused-by-mark": {
+    "errors": [
+      {
+        "message": "id \"p1\" is used by a page on page \"p1\" and again by a sticky on page \"p2\". Ids are unique across the whole board: rename one, e.g. id \"p1-2\".",
+        "from": 77,
+        "to": 79,
+        "code": "duplicate-id",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-resolve-section-through-two-groups": {
+    "errors": [
+      {
+        "message": "section \"inner\" is inside section \"outer\" (through a group). A section cannot hold another section, at any depth: make the inner one a group, or move it out beside \"outer\".",
+        "from": 79,
+        "to": 81,
+        "code": "section-in-section",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-resolve-several-errors": {
+    "errors": [
+      {
+        "message": "id \"a\" is used by a sticky on page \"p1\" and again by a sticky on page \"p1\". Ids are unique across the whole board: rename one, e.g. id \"a-2\".",
+        "from": 61,
+        "to": 63,
+        "code": "duplicate-id",
+        "category": "source"
+      },
+      {
+        "message": "connector \"c\": to \"zz\" names nothing on the board. A connector joins two marks by their ids: give the mark `id \"zz\"`, or use the id it has.",
+        "from": 90,
+        "to": 92,
+        "code": "endpoint",
+        "category": "source"
+      },
+      {
+        "message": "sticky \"a\": `before` is legal only on a direct child of a `layout FLOW` region, and page \"p1\" is AUTO (the default): write `layout FLOW` on it to order its children by `before`, or use ROW, COLUMN or GRID, which keep the written order.",
+        "from": 22,
+        "to": 24,
+        "code": "before-placement",
+        "category": "source"
+      }
+    ]
+  },
+  "invalid-resolve-two-cycles": {
+    "errors": [
+      {
+        "message": "The `before` orders in page \"p1\" form a cycle: a -> b -> a. Strict order cannot loop. Remove `before` from one of \"a\", \"b\"; a connector can still show the return path, e.g. connector id \"b-a\" from \"b\" to \"a\" {}.",
+        "from": 22,
+        "to": 24,
+        "code": "strict-cycle",
+        "category": "source"
+      }
+    ]
+  },
   "invalid-rtl-text": {
     "errors": [
       {
@@ -28743,6 +28955,570 @@
         "repair": {
           "rounds": 3,
           "evaluations": 49
+        }
+      }
+    }
+  },
+  "resolve-defaults-in-groups": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V1",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V1"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 608,
+          "height": 368,
+          "nodes": [
+            {
+              "type": "shape",
+              "id": "a",
+              "x": 0,
+              "y": 73,
+              "width": 176,
+              "height": 176,
+              "shapeType": "SQUARE",
+              "strokeWidth": 4,
+              "opacity": 100,
+              "text": "A",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "A",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 18.039999999999992,
+                "y": 16,
+                "w": 139.92000000000002,
+                "h": 144
+              }
+            },
+            {
+              "type": "section",
+              "id": "s",
+              "name": "S",
+              "opacity": 100,
+              "x": 320,
+              "y": 34,
+              "width": 288,
+              "height": 288,
+              "titleFrame": {
+                "x": 320,
+                "y": 0,
+                "w": 26,
+                "h": 28
+              },
+              "nodes": [
+                {
+                  "type": "sticky",
+                  "id": "b",
+                  "x": 344,
+                  "y": 58,
+                  "width": 240,
+                  "height": 240,
+                  "wide": false,
+                  "opacity": 100,
+                  "text": "B",
+                  "fontSize": 24,
+                  "lineHeight": 1.5,
+                  "lines": [
+                    {
+                      "text": "B",
+                      "break": {
+                        "kind": "end",
+                        "text": ""
+                      }
+                    }
+                  ],
+                  "content": {
+                    "x": 17,
+                    "y": 24,
+                    "w": 206,
+                    "h": 192
+                  }
+                }
+              ]
+            },
+            {
+              "type": "connector",
+              "id": "c",
+              "from": "a",
+              "to": "b",
+              "lineType": "straight",
+              "fromSide": "BOTTOM",
+              "toSide": "BOTTOM",
+              "waypoints": [
+                {
+                  "x": 88,
+                  "y": 346
+                },
+                {
+                  "x": 464,
+                  "y": 346
+                }
+              ],
+              "fromCap": "NONE",
+              "toCap": "ARROW_LINES",
+              "strokeWidth": 4,
+              "opacity": 100,
+              "fontSize": 16,
+              "route": [
+                {
+                  "x": 88,
+                  "y": 249
+                },
+                {
+                  "x": 88,
+                  "y": 346
+                },
+                {
+                  "x": 464,
+                  "y": 346
+                },
+                {
+                  "x": 464,
+                  "y": 298
+                }
+              ],
+              "labelLeg": 1,
+              "routeKind": "arc"
+            }
+          ],
+          "groups": [
+            {
+              "id": "g",
+              "frame": {
+                "x": 0,
+                "y": 0,
+                "w": 608,
+                "h": 322
+              },
+              "members": [
+                "a",
+                "s",
+                "b"
+              ]
+            }
+          ]
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 2,
+          "route_length": 521
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 7
+        }
+      }
+    }
+  },
+  "resolve-empty-label": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V1",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V1"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 576,
+          "height": 240,
+          "nodes": [
+            {
+              "type": "sticky",
+              "id": "a",
+              "x": 0,
+              "y": 0,
+              "width": 240,
+              "height": 240,
+              "wide": false,
+              "opacity": 100,
+              "text": "A",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "A",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 206,
+                "h": 192
+              }
+            },
+            {
+              "type": "sticky",
+              "id": "b",
+              "x": 336,
+              "y": 0,
+              "width": 240,
+              "height": 240,
+              "wide": false,
+              "opacity": 100,
+              "text": "B",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "B",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 206,
+                "h": 192
+              }
+            },
+            {
+              "type": "connector",
+              "id": "c",
+              "from": "a",
+              "to": "b",
+              "lineType": "straight",
+              "fromSide": "RIGHT",
+              "toSide": "LEFT",
+              "waypoints": [],
+              "fromCap": "NONE",
+              "toCap": "ARROW_LINES",
+              "strokeWidth": 4,
+              "opacity": 100,
+              "fontSize": 16,
+              "route": [
+                {
+                  "x": 240,
+                  "y": 120
+                },
+                {
+                  "x": 336,
+                  "y": 120
+                }
+              ],
+              "labelLeg": 0,
+              "routeKind": "straight"
+            }
+          ],
+          "groups": []
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 0,
+          "route_length": 96
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 1
+        }
+      }
+    }
+  },
+  "resolve-hex-case": {
+    "data": {
+      "type": "board",
+      "positioned": 1,
+      "profile": "FIGJAM_V1",
+      "revision": {
+        "compiler": "0.1.0",
+        "font": "Inter-Medium 3.19 sha256:99dab2bdcb613c4c8264000a94351d1227f74dc95a86d1249493aeee0c0179c4",
+        "layout": "FIGJAM_V1"
+      },
+      "showPageTabs": false,
+      "showPageMenu": false,
+      "pages": [
+        {
+          "id": "p1",
+          "name": "P",
+          "width": 240,
+          "height": 240,
+          "nodes": [
+            {
+              "type": "sticky",
+              "id": "a",
+              "x": 0,
+              "y": 0,
+              "width": 240,
+              "height": 240,
+              "wide": false,
+              "fill": "#FFcc00",
+              "opacity": 100,
+              "text": "A",
+              "fontSize": 24,
+              "lineHeight": 1.5,
+              "lines": [
+                {
+                  "text": "A",
+                  "break": {
+                    "kind": "end",
+                    "text": ""
+                  }
+                }
+              ],
+              "content": {
+                "x": 17,
+                "y": 24,
+                "w": 206,
+                "h": 192
+              }
+            }
+          ],
+          "groups": []
+        }
+      ],
+      "report": {
+        "accepted": true,
+        "checks": [
+          {
+            "name": "preservation",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "geometry",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "text-fit",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "peer-clearance",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "containment",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "order",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "routes",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "labels",
+            "scope": "modeled",
+            "required": true,
+            "status": "pass"
+          },
+          {
+            "name": "native-text-fit",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam lays out the text in shapes itself; the model's text areas are calibrated bounds, not observations"
+            ]
+          },
+          {
+            "name": "native-labels",
+            "scope": "native-unverified",
+            "required": false,
+            "status": "unverified",
+            "failures": [
+              "FigJam places a connector's label on its leg itself; the plugin's rule is modeled, not observed"
+            ]
+          }
+        ],
+        "quality": {
+          "crossings": 0,
+          "section_conflicts": 0,
+          "bends": 0,
+          "route_length": 0
+        },
+        "repair": {
+          "rounds": 0,
+          "evaluations": 0
         }
       }
     }

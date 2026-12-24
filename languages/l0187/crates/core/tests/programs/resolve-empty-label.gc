@@ -1,0 +1,1 @@
+board [ page [ sticky id "a" text "A" {} sticky id "b" text "B" {} connector id "c" from "a" to "b" label "" {} ] id "p1" name "P" {} ] {}..
