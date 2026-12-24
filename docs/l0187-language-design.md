@@ -490,6 +490,100 @@ proportions, and limited movement after edits. These are quality objectives.
 They do not justify changing content, breaking order, or reporting failed hard
 checks as a low quality score. A failed heuristic is not proof of infeasibility.
 
+### Validator obligations
+
+The validator judges a candidate (the positioned board, without its report)
+against the semantic board alone. Obligations come from the semantic board,
+geometry only from the candidate; nothing is taken from layout or routing. Each
+check below is required, and a board is accepted only when all pass. Constants
+are the profile's (`profile.json` names in backticks) unless a value is given.
+Frames are compared with a tolerance of 1e-6 px; "overlap" means sharing
+interior. A child's **extent** in its region is a mark's box, a section's box
+grown upwards by `section.titleBand` + `section.titleGap` (its title band
+included), or a group's frame.
+
+Some obligations are marked *(follow-up)*: the Rust validator does not check
+them yet, and a follow-up adds them.
+
+- **preservation.** Pages are the program's, in order, with their ids and
+  names. Every section, mark and connector appears exactly once, and nothing
+  else does. A mark keeps its type, text, font size (the preset's pixels),
+  opacity, fill and colour; a shape also keeps its kind and its stroke colour.
+  A section keeps its name, and each mark stays in its section (through
+  groups). A connector keeps its endpoints, label, caps and whether it is
+  dashed. Each group lists exactly its descendants (marks, sections and nested
+  groups, depth first), and each lies inside the group's frame. The board's
+  title and its page-navigation settings are kept *(follow-up)*. Other
+  presentation fields (a shape's stroke width, a section's fill and opacity, a
+  page's background, a connector's stroke, stroke width, opacity and font size)
+  and the board's `profile` and `fileKey` are not checked.
+- **geometry.** The box of every mark and section is finite, positive and on
+  whole pixels (route points and label boxes need not be). Every page's width
+  and height hold its marks, sections, title bands, route points and label
+  boxes, measured from the page's origin *(follow-up)*.
+- **text-fit.** Each mark's lines re-join to its text exactly. Every line's
+  re-measured advance fits the content box, and the lines fit its height at the
+  profile's line height for the mark: `lineHeight.note` for stickies and shapes,
+  `textLine[size]` for a textbox. The `lineHeight` the candidate states equals
+  that ratio *(follow-up)*. The content box is the one the kind and size give: a
+  sticky's padding (`sticky.padX`, `sticky.padY`), a shape's calibrated text
+  area, a textbox's whole box. A sticky is `sticky.size` or `sticky.wide` wide
+  and exactly as tall as FigJam grows it for its lines. A connector label's
+  lines re-join to its label *(follow-up)*. A section's title band is at least
+  its title's advance at `section.titleSize` plus `section.titlePad` wide
+  *(follow-up)*; layout makes a section at least that wide, so this and
+  containment's limit can both hold.
+- **peer-clearance.** In every region, the extents of every two children are at
+  least `spacing.gutter` apart on at least one axis.
+- **containment.** A section's children's extents lie inside its box inset by
+  `section.padding`; a group's children's extents lie inside its frame. A
+  section's title band lies entirely above its top edge and within its left and
+  right edges; its exact gap and height are not checked.
+- **order.** ROW and COLUMN children's extents follow one another along their
+  axis in written order, with no clearance required here (peer-clearance gives
+  the gutter). GRID children keep row-major order: in a row each follows the one
+  before it, and each row lies below the one before (a grid header is a row of
+  its own). Each `before` puts the named sibling's extent at least
+  `spacing.gutter` further along the FLOW's direction.
+- **routes.** Each connector's route starts and ends at the side magnets its
+  `fromSide` and `toSide` name (the midpoints of those sides), and its waypoints
+  are the route's interior points. A leg's band is the leg widened by half the
+  stroke plus a clearance of 8 px. A connector's first leg may meet its start
+  mark and its last leg its end mark, but neither passes through that mark's
+  interior; every other band overlaps no mark, the connector's own ends
+  included. Each capped end has a cap box: from the route's end point back along
+  its leg `L = max(16, 5 × stroke)`, and `L / 2` to either side across the leg's
+  dominant axis (the bounding box, for a leg that is not exactly axis-aligned),
+  grown by the 8 px clearance. It overlaps no mark other than the one that end attaches to. No
+  band overlaps a section's title band. Two connectors never use one magnet (a
+  mark and side) where one arrives and the other leaves. No two connectors'
+  axis-aligned legs lie on one line sharing more than a pixel of it, except the
+  first legs of two connectors leaving the same magnet, or the last legs of two
+  entering one.
+- **labels.** A labelled connector's label sits on leg `floor((legs − 1) / 2)`
+  (`labelLeg`), its box centred on that leg's midpoint as the plugin draws it.
+  An end leg starts or ends 8 px along it from the route's end point (FigJam's
+  endpoint gap), and at a waypoint the plugin rounds the turn by
+  `r = min(16, runIn / 4, runOut / 4)`, measured to the neighbouring waypoint,
+  or to the end mark's centre for an end leg; there is no rounding where
+  `r < 1` or where the legs run straight on. The box is `w + label.padXEms × size
+  + stroke` wide, where `w` is the widest line's advance rounded up, and
+  `h + label.padY + stroke` tall, where `h` is the lines' height at
+  `label.lineHeight`, rounded up. The box grown by the 8 px clearance overlaps
+  no mark, no section title band, no other connector's band (itself already
+  grown, so the two clearances add) and no other label. A label's own connector's legs are not
+  checked against it.
+- **native-text-fit, native-labels.** FigJam's own text layout in shapes and its
+  label placement cannot be observed by the compiler; these are always reported
+  `unverified`, never passed, and do not block acceptance.
+
+Not obligations, and never blocking: crossings between connectors, routes that
+break the section rule, bends and route length (all quality); the end stub at a
+capped end and the gutter next to a region (routing and layout policy); shape
+sizes on the shape grid, the empty section's size, a sticky's `wide` flag and
+text coverage (sizing, checked when the board is sized); and the direction an
+end leg leaves its side.
+
 ## 9. Profiles, determinism, and cache identity
 
 `layout-profile FIGJAM_V1` selects an immutable bundle covering measurement and
