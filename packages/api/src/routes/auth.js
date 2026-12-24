@@ -20,7 +20,9 @@ export default ({ validateToken }) => buildHttpHandler(async (req, res, next) =>
 
   // A render grant (render-grant.js) is a render context, not a user: the
   // request is anonymous here, and only /form and /data read the grant.
-  if (req.renderGrant) {
+  // A preview grant (preview-grant.js) likewise: the routes it reaches read
+  // it, never req.auth.
+  if (req.renderGrant || req.previewGrant) {
     req.auth.token = null;
     req.auth.context = null;
     return next();

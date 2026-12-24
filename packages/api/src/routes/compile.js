@@ -17,6 +17,7 @@ import { scopesEnabled } from "../commands/bridge.js";
 import { InvalidArgumentError } from "../errors/http.js";
 import { countSigningStages, isSigningLang } from "../signing-limit.js";
 import { checkGeneration, getActiveGeneration, parseEvidenceParam, parseGenerationParam } from "../generation.js";
+import { previewGrantAuth, requirePreviewableChain } from "../preview-grant.js";
 
 function getItemsFromRequest(req) {
   const { body } = req;
@@ -46,7 +47,46 @@ const buildPostCompileHandler = ({ taskStorer, compileStorer, dataApi, signingLi
   const getData = buildGetData({ taskStorer, compileStorer, dataApi });
   const postTasks = buildPostTasks({ taskStorer });
   const withData = buildChainWithData({ postTasks });
+  // Under a preview grant (preview-grant.js, which admitted exactly
+  // { id: <its chain>, data?, generation? }). Everything that can refuse runs
+  // before anything is written: the grant's chain is read under its subject's
+  // ACLs (not found, nothing is written), checked previewable, its generation
+  // checked and its signing charged. Only then does the form's data become a
+  // data task written as the subject's (private, as the user's own
+  // recompile's is), joined to exactly that chain as any recompile's is. The
+  // new chain is compiled with no user context or token (no connection, no
+  // command, no idempotency key), and nothing the compile makes is kept.
+  const previewCompile = async (req, res) => {
+    const auth = previewGrantAuth(req.previewGrant);
+    const { id: chain, data, generation: requested } = req.body;
+    const generation = parseGenerationParam(requested);
+    const original = await taskStorer.get({ id: chain, auth });
+    requirePreviewableChain(original);
+    if (generation !== undefined) checkGeneration({ generation, active: getActiveGeneration(), tasks: original });
+    // The data task is L0000's, which never signs: the chain's stages are all.
+    if (signingLimiter) await signingLimiter.charge(req, countSigningStages(original));
+    const chained = await withData({ auth, id: chain, data, req });
+    const id = chained.id;
+    const tasks = await taskStorer.get({ id, auth });
+    const answer = await getData({
+      auth: null,
+      authToken: null,
+      ids: [id],
+      generation,
+      generationDataTask: chained.appended && generation !== undefined,
+      preloadedTasks: [tasks],
+      client: req.get("User-Agent")?.slice(0, 120) ?? null,
+      persist: false,
+    });
+    setNoStoreCacheHeaders(res);
+    if (answer?.status === "error") {
+      res.status(402).json(createErrorResponse(createError(402, answer.errors?.[0]?.message || "Compilation failed")));
+      return;
+    }
+    res.status(200).json(createCompileSuccessResponse({ id, data: answer }));
+  };
   return buildHttpHandler(async (req, res) => {
+    if (req.previewGrant) return previewCompile(req, res);
     const auth = req.auth.context;
     const authToken = parseAuthTokenFromRequest(req);
     const items = getItemsFromRequest(req);

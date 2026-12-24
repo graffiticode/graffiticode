@@ -47,6 +47,8 @@ const RETURNED = {
 // Strings the forms also match that aren't refusals: audit annotations of an
 // allowed or recorded outcome.
 const NOT_REFUSALS = new Set(["canary-during-maintenance", "system-preview", "publication", "outcome-not-recorded", "unclassified-reason", "new", "reused",
+  // A preview grant's issue audit (policy.ts issuePreviewGrant), an allowed outcome.
+  "issued",
   // Reconciliation's findings, on allowed outcomes (WRITE-02, W5).
   "applied", "unresolved", "no-evidence", "evidence-format-unknown", "read-failed", "resolution-conflict",
   // C5d: a staging refusal's receipt, final and never read (decision 5).

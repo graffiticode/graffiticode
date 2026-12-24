@@ -67,6 +67,9 @@
 //   POST /v1/preview-contexts gateway  { lang }  the attested installation (X-Graffiticode-
 //                                 Installation) for a system preview of lang, signed, 60 s
 //                                                                 -> { previewContext }
+//   POST /v1/preview-grants gateway + user  { taskId, lang }  a preview grant for the user's
+//                                 view of one task chain (tokens.ts `preview`), 5 min
+//                                                                 -> { previewGrant, expiresAt }
 //   POST /v1/mint      compiler   { sessionToken, fn, op, occurrenceId, argsDigest }
 //                                                                 -> { executionToken, operationId }
 //                                 (429 `rate-limited` with Retry-After when this instance's
@@ -115,6 +118,7 @@ const ROUTE_ROLES = Object.freeze({
   snapshot: ["compiler"],
   "preview-session": ["compiler"],
   "preview-contexts": ["gateway"],
+  "preview-grants": ["gateway"],
   mint: ["compiler"],
   "authorize-execution": ["broker"],
   connections: ["console"],
@@ -596,6 +600,19 @@ export const createPolicyApp = ({ policy, manager, identifyCaller, verifyUser, p
     await decide(res, async () => {
       const { installation } = await gatewayInstallation(req, caller, "preview-context");
       return policy.issuePreviewContext({ caller, lang, installation });
+    });
+  }));
+  // The gateway, for the user whose own token it forwards: Policy verifies
+  // that token itself (auth), so the grant's subject is never the gateway's
+  // word. A credential: never cacheable.
+  router.post("/preview-grants", buildHttpHandler(async (req, res) => {
+    const caller = await authorize("preview-grants")(req);
+    res.set("Cache-Control", "no-store");
+    const { uid } = await user(req);
+    const { taskId, lang } = req.body ?? {};
+    await decide(res, async () => {
+      const { installation } = await gatewayInstallation(req, caller, "preview-grant");
+      return policy.issuePreviewGrant({ caller, uid, taskId, lang, installation });
     });
   }));
   // Broker only. A decision is for one step, now: never cacheable.

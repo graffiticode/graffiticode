@@ -207,6 +207,20 @@ describe("data", () => {
       expect(compile).toHaveBeenCalledTimes(1);
     });
 
+    // A preview grant's compile keeps nothing (`persist: false`): it never runs
+    // as a command, which Policy would record, and compiles as today instead.
+    it("never asks the bridge when nothing may be kept", async () => {
+      const id = await taskStorer.create({ task: L0013 });
+      const commandBridge = /** @type {any} */ (jest.fn()).mockResolvedValue({ data: { url: "https://example.test/recorded.png" }, errors: [] });
+      mockCompileData(DATA1);
+      const api = /** @type {any} */ (buildDataApi(/** @type {any} */ ({ compile, commandBridge })));
+      await withEnv(C5, async () => {
+        await expect(api.get({ taskStorer, compileStorer, id, persist: false })).resolves.toStrictEqual(DATA1);
+      });
+      expect(commandBridge).not.toHaveBeenCalled();
+      expect(compile).toHaveBeenCalledTimes(1);
+    });
+
     // ?evidence=generations: a bridged answer is a command record (or its
     // refusal), not this snapshot's compile, so it never carries generations.
     it("labels a recorded command result as a command, never as compile evidence", async () => {

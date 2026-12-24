@@ -124,10 +124,15 @@ export const buildInstallationIdentity = ({ registry, env = process.env, verifyI
     return context.run(found, next);
   };
   // After the user token is verified (routes/auth.js): its act-as claim must
-  // be this request's installation's.
+  // be this request's installation's. A preview grant's installation
+  // (preview-grant.js; a grant's request has no user token) likewise.
   const actCheck = async (req, _res, next) => {
     const act = req.auth?.context?.act;
     const own = req.installation?.installation ?? GRAFFITICODE;
+    if (req.previewGrant && req.previewGrant.installation !== own) {
+      log(JSON.stringify({ event: "installation-identity", outcome: "refused", why: "preview-grant-installation-mismatch" }));
+      throw new UnauthenticatedError("the preview grant was issued for another installation");
+    }
     if (act !== undefined && act !== null && actInstallation(act) !== own) {
       log(JSON.stringify({ event: "installation-identity", outcome: "refused", why: "act-installation-mismatch" }));
       throw new UnauthenticatedError("the token was issued for another installation");

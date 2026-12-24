@@ -14,6 +14,7 @@ import {
   setNoStoreCacheHeaders
 } from "./utils.js";
 import { renderReadAuth, requireReadOnlyChain } from "../render-grant.js";
+import { previewGrantAuth, requirePreviewableChain } from "../preview-grant.js";
 
 export const buildGetData = ({ taskStorer, compileStorer, dataApi }) => {
   // `action` is an out-param the caller can supply to learn about the compile
@@ -26,7 +27,9 @@ export const buildGetData = ({ taskStorer, compileStorer, dataApi }) => {
     // Each id's tasks, already loaded by the route (or undefined).
     preloadedTasks = /** @type {any[] | undefined} */ (undefined),
     // ?evidence=generations: one object per id, filled with that id's evidence.
-    evidence = /** @type {any[] | null} */ (null)
+    evidence = /** @type {any[] | null} */ (null),
+    // False under a preview grant: nothing the compile makes is kept (data.js).
+    persist = true
   }) => {
     if (ids.length < 1) {
       throw new InvalidArgumentError("must provide at least one id");
@@ -49,6 +52,7 @@ export const buildGetData = ({ taskStorer, compileStorer, dataApi }) => {
       generation,
       namedGenerations,
       generationDataTask,
+      persist,
       ...(evidence ? { evidence: evidence[i] } : {}),
       ...(preloadedTasks ? { preloadedTasks: preloadedTasks[i] } : {})
     })));
@@ -69,7 +73,7 @@ const carriesErrors = data => (Array.isArray(data) ? data.some(carriesErrors) : 
 const buildGetDataHandler = ({ taskStorer, compileStorer, dataApi, signingLimiter = null }) => {
   const getData = buildGetData({ taskStorer, compileStorer, dataApi });
   return buildHttpHandler(async (req, res) => {
-    if (req.renderGrant) return renderData(req, res);
+    if (req.renderGrant || req.previewGrant) return grantData(req, res);
     const auth = req.auth.context;
     const authToken = parseAuthTokenFromRequest(req);
     const ids = parseIdsFromRequest(req);
@@ -155,21 +159,27 @@ const buildGetDataHandler = ({ taskStorer, compileStorer, dataApi, signingLimite
     res.status(200).json(body);
   });
 
-  // Under a render grant (render-grant.js): the pinned chain only, its tasks
-  // read under the grant's subject's ACLs, compiled with no user context or
-  // token, never refreshed, through no connection or publication, and never
-  // stored anywhere.
-  async function renderData(req, res) {
+  // Under a render grant (render-grant.js) or a preview grant
+  // (preview-grant.js): the grant's chain only, its tasks read under the
+  // grant's subject's ACLs, compiled with no user context or token, never
+  // refreshed, through no connection or publication, and answered no-store.
+  // A preview grant's compile keeps nothing either (`persist`); a render
+  // grant's still uses the compile caches, as it always has.
+  async function grantData(req, res) {
     const ids = parseIdsFromRequest(req);
-    const readAuth = renderReadAuth(req.renderGrant);
+    const readAuth = req.renderGrant ? renderReadAuth(req.renderGrant) : previewGrantAuth(req.previewGrant);
     const preloadedTasks = await Promise.all(ids.map(id => taskStorer.get({ id, auth: readAuth })));
     // Read-only: no stage that could act outside Policy is ever dispatched.
-    requireReadOnlyChain(preloadedTasks);
+    if (req.renderGrant) requireReadOnlyChain(preloadedTasks);
+    else requirePreviewableChain(preloadedTasks);
     if (signingLimiter) await signingLimiter.charge(req, preloadedTasks.reduce((n, tasks) => n + countSigningStages(tasks), 0));
     const generation = parseGenerationParam(req.query.generation);
     const namedGenerations = parseGenerationsParam(req.query.generations);
     const action = {};
-    const data = await getData({ auth: null, authToken: null, ids, action, read: true, generation, namedGenerations, preloadedTasks });
+    // A preview grant keeps nothing (data.js `persist`); a render grant's read
+    // is as before.
+    const persist = !req.previewGrant;
+    const data = await getData({ auth: null, authToken: null, ids, action, read: true, generation, namedGenerations, preloadedTasks, persist });
     const body = action.expiresAt !== undefined
       ? { ...createSuccessResponse({ data }), refreshAt: new Date(action.expiresAt).toISOString() }
       : createSuccessResponse({ data });

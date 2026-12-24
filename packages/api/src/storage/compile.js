@@ -73,9 +73,17 @@ const buildCompileGet = ({ db }) => async ({ id, auth }) => {
   return decodeCompileData({ ...currentData, ...updateData });
 };
 
+// The stored result, read only: no count or lastCompile moves. For a compile
+// that keeps nothing (a preview grant's, data.js `persist`).
+const buildCompilePeek = ({ db }) => async ({ id }) => {
+  const compileDoc = await db.doc(`compiles/${id}`).get();
+  return compileDoc.exists ? decodeCompileData(compileDoc.data()) : undefined;
+};
+
 export const buildCompileStorer = () => {
   const db = admin.firestore();
   const create = buildCompileCreate({ db });
   const get = buildCompileGet({ db });
-  return { create, get };
+  const peek = buildCompilePeek({ db });
+  return { create, get, peek };
 };

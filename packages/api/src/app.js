@@ -1,4 +1,5 @@
 import { buildPolicyJwks, buildRenderGrantVerifier, loggableHeaders, renderGrantMiddleware } from "./render-grant.js";
+import { buildPreviewGrantIssuer, buildPreviewGrantVerifier, previewGrantMiddleware } from "./preview-grant.js";
 import EventEmitter from "events";
 import errorHandler from "errorhandler";
 import express from "express";
@@ -60,7 +61,7 @@ const env = process.env.NODE_ENV || "development";
 // Tests may supply `validateToken`, `callerIdToken` (the api's ID-token
 // minter for compiles, caller-identity.js), `policyIdToken` (its ID-token
 // minter for Policy, with POLICY_URL), `audit` and `signingLimiter`.
-export const createApp = ({ authUrl, validateToken: givenValidateToken, callerIdToken, policyIdToken, audit: givenAudit, signingLimiter: givenLimiter, renderGrantVerifier: givenRenderGrantVerifier, installationRegistry, verifyIdToken: givenVerifyIdToken, identityTelemetry } = {}) => {
+export const createApp = ({ authUrl, validateToken: givenValidateToken, callerIdToken, policyIdToken, audit: givenAudit, signingLimiter: givenLimiter, renderGrantVerifier: givenRenderGrantVerifier, previewGrantVerifier: givenPreviewGrantVerifier, previewGrantIssuer: givenPreviewGrantIssuer, installationRegistry, verifyIdToken: givenVerifyIdToken, identityTelemetry } = {}) => {
   // I3: the registry and the inbound service-identity verifier, first: an
   // invalid registry, or leniency beside a second installation, refuses to
   // start (installation.js).
@@ -191,9 +192,18 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
   app.use(methodOverride());
   // C5 render grants (render-grant.js): before every route and before user
   // authentication, so a grant reaches only GET /form and GET /data.
+  // One key set for both kinds of grant: Policy signs both.
+  const policyJwks = policyUrl && idToken ? buildPolicyJwks({ policyUrl, idToken }) : null;
   app.use(renderGrantMiddleware({
-    verify: givenRenderGrantVerifier ?? buildRenderGrantVerifier({ jwks: policyUrl && idToken ? buildPolicyJwks({ policyUrl, idToken }) : null }),
+    verify: givenRenderGrantVerifier ?? buildRenderGrantVerifier({ jwks: policyJwks }),
   }));
+  // Preview grants (preview-grant.js): after the render grant's, and before
+  // user authentication, so a grant reaches only GET /data, POST /compile
+  // and POST /preview/sign.
+  app.use(previewGrantMiddleware({
+    verify: givenPreviewGrantVerifier ?? buildPreviewGrantVerifier({ jwks: policyJwks }),
+  }));
+  const issuePreviewGrant = givenPreviewGrantIssuer ?? buildPreviewGrantIssuer({ policyUrl, idToken });
 
   // The command worker (B5): its Policy client, its run, and this instance's
   // name in leases. Only with Policy.
@@ -307,7 +317,7 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
   app.use("/lang", langRouter);
   app.use("/L*", langRouter);
   // Browsers go to a language's public URL (its domain); the api's own calls use its base URL.
-  app.use("/form", routes.buildFormRouter({ pingLang, getBaseUrlForLanguage: getPublicBaseUrlForLanguage })({ taskStorer }));
+  app.use("/form", routes.buildFormRouter({ pingLang, getBaseUrlForLanguage: getPublicBaseUrlForLanguage, issuePreviewGrant })({ taskStorer }));
   app.use("/task", routes.tasks({ taskStorer }));
   app.use("/tasks", routes.tasks({ taskStorer }));
   app.use("/publications", routes.publications({ taskStorer, artifactStorer, publications, allocateInvocation }));
