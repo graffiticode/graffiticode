@@ -5,13 +5,16 @@ import { describe, test, expect, vi, afterEach } from "vitest";
 import {
   createParentGrant,
   exactOrigin,
-  withParentGrant,
+  fetchWithParentGrant,
+  grantHost,
   PREVIEW_GRANT_HEADER,
+  PREVIEW_GRANT_HOSTS,
   PreviewGrantUnavailable,
   RENEW_BEFORE_MS,
 } from "./parent-grant";
 
-const HOST = "https://console.example.test";
+const HOST = "https://console.graffiticode.org";
+const API = "https://api.graffiticode.org";
 const G1 = "aaa.bbb.ccc";
 const G2 = "ddd.eee.fff";
 
@@ -29,7 +32,15 @@ function frame({
   const deliver = (data: unknown, { source = parent as unknown, origin = HOST } = {}) => {
     for (const fn of [...listeners]) fn({ data, source, origin } as unknown as MessageEvent);
   };
-  const grants = createParentGrant({ targetOrigin: HOST, parent, self, now, timeoutMs });
+  const grants = createParentGrant({
+    targetOrigin: HOST,
+    parent,
+    self,
+    now,
+    timeoutMs,
+    pageHostname: "l0000.graffiticode.org",
+    apiOrigin: API,
+  });
   return { parent, deliver, grants, listeners };
 }
 const answer = (grant: string | null, expiresAt?: string) => ({
@@ -54,22 +65,63 @@ describe("exactOrigin", () => {
       "null",
       `${HOST}/`,
       `${HOST}/path`,
-      "http://console.example.test",
+      "http://console.graffiticode.org",
       "javascript:alert(1)",
       "console.example.test",
     ]) {
       expect(exactOrigin(bad as any), String(bad)).toBeUndefined();
     }
   });
+});
+
+describe("grantHost: ?origin= selects a configured host, never adds one", () => {
+  const onPage = { pageHostname: "l0000.graffiticode.org" };
+  test("the console and the app, exactly", () => {
+    expect(PREVIEW_GRANT_HOSTS).toEqual([
+      "https://console.graffiticode.org",
+      "https://app.graffiticode.org",
+    ]);
+    for (const host of PREVIEW_GRANT_HOSTS) expect(grantHost(host, onPage)).toBe(host);
+  });
+
+  test("any other origin, however exact, is none", () => {
+    for (const other of [
+      "https://evil.example.test",
+      "https://console.graffiticode.org.evil.test",
+      "https://sub.console.graffiticode.org",
+      "https://graffiticode.org",
+      "https://api.graffiticode.org",
+      "https://l0000.graffiticode.org",
+      "https://console.graffiticode.org:8443",
+      "http://console.graffiticode.org",
+      "http://localhost:3000",
+      "*",
+    ]) {
+      expect(grantHost(other, onPage), other).toBeUndefined();
+    }
+  });
+
+  test("a localhost host only when the View itself is on localhost (development)", () => {
+    expect(grantHost("http://localhost:3000", { pageHostname: "localhost" })).toBe(
+      "http://localhost:3000",
+    );
+    expect(grantHost("http://127.0.0.1:3000", { pageHostname: "127.0.0.1" })).toBe(
+      "http://127.0.0.1:3000",
+    );
+    expect(grantHost("https://evil.example.test", { pageHostname: "localhost" })).toBeUndefined();
+  });
 
   test("a parent grant needs one", () => {
-    expect(() =>
-      createParentGrant({
-        targetOrigin: "*",
-        parent: { postMessage: vi.fn() },
-        self: { addEventListener() {}, removeEventListener() {} },
-      }),
-    ).toThrow();
+    for (const targetOrigin of ["*", "https://evil.example.test"]) {
+      expect(() =>
+        createParentGrant({
+          targetOrigin,
+          parent: { postMessage: vi.fn() },
+          self: { addEventListener() {}, removeEventListener() {} },
+          ...onPage,
+        }),
+      ).toThrow();
+    }
   });
 });
 
@@ -90,7 +142,7 @@ describe("the ask", () => {
     got.then(settled, settled);
     deliver(answer("evil.window.grant"), { source: { postMessage() {} } });
     deliver(answer("evil.origin.grant"), { origin: "https://evil.example.test" });
-    deliver(answer("evil.sub.grant"), { origin: "https://sub.console.example.test" });
+    deliver(answer("evil.sub.grant"), { origin: "https://sub.console.graffiticode.org" });
     deliver(answer("evil.null.grant"), { origin: "null" });
     await Promise.resolve();
     expect(settled).not.toHaveBeenCalled();
@@ -211,40 +263,92 @@ describe("renewal after a refusal (401)", () => {
   });
 });
 
-describe("withParentGrant", () => {
-  test("sends the grant in its own header and nothing else", async () => {
+describe("fetchWithParentGrant", () => {
+  const ok = () => new Response("{}", { status: 200 });
+  type Init = RequestInit & { headers: Record<string, string> };
+
+  test("sends the grant in its own header and nothing else credential-bearing, never through a redirect", async () => {
     const { deliver, grants } = frame();
-    const send = vi.fn(
-      async (_headers: Record<string, string>) => new Response("{}", { status: 200 }),
+    const fetchFn = vi.fn(async (_url: string, _init: Init) => ok());
+    const done = fetchWithParentGrant(
+      grants,
+      `${API}/compile`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "x",
+          "graffiticode-preview-grant": "smuggled.grant.value",
+        },
+        body: "{}",
+      },
+      fetchFn as any,
     );
-    const done = withParentGrant(grants, send);
     deliver(answer(G1));
     await done;
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(send.mock.calls[0][0]).toEqual({ [PREVIEW_GRANT_HEADER]: G1 });
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchFn.mock.calls[0];
+    expect(url).toBe(`${API}/compile`);
+    expect(init.headers).toEqual({
+      "Content-Type": "application/json",
+      [PREVIEW_GRANT_HEADER]: G1,
+    });
+    expect(init.redirect).toBe("error");
+    expect(init.method).toBe("POST");
+  });
+
+  test("to the host's own origin (its relays) or the api only: anywhere else is refused before asking", async () => {
+    const { parent, deliver, grants } = frame();
+    const fetchFn = vi.fn(async (_url: string, _init: Init) => ok());
+    for (const url of [`${HOST}/api/view/data?id=t1`, `${API}/data?id=t1`]) {
+      const done = fetchWithParentGrant(grants, url, {}, fetchFn as any);
+      deliver(answer(G1));
+      await done;
+    }
+    expect(fetchFn.mock.calls.map((c) => c[0])).toEqual([
+      `${HOST}/api/view/data?id=t1`,
+      `${API}/data?id=t1`,
+    ]);
+    const asked = parent.postMessage.mock.calls.length;
+    for (const url of [
+      "https://evil.example.test/api/view/data",
+      "https://app.graffiticode.org/api/view/data",
+      "https://l0000.graffiticode.org/data",
+      `http://api.graffiticode.org/data`,
+      "/api/view/data",
+      "not a url",
+    ]) {
+      await expect(fetchWithParentGrant(grants, url, {}, fetchFn as any), url).rejects.toEqual(
+        new PreviewGrantUnavailable("destination"),
+      );
+    }
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    expect(parent.postMessage).toHaveBeenCalledTimes(asked);
   });
 
   test("a 401 is retried once with a renewed grant; a second 401 is the answer", async () => {
     const { deliver, grants } = frame();
     const statuses = [401, 401, 200];
-    const send = vi.fn(
-      async (_headers: Record<string, string>) => new Response("{}", { status: statuses.shift() }),
+    const fetchFn = vi.fn(
+      async (_url: string, _init: Init) => new Response("{}", { status: statuses.shift() }),
     );
-    const done = withParentGrant(grants, send);
+    const done = fetchWithParentGrant(grants, `${API}/data?id=t1`, {}, fetchFn as any);
     deliver(answer(G1));
-    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(fetchFn).toHaveBeenCalledTimes(1));
     deliver(answer(G2));
     const res = await done;
     expect(res.status).toBe(401);
-    expect(send.mock.calls.map((c) => c[0][PREVIEW_GRANT_HEADER])).toEqual([G1, G2]);
+    expect(fetchFn.mock.calls.map((c) => c[1].headers[PREVIEW_GRANT_HEADER])).toEqual([G1, G2]);
+    expect(fetchFn.mock.calls.map((c) => c[1].redirect)).toEqual(["error", "error"]);
   });
 });
 
 describe("pageParentGrant", () => {
-  test("one handshake per page, for its exact origin only", async () => {
+  test("one handshake per page, for a configured host only", async () => {
     vi.resetModules();
     const { pageParentGrant: page } = await import("./parent-grant");
     expect(page("*")).toBeUndefined();
+    expect(page("https://evil.example.test")).toBeUndefined();
     const a = page(HOST);
     expect(a).toBeDefined();
     expect(page(HOST)).toBe(a);

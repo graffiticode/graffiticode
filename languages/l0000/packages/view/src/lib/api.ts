@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: MIT
 // Client for the Graffiticode data/compile API. Uses the platform API host derived from
 // the page's location (local console in dev, api.graffiticode.org in prod).
-import { withParentGrant, type ParentGrant } from "./parent-grant";
+import { getApiUrl } from "./api-url";
+import { fetchWithParentGrant, type ParentGrant } from "./parent-grant";
 
 // The credential a request carries: a preview grant from the host
 // (`?auth=parent`, lib/parent-grant.ts) in its own header and nothing else,
 // or the user's token as Authorization (as before; empty for a public item).
+// A grant goes only to its host or the api, never through a redirect (fetchWithParentGrant).
 const send = (
   { accessToken, previewGrant }: { accessToken?: string; previewGrant?: ParentGrant },
-  request: (headers: Record<string, string>) => Promise<Response>,
-) => (previewGrant ? withParentGrant(previewGrant, request) : request({ Authorization: accessToken || "" }));
+  url: string,
+  init: { method?: string; headers?: Record<string, string>; body?: string } = {},
+) =>
+  previewGrant
+    ? fetchWithParentGrant(previewGrant, url, init)
+    : fetch(url, { ...init, headers: { ...init.headers, Authorization: accessToken || "" } });
 
-function getApiUrl(): string {
-  const host = window.document.location.host;
-  return host.indexOf("localhost") === 0
-    ? "http://localhost:3100"
-    : "https://api.graffiticode.org";
-}
 
 // The compile generations named by the data URL the api's /form redirect
 // passes as `?url=` (interpreter plan B4): `generation`, L0158's requested
@@ -145,7 +145,7 @@ export const getApiDataLoad = async ({
   if (generations) query.set("generations", generations);
   // The host's relay when the view was opened through one (dataSourceFor).
   const base = endpoint ?? `${getApiUrl()}/data`;
-  const resp = await send({ accessToken, previewGrant }, (headers) => fetch(`${base}?${query}`, { headers }));
+  const resp = await send({ accessToken, previewGrant }, `${base}?${query}`);
   const { status, error, data, refreshAt } = await resp.json();
   if (status !== "success") {
     throw new Error(`failed to get data ${id}: ${error?.message}`);
@@ -175,13 +175,11 @@ export const postApiCompile = async ({
   compileEndpoint?: string;
 }) => {
   const body = JSON.stringify(generation ? { id, data, generation } : { id, data });
-  const resp = await send({ accessToken, previewGrant }, (credential) =>
-    fetch(compileEndpoint ?? `${getApiUrl()}/compile`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...credential, "x-graffiticode-storage-type": "persistent" },
-      body,
-    }),
-  );
+  const resp = await send({ accessToken, previewGrant }, compileEndpoint ?? `${getApiUrl()}/compile`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-graffiticode-storage-type": "persistent" },
+    body,
+  });
   const out = await resp.json();
   if (out.status !== "success") {
     throw new Error(`failed to post compile ${id}: ${out.error?.message}`);

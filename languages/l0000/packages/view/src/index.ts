@@ -22,5 +22,5 @@ export { dataSourceFor } from "./lib/api";
 export type { DataLoadSource, DataGenerations } from "./lib/api";
 // The parent-grant handshake (G phase 3): a framed View's preview grant, from its host, so a
 // language with its own View or signer (L0013, L0176) asks for it exactly as this one does.
-export { createParentGrant, pageParentGrant, exactOrigin, withParentGrant, PREVIEW_GRANT_HEADER, AUTH_REQUEST, AUTH_ANSWER, PreviewGrantUnavailable } from "./lib/parent-grant";
+export { createParentGrant, pageParentGrant, exactOrigin, grantHost, fetchWithParentGrant, PREVIEW_GRANT_HEADER, PREVIEW_GRANT_HOSTS, AUTH_REQUEST, AUTH_ANSWER, PreviewGrantUnavailable } from "./lib/parent-grant";
 export type { ParentGrant } from "./lib/parent-grant";
