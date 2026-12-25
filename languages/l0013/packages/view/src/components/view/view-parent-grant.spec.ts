@@ -17,15 +17,15 @@ vi.mock("@graffiticode/l0000-view", async (importOriginal) => {
   return {
     ...m,
     pageParentGrant: (origin: string) => {
-      const exact = m.exactOrigin(origin);
-      return exact ? m.createParentGrant({ targetOrigin: exact }) : undefined;
+      const host = m.grantHost(origin);
+      return host ? m.createParentGrant({ targetOrigin: host }) : undefined;
     },
   };
 });
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
-const ORIGIN = "https://console.example";
+const ORIGIN = "https://console.graffiticode.org";
 const SNAP = { url: "https://storage.example/thumb.png", item: "item-7" };
 const G1 = "aaa.bbb.ccc";
 const G2 = "ddd.eee.fff";
@@ -43,7 +43,7 @@ const flush = () =>
     await new Promise((r) => setTimeout(r, 0));
   });
 
-type Sent = { url: string; headers: Record<string, string> };
+type Sent = { url: string; headers: Record<string, string>; redirect?: string };
 async function open(search: string, statuses: number[] = []) {
   window.history.replaceState({}, "", `/form?${search}`);
   const asks: { message: any; origin: string }[] = [];
@@ -54,7 +54,11 @@ async function open(search: string, statuses: number[] = []) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init: any = {}) => {
-      sent.push({ url: String(url), headers: { ...(init.headers ?? {}) } });
+      sent.push({
+        url: String(url),
+        headers: { ...(init.headers ?? {}) },
+        redirect: init.redirect,
+      });
       const status = statuses.shift() ?? 200;
       return {
         ok: status === 200,
@@ -98,6 +102,7 @@ describe("L0013 View: ?auth=parent", () => {
     expect(credentialHeaders(sent[0])).toEqual(["Graffiticode-Preview-Grant"]);
     expect(sent[0].headers["Graffiticode-Preview-Grant"]).toBe(G1);
     expect(sent[0].url).not.toMatch(/token|grant/i);
+    expect(sent[0].redirect).toBe("error");
   });
 
   it("ignores an answer from another window or another origin", async () => {
@@ -120,13 +125,16 @@ describe("L0013 View: ?auth=parent", () => {
     expect(sent.map((s) => s.headers["Graffiticode-Preview-Grant"])).toEqual([G1, G2]);
   });
 
-  it("without an exact ?origin= there is no parent to ask: a public load, no credential", async () => {
-    const { asks, sent } = await open(
-      `id=task-1&auth=parent&origin=*&access_token=stale-url-token`,
-    );
-    expect(asks).toHaveLength(0);
-    expect(sent).toHaveLength(1);
-    expect(sent[0].headers).toEqual({ Authorization: "" });
+  it("without a configured host at ?origin= there is no parent to ask: a public load, no credential", async () => {
+    for (const origin of ["*", "https://evil.example"]) {
+      act(() => root?.unmount());
+      const { asks, sent } = await open(
+        `id=task-1&auth=parent&origin=${encodeURIComponent(origin)}&access_token=stale-url-token`,
+      );
+      expect(asks).toHaveLength(0);
+      expect(sent).toHaveLength(1);
+      expect(sent[0].headers).toEqual({ Authorization: "" });
+    }
   });
 });
 

@@ -7,8 +7,8 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { createParentGrant } from "@graffiticode/l0000-view";
 import { signActivity, signGrantFor, signRelayFor, UNSIGNED_MESSAGE } from "./sign";
 
-const HOST = "https://console.example";
-const API = "https://api.example";
+const HOST = "https://console.graffiticode.org";
+const API = "https://api.graffiticode.org";
 const G1 = "aaa.bbb.ccc";
 const G2 = "ddd.eee.fff";
 const ACTIVITY = { type: "items", data: { items: ["i1"] } };
@@ -39,16 +39,21 @@ function host(grants: Array<string | null>) {
     addEventListener: (_: "message", fn: (e: MessageEvent) => void) => listeners.add(fn),
     removeEventListener: (_: "message", fn: (e: MessageEvent) => void) => listeners.delete(fn),
   };
-  return { parent, grant: createParentGrant({ targetOrigin: HOST, parent, self }) };
+  return { parent, grant: createParentGrant({ targetOrigin: HOST, parent, self, apiOrigin: API }) };
 }
 
-type Sent = { url: string; headers: Record<string, string>; body: any };
+type Sent = { url: string; headers: Record<string, string>; body: any; redirect?: string };
 function stubSign(statuses: number[] = []) {
   const sent: Sent[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init: any) => {
-      sent.push({ url: String(url), headers: { ...init.headers }, body: JSON.parse(init.body) });
+      sent.push({
+        url: String(url),
+        headers: { ...init.headers },
+        body: JSON.parse(init.body),
+        redirect: init.redirect,
+      });
       const status = statuses.shift() ?? 200;
       return {
         status,
@@ -64,7 +69,10 @@ const credentialHeaders = (s: Sent) =>
   Object.keys(s.headers).filter((h) => /authorization|grant|token/i.test(h));
 
 describe("signGrantFor", () => {
-  it("is the page's grant only under ?auth=parent at an exact ?origin=", () => {
+  it("is the page's grant only under ?auth=parent at a configured host", () => {
+    expect(
+      signGrantFor(`?auth=parent&origin=${encodeURIComponent("https://evil.example")}`),
+    ).toBeUndefined();
     expect(signGrantFor(`?auth=parent&origin=${encodeURIComponent(HOST)}`)).toBeDefined();
     expect(signGrantFor(`?auth=parent&origin=*`)).toBeUndefined();
     expect(signGrantFor(`?auth=parent`)).toBeUndefined();
@@ -83,6 +91,7 @@ describe("signing under ?auth=parent", () => {
     expect(credentialHeaders(sent[0])).toEqual(["Graffiticode-Preview-Grant"]);
     expect(sent[0].headers["Graffiticode-Preview-Grant"]).toBe(G1);
     expect(sent[0].body).toEqual({ activity: ACTIVITY });
+    expect(sent[0].redirect).toBe("error");
   });
 
   it("through the host's relay: the grant only; ?access_token= is ignored", async () => {
@@ -94,6 +103,22 @@ describe("signing under ?auth=parent", () => {
     await signActivity(ACTIVITY, API, relay, null, grant);
     expect(sent[0].url).toBe(`${HOST}/api/view/sign`);
     expect(credentialHeaders(sent[0])).toEqual(["Graffiticode-Preview-Grant"]);
+    expect(sent[0].redirect).toBe("error");
+  });
+
+  it("anywhere but the host's origin or the api: unsigned, the host not asked, nothing sent", async () => {
+    for (const [apiUrl, relay] of [
+      ["https://api.evil.example", null],
+      [API, { url: "https://evil.example/api/view/sign" }],
+      [API, { url: "https://app.graffiticode.org/api/view/sign" }],
+    ] as const) {
+      const sent = stubSign();
+      const { parent, grant } = host([G1]);
+      const out = await signActivity(ACTIVITY, apiUrl, relay, null, grant);
+      expect(out.message).toContain(UNSIGNED_MESSAGE);
+      expect(sent).toHaveLength(0);
+      expect(parent.postMessage).not.toHaveBeenCalled();
+    }
   });
 
   it("a 401 asks the host again once and signs with the new grant", async () => {

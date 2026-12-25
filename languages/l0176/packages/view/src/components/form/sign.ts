@@ -45,7 +45,7 @@
 // Form renders `{ type: activity.type, request }`), `{ signing: { unsigned,
 // message } }` when it can't be signed, or a 4xx (429 when the per-client
 // limit is reached).
-import { pageParentGrant, withParentGrant, type CompileError, type ParentGrant } from "@graffiticode/l0000-view";
+import { fetchWithParentGrant, pageParentGrant, type CompileError, type ParentGrant } from "@graffiticode/l0000-view";
 import { getApiUrl } from "../../api-url";
 import { previewTargetOrigin } from "./preview-status";
 
@@ -188,9 +188,8 @@ export async function signActivity(
   try {
     resp = previewGrant
       ? // The page's grant, in its own header, to the relay or the api alike.
-        await withParentGrant(previewGrant, (credential) =>
-          fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...credential }, body }),
-        )
+        // Only to the host's own origin or the api, never through a redirect.
+        await fetchWithParentGrant(previewGrant, url, { method: "POST", headers: { "Content-Type": "application/json" }, body })
       : await fetch(url, {
           method: "POST",
           // The user's token only to the host's relay; to the api, as before, none.

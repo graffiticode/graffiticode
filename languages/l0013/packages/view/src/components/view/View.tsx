@@ -40,7 +40,7 @@ import { useEffect, useState } from "react";
 import {
   dataSourceFor,
   pageParentGrant,
-  withParentGrant,
+  fetchWithParentGrant,
   type FormComponent,
   type CompileError,
   type ParentGrant,
@@ -99,7 +99,7 @@ export const View = ({ Form }: { Form: FormComponent }) => {
         const base = source.endpoint ?? `${apiUrl()}/data`;
         const url = `${base}?${query}`;
         const resp = previewGrant
-          ? await withParentGrant(previewGrant, (headers) => fetch(url, { headers }))
+          ? await fetchWithParentGrant(previewGrant, url)
           : await fetch(url, { headers: { Authorization: accessToken || "" } });
         const env = await resp.json();
         if (cancelled) return;
