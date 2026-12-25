@@ -5,7 +5,7 @@
 // they were.
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createParentGrant } from "@graffiticode/l0000-view";
-import { signActivity, signGrantFor, signRelayFor, UNSIGNED_MESSAGE } from "./sign";
+import { parentSignerFor, signActivity, signGrantFor, signRelayFor, UNSIGNED_MESSAGE } from "./sign";
 
 const HOST = "https://console.graffiticode.org";
 const API = "https://api.graffiticode.org";
@@ -92,6 +92,24 @@ describe("signing under ?auth=parent", () => {
     const out = await signActivity(ACTIVITY);
     expect(out).toEqual({ message: UNSIGNED_MESSAGE });
     expect(sent).toHaveLength(0);
+  });
+
+  it("with both ?auth=parent and ?source=parent: signs with the grant, never by preview-sign to the parent", async () => {
+    // The embedding page's signer (source=parent) is the same window as the grant's host.
+    const search = `?id=t1&auth=parent&source=parent&origin=${encodeURIComponent(HOST)}`;
+    window.history.replaceState({}, "", `/form${search}`);
+    const sent = stubSign();
+    const { parent, grant } = host([G1]);
+    const signer = parentSignerFor(search, { parent } as unknown as Window);
+    expect(signer).not.toBeNull();
+    const out = await signActivity(ACTIVITY, API, null, { ...signer!, timeoutMs: 50 }, grant);
+    expect(out.request).toEqual({ signed: true });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].url).toBe(`${API}/preview/sign`);
+    expect(credentialHeaders(sent[0])).toEqual(["Graffiticode-Preview-Grant"]);
+    expect(sent[0].headers["Graffiticode-Preview-Grant"]).toBe(G1);
+    // The handshake still ran; no preview-sign message went to the parent.
+    expect(parent.postMessage.mock.calls).toEqual([[{ type: "auth-request", v: 1 }, HOST]]);
   });
 
   it("at the api: the grant only, in its own header", async () => {
