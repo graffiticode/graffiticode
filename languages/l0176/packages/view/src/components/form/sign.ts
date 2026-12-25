@@ -173,9 +173,12 @@ export async function signActivity(
   parent: ParentSigner | null = relay ? null : parentSignerFor(pageSearch()),
   previewGrant: ParentGrant | undefined = signGrantFor(pageSearch()),
 ): Promise<SignResult> {
+  const parentAuth = new URLSearchParams(pageSearch()).get("auth") === "parent";
+  if (parentAuth && !previewGrant) return { message: UNSIGNED_MESSAGE };
+
   let resp: any;
   let out: any = null;
-  if (!relay && parent) {
+  if (!previewGrant && !relay && parent) {
     const answer = await signThroughParent(parent, activity);
     if (answer) {
       return interpretSignAnswer({ status: answer.status, ok: answer.status >= 200 && answer.status < 300 }, answer.body);

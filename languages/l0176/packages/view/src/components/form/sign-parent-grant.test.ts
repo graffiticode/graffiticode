@@ -14,6 +14,7 @@ const G2 = "ddd.eee.fff";
 const ACTIVITY = { type: "items", data: { items: ["i1"] } };
 
 afterEach(() => {
+  window.history.replaceState({}, "", "/");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -81,6 +82,18 @@ describe("signGrantFor", () => {
 });
 
 describe("signing under ?auth=parent", () => {
+  it("stays unsigned and sends no activity when the parent origin is unapproved", async () => {
+    const origin = "https://unapproved.example";
+    const query = new URLSearchParams({
+      id: "t1", auth: "parent", origin, url: `${origin}/api/view/data?id=t1`,
+    });
+    window.history.replaceState({}, "", `/form?${query}`);
+    const sent = stubSign();
+    const out = await signActivity(ACTIVITY);
+    expect(out).toEqual({ message: UNSIGNED_MESSAGE });
+    expect(sent).toHaveLength(0);
+  });
+
   it("at the api: the grant only, in its own header", async () => {
     const sent = stubSign();
     const { grant } = host([G1]);
