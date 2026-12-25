@@ -106,6 +106,7 @@ import type { ComponentType, CSSProperties } from "react";
 import useSWR from "swr";
 import { compile, getData } from "./swr/fetchers";
 import { DataLoad, dataSourceFor, type DataLoadSource } from "./lib/api";
+import { pageParentGrant, type ParentGrant } from "./lib/parent-grant";
 import { isDisplayOnlyCapture, signalCapture, type CapturePhase } from "./lib/capture";
 import "./index.css";
 
@@ -390,7 +391,10 @@ export const View = ({
    * embeddable /form bundle leaves it out and the View reads `?id=` from the page URL instead.
    */
   id?: string;
-  /** Credential for a private item. Falls back to `?access_token=`, like `id`. */
+  /**
+   * Credential for a private item. Without it, `?auth=parent` asks the framing page for a
+   * preview grant (lib/parent-grant.ts); otherwise it falls back to `?access_token=`, like `id`.
+   */
   accessToken?: string;
   /**
    * Load the caller's stored result for the item through this connection, or a published
@@ -402,10 +406,20 @@ export const View = ({
 }) => {
   const [params] = useState(() => new URLSearchParams(window.location.search));
   const id = idProp ?? params.get("id") ?? undefined;
-  const accessToken = accessTokenProp ?? params.get("access_token") ?? undefined;
   const connection = connectionProp ?? params.get("connection") ?? undefined;
   const publication = publicationProp ?? params.get("publication") ?? undefined;
   const [targetOrigin] = useState<string | undefined>(params.get("origin") ?? undefined);
+  // `?auth=parent` (G phase 3): the page that framed this View holds its credential, a
+  // preview grant, and hands it over by postMessage at `?origin=` (lib/parent-grant.ts). The
+  // URL then never carries one, and `?access_token=` is ignored. A host passing `accessToken`
+  // as a prop keeps it. Without an exact `?origin=` there is no parent to ask: the View loads
+  // as a public item.
+  const parentAuth = !accessTokenProp && params.get("auth") === "parent";
+  // The page's one handshake (lib/parent-grant.ts pageParentGrant), shared with anything else
+  // on the page that asks (L0176's signer). It lives as long as the page: never disposed on
+  // unmount, which StrictMode's mount, unmount, mount would do while it is still in use.
+  const [previewGrant] = useState<ParentGrant | undefined>(() => (parentAuth ? pageParentGrant(targetOrigin) : undefined));
+  const accessToken = accessTokenProp ?? (parentAuth ? undefined : params.get("access_token") ?? undefined);
   // Opened by a camera (C5): load and render, never recompile (lib/capture.ts). Read once:
   // the camera sets it before any page script runs. In the same first render, before anything
   // (the "Loading…" placeholder included) is committed, tell a camera offering the readiness
@@ -488,8 +502,10 @@ export const View = ({
   // The host's attesting relay, for loads and recompiles, when the host opened the
   // view through one (lib/api.ts dataSourceFor; installation boundary I4).
   const [dataGenerations] = useState<DataLoadSource>(() => (id ? dataSourceFor(window.location.search, id, { connection, origin: targetOrigin }) : {}));
-  const dataKey = id ? { accessToken, id, connection, publication, ...dataGenerations } : null;
-  const getDataResp = useSWR(dataKey, getData, {
+  // The grant is never in the key: renewing it must not reload the item.
+  const dataKey = id ? { accessToken, ...(previewGrant ? { auth: "parent" } : {}), id, connection, publication, ...dataGenerations } : null;
+  const loadData = (key: NonNullable<typeof dataKey>) => getData({ ...key, previewGrant });
+  const getDataResp = useSWR(dataKey, loadData, {
     revalidateOnFocus: false,
     revalidateOnReconnect: false,
     revalidateIfStale: false,
@@ -547,7 +563,7 @@ export const View = ({
       // reports no change when the reload is identical, so this effect may never run again.
       // The shared entry takes the fresh load (other Views already initialized ignore it).
       if (dataKey) {
-        getData(dataKey).then(
+        loadData(dataKey).then(
           (fresh) => {
             getDataResp.mutate(fresh, { revalidate: false });
             initializeFrom(fresh);
@@ -614,7 +630,7 @@ export const View = ({
     (async () => {
       try {
         // Through the host's attesting relay, when the view was opened through one (I4).
-        const out = await compile({ accessToken, id, data, generation: dataGenerations.generation, compileEndpoint: dataGenerations.compileEndpoint });
+        const out = await compile({ accessToken, previewGrant, id, data, generation: dataGenerations.generation, compileEndpoint: dataGenerations.compileEndpoint });
         // Drop a response that a newer edit has already superseded, so a slow compile can
         // never overwrite a faster one that started later.
         if (cancelled || seq !== latestCompile.current) return;
@@ -670,7 +686,7 @@ export const View = ({
     if (!dataKey) return;
     phase.current = "loading";
     post({ type: "view-status", v: 2, phase: "loading" });
-    getData(dataKey).then(
+    loadData(dataKey).then(
       (fresh) => {
         getDataResp.mutate(fresh, { revalidate: false });
         initializeFrom(fresh);
