@@ -34,11 +34,18 @@
 // bridge, a timeout), the Form signs at the api as before: a strict api then
 // answers unsigned, so the fallback grants nothing. Otherwise, as before.
 //
+// Under `?auth=parent` (G phase 3), the page's credential is its preview grant
+// from the framing host (`pageParentGrant` from @graffiticode/l0000-view, the
+// same handshake the View's loads use): the Form signs with it in the
+// Graffiticode-Preview-Grant header, and nothing else, to the host's relay or
+// to the api's /preview/sign, which keys the per-client limit on the grant's
+// user. `?access_token=` is then ignored. A 401 is asked again once.
+//
 // The api answers `{ request }` (the signed request, which has no `type`; the
 // Form renders `{ type: activity.type, request }`), `{ signing: { unsigned,
 // message } }` when it can't be signed, or a 4xx (429 when the per-client
 // limit is reached).
-import type { CompileError } from "@graffiticode/l0000-view";
+import { pageParentGrant, withParentGrant, type CompileError, type ParentGrant } from "@graffiticode/l0000-view";
 import { getApiUrl } from "../../api-url";
 import { previewTargetOrigin } from "./preview-status";
 
@@ -87,8 +94,15 @@ export function signRelayFor(search: string): SignRelay | null {
   if (url.protocol !== "https:" && !(url.protocol === "http:" && localHost(url.hostname))) return null;
   if (url.searchParams.get("id") !== id) return null;
   if ((url.searchParams.get("connection") ?? null) !== (params.get("connection") || null)) return null;
-  const accessToken = params.get("access_token") || undefined;
+  // Under `?auth=parent` the page has a preview grant instead (signGrantFor).
+  const accessToken = params.get("auth") === "parent" ? undefined : params.get("access_token") || undefined;
   return { url: `${url.origin}${ATTESTED_SIGN_PATH}`, ...(accessToken ? { accessToken } : {}) };
+}
+
+/** The page's preview grant under `?auth=parent` at an exact `?origin=`; otherwise none. */
+export function signGrantFor(search: string): ParentGrant | undefined {
+  const params = new URLSearchParams(search);
+  return params.get("auth") === "parent" ? pageParentGrant(params.get("origin")) : undefined;
 }
 
 const pageSearch = (): string => (typeof window !== "undefined" ? window.location.search : "");
@@ -157,6 +171,7 @@ export async function signActivity(
   apiUrl: string = getApiUrl(),
   relay: SignRelay | null = signRelayFor(pageSearch()),
   parent: ParentSigner | null = relay ? null : parentSignerFor(pageSearch()),
+  previewGrant: ParentGrant | undefined = signGrantFor(pageSearch()),
 ): Promise<SignResult> {
   let resp: any;
   let out: any = null;
@@ -166,15 +181,22 @@ export async function signActivity(
       return interpretSignAnswer({ status: answer.status, ok: answer.status >= 200 && answer.status < 300 }, answer.body);
     }
   }
+  const url = relay ? relay.url : getSignUrl(apiUrl);
+  // Only the activity: never a request or signing note it arrived with,
+  // and no connection.
+  const body = JSON.stringify({ activity: { type: activity.type, data: activity.data } });
   try {
-    resp = await fetch(relay ? relay.url : getSignUrl(apiUrl), {
-      method: "POST",
-      // The user's token only to the host's relay; to the api, as before, none.
-      headers: relay?.accessToken ? { "Content-Type": "application/json", Authorization: relay.accessToken } : { "Content-Type": "application/json" },
-      // Only the activity: never a request or signing note it arrived with,
-      // and no connection.
-      body: JSON.stringify({ activity: { type: activity.type, data: activity.data } }),
-    });
+    resp = previewGrant
+      ? // The page's grant, in its own header, to the relay or the api alike.
+        await withParentGrant(previewGrant, (credential) =>
+          fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...credential }, body }),
+        )
+      : await fetch(url, {
+          method: "POST",
+          // The user's token only to the host's relay; to the api, as before, none.
+          headers: relay?.accessToken ? { "Content-Type": "application/json", Authorization: relay.accessToken } : { "Content-Type": "application/json" },
+          body,
+        });
   } catch (e: any) {
     return { message: `${UNSIGNED_MESSAGE} (${detail(e)})` };
   }

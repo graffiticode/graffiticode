@@ -27,11 +27,24 @@
 // with no connection, over https), the one load goes there; otherwise it goes to the api's /data,
 // as before. Either way it carries `generation`/`generations` when that `?url=` names them.
 //
+// Its credential (G phase 3): with `?auth=parent` and an exact `?origin=`, the host's preview
+// grant, asked for exactly as the shared View asks (`pageParentGrant` from
+// @graffiticode/l0000-view): only from window.parent at `?origin=`, sent only in the
+// Graffiticode-Preview-Grant header, renewed once after a 401; `?access_token=` is then
+// ignored. Otherwise `?access_token=` as Authorization (empty for a public item), as before.
+//
 // L0013 is read-only: there are no edits, so no `update-result`. Deliberately not adopted from
 // the shared View: Retry and the expiry refresh. Each would GET /data again, and for L0013 a load
 // can start another scrape; whether to add them is a separate decision.
 import { useEffect, useState } from "react";
-import { dataSourceFor, type FormComponent, type CompileError } from "@graffiticode/l0000-view";
+import {
+  dataSourceFor,
+  pageParentGrant,
+  withParentGrant,
+  type FormComponent,
+  type CompileError,
+  type ParentGrant,
+} from "@graffiticode/l0000-view";
 
 // The shared View's blocking rule: only `warning` and `info` don't block, and a diagnostic with no
 // severity does. The source of truth is `isBlocking` in graffiticode-app's
@@ -50,8 +63,11 @@ function apiUrl(): string {
 export const View = ({ Form }: { Form: FormComponent }) => {
   const params = new URLSearchParams(window.location.search);
   const id = params.get("id") ?? undefined;
-  const accessToken = params.get("access_token") ?? undefined;
   const origin = params.get("origin") ?? undefined;
+  const parentAuth = params.get("auth") === "parent";
+  const accessToken = parentAuth ? undefined : (params.get("access_token") ?? undefined);
+  // The page's one handshake, as the shared View's (it lives as long as the page).
+  const [previewGrant] = useState<ParentGrant | undefined>(() => (parentAuth ? pageParentGrant(origin) : undefined));
 
   const [data, setData] = useState<any>(undefined);
   const [errors, setErrors] = useState<CompileError[]>([]);
@@ -81,9 +97,10 @@ export const View = ({ Form }: { Form: FormComponent }) => {
         if (source.generation) query.set("generation", source.generation);
         if (source.generations) query.set("generations", source.generations);
         const base = source.endpoint ?? `${apiUrl()}/data`;
-        const resp = await fetch(`${base}?${query}`, {
-          headers: { Authorization: accessToken || "" },
-        });
+        const url = `${base}?${query}`;
+        const resp = previewGrant
+          ? await withParentGrant(previewGrant, (headers) => fetch(url, { headers }))
+          : await fetch(url, { headers: { Authorization: accessToken || "" } });
         const env = await resp.json();
         if (cancelled) return;
         if (env.status !== "success") {
