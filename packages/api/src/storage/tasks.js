@@ -92,6 +92,15 @@ const appendIds = (id, ...otherIds) => {
   return encodeId({ taskIds });
 };
 
+// Replace only the final task, including when it shares an encoded id with
+// earlier tasks. Keep the other id parts in their original order.
+const replaceLastTask = (id, replacement) => {
+  const parts = id.split(/[ +]/g);
+  const remaining = decodeIdPart(parts.pop()).slice(0, -1);
+  if (remaining.length) parts.push(encodeId({ taskIds: remaining }));
+  return [...parts, replacement].join("+");
+};
+
 const normalizeTask = task => {
   if (isNonEmptyString(task.code)) {
     throw new InvalidArgumentError("task.code must be a pre-parsed object, not a source string");
@@ -165,5 +174,5 @@ export const buildTaskStorer = () => {
   const db = admin.firestore();
   const create = buildTaskCreate({ db });
   const get = buildTaskGet({ db });
-  return { create, get, appendIds };
+  return { create, get, appendIds, replaceLastTask };
 };

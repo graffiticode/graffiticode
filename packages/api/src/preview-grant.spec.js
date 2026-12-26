@@ -15,6 +15,7 @@ import { loggableHeaders, RENDER_GRANT_HEADER } from "./render-grant.js";
 import { buildClientKey } from "./signing-limit.js";
 import { dataTask } from "./routes/chain.js";
 import { admin } from "./storage/firebase.js";
+import { buildTaskStorer } from "./storage/tasks.js";
 
 // Every document in the emulator's default database, with its update time, so
 // a test can see exactly what a request wrote. Emulator only, like
@@ -271,6 +272,40 @@ describe("preview grants", () => {
       for (const { headers, body } of langApp.received().slice(before)) {
         expect(JSON.stringify({ headers, body })).not.toMatch(/access_token|Bearer ey/);
       }
+    });
+
+    it("replaces stored data when editing the exact granted chain, and refuses the trimmed id", async () => {
+      const before = { answer: 1 };
+      const after = { answer: 42 };
+      langApp.setData(TASK1.code, ({ data }) => data);
+      langApp.setData(dataTask(before).code, before);
+      langApp.setData(dataTask(after).code, after);
+      const code = await privateTask();
+      const stored = await privateTask(dataTask(before));
+      const taskStorer = buildTaskStorer();
+
+      for (const chain of [`${code}+${stored}`, taskStorer.appendIds(code, stored)]) {
+        const grant = await grantFor(chain);
+        const loaded = await withGrant(request(app).get("/data").query({ id: chain }), grant).expect(200);
+        expect(loaded.body.data).toEqual(before);
+        const unchanged = await withGrant(request(app).post("/compile").send({ id: chain, data: {} }), grant).expect(200);
+        expect(unchanged.body).toMatchObject({ id: chain, data: before });
+        const edited = await withGrant(request(app).post("/compile").send({ id: chain, data: after }), grant).expect(200);
+        expect(edited.body.data).toEqual(after);
+        expect(await taskStorer.get({ id: edited.body.id, auth: { uid: OWNER } })).toEqual([TASK1, dataTask(after)]);
+        const trimmed = await withGrant(request(app).post("/compile").send({ id: code, data: after }), grant).expect(403);
+        expect(reasonOf(trimmed)).toBe("grant-scope-mismatch");
+      }
+    });
+
+    it("keeps a trailing program that is not a generated data task when editing", async () => {
+      const first = await privateTask();
+      const last = await privateTask(TASK2);
+      const chain = `${first}+${last}`;
+      const edit = { answer: 42 };
+      langApp.setData(dataTask(edit).code, edit);
+      const res = await withGrant(request(app).post("/compile").send({ id: chain, data: edit }), await grantFor(chain)).expect(200);
+      expect(await buildTaskStorer().get({ id: res.body.id, auth: { uid: OWNER } })).toEqual([TASK1, TASK2, dataTask(edit)]);
     });
 
     it("writes nothing when it refuses: an unreadable chain, a stage that could upload, another chain", async () => {
