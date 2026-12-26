@@ -48,7 +48,7 @@ export const startLangApp = async () => {
       if (failure) {
         res.status(failure.status).json(failure.body ?? {});
       } else if (answer !== undefined) {
-        res.status(200).json(answer);
+        res.status(200).json(typeof answer === "function" ? answer(req.body) : answer);
       } else {
         console.log(key);
         res.sendStatus(404);

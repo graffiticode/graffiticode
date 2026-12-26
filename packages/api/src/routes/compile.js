@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { buildPostTasks } from "./tasks.js";
-import { buildChainWithData } from "./chain.js";
+import { buildChainWithData, dataTask } from "./chain.js";
 import { buildGetData } from "./data.js";
 import {
   buildHttpHandler,
@@ -16,7 +16,7 @@ import { isNonNullObject } from "../util.js";
 import { scopesEnabled } from "../commands/bridge.js";
 import { InvalidArgumentError } from "../errors/http.js";
 import { countSigningStages, isSigningLang } from "../signing-limit.js";
-import { checkGeneration, getActiveGeneration, parseEvidenceParam, parseGenerationParam } from "../generation.js";
+import { checkGeneration, getActiveGeneration, isGeneratedDataTask, parseEvidenceParam, parseGenerationParam } from "../generation.js";
 import { previewGrantAuth, requirePreviewableChain } from "../preview-grant.js";
 
 function getItemsFromRequest(req) {
@@ -53,8 +53,9 @@ const buildPostCompileHandler = ({ taskStorer, compileStorer, dataApi, signingLi
   // ACLs (not found, nothing is written), checked previewable, its generation
   // checked and its signing charged. Only then does the form's data become a
   // data task written as the subject's (private, as the user's own
-  // recompile's is), joined to exactly that chain as any recompile's is. The
-  // new chain is compiled with no user context or token (no connection, no
+  // recompile's is). A nonempty edit replaces a trailing generated data task
+  // on the authorized chain. Other appended stages stay in place. The new chain
+  // is compiled with no user context or token (no connection, no
   // command, no idempotency key), and nothing the compile makes is kept.
   const previewCompile = async (req, res) => {
     const auth = previewGrantAuth(req.previewGrant);
@@ -62,18 +63,22 @@ const buildPostCompileHandler = ({ taskStorer, compileStorer, dataApi, signingLi
     const generation = parseGenerationParam(requested);
     const original = await taskStorer.get({ id: chain, auth });
     requirePreviewableChain(original);
-    if (generation !== undefined) checkGeneration({ generation, active: getActiveGeneration(), tasks: original });
+    const replaceData = data && Object.keys(data).length > 0 &&
+      original.length > 1 && isGeneratedDataTask(original.at(-1));
+    const program = replaceData ? original.slice(0, -1) : original;
+    if (generation !== undefined) checkGeneration({ generation, active: getActiveGeneration(), tasks: program });
     // The data task is L0000's, which never signs: the chain's stages are all.
-    if (signingLimiter) await signingLimiter.charge(req, countSigningStages(original));
-    const chained = await withData({ auth, id: chain, data, req });
-    const id = chained.id;
+    if (signingLimiter) await signingLimiter.charge(req, countSigningStages(program));
+    const { id, appended } = replaceData
+      ? { id: taskStorer.replaceLastTask(chain, await postTasks({ auth, tasks: dataTask(data), req })), appended: true }
+      : await withData({ auth, id: chain, data, req });
     const tasks = await taskStorer.get({ id, auth });
     const answer = await getData({
       auth: null,
       authToken: null,
       ids: [id],
       generation,
-      generationDataTask: chained.appended && generation !== undefined,
+      generationDataTask: appended && generation !== undefined,
       preloadedTasks: [tasks],
       client: req.get("User-Agent")?.slice(0, 120) ?? null,
       persist: false,
