@@ -4,10 +4,12 @@ import {
   INTERPRETER_DECLARATIONS,
   INTERPRETER_MANIFEST_VERSION,
   capCacheClass,
+  declaredChanges,
   declaresOperation,
   interpreterDeclarationFor,
   interpreterLangFor,
   manifestProblems,
+  saveTargetsFor,
   stricterCacheClass,
 } from "./interpreter-manifest.js";
 
@@ -41,7 +43,9 @@ describe("interpreter-manifest", () => {
 
   it("declares the C1 and C2 interpreters (L0003, L0010, L0014, L0174, L0175, L0177, L0178, L0179, L0180, L0181, L0183, L0184, L0186, L0187), uncapped in both modes", () => {
     for (const lang of ["0003", "0010", "0014", "0174", "0175", "0177", "0178", "0179", "0180", "0181", "0183", "0184", "0186", "0187"]) {
-      expect(interpreterDeclarationFor(lang)).toEqual({ interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "immutable" }, ...GET });
+      // L0179 also folds instance state (its changes and save target are pinned below).
+      const state = lang === "0179" ? { changes: ["set-cell"], saveTargets: ["instance"] } : {};
+      expect(interpreterDeclarationFor(lang)).toEqual({ interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "immutable" }, ...GET, ...state });
     }
     expect(capCacheClass("immutable", "0184", "present")).toBe("immutable");
     expect(capCacheClass("shared", "0184", "evaluate")).toBe("shared");
@@ -49,14 +53,14 @@ describe("interpreter-manifest", () => {
   });
 
   it("declares L0000 (C7) an interpreter, immutable in both modes; inert until its flag", () => {
-    expect(INTERPRETER_MANIFEST_VERSION).toBe(14);
+    expect(INTERPRETER_MANIFEST_VERSION).toBe(15);
     for (const lang of ["0000", "L0000", "0"]) {
       expect(interpreterDeclarationFor(lang)).toEqual({ interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "immutable" }, ...GET });
     }
   });
 
   it("declares L0182 as an ordinary identity interpreter, with no get-or-create state", () => {
-    expect(INTERPRETER_MANIFEST_VERSION).toBe(14);
+    expect(INTERPRETER_MANIFEST_VERSION).toBe(15);
     for (const lang of ["0182", "L0182", "182"]) {
       expect(interpreterDeclarationFor(lang)).toEqual({
         interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "immutable" }, ...GET,
@@ -72,14 +76,14 @@ describe("interpreter-manifest", () => {
   });
 
   it("declares L0176 (C6 part 2): evaluate immutable, present no-store, whatever the result claims, and interprets nothing else", () => {
-    expect(interpreterDeclarationFor("0176")).toEqual({ interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "no-store" }, ...GET_START });
+    expect(interpreterDeclarationFor("0176")).toEqual({ interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "no-store" }, ...GET_START, saveTargets: ["itembank"] });
     for (const claim of ["immutable", "shared", "private", undefined]) {
       expect(capCacheClass(claim, "0176", "present")).toBe("no-store");
     }
     expect(capCacheClass("immutable", "0176", "evaluate")).toBe("immutable");
     expect(capCacheClass("shared", "0176", "evaluate")).toBe("shared");
     expect(interpreterLangFor("0158")).toBe("0158");
-    expect(INTERPRETER_MANIFEST_VERSION).toBe(14);
+    expect(INTERPRETER_MANIFEST_VERSION).toBe(15);
   });
 
   it("declares L0013 (C5d): no-store in both modes, whatever a result claims, and interprets nothing else", () => {
@@ -90,7 +94,7 @@ describe("interpreter-manifest", () => {
       }
     }
     expect(interpreterLangFor("0013")).toBe("0013");
-    expect(INTERPRETER_MANIFEST_VERSION).toBe(14);
+    expect(INTERPRETER_MANIFEST_VERSION).toBe(15);
   });
 
   it("finds a declaration by any spelling of the language", () => {
@@ -144,7 +148,7 @@ describe("interpreter-manifest", () => {
   });
 
   it("declares interpreter protocol operations, independent of activation: every interpreter gets, L0176 and L0013 also start, none dispatches", () => {
-    expect(INTERPRETER_MANIFEST_VERSION).toBe(14);
+    expect(INTERPRETER_MANIFEST_VERSION).toBe(15);
     for (const [lang, d] of Object.entries(INTERPRETER_DECLARATIONS)) {
       expect(d.operations).toEqual(["0013", "0176"].includes(lang) ? ["get", "start"] : ["get"]);
       expect(d.dispatchEvents).toEqual([]);
@@ -179,6 +183,39 @@ describe("interpreter-manifest", () => {
       "0005: dispatchEvents repeat",
       "0006: operations must be a list",
       "0006: dispatchEvents must be a list",
+    ]);
+  });
+
+  it("declares instance-state changes and save targets: L0179 folds set-cell into an instance, L0176 saves to an item bank", () => {
+    for (const [lang, d] of Object.entries(INTERPRETER_DECLARATIONS)) {
+      expect(d.changes ?? []).toEqual(lang === "0179" ? ["set-cell"] : []);
+      expect(d.saveTargets ?? []).toEqual(lang === "0179" ? ["instance"] : lang === "0176" ? ["itembank"] : []);
+    }
+    expect(declaredChanges("L0179")).toEqual(["set-cell"]);
+    expect(declaredChanges("0158")).toEqual([]);
+    expect(saveTargetsFor("179")).toEqual(["instance"]);
+    expect(saveTargetsFor("0176")).toEqual(["itembank"]);
+    expect(saveTargetsFor("0000")).toEqual([]);
+  });
+
+  it("finds problems in changes and save targets", () => {
+    const caps = { evaluate: "immutable", present: "immutable" };
+    expect(manifestProblems({
+      "0001": { interpreter: "compile-only", cacheCaps: caps, operations: [], dispatchEvents: [], changes: ["set-cell"] },
+      "0002": { interpreter: "interpreter", cacheCaps: caps, ...GET, changes: ["set-cell", "Set_Cell", "set-cell"] },
+      "0003": { interpreter: "interpreter", cacheCaps: caps, ...GET, saveTargets: ["instance"] },
+      "0004": { interpreter: "interpreter", cacheCaps: caps, ...GET, saveTargets: ["drive", "itembank", "itembank"] },
+      "0005": { interpreter: "interpreter", cacheCaps: caps, ...GET, changes: "set-cell", saveTargets: "instance" },
+      "0006": { interpreter: "interpreter", cacheCaps: caps, ...GET, changes: ["set-cell"], saveTargets: ["instance", "itembank"] },
+    })).toEqual([
+      "0001: only an interpreter declares changes",
+      "0002: change Set_Cell is not a lowercase hyphenated name",
+      "0002: changes repeat",
+      "0003: an instance save target needs changes",
+      "0004: save target drive is not one of instance, itembank",
+      "0004: saveTargets repeat",
+      "0005: changes must be a list",
+      "0005: saveTargets must be a list",
     ]);
   });
 });

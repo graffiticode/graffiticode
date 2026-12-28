@@ -28,12 +28,14 @@ pub mod attributes;
 pub mod js;
 pub mod params;
 pub mod spans;
+pub mod state;
 pub mod validation;
 
 use std::sync::LazyLock;
 
 use async_trait::async_trait;
-use graffiticode_l0000::{Diagnostic, Dialect, Evaluator, Lexicon, NodeId, Op, Record, Value};
+use graffiticode_l0000::{Diagnostic, Dialect, Evaluator, Lexicon, Model, NodeId, Op, Record, Value};
+use serde_json::Value as Json;
 
 use crate::attributes::{VOCABULARY, assert_known, check_value, coerce, merge, tag_value};
 use crate::js::{Arr, Js, Obj, TypeError, js_string, number_string, spread, spread_into, to_number};
@@ -68,13 +70,33 @@ impl Dialect for L0179 {
         *op == Op::Prog
     }
 
+    /// Folds a save's `set-cell` changes into an instance's state ([`state::apply`]).
+    async fn apply(
+        &self,
+        _model: &Model,
+        baseline: &Json,
+        state: Option<&Json>,
+        changes: &[Json],
+        derived: Option<&Json>,
+    ) -> Option<Result<Json, Vec<Diagnostic>>> {
+        Some(state::apply(baseline, state, changes, derived))
+    }
+
     async fn eval(&self, cx: &mut Evaluator<'_>, id: NodeId, op: &Op, elts: &[NodeId]) -> Option<Value> {
         let tag = op.tag();
         let result = match tag {
             "PROG" => {
                 let program = Js::from_value(&cx.eval_kernel(id).await);
                 let upstream = Js::from_value(cx.data());
-                prog(cx, program, upstream)
+                let result = prog(cx, program, upstream);
+                // An instance read: the state goes over the composed output (form-state §3.5).
+                if let (Ok(output), Some(instance)) = (&result, cx.state())
+                    && let Some(mut json) = output.to_value().to_json()
+                {
+                    state::overlay(&mut json, instance);
+                    return Some(Value::from_json(&json));
+                }
+                result
             }
             "SHEETS" => {
                 let (v0, v1) = (arg(cx, id, elts, 0).await, arg(cx, id, elts, 1).await);
