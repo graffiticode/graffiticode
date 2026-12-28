@@ -204,6 +204,13 @@ impl<'e> Evaluator<'e> {
         self.data
     }
 
+    /// The instance state this run presents, if any (docs/form-state-and-instances.md §3.5):
+    /// set only for an interpretation of an instance's head stage. A dialect that declares
+    /// changes overlays it; every other dialect ignores it.
+    pub fn state(&self) -> Option<&serde_json::Value> {
+        self.exec.instance_state()
+    }
+
     pub fn config(&self) -> &'e Value {
         self.config
     }

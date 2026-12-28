@@ -180,6 +180,14 @@
       "category": "authentication",
       "status": 401
     },
+    "change-refused": {
+      "category": "malformed",
+      "status": 400
+    },
+    "changes-not-understood": {
+      "category": "malformed",
+      "status": 400
+    },
     "close-mismatch": {
       "category": "conflict",
       "status": 409
@@ -257,6 +265,10 @@
       "category": "unavailable",
       "status": 503
     },
+    "compound-state-unsupported": {
+      "category": "malformed",
+      "status": 400
+    },
     "connection-disabled": {
       "category": "permission",
       "status": 403,
@@ -298,6 +310,10 @@
     "deadline-exceeded": {
       "category": "unavailable",
       "status": 503
+    },
+    "derived-refused": {
+      "category": "malformed",
+      "status": 400
     },
     "event-not-understood": {
       "category": "malformed",
@@ -780,6 +796,10 @@
       "category": "conflict",
       "status": 409
     },
+    "snapshot-too-large": {
+      "category": "malformed",
+      "status": 400
+    },
     "stage-closed": {
       "category": "conflict",
       "status": 409
@@ -799,6 +819,22 @@
     "stale-generation": {
       "category": "conflict",
       "status": 409
+    },
+    "state-not-found": {
+      "category": "permission",
+      "status": 403
+    },
+    "state-program-mismatch": {
+      "category": "malformed",
+      "status": 400
+    },
+    "state-too-large": {
+      "category": "malformed",
+      "status": 400
+    },
+    "state-unavailable": {
+      "category": "unavailable",
+      "status": 503
     },
     "step-not-persisted": {
       "category": "unavailable",

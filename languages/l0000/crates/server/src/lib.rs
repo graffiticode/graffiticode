@@ -498,7 +498,19 @@ async fn interpret(
     headers: HeaderMap,
     body: JsonBody,
 ) -> Response {
-    let parts = [&[("model", MODEL), ("input", DATA), ("config", CONFIG), ("recorded", RECORDED)], IDENTITY].concat();
+    let parts = [
+        &[
+            ("model", MODEL),
+            ("input", DATA),
+            ("config", CONFIG),
+            ("recorded", RECORDED),
+            ("state", STATE),
+            ("changes", CHANGES),
+            ("derived", DERIVED),
+        ],
+        IDENTITY,
+    ]
+    .concat();
     let (memory, budget) = (body.memory(), body.budget());
     let body = match body.read_waiting(state.request_room, &parts).await {
         Ok(body) => body,
@@ -511,8 +523,17 @@ async fn interpret(
         Ok(identity) => identity,
         Err(response) => return *response,
     };
+    // The operation decides what the request must carry: `apply` takes no input (form-state
+    // §3.4), every other operation needs one.
+    let operation = body.get("operation").and_then(Value::as_str).unwrap_or("get");
+    if operation == "apply" {
+        return apply(&state, &body, budget.as_ref(), read, &memory).await;
+    }
     if is_absent(&body["model"]) || body.get("input").is_none() {
         return bad_request("Missing required parameters: model and input");
+    }
+    if body.get("changes").is_some() || body.get("derived").is_some() {
+        return bad_request("only an apply takes changes or derived values");
     }
     let model = match Model::from_json(&body["model"]) {
         Ok(model) => model,
@@ -535,14 +556,20 @@ async fn interpret(
     // occurrences a repair gives it from their records (B6, decision 7a); `materialize`
     // rebuilds a stage from its records alone, acting on nothing (B6, decision 6). A
     // materialization runs with no identity: no user, connection or session reaches it.
-    let operation = body.get("operation").and_then(Value::as_str).unwrap_or("get");
+    // An instance's state (form-state §3.5): only a read presents one.
+    let instance = match body.get("state") {
+        None | Some(Value::Null) => None,
+        Some(state) if operation == "get" && state.is_object() => Some(state),
+        Some(_) if operation == "get" => return bad_request("state must be an object"),
+        Some(_) => return bad_request("only a read or an apply takes a state"),
+    };
     match operation {
         "get" if recorded.is_some() => return bad_request("a read takes no recorded occurrences"),
         "materialize" if recorded.is_none() => {
             return bad_request("materialize needs the stage's recorded occurrences");
         }
         "get" | "start" | "materialize" => {}
-        _ => return bad_request("operation must be \"get\", \"start\" or \"materialize\""),
+        _ => return bad_request("operation must be \"get\", \"start\", \"materialize\" or \"apply\""),
     }
     let (input, config) = (&body["input"], &body["config"]);
     let interpreted = loop {
@@ -556,7 +583,7 @@ async fn interpret(
             ("materialize", Some(recorded)) => {
                 state.compiler.materialize_within(&model, input, config, recorded, memory.clone()).await
             }
-            _ => state.compiler.interpret(&model, input, config, mode, identity).await,
+            _ => state.compiler.interpret_with_state(&model, input, instance, config, mode, identity).await,
         };
         count_errors(budget.as_ref(), read, &interpreted);
         match again(budget.as_ref(), read, acted(&interpreted), interpreted).await {
@@ -567,6 +594,66 @@ async fn interpret(
     };
     // Always reports the revision that answered: the API keys its stage cache by it (B3).
     envelope_response(&state, interpreted, true, budget.as_ref(), read).await
+}
+
+/// The most an apply's parts may hold, as JSON text (form-state §3.3-§3.4): a folded state, and
+/// a snapshot's changes and derived values. The API checks the same bounds before it calls; these
+/// keep a request that skipped them from reaching the dialect.
+const STATE_TEXT_LIMIT: usize = 512 * 1024;
+const SNAPSHOT_TEXT_LIMIT: usize = 256 * 1024;
+const CHANGES_LIMIT: usize = 5_000;
+
+/// `/interpret`'s `apply` (form-state §3.4): `{ operation: "apply", model, state, changes,
+/// derived, config? }` folds `changes` into `state` and answers the new state as `data`. `model`
+/// and a non-empty `changes` array are required; `state` and `derived` must be present and may
+/// be `null`. It takes no `input`, and runs as no one: `recorded` and `commandSession` are
+/// refused, and only the request's memory is kept.
+async fn apply(state: &AppState, body: &Value, budget: Option<&Arc<Budget>>, read: usize, memory: &Memory) -> Response {
+    if body.get("input").is_some() {
+        return bad_request("an apply takes no input");
+    }
+    if body.get("recorded").is_some() || body.get("commandSession").is_some() {
+        return bad_request("an apply runs no command");
+    }
+    if is_absent(&body["model"]) {
+        return bad_request("Missing required parameters: model and changes");
+    }
+    let Some(changes) = body.get("changes").and_then(Value::as_array).filter(|changes| !changes.is_empty()) else {
+        return bad_request("changes must be a non-empty array");
+    };
+    let (Some(instance), Some(derived)) = (body.get("state"), body.get("derived")) else {
+        return bad_request("an apply needs state and derived (either may be null)");
+    };
+    if !(instance.is_null() || instance.is_object()) || !(derived.is_null() || derived.is_object()) {
+        return bad_request("state and derived must be objects or null");
+    }
+    let text = |part: &Value| serde_json::to_vec(part).map_or(usize::MAX, |bytes| bytes.len());
+    if changes.len() > CHANGES_LIMIT
+        || text(instance) > STATE_TEXT_LIMIT
+        || text(&body["changes"]).saturating_add(text(derived)) > SNAPSHOT_TEXT_LIMIT
+    {
+        return too_large();
+    }
+    let model = match Model::from_json(&body["model"]) {
+        Ok(model) => model,
+        Err(message) => return bad_request(&message),
+    };
+    let present = |part: &'_ Value| if part.is_null() { None } else { Some(part.clone()) };
+    let (instance, derived) = (present(instance), present(derived));
+    let applied = loop {
+        let folded = state
+            .compiler
+            .apply(&model, instance.as_ref(), changes, derived.as_ref(), &body["config"], memory.clone())
+            .await;
+        let applied = Compilation::applied(folded);
+        count_errors(budget, read, &applied);
+        match again(budget, read, false, applied).await {
+            Attempt::Done(applied) => break applied,
+            Attempt::Again => continue,
+            Attempt::Busy => return busy("applying"),
+        }
+    };
+    envelope_response(state, applied, true, budget, read).await
 }
 
 /// Whether a compile has acted: performed a protected write, or a command's occurrences. One
@@ -1011,6 +1098,12 @@ pub const CONFIG: Conversion = Conversion { weights: 2, texts: 3 };
 pub const MODEL: Conversion = Conversion { weights: 2 + CODE.weights, texts: 3 + CODE.texts };
 /// A stage's recorded occurrences: their copy and their index.
 pub const RECORDED: Conversion = Conversion { weights: 2, texts: 0 };
+/// An instance's state (form-state §3.3): its copy, and the one the dialect folds into.
+pub const STATE: Conversion = Conversion { weights: 2, texts: 0 };
+/// An apply's changes: their copy, and the dialect's reading of them.
+pub const CHANGES: Conversion = Conversion { weights: 2, texts: 0 };
+/// An apply's derived values: their copy, and the one kept in the new state.
+pub const DERIVED: Conversion = Conversion { weights: 2, texts: 0 };
 /// A field the server copies into the caller's identity, or a token it verifies: its copy, the
 /// copies the compile keeps and hands on, and the text of a request that carries it.
 pub const METADATA: Conversion = Conversion { weights: 4, texts: 2 };

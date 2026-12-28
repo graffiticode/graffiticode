@@ -259,7 +259,13 @@ impl Dialect for Interpreting {
     fn lang_id(&self) -> &str {
         "0000"
     }
-    async fn interpret(&self, _model: &Model, input: &Json, mode: Mode) -> Option<Result<Json, Vec<Diagnostic>>> {
+    async fn interpret(
+        &self,
+        _model: &Model,
+        input: &Json,
+        _state: Option<&Json>,
+        mode: Mode,
+    ) -> Option<Result<Json, Vec<Diagnostic>>> {
         Some(Ok(json!({ "input": input, "present": mode == Mode::Present })))
     }
 }
@@ -291,4 +297,80 @@ async fn by_default_a_language_can_t_materialize() {
     let refused = compiler.materialize(&model, &json!({}), &json!({}), graffiticode_l0000::Recorded::default()).await;
     assert_eq!(refused.result.unwrap_err()[0].code.as_deref(), Some("materialize-unsupported"));
     assert_eq!(refused.mode, Mode::Replay);
+}
+
+// Instance state (docs/form-state-and-instances.md §3.4-§3.5).
+
+#[tokio::test]
+async fn by_default_a_language_declares_no_changes() {
+    let case = constant_case();
+    let compiler = Compiler::new(L0000);
+    let model = compiler.model(&case.ast, &json!({})).await.unwrap();
+    let refused = compiler
+        .apply(&model, None, &[json!({ "type": "set-cell" })], None, &json!({}), Default::default())
+        .await
+        .unwrap_err();
+    assert_eq!(refused[0].code.as_deref(), Some("changes-not-understood"));
+}
+
+#[tokio::test]
+async fn an_apply_needs_a_change_and_a_model_of_its_own_language() {
+    let case = constant_case();
+    let compiler = Compiler::new(L0000);
+    let model = compiler.model(&case.ast, &json!({})).await.unwrap();
+    let refused = compiler.apply(&model, None, &[], None, &json!({}), Default::default()).await.unwrap_err();
+    assert_eq!(refused[0].code.as_deref(), Some("bad-request"));
+    let foreign = Model::new("0158", ModelKind::Plan(case.ast.clone()));
+    let refused = compiler.apply(&foreign, None, &[json!({})], None, &json!({}), Default::default()).await.unwrap_err();
+    assert_eq!(refused[0].code.as_deref(), Some("model-language-mismatch"));
+}
+
+/// A dialect whose program reads the instance state through the evaluator.
+struct StateReading;
+
+#[async_trait]
+impl Dialect for StateReading {
+    fn lang_id(&self) -> &str {
+        "0000"
+    }
+    fn overrides(&self, op: &graffiticode_l0000::Op) -> bool {
+        *op == graffiticode_l0000::Op::Prog
+    }
+    async fn eval(
+        &self,
+        cx: &mut graffiticode_l0000::Evaluator<'_>,
+        id: graffiticode_l0000::NodeId,
+        _op: &graffiticode_l0000::Op,
+        _elts: &[graffiticode_l0000::NodeId],
+    ) -> Option<graffiticode_l0000::value::Value> {
+        let program = cx.eval_kernel(id).await.to_json();
+        let state = cx.state().cloned();
+        Some(graffiticode_l0000::value::Value::from_json(&json!({ "program": program, "state": state })))
+    }
+}
+
+#[tokio::test]
+async fn only_an_instance_read_s_evaluation_sees_its_state() {
+    let case = constant_case();
+    let compiler = Compiler::new(StateReading);
+    let model = compiler.model(&case.ast, &json!({})).await.unwrap();
+    let state = json!({ "v": 1 });
+    let read = compiler
+        .interpret_with_state(&model, &json!({}), Some(&state), &json!({}), Mode::Present, Identity::default())
+        .await;
+    assert_eq!(read.result.unwrap().to_json().unwrap()["state"], state);
+    let plain = compiler.interpret(&model, &json!({}), &json!({}), Mode::Present, Identity::default()).await;
+    assert_eq!(plain.result.unwrap().to_json().unwrap()["state"], Json::Null);
+    let compiled = compiler.compile(&case.ast, &json!({}), &json!({}), Identity::default()).await;
+    assert_eq!(compiled.result.unwrap().to_json().unwrap()["state"], Json::Null);
+}
+
+#[tokio::test]
+async fn a_value_model_with_a_state_is_refused_not_shown_without_it() {
+    let model = Model::new("0000", ModelKind::Value(json!(3)));
+    let state = json!({ "v": 1 });
+    let read = Compiler::new(L0000)
+        .interpret_with_state(&model, &json!({}), Some(&state), &json!({}), Mode::Present, Identity::default())
+        .await;
+    assert_eq!(read.result.unwrap_err()[0].code.as_deref(), Some("state-unavailable"));
 }
