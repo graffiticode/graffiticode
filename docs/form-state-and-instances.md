@@ -143,6 +143,30 @@ The API runs the program's chain as today. Its upstream stages are part of the p
   - **Inside a host:** the instance item id.
   - **For sharing, without an item:** `/form?id=<program chain id>&state=<stateId>`. This replaces the app's chain id in the location bar.
 
+### 4.1 Saving
+
+Today there is no way to save an item's dynamic state (§2.2). Saving is a **View affordance that the host enables**, not a Form action.
+
+**Why not the Form.**
+- Save isn't a change (§3.2). It folds the pending changes and stores the result, which is the same platform operation for every language. A Save button in each Form would be reimplemented per language, the same mistake as L0179's `reduce` (§2.3).
+- What a save produces depends on the host, not the language:
+
+| Host | What a save becomes |
+|---|---|
+| Console | the first save creates an instance item from the template; later saves update it |
+| App | the new `id&state` goes in the location bar; no item |
+| MCP widget, ChatGPT | free-plan items are read-only (Tin): saving is the existing claim flow |
+| Learnosity (cqt) | none: the host already stores responses, so no Save button is shown |
+
+**Shape.**
+1. **The View owns the button**, as it owns Check (`score`, `languages/l0000/packages/view/src/view.tsx`). It shows Save under the Form, enabled only while there are unsaved changes, with an unsaved-changes marker and a `beforeunload` warning.
+2. **The host opts in** through the host protocol (§9, Q8). The default is off, so existing embeds, Learnosity and the gallery included, see no change.
+3. **Pressing Save** calls `POST /state` (§3.4), then posts `state-saved { stateId, base }` to the host. The host decides what it becomes (the table above). On a `conflict` the View reports it to the user and the host, and changes nothing else.
+4. **Explicit from a template, automatic on an instance.** Creating an item is deliberate, or casual edits would fill a user's list with stray instances. Once an instance exists, autosave on a debounce makes the same `POST /state` call, and the button becomes a status ("Saved").
+5. **A host may save from its own controls** (a toolbar, Cmd-S) by posting `save-request` to the View, so there is still one save path.
+
+A language's only part is declaring its `changes`. A language that declares none, legacy and read-only languages included, gets no Save button.
+
 ## 5. L0179 pilot
 
 ### 5.1 What changes
@@ -211,3 +235,4 @@ Today form data enters at the **tail** and every stage reruns. For single-stage 
 - **Q5. Scoring responses.** L0179's `response` action (sheet-qualified answers for Check) is derived from cell text. Is it ever state of its own, or always computed from state?
 - **Q6. Change granularity.** Is `set-cell` enough for v1, or are row and column operations and sheet creation needed? They are structural edits to the program, so they're proposed as out of scope.
 - **Q7. Instance access.** Who can read an instance: its owner, anyone with the template, anyone with the link? It is the same question as task visibility, asked for states.
+- **Q8. How a host enables saving (§4.1).** A `?save=instance|url|off` parameter on `/form`, which `/form` passes through like `?origin=`, or a capability the host announces in the postMessage handshake? The parameter is visible to the API and survives a reload; the handshake keeps it out of URLs and caches (Cloudflare caches `/form` per URL).
