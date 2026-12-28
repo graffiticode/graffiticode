@@ -1,6 +1,6 @@
 # Form state and instances
 
-Status: **draft proposal**, 2026-12-28. Pilot: **L0179** (spreadsheets).
+Status: **accepted for the L0179 pilot**, 2026-12-28 (save flow amended the same day). Pilot: **L0179** (spreadsheets).
 Related: [graffiticode-interpreter-design.md](graffiticode-interpreter-design.md) (the interpreter pass, §5 pipelines, §8 forms, §12 the shared View), [interpreter-storage.md](interpreter-storage.md).
 
 ## 1. The principle
@@ -66,7 +66,7 @@ The design doc's interpreter pass predates this. Its §12 keeps the shared View 
 
   It holds no state between calls.
 - **API:** stores the state the interpreter returns, under a state id, at save time. A language server never writes to storage.
-- **Host:** loads the View in an iframe and knows nothing of the Form or its state. It talks to the View by postMessage only, and holds at most an opaque handle the View gave it (§4.1). A host relay (I4) forwards the View's requests with the host's identity and reads none of them.
+- **Host:** loads the View in an iframe and knows nothing of the Form or its state. It talks to the View by postMessage only. It carries two opaque values, a **snapshot** on its way to being saved and the **handle** a save returns, and never reads, stores or logs the snapshot (§4.1). A host relay (I4) forwards the View's reads with the host's identity and reads none of them.
 
 ### 3.2 Changes
 
@@ -82,7 +82,7 @@ A **change** is a pure, foldable description of one user edit, defined by the la
 
 ### 3.3 State
 
-- **Inputs, not outputs.** For L0179 the state is what the user entered: cell text and formulas, per sheet. No `formattedValue`, no copy of validation, title or layout. Anything derived is computed again when presented.
+- **Inputs, not outputs.** For L0179 the state is what the user entered: cell text and formulas, per sheet. There is no copy of validation, title or layout. The one exception is a display-only cache of the values the form computed (`derived`, §5.2), which a reader may show and which `apply` never validates edits against.
 - **Canonical and language-owned.** The interpreter defines its shape and validates it. A change the program wouldn't accept, such as a cell the program protects, is refused when folded.
 - **Content-addressed.** The state id is the digest of the canonical state together with the program it applies to. The same edits on the same program give the same id.
 - **Not a task.** States live in their own store, with the same access model as tasks. A state never appears in a chain id and is never compiled.
@@ -94,38 +94,60 @@ Proposed L0179 state (v1):
   "v": 1,
   "sheets": {
     "s1": { "cells": { "A1": { "text": "10" }, "B2": { "text": "=A1*2" } } }
-  }
+  },
+  "derived": { "sheets": { "s1": { "B2": { "formattedValue": "20" } } } }
 }
 ```
 
-A single-sheet program uses the first sheet's id. Only cells whose text differs from the program's initial text are kept.
+A single-sheet program uses the first sheet's id. Only cells whose text differs from the program's initial text are kept; an empty text is a clear, kept when the program's cell had text. `derived` holds only `formattedValue`s for known sheets and addresses, and each save replaces it whole.
+
+**Bounds.** The folded state's canonical JSON is at most 512 KiB, with at most 20,000 overridden cells. A save that would exceed them is refused as `state-too-large`.
 
 ### 3.4 The save fold
 
-Changes don't go to the API one at a time. The form accumulates them, and a save sends them all:
+Changes don't go to the API one at a time. The form accumulates them, and a save sends them all as a **snapshot**:
 
 ```
-POST /state { id: <program chain id>, base: <stateId | null>, changes: [...] }
-  → { stateId, result? }
+{ v: 1, id: <program chain id>, base: <handle | null>, changes: [...], derived, editSeq }
 ```
 
-1. The API loads `base` (or the program's initial state when `base` is null).
-2. It calls the head's `/interpret { operation: "apply", model, state: base, changes }` and gets `state'` back, or the first refused change.
-3. It stores `state'` under its digest and returns the `stateId`.
+The snapshot is at most 256 KiB, with at most 5,000 changes and each `text` or `formattedValue` at most 8 KiB. It always has at least one change.
 
-**Autosave is the same call**, made on a debounce or on blur. Between saves the edits exist only in the browser. A tab closed before an autosave loses them, which is the trade for no per-edit writes. A server-side draft (each change sent to the API as it happens) is possible later if that turns out to matter (§9, Q3).
+```
+POST /state { id, snapshot, requestId }  →  { handle }
+```
 
-**Concurrency.** `base` names the state the changes were made against. If an instance item's current state is no longer `base`, the save is refused as a `conflict` with the current state id. The form either replays its changes onto the new base or tells the user.
+1. The API requires `snapshot.id === id`, the bounds, a single-task chain the caller can read, an interpreter-active head that declares every change type, and, when there is a `base`, the binding check (§3.5).
+2. It calls the head's `/interpret { operation: "apply", model, state, changes, derived }` and gets `state'` back, or the first refused change.
+3. It checks the folded bounds (§3.3), stores `state'` and returns its handle.
+
+`POST /state` is content-addressed: the same snapshot gives the same handle, and it **never conflicts**. Concurrency belongs to the item that records the handle: a host commits a handle under the item's revision check (§4.1), and a stale revision is refused there.
+
+It requires the user's own credential. It isn't allowed under a preview grant, and there are no anonymous states.
+
+**Autosave**, when it comes, is the same call. Between saves the edits exist only in the browser (§9, Q3).
+
+**Eligibility.** `GET /state/eligibility?id=` answers `{ eligible, reason? }` from the same checks, writing nothing, so a host can decide whether to offer Save at all.
 
 ### 3.5 Reading an instance
 
 ```
-GET /data?id=<program chain id>&state=<stateId>
+GET /data?id=<program chain id>&handle=<handle>
 ```
 
-The API runs the program's chain as today. Its upstream stages are part of the program and get no state. The head is interpreted as `get` with `state` and `mode: present`. The stage cache key adds the state digest for the head, so a given program, input and state is computed once.
+**The handle** is `h1.<base64url({ id, state })>`, minted and parsed only by the API. It carries no authority. Every use runs the **binding check** before any cache lookup:
+1. the handle's `id` equals the request's chain id;
+2. the stored state's program equals it;
+3. the caller is on the state's ACL;
+4. the caller can read every task of the chain.
 
-`/form` passes `state` through in the `?url=` it builds. The View loads the instance by sending `state` along with `id`.
+The API runs the program's chain as today, passing the state only to the head, interpreted as `get` in `present` mode. The stage cache key adds the state digest only when there is one. In the pilot, handle reads are `no-store`.
+
+A handle is refused, never rendered as the template, when the head won't actually be interpreted by this request (the feature flag or the language's interpreter is off), when the head declares no changes, or with `connection` or `publication`. A preview grant may read a handle for the chain it pins, but never save.
+
+`/form?id=…&handle=…` passes `handle` through in the `?url=` it builds.
+
+**Standalone programs only in the pilot.** A handle or save on a chain of more than one task is refused. For compound programs later, the order is upstream composition first, then the state overlay, and edits and clears are validated against that composed baseline.
 
 ## 4. Templates and instances
 
@@ -137,44 +159,64 @@ The API runs the program's chain as today. Its upstream stages are part of the p
   ```
 
 - **Save as instance** (the first save from a template's form) creates a new instance item. The template doesn't change.
-- **Save** on an instance updates its `state` in place. The item is a mutable pointer, as items are today, and its version rows record each state id.
+- **Save** on an instance updates its handle in place. The item is a mutable pointer, as items are today. A handle change is a content change: it advances the item's revision, and each `(taskId, handle)` pair is its own version.
+- **When an instance's program changes**, its handle is cleared, unless the same update supplies a handle bound to the new program. The old pair stays in history.
 - **Make this the initial state** is an authoring act on a template. It is out of scope for v1: today it means editing the program (L0179 cell text is in the code). It's listed so it isn't confused with save.
 - **An instance pins its program.** Its `taskId` is content-addressed, so editing the template doesn't move existing instances. Moving an instance to a new program version means folding its state onto the new model. For L0179 that works when cells keep their addresses: the interpreter refuses cells the new program doesn't have.
 - **Handles:**
-  - **Inside a host:** the instance item, which holds the opaque handle from `state-saved` (§4.1).
-  - **For sharing, without an item:** `/form?id=<program chain id>&state=<stateId>`. This replaces the app's chain id in the location bar.
+  - **Inside a host:** the instance item, which holds the handle a save returned (§4.1).
+  - **For sharing, without an item:** `/form?id=<program chain id>&handle=<handle>`.
 
 ### 4.1 Saving
 
-Today there is no way to save an item's dynamic state (§2.2). **The host asks; the View saves.** The host knows nothing of the Form or its state (§3.1), so it can't save the state itself, and the Form doesn't own saving either.
+Today there is no way to save an item's dynamic state (§2.2). **The host asks; the View snapshots; the host's server saves under the signed-in user.**
 
-**Why not the Form.** Save isn't a change (§3.2). It folds the pending changes and stores the result, which is the same platform operation for every language. A save in each Form would be reimplemented per language, the same mistake as L0179's `reduce` (§2.3). The shared View runs it.
+**Why not the Form.** Save isn't a change (§3.2). It folds the pending changes and stores the result, which is the same platform operation for every language. The shared View prepares it, so no Form reimplements it.
 
-**The protocol.** Two messages and one opaque handle:
+**Why the host's server.** The View's own credential may be a preview grant, which grants preview and recompile, never saves. The host already owns the save gesture and the item, so its server saves under the user's credential and commits the handle in the same step.
 
-1. **`save-request`**, host to View. The host sends it from its own controls (a Save button, a toolbar, Cmd-S, leaving the item).
-2. The View folds its pending changes and calls `POST /state` (§3.4), through the host's relay when it was opened through one.
-3. **`state-saved { handle }`**, View to host, or **`state-saved { conflict }`** when the save was refused (§3.4); the View tells the user, and nothing is saved. With no pending changes the View replies with the current handle.
-4. The host stores the handle and later passes it back to `/form` to reopen the instance. It never reads it: what the handle encodes (the program id and state id, §9 Q2) is the View's and the API's business.
+**The host-boundary change.** Under the earlier version of this section the host received only a handle. Now its browser and server also carry the **snapshot** (§3.4), which holds cell edits and computed values. The host treats it as opaque: it never reads, stores or logs it, and every hop logs only its request id, byte size and change count.
 
-**What each host does with the handle.**
+**Eligibility and capabilities.**
+- The host checks `GET /state/eligibility` and its own conditions: the language has an `instance` save target, the user can author the target, and a create is within the item limits.
+- Only then does it send `host-capabilities { save: true }` and show Save. Otherwise it sends `{ save: false }`, and the frame behaves as it does today.
+- With `save: true`, the View catches Cmd-S inside the frame (keys never reach the parent) and posts `save-intent`. The host starts every save.
 
-| Host | With the handle |
+**The protocol.**
+1. Host → View: `save-request { requestId }`. The id is new per user save and reused only to retry an uncertain one.
+2. On a new `requestId` the View first flushes the active editor, so text in a focused cell counts. Then:
+   - **clean** (no pending changes): `state-snapshot { requestId, clean: true, handle }`, and the host doesn't call its server;
+   - **oversized**: `state-snapshot { requestId, rejected: "snapshot-too-large" }`, and the edits stay dirty;
+   - otherwise it **freezes** a snapshot and replies `state-snapshot { requestId, snapshot }`. A repeated `requestId` gets the same frozen snapshot, never a fresh one.
+3. The host's server, under the user: `POST /state`, then one item transaction that commits the handle, the revision, the version, a per-request receipt and any outbox intent.
+4. Host → View: `save-committed { requestId, handle }`, or `save-failed { requestId, outcome: "uncertain" | "rejected", reason, head? }`.
+
+**Outcomes.**
+- **Committed:** the View advances its base handle in place and drops the changes the snapshot covered. Later edits stay pending.
+- **Uncertain** (a timeout, a network failure, a 5xx): the frozen request stays, and the host retries with the same id. The server is idempotent on it, so a commit that landed is reported, not repeated.
+- **Rejected** (a revision conflict, a binding, authorization or validation refusal): the request is released, and every edit stays dirty. On a conflict the host offers Overwrite only when the program hasn't changed; otherwise only Reload.
+
+Only one save is in flight per frame. The host bounds each wait, and a bundle that never answers simply can't save.
+
+**A save never remounts the frame that made it**, including the switch from a template to its new instance. The host keeps a frame identity of its own, changed only by outside navigation.
+
+**Save targets.** A save runs the language's save targets, the mechanism L0176's item-bank save already uses:
+
+| Target | What a save does |
 |---|---|
-| Console | the first save from a template creates an instance item holding it; later saves update that item |
-| App | puts it in the location bar; no item |
-| MCP widget, ChatGPT | passes it to the claim flow: free-plan items are read-only (Tin) |
-| Learnosity (cqt) | never sends `save-request`: the host already stores responses |
+| `instance` (L0179) | commits the handle on the item; done when the transaction commits |
+| `itembank` (L0176) | records an outbox intent in the same transaction; the existing worker makes the external write and records it in `lastWrite` |
 
-A host that never sends `save-request` never saves, so existing embeds, Learnosity and the gallery included, see no change.
+**What each host does with a save.**
 
-**What the View may offer, if the host announces it** in the postMessage handshake:
-- **`save-button`**: the View shows its own Save button under the Form, as it shows Check (`score`, `languages/l0000/packages/view/src/view.tsx`), enabled only while there are unsaved changes. Pressing it runs the same save and posts the same `state-saved`.
-- **`autosave`**, on an instance: the View saves on a debounce and posts `state-saved` after each one. From a template the first save stays explicit, or casual edits would fill a user's list with stray instances.
+| Host | With the save |
+|---|---|
+| Console | the first save from a template creates an instance item; later saves update it |
+| App | the first save from a raw `/form/<taskId>` creates an item and moves the URL to it; later saves update it |
+| MCP widget, ChatGPT | none in the pilot: read-only, and the claim flow |
+| Learnosity (cqt) | none: the host already stores responses |
 
-Whatever triggers it, there is one save path. The View always tracks unsaved changes and warns on `beforeunload` while there are some.
-
-A language's only part is declaring its `changes`. For a language that declares none, legacy and read-only languages included, the View answers `save-request` with no handle.
+A host that never sends `save: true` never saves, so existing embeds see no change. The View's own Save button and autosave are later capabilities on the same path.
 
 ## 5. L0179 pilot
 
@@ -186,8 +228,8 @@ A language's only part is declaring its `changes`. For a language that declares 
 | View | `reduce` merges cells into `data.interaction.cells`; posts the whole model to `/compile` | accumulates changes; saves with `POST /state`; `reduce` stays only for the Form's own display |
 | Interpreter (`crates/core`) | `PROG` lays upstream data over the output | `apply` folds changes into the v1 state; `get` lays the state's cell text over the program's cells, and stops laying a full model over the output for an instance |
 | Manifest | `dispatchEvents: []` | `changes: ["set-cell"]` |
-| API | `POST /compile { id, data }` | `POST /state`, `GET /data?state=`; `/compile` unchanged for everything else |
-| Console / app | console discards edits; app puts a chain id in the URL | save-as-instance and save; app puts `id&state` in the URL |
+| API | `POST /compile { id, data }` | `POST /state`, `GET /state/eligibility`, `GET /data?handle=`; `/compile` unchanged for everything else |
+| Console / app | console discards edits; app puts a chain id in the URL | save-as-instance and save (§4.1); the app keeps `/api/data-task` wherever Save isn't offered |
 
 `PROG`'s upstream overlay stays for a compound program. L0179 reads `params` and `limit` from its upstream stage to expand template variables; that stage is part of the program, not state.
 
@@ -210,7 +252,7 @@ Recommendation: **(c) for the pilot, (a) before general rollout.** The pilot pro
 
 1. **Design accepted** (this document): principle, state v1, the `POST /state` contract, the instance item.
 2. **Interpreter.** `apply` and state-aware `get` in `crates/core`, with fixtures, and the mirror updated so `lang-differential.sh` covers them. Not released.
-3. **API.** The state store, `POST /state`, `GET /data?state=`, the stage cache key, the `changes` declaration. Behind a flag, off.
+3. **API.** The state store, `POST /state`, `GET /state/eligibility`, `GET /data?handle=`, the stage cache key, the `changes` and `saveTargets` declarations. Behind a flag, off.
 4. **View and Form.** `set-cell` changes, change accumulation, save. Published as a new `l0179-view`. The shared View gains the generic save path, and `l0000-view` gets a minor bump.
 5. **Hosts.** Console save-as-instance and save; app URL handle. Each is a separate release.
 6. **Activation for L0179**, separately approved.
@@ -231,17 +273,17 @@ Today form data enters at the **tail** and every stage reruns. For single-stage 
 ## 8. Non-goals
 
 - Durable executions, `dispatch`, subscriptions and run selection (Track E).
-- Real-time collaboration on one instance. `base` refuses a conflicting save; merging is out of scope.
+- Real-time collaboration on one instance. The item's revision check refuses a conflicting save; merging is out of scope.
 - Changing how Learnosity stores responses.
 - Editing a template's program from its form.
 
 ## 9. Open questions
 
-- **Q1. State store.** Is it its own Firestore collection, or tasks with a different kind that can never be compiled? Its own collection is the cleaner boundary. The access model must match tasks either way (`firestore.rules`).
-- **Q2. State id.** Is it a digest of state alone, or of state plus program? With the program, one program's state can never be presented against another. Without it, identical edits share a state across program versions. Proposed: with the program.
+- **Q1. State store.** *Decided 2026-12-28:* its own Firestore collection, `states`, server-only, with a uid ACL merged atomically when two users save identical states.
+- **Q2. State id.** *Decided:* a digest of state plus program, and the handle is bound to its program on every use (§3.5).
 - **Q3. Durability.** Is losing edits since the last autosave acceptable everywhere, or does the console need a server-side draft?
-- **Q4. Computed values.** §5.2 (c) for the pilot, then (a) or (b)?
+- **Q4. Computed values.** *Decided:* (c) for the pilot; (a) or (b) before general rollout.
 - **Q5. Scoring responses.** L0179's `response` action (sheet-qualified answers for Check) is derived from cell text. Is it ever state of its own, or always computed from state?
 - **Q6. Change granularity.** Is `set-cell` enough for v1, or are row and column operations and sheet creation needed? They are structural edits to the program, so they're proposed as out of scope.
-- **Q7. Instance access.** Who can read an instance: its owner, anyone with the template, anyone with the link? It is the same question as task visibility, asked for states.
-- **Q8. Handshake capabilities (§4.1).** `save-button` and `autosave` are proposed as capabilities the host announces in the postMessage handshake, which keeps them out of `/form` URLs and the per-URL Cloudflare cache. Does the existing handshake carry them, or does the host protocol need a version bump (v3)?
+- **Q7. Instance access.** *Decided for the pilot:* only users on the state's ACL who can also read the chain. There are no anonymous or public states. Wider sharing comes later.
+- **Q8. Handshake capabilities (§4.1).** *Decided:* host protocol v3, with a `host-capabilities` message after load. `save` comes first; `save-button` and `autosave` come later on the same message.
