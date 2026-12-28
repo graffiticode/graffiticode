@@ -7,21 +7,22 @@ Related: [graffiticode-interpreter-design.md](graffiticode-interpreter-design.md
 
 **A compiled model is the program's static, initial model. Dynamic state is never part of a task id.**
 
-Three things that today share one channel (`data`) become separate:
+Two things that today share one channel (`data`) become separate:
 
 | | What it is | Identity | Produced by |
 |---|---|---|---|
-| **Program** | code compiled to a model | task or chain id (content-addressed) | the compiler |
-| **Upstream input** | another language's result, flowing in through a chain | the chain | the stages to the right |
+| **Program** | code compiled to static models, one per stage | a task id, possibly compound (`id0+id1+…`), content-addressed | the Graffiticode micro-agent builds it; the compiler compiles each stage |
 | **Instance state** | what a user did to one copy of the program | a state id, referenced by an instance item | the interpreter, folded from changes |
 
-The interpreter receives them as separate arguments:
+A compound program is still a program. When one language's static output feeds another (L0185 fetches, L0184 charts), that stage is part of the program's task chain, built by the micro-agent, and is as static as the rest of it. Running the chain right to left passes each stage's result to the stage on its left as `input`; that is evaluation inside the program, not a third kind of identity.
+
+The head stage's interpreter receives the instance state as its own argument:
 
 ```
-interpret(model, input /* upstream */, state /* instance */, mode) → result
+interpret(model, input /* the program's upstream stage, if any */, state /* instance */, mode) → result
 ```
 
-Chaining keeps its purpose, collaboration between languages (L0185 fetches, L0184 charts). It stops being the way form state is persisted.
+What stops is using the chain to persist form state.
 
 The design doc's interpreter pass predates this. Its §12 keeps the shared View working by posting form state to `POST /compile`, which stores the state as a data task and appends it to the chain. This document replaces that path for languages that opt in.
 
@@ -121,7 +122,7 @@ POST /state { id: <program chain id>, base: <stateId | null>, changes: [...] }
 GET /data?id=<program chain id>&state=<stateId>
 ```
 
-The API runs the chain as today. Upstream stages get no state. The head is interpreted as `get` with `state` and `mode: present`. The stage cache key adds the state digest for the head, so a given program, input and state is computed once.
+The API runs the program's chain as today. Its upstream stages are part of the program and get no state. The head is interpreted as `get` with `state` and `mode: present`. The stage cache key adds the state digest for the head, so a given program, input and state is computed once.
 
 `/form` passes `state` through in the `?url=` it builds. The View loads the instance by sending `state` along with `id`.
 
@@ -155,7 +156,7 @@ The API runs the chain as today. Upstream stages get no state. The head is inter
 | API | `POST /compile { id, data }` | `POST /state`, `GET /data?state=`; `/compile` unchanged for everything else |
 | Console / app | console discards edits; app puts a chain id in the URL | save-as-instance and save; app puts `id&state` in the URL |
 
-`PROG`'s upstream overlay stays for chained input. L0179 reads `params` and `limit` from upstream data to expand template variables, and that is input, not state.
+`PROG`'s upstream overlay stays for a compound program. L0179 reads `params` and `limit` from its upstream stage to expand template variables; that stage is part of the program, not state.
 
 ### 5.2 Computed values and headless consumers
 
@@ -190,9 +191,9 @@ Recommendation: **(c) for the pilot, (a) before general rollout.** The pilot pro
 
 ## 7. Pipelines
 
-State belongs to the **head**, the stage whose form produced it. Upstream stages are program plus input and get no state.
+The program is the whole task chain, compound or not. State belongs to its **head**, the stage whose form produced it. Upstream stages are static parts of the program and get no state.
 
-Today form data enters at the **tail** and every stage reruns. For single-stage items, the common L0179 case, the two are the same (how many L0179 items are chained is not yet counted). For a real chain they differ, and this design deliberately chooses the head: a form edits its own program's instance, not the chain's source data. A language that wants to feed user input upstream does it with an explicit chain stage, not with form state.
+Today form data enters at the **tail** and every stage reruns. For single-stage items, the common L0179 case, the two are the same (how many L0179 items are chained is not yet counted). For a real chain they differ, and this design deliberately chooses the head: a form edits its program's instance, not one of the program's stages. Static data a program needs upstream is a stage the micro-agent puts in the chain, never form state.
 
 ## 8. Non-goals
 
