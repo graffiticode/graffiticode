@@ -120,8 +120,8 @@ const EMITTED_ELSEWHERE = new Set(["credentials-refused", "generation-failed", "
 // reasons its later phases emit (L0179's fold, the api's /state routes). An api emitter
 // takes its reason out of this set once the scan reads it.
 const EMITTED_BY_LANGUAGES = new Set(["changes-not-understood", "state-unavailable", "change-refused", "derived-refused", "snapshot-too-large", "state-too-large", "compound-state-unsupported", "state-program-mismatch", "state-not-found"]);
-// Registered ahead of their emitters (form-state plan, phases 2 and 3).
-const REGISTERED_AHEAD = new Set(["change-refused", "derived-refused", "snapshot-too-large", "state-too-large", "compound-state-unsupported", "state-program-mismatch", "state-not-found"]);
+// Registered ahead of their emitters (form-state plan, phase 3).
+const REGISTERED_AHEAD = new Set(["snapshot-too-large", "compound-state-unsupported", "state-not-found"]);
 
 // Every language crate's Rust source (languages/<lang>/crates/<crate>/src), and nothing else.
 const rustSources = () => {
