@@ -1,0 +1,3 @@
+software [
+  module [ {function: {id: "f" name: "f" path: "/abs.ts" line: 0 colour: "red"}} ] id "m" name "M" {}
+] repo "acme/app" revision "4f1c2e9" time "2026-12-29T10:00:00Z" {}..

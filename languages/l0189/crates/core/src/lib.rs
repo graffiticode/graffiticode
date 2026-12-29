@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-//! L0189 — software visualization (docs/L0189-software-visualization.md, contract
+//! L0189 — software visualization (docs/l0189-software-visualization.md, contract
 //! docs/l0189-language-design.md).
 //!
 //! A program is one `software` snapshot: modules, the functions in them, the calls between

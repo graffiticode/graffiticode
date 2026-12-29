@@ -1,0 +1,392 @@
+[
+  {
+    "name": "invalid-bad-time",
+    "errors": [
+      {
+        "code": "invalid-value",
+        "from": 171,
+        "to": 175
+      }
+    ]
+  },
+  {
+    "name": "invalid-bad-values",
+    "errors": [
+      {
+        "code": "invalid-value",
+        "from": 45,
+        "to": 49
+      },
+      {
+        "code": "invalid-value",
+        "from": 62,
+        "to": 66
+      }
+    ]
+  },
+  {
+    "name": "invalid-call-to-module",
+    "errors": [
+      {
+        "code": "call-to-module",
+        "from": 143,
+        "to": 148
+      }
+    ]
+  },
+  {
+    "name": "invalid-children-not-list",
+    "errors": [
+      {
+        "code": "invalid-children",
+        "from": 0,
+        "to": 8
+      }
+    ]
+  },
+  {
+    "name": "invalid-dangling-call",
+    "errors": [
+      {
+        "code": "unknown-target",
+        "from": 143,
+        "to": 148
+      }
+    ]
+  },
+  {
+    "name": "invalid-duplicate-call",
+    "errors": [
+      {
+        "code": "duplicate-call",
+        "from": 168,
+        "to": 173
+      }
+    ]
+  },
+  {
+    "name": "invalid-duplicate-id",
+    "errors": [
+      {
+        "code": "duplicate-id",
+        "from": 152,
+        "to": 160
+      }
+    ]
+  },
+  {
+    "name": "invalid-duplicate-module",
+    "errors": [
+      {
+        "code": "duplicate-id",
+        "from": 96,
+        "to": 102
+      },
+      {
+        "code": "duplicate-id",
+        "from": 222,
+        "to": 228
+      }
+    ]
+  },
+  {
+    "name": "invalid-empty",
+    "errors": [
+      {
+        "code": "empty-software",
+        "from": 0,
+        "to": 8
+      }
+    ]
+  },
+  {
+    "name": "invalid-expand-function",
+    "errors": [
+      {
+        "code": "unknown-expand",
+        "from": 0,
+        "to": 8
+      },
+      {
+        "code": "unknown-expand",
+        "from": 0,
+        "to": 8
+      },
+      {
+        "code": "call-to-module",
+        "from": 143,
+        "to": 148
+      },
+      {
+        "code": "call-to-module",
+        "from": 168,
+        "to": 173
+      },
+      {
+        "code": "call-to-module",
+        "from": 193,
+        "to": 198
+      },
+      {
+        "code": "unknown-target",
+        "from": 193,
+        "to": 198
+      }
+    ]
+  },
+  {
+    "name": "invalid-literal-bad-member",
+    "errors": [
+      {
+        "code": "invalid-value",
+        "from": 13,
+        "to": 19
+      },
+      {
+        "code": "invalid-value",
+        "from": 13,
+        "to": 19
+      },
+      {
+        "code": "unknown-property",
+        "from": 13,
+        "to": 19
+      }
+    ]
+  },
+  {
+    "name": "invalid-literal-duplicate",
+    "errors": [
+      {
+        "code": "unknown-target",
+        "from": 0,
+        "to": 8
+      },
+      {
+        "code": "duplicate-id",
+        "from": 79,
+        "to": 87
+      }
+    ]
+  },
+  {
+    "name": "invalid-misplaced",
+    "errors": [
+      {
+        "code": "misplaced-item",
+        "from": 0,
+        "to": 8
+      }
+    ]
+  },
+  {
+    "name": "invalid-missing-and-unknown",
+    "errors": [
+      {
+        "code": null,
+        "from": 45,
+        "to": 51
+      }
+    ]
+  },
+  {
+    "name": "invalid-missing-revision",
+    "errors": [
+      {
+        "code": "missing-property",
+        "from": 0,
+        "to": 8
+      }
+    ]
+  },
+  {
+    "name": "invalid-not-software",
+    "errors": [
+      {
+        "code": "program-shape",
+        "from": -1,
+        "to": -1
+      }
+    ]
+  },
+  {
+    "name": "invalid-repeated",
+    "errors": [
+      {
+        "code": "repeated-property",
+        "from": 36,
+        "to": 40
+      }
+    ]
+  },
+  {
+    "name": "invalid-self-call",
+    "errors": [
+      {
+        "code": "self-call",
+        "from": 143,
+        "to": 148
+      }
+    ]
+  },
+  {
+    "name": "invalid-settings-not-record",
+    "errors": [
+      {
+        "code": "invalid-description",
+        "from": 0,
+        "to": 8
+      }
+    ]
+  },
+  {
+    "name": "invalid-time-fraction-no-seconds",
+    "errors": [
+      {
+        "code": "invalid-value",
+        "from": 180,
+        "to": 184
+      }
+    ]
+  },
+  {
+    "name": "invalid-time-no-zone",
+    "errors": [
+      {
+        "code": "invalid-value",
+        "from": 180,
+        "to": 184
+      }
+    ]
+  },
+  {
+    "name": "invalid-too-large",
+    "errors": [
+      {
+        "code": "too-large",
+        "from": 0,
+        "to": 8
+      }
+    ]
+  },
+  {
+    "name": "invalid-too-many-calls",
+    "errors": [
+      {
+        "code": "too-large",
+        "from": 0,
+        "to": 8
+      }
+    ]
+  },
+  {
+    "name": "invalid-two-programs",
+    "errors": [
+      {
+        "code": "program-shape",
+        "from": -1,
+        "to": -1
+      }
+    ]
+  },
+  {
+    "name": "invalid-unknown-expand",
+    "errors": [
+      {
+        "code": "unknown-expand",
+        "from": 0,
+        "to": 8
+      }
+    ]
+  },
+  {
+    "name": "invalid-unknown-property",
+    "errors": [
+      {
+        "code": null,
+        "from": 68,
+        "to": 74
+      }
+    ]
+  },
+  {
+    "name": "invalid-unterminated",
+    "errors": [
+      {
+        "code": "unterminated-description",
+        "from": 61,
+        "to": 65
+      }
+    ]
+  },
+  {
+    "name": "invalid-value-edges",
+    "errors": [
+      {
+        "code": "invalid-value",
+        "from": 35,
+        "to": 37
+      },
+      {
+        "code": "invalid-value",
+        "from": 70,
+        "to": 74
+      },
+      {
+        "code": "invalid-value",
+        "from": 102,
+        "to": 106
+      },
+      {
+        "code": "invalid-value",
+        "from": 112,
+        "to": 116
+      },
+      {
+        "code": "invalid-value",
+        "from": 129,
+        "to": 133
+      },
+      {
+        "code": "invalid-value",
+        "from": 175,
+        "to": 179
+      },
+      {
+        "code": "invalid-value",
+        "from": 229,
+        "to": 233
+      },
+      {
+        "code": "invalid-value",
+        "from": 281,
+        "to": 285
+      },
+      {
+        "code": "invalid-value",
+        "from": 357,
+        "to": 362
+      },
+      {
+        "code": "invalid-value",
+        "from": 369,
+        "to": 375
+      },
+      {
+        "code": "invalid-value",
+        "from": 384,
+        "to": 388
+      }
+    ]
+  },
+  {
+    "name": "spec.md#3",
+    "errors": [
+      {
+        "code": "unknown-target",
+        "from": 102,
+        "to": 107
+      }
+    ]
+  }
+]

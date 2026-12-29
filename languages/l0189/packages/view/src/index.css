@@ -1,0 +1,54 @@
+/* L0189's /form. Every rule is scoped under .l0189-form; nothing global. */
+.l0189-form {
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #0f172a;
+  padding: 8px;
+}
+.l0189-scroll {
+  overflow: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+.l0189-form .l0189-view {
+  display: block;
+}
+.l0189-form .l0189-title {
+  font-size: 22px;
+  font-weight: 600;
+  fill: #0f172a;
+}
+.l0189-form .l0189-meta {
+  font-size: 13px;
+  fill: #475569;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.l0189-form .l0189-module-name {
+  font-size: 15px;
+  font-weight: 600;
+  fill: #1e1b4b;
+}
+.l0189-form .l0189-name {
+  font-size: 13px;
+  font-weight: 500;
+  fill: #0f172a;
+}
+.l0189-form .l0189-source,
+.l0189-form .l0189-summary {
+  font-size: 11px;
+  fill: #64748b;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.l0189-form .l0189-note {
+  font-size: 13px;
+  color: #475569;
+  margin: 8px 2px 0;
+}
+.l0189-form .l0189-error {
+  font-size: 14px;
+  color: #991b1b;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin: 0 0 8px;
+}

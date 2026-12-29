@@ -9,9 +9,9 @@ import { MINIMUM, atLeast, caretFloor, languageViews, problems, viewResolution }
 
 const LANGUAGES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "languages");
 
-// The 18 directories the plan names: l0003…l0187, l0176 included.
+// The 18 directories the plan names (l0003…l0187, l0176 included), and L0189, added since.
 const EXPECTED = ["l0003", "l0010", "l0013", "l0014", "l0174", "l0175", "l0176", "l0177", "l0178", "l0179",
-  "l0180", "l0181", "l0182", "l0183", "l0184", "l0185", "l0186", "l0187"];
+  "l0180", "l0181", "l0182", "l0183", "l0184", "l0185", "l0186", "l0187", "l0189"];
 
 test("every language View declares and locks l0000-view 0.6.2 or later", () => {
   const views = languageViews(LANGUAGES);

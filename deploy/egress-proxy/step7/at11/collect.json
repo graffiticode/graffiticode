@@ -229,6 +229,11 @@
       "subject": "l0187-run",
       "net": "at11-net-l0187",
       "iam": "at11-iam-l0187"
+    },
+    {
+      "subject": "l0189-run",
+      "net": "at11-net-l0189",
+      "iam": "at11-iam-l0189"
     }
   ],
   "excluded": [],

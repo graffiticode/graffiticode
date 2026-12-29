@@ -1,0 +1,19 @@
+{
+  "id": "0189",
+  "description": "Software visualization — a snapshot of a codebase's modules, functions and calls, with each function's path and line, supplied by a coding agent that has read the code; shown at module or function level and drawn into a Figma Design frame by the Graffiticode Figma plugin.",
+  "supported_item_types": [
+    "software_view"
+  ],
+  "example_prompts": [
+    {
+      "prompt": "How a submitted task reaches the interpreter: modules api, lang and storage with their functions, paths and lines, and the calls between them, at revision cd1941eb. Open lang.",
+      "produces": "software_view",
+      "notes": "One `software [ module [ function … {} ] … {} calls from … to … {} ] repo … revision … time … expand [\"lang\"] {}`, every fact copied exactly."
+    },
+    {
+      "prompt": "Update: saveState moved into a new module store, now at packages/api/src/workflow-store.js:9, revision 5e0a7b1. Keep its id.",
+      "produces": "software_view",
+      "notes": "Move the `function id \"save-state\" …` line into the new module; keep its id and every call; replace revision and time."
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+software [
+  module [ {function: {id: "f" name: "f" path: "src/f.ts" line: 1}} function id "f" name "f2" path "src/g.ts" line 2 {} ] id "m" name "M" {}
+  {calls: {from: "f" to: "nope"}}
+] repo "acme/app" revision "4f1c2e9" time "2026-12-29T10:00:00Z" {}..

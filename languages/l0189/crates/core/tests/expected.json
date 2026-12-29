@@ -501,6 +501,16 @@
       }
     ]
   },
+  "invalid-children-not-list": {
+    "errors": [
+      {
+        "message": "software: expecting a list `[ … ]` of its contents first, e.g. software [ … ] repo \"acme/backend\" revision \"4f1c2e9\" time \"2026-12-29T10:00:00Z\" {}. Got the string \"modules\".",
+        "from": 0,
+        "to": 8,
+        "code": "invalid-children"
+      }
+    ]
+  },
   "invalid-dangling-call": {
     "errors": [
       {
@@ -531,6 +541,22 @@
       }
     ]
   },
+  "invalid-duplicate-module": {
+    "errors": [
+      {
+        "message": "The id \"m\" is declared twice. Every module and function needs its own id.",
+        "from": 96,
+        "to": 102,
+        "code": "duplicate-id"
+      },
+      {
+        "message": "The id \"f\" is declared twice. Every module and function needs its own id.",
+        "from": 222,
+        "to": 228,
+        "code": "duplicate-id"
+      }
+    ]
+  },
   "invalid-empty": {
     "errors": [
       {
@@ -538,6 +564,84 @@
         "from": 0,
         "to": 8,
         "code": "empty-software"
+      }
+    ]
+  },
+  "invalid-expand-function": {
+    "errors": [
+      {
+        "message": "calls: `from` names the module \"m\". A call connects two functions; name the function inside it.",
+        "from": 143,
+        "to": 148,
+        "code": "call-to-module"
+      },
+      {
+        "message": "calls: `to` names the module \"m\". A call connects two functions; name the function inside it.",
+        "from": 168,
+        "to": 173,
+        "code": "call-to-module"
+      },
+      {
+        "message": "calls: `from` names \"x\", which no function declares. Declare it with `function id \"x\" …`, or fix the id.",
+        "from": 193,
+        "to": 198,
+        "code": "unknown-target"
+      },
+      {
+        "message": "calls: `to` names the module \"m\". A call connects two functions; name the function inside it.",
+        "from": 193,
+        "to": 198,
+        "code": "call-to-module"
+      },
+      {
+        "message": "software: `expand` names \"f\", which no module declares. It lists module ids.",
+        "from": 0,
+        "to": 8,
+        "code": "unknown-expand"
+      },
+      {
+        "message": "software: `expand` names \"zz\", which no module declares. It lists module ids.",
+        "from": 0,
+        "to": 8,
+        "code": "unknown-expand"
+      }
+    ]
+  },
+  "invalid-literal-bad-member": {
+    "errors": [
+      {
+        "message": "function \"f\": path: expecting a repository-relative path such as \"packages/api/src/task.ts\" (no leading `/`, no `..`). Got the string \"/abs.ts\".",
+        "from": 13,
+        "to": 19,
+        "code": "invalid-value"
+      },
+      {
+        "message": "function \"f\": line: expecting a whole number of at least 1. Got the number 0.",
+        "from": 13,
+        "to": 19,
+        "code": "invalid-value"
+      },
+      {
+        "message": "function \"f\": `colour` is not a property of function. It takes: id, name, path, line.",
+        "from": 13,
+        "to": 19,
+        "code": "unknown-property"
+      }
+    ]
+  },
+  "invalid-literal-duplicate": {
+    "errors": [
+      {
+        "message": "The id \"f\" is declared twice. Every module and function needs its own id.",
+        "from": 79,
+        "to": 87,
+        "code": "duplicate-id"
+      },
+      {
+        "message": "calls: `to` names \"nope\", which no function declares. Declare it with `function id \"nope\" …`, or fix the id.",
+        "from": 0,
+        "to": 8,
+        "code": "unknown-target"
       }
     ]
   },
@@ -551,6 +655,15 @@
       }
     ]
   },
+  "invalid-missing-and-unknown": {
+    "errors": [
+      {
+        "message": "Undefined reference 'colour'.",
+        "from": 45,
+        "to": 51
+      }
+    ]
+  },
   "invalid-missing-revision": {
     "errors": [
       {
@@ -561,6 +674,26 @@
       }
     ]
   },
+  "invalid-not-software": {
+    "errors": [
+      {
+        "message": "A program is one software snapshot, ending in `..`: e.g. software [ module [ function id \"run\" name \"runTask\" path \"src/api.ts\" line 12 {} ] id \"api\" name \"Task API\" {} ] repo \"acme/backend\" revision \"4f1c2e9\" time \"2026-12-29T10:00:00Z\" {}..",
+        "from": -1,
+        "to": -1,
+        "code": "program-shape"
+      }
+    ]
+  },
+  "invalid-repeated": {
+    "errors": [
+      {
+        "message": "name: is given twice. Each property appears once.",
+        "from": 36,
+        "to": 40,
+        "code": "repeated-property"
+      }
+    ]
+  },
   "invalid-self-call": {
     "errors": [
       {
@@ -568,6 +701,66 @@
         "from": 143,
         "to": 148,
         "code": "self-call"
+      }
+    ]
+  },
+  "invalid-settings-not-record": {
+    "errors": [
+      {
+        "message": "software: expecting its list, then a description ending in `{}`, e.g. software [ … ] repo \"acme/backend\" revision \"4f1c2e9\" time \"2026-12-29T10:00:00Z\" {}. Got the string \"settings\" for the description.",
+        "from": 0,
+        "to": 8,
+        "code": "invalid-description"
+      }
+    ]
+  },
+  "invalid-time-fraction-no-seconds": {
+    "errors": [
+      {
+        "message": "time: expecting an ISO-8601 time with a zone, such as \"2026-12-29T10:00:00Z\". Got the string \"2026-12-29T10:00.5+05:30\".",
+        "from": 180,
+        "to": 184,
+        "code": "invalid-value"
+      }
+    ]
+  },
+  "invalid-time-no-zone": {
+    "errors": [
+      {
+        "message": "time: expecting an ISO-8601 time with a zone, such as \"2026-12-29T10:00:00Z\". Got the string \"2026-12-29T10:00:00\".",
+        "from": 180,
+        "to": 184,
+        "code": "invalid-value"
+      }
+    ]
+  },
+  "invalid-too-large": {
+    "errors": [
+      {
+        "message": "software: declares 151 modules and functions and 0 calls. L0189 shows at most 150 modules and functions and 300 calls; narrow the scope to the part of the system the question is about.",
+        "from": 0,
+        "to": 8,
+        "code": "too-large"
+      }
+    ]
+  },
+  "invalid-too-many-calls": {
+    "errors": [
+      {
+        "message": "software: declares 31 modules and functions and 319 calls. L0189 shows at most 150 modules and functions and 300 calls; narrow the scope to the part of the system the question is about.",
+        "from": 0,
+        "to": 8,
+        "code": "too-large"
+      }
+    ]
+  },
+  "invalid-two-programs": {
+    "errors": [
+      {
+        "message": "A program is one software snapshot, ending in `..`: e.g. software [ module [ function id \"run\" name \"runTask\" path \"src/api.ts\" line 12 {} ] id \"api\" name \"Task API\" {} ] repo \"acme/backend\" revision \"4f1c2e9\" time \"2026-12-29T10:00:00Z\" {}..",
+        "from": -1,
+        "to": -1,
+        "code": "program-shape"
       }
     ]
   },
@@ -587,6 +780,86 @@
         "message": "Undefined reference 'colour'.",
         "from": 68,
         "to": 74
+      }
+    ]
+  },
+  "invalid-unterminated": {
+    "errors": [
+      {
+        "message": "line: a description must end in `{}` after its last property. Got the string \"oops\" where the rest of the description was expected.",
+        "from": 61,
+        "to": 65,
+        "code": "unterminated-description"
+      }
+    ]
+  },
+  "invalid-value-edges": {
+    "errors": [
+      {
+        "message": "line: expecting a whole number of at least 1. Got the number 1.5.",
+        "from": 70,
+        "to": 74,
+        "code": "invalid-value"
+      },
+      {
+        "message": "id: expecting an id: letters, digits, `-`, `_`, `.` or `:`, starting with a letter or digit. Got the string \"-f\".",
+        "from": 35,
+        "to": 37,
+        "code": "invalid-value"
+      },
+      {
+        "message": "line: expecting a whole number of at least 1. Got the number 10000001.",
+        "from": 129,
+        "to": 133,
+        "code": "invalid-value"
+      },
+      {
+        "message": "path: expecting a repository-relative path such as \"packages/api/src/task.ts\" (no leading `/`, no `..`). Got the string \"src//g.ts\".",
+        "from": 112,
+        "to": 116,
+        "code": "invalid-value"
+      },
+      {
+        "message": "name: expecting non-empty text. Got the string \"  \".",
+        "from": 102,
+        "to": 106,
+        "code": "invalid-value"
+      },
+      {
+        "message": "path: expecting a repository-relative path such as \"packages/api/src/task.ts\" (no leading `/`, no `..`). Got the string \"a\\\\b.ts\".",
+        "from": 175,
+        "to": 179,
+        "code": "invalid-value"
+      },
+      {
+        "message": "path: expecting a repository-relative path such as \"packages/api/src/task.ts\" (no leading `/`, no `..`). Got the string \"https://x/y.ts\".",
+        "from": 229,
+        "to": 233,
+        "code": "invalid-value"
+      },
+      {
+        "message": "role: expecting non-empty text. Got the string \"\".",
+        "from": 281,
+        "to": 285,
+        "code": "invalid-value"
+      },
+      {
+        "message": "show: expecting a list of the tags CALLS. Got a list.",
+        "from": 384,
+        "to": 388,
+        "code": "invalid-value"
+      },
+      {
+        "message": "expand: expecting a list of ids, such as [\"api\" \"store\"]. Got a list.",
+        "from": 369,
+        "to": 375,
+        "code": "invalid-value"
+      },
+      {
+        "message": "level: expecting one of the tags MODULE, FUNCTION. Got the tag CALLS.",
+        "from": 357,
+        "to": 362,
+        "code": "invalid-value"
       }
     ]
   },
@@ -782,6 +1055,562 @@
             ]
           }
         ]
+      }
+    }
+  },
+  "probe-bindings": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "acme/app",
+        "revision": "4f1c2e9",
+        "time": "2026-12-29T10:00:00Z"
+      },
+      "nodes": [
+        {
+          "id": "m",
+          "kind": "module",
+          "name": "M",
+          "parent": null
+        },
+        {
+          "id": "f",
+          "kind": "function",
+          "name": "f",
+          "parent": "m",
+          "source": {
+            "path": "src/f.ts",
+            "line": 1
+          }
+        },
+        {
+          "id": "g",
+          "kind": "function",
+          "name": "g",
+          "parent": "m",
+          "source": {
+            "path": "src/g.ts",
+            "line": 2
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "f->g",
+          "from": "f",
+          "to": "g",
+          "inferred": false
+        }
+      ],
+      "view": {
+        "level": "MODULE",
+        "expand": [],
+        "show": [],
+        "visible": [
+          "m"
+        ],
+        "open": [],
+        "edges": []
+      },
+      "layout": {
+        "width": 450,
+        "height": 240,
+        "boxes": [
+          {
+            "id": "m",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          }
+        ],
+        "routes": []
+      }
+    }
+  },
+  "probe-deep-owners": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "acme/app",
+        "revision": "4f1c2e9",
+        "time": "2026-12-29T10:00:00Z"
+      },
+      "scope": "Deep",
+      "nodes": [
+        {
+          "id": "a",
+          "kind": "module",
+          "name": "A",
+          "parent": null,
+          "role": "Front"
+        },
+        {
+          "id": "a1",
+          "kind": "module",
+          "name": "A1",
+          "parent": "a",
+          "source": {
+            "path": "src/a"
+          }
+        },
+        {
+          "id": "a2",
+          "kind": "module",
+          "name": "A2",
+          "parent": "a1"
+        },
+        {
+          "id": "a3",
+          "kind": "function",
+          "name": "deep",
+          "parent": "a2",
+          "source": {
+            "path": "src/a/b/c.ts",
+            "line": 7
+          }
+        },
+        {
+          "id": "a0",
+          "kind": "function",
+          "name": "top",
+          "parent": "a",
+          "source": {
+            "path": "src/a.ts",
+            "line": 1
+          }
+        },
+        {
+          "id": "b",
+          "kind": "module",
+          "name": "B",
+          "parent": null
+        },
+        {
+          "id": "b0",
+          "kind": "function",
+          "name": "b",
+          "parent": "b",
+          "source": {
+            "path": "src/b.ts",
+            "line": 1
+          }
+        },
+        {
+          "id": "b1",
+          "kind": "function",
+          "name": "b1",
+          "parent": "b",
+          "source": {
+            "path": "src/b.ts",
+            "line": 9
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "a3->b0",
+          "from": "a3",
+          "to": "b0",
+          "inferred": false
+        },
+        {
+          "id": "a0->b0",
+          "from": "a0",
+          "to": "b0",
+          "inferred": true
+        },
+        {
+          "id": "a3->a0",
+          "from": "a3",
+          "to": "a0",
+          "inferred": false
+        },
+        {
+          "id": "b1->a3",
+          "from": "b1",
+          "to": "a3",
+          "inferred": true
+        },
+        {
+          "id": "b0->b1",
+          "from": "b0",
+          "to": "b1",
+          "inferred": false
+        }
+      ],
+      "view": {
+        "level": "MODULE",
+        "expand": [
+          "a",
+          "a2"
+        ],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "a",
+          "a1",
+          "a0",
+          "b"
+        ],
+        "open": [
+          "a",
+          "a2"
+        ],
+        "edges": [
+          {
+            "id": "a1->b",
+            "from": "a1",
+            "to": "b",
+            "calls": [
+              "a3->b0"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "a0->b",
+            "from": "a0",
+            "to": "b",
+            "calls": [
+              "a0->b0"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "a1->a0",
+            "from": "a1",
+            "to": "a0",
+            "calls": [
+              "a3->a0"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "b->a1",
+            "from": "b",
+            "to": "a1",
+            "calls": [
+              "b1->a3"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "layout": {
+        "width": 890,
+        "height": 354,
+        "boxes": [
+          {
+            "id": "a",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 210,
+            "open": true
+          },
+          {
+            "id": "a1",
+            "x": 56,
+            "y": 160,
+            "w": 268,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "a0",
+            "x": 52,
+            "y": 262,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "b",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "a1->b",
+            "points": [
+              [
+                324,
+                188
+              ],
+              [
+                382,
+                188
+              ],
+              [
+                382,
+                132
+              ],
+              [
+                480,
+                132
+              ]
+            ]
+          },
+          {
+            "edge": "a0->b",
+            "points": [
+              [
+                328,
+                282
+              ],
+              [
+                384,
+                282
+              ],
+              [
+                384,
+                132
+              ],
+              [
+                480,
+                132
+              ]
+            ]
+          },
+          {
+            "edge": "a1->a0",
+            "points": [
+              [
+                324,
+                188
+              ],
+              [
+                364,
+                188
+              ],
+              [
+                364,
+                282
+              ],
+              [
+                328,
+                282
+              ]
+            ]
+          },
+          {
+            "edge": "b->a1",
+            "points": [
+              [
+                780,
+                132
+              ],
+              [
+                804,
+                132
+              ],
+              [
+                804,
+                188
+              ],
+              [
+                324,
+                188
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "probe-record-literals": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "acme/app",
+        "revision": "4f1c2e9",
+        "time": "2026-12-29T10:00:00Z"
+      },
+      "nodes": [
+        {
+          "id": "m",
+          "kind": "module",
+          "name": "M",
+          "parent": null
+        },
+        {
+          "id": "f",
+          "kind": "function",
+          "name": "f",
+          "parent": "m",
+          "source": {
+            "path": "src/f.ts",
+            "line": 1
+          }
+        },
+        {
+          "id": "g",
+          "kind": "function",
+          "name": "g",
+          "parent": "m",
+          "source": {
+            "path": "src/g.ts",
+            "line": 2
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "f->g",
+          "from": "f",
+          "to": "g",
+          "inferred": false
+        }
+      ],
+      "view": {
+        "level": "MODULE",
+        "expand": [],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "m"
+        ],
+        "open": [],
+        "edges": []
+      },
+      "layout": {
+        "width": 450,
+        "height": 240,
+        "boxes": [
+          {
+            "id": "m",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          }
+        ],
+        "routes": []
+      }
+    }
+  },
+  "probe-time-forms": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "acme/app",
+        "revision": "4f1c2e9",
+        "time": "2026-12-29T10:00:00.125-08:00"
+      },
+      "nodes": [
+        {
+          "id": "m",
+          "kind": "module",
+          "name": "M",
+          "parent": null
+        },
+        {
+          "id": "f",
+          "kind": "function",
+          "name": "f",
+          "parent": "m",
+          "source": {
+            "path": "src/f.ts",
+            "line": 1
+          }
+        }
+      ],
+      "edges": [],
+      "view": {
+        "level": "MODULE",
+        "expand": [],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "m"
+        ],
+        "open": [],
+        "edges": []
+      },
+      "layout": {
+        "width": 450,
+        "height": 240,
+        "boxes": [
+          {
+            "id": "m",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          }
+        ],
+        "routes": []
+      }
+    }
+  },
+  "probe-time-minutes": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "acme/app",
+        "revision": "4f1c2e9",
+        "time": "2026-12-29T10:00+05:30"
+      },
+      "nodes": [
+        {
+          "id": "m",
+          "kind": "module",
+          "name": "M",
+          "parent": null
+        },
+        {
+          "id": "f",
+          "kind": "function",
+          "name": "f",
+          "parent": "m",
+          "source": {
+            "path": "src/f.ts",
+            "line": 1
+          }
+        }
+      ],
+      "edges": [],
+      "view": {
+        "level": "MODULE",
+        "expand": [],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "m"
+        ],
+        "open": [],
+        "edges": []
+      },
+      "layout": {
+        "width": 450,
+        "height": 240,
+        "boxes": [
+          {
+            "id": "m",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          }
+        ],
+        "routes": []
       }
     }
   },

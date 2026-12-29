@@ -1,0 +1,59 @@
+# CLAUDE.md
+
+Guidance for Claude Code when working in this directory.
+
+## What L0189 is
+
+L0189 is a Graffiticode dialect for **software visualization**: a snapshot of a codebase's modules, functions (with repository path and line) and calls, supplied by a coding agent that has read the code. The compiler checks it, resolves the view (which modules are open, which calls are drawn between which visible owners) and lays it out for the Graffiticode Figma plugin (Figma Design) and the form.
+
+- Brief: `docs/l0189-software-visualization.md`. Plan: `docs/l0189-implementation-plan.md` (R0 is compile-only; interpretation, form controls, baselines and reconciliation are R1).
+- Contract: `docs/l0189-language-design.md`. It is what the TypeScript mirror is written from. A rule it does not state goes into it first.
+
+Like L0187, it is Rust-only in production: there is no `packages/api`.
+
+## The TypeScript mirror
+
+`packages/core` (`@graffiticode/l0189`, never released) is an independent TypeScript implementation used only as a test (`docs/typescript-reference-compilers.md`). It was written from the contract and `spec/spec.md`, never from the Rust. It covers evaluation (`src/evaluate.ts`, `src/values.ts`), the whole-program checks and the resolved view (`src/model.ts`). Layout is Rust-only.
+
+- `npm run rust:fixtures` builds it and runs `crates/core/tests/conformance/generate.mjs`. That writes `cases.json` (the mirror's errors by code and position, or its view, for every program) and `negatives.json` (the Rust's rejections, from `examples/negatives.rs`). `PROVENANCE.md` there says who writes what.
+- `tests/conformance.rs` compares the Rust's `resolved(code)` with `cases.json`, only under `LANG_DIFFERENTIAL=1`, so a plain `cargo test` (and the deploy) never reads a mirror fixture. The mirror's `src/negatives.test.ts` rejects each Rust negative with the same errors.
+- `npm run test:differential` (`scripts/lang-differential.sh l0189`) regenerates the fixtures, fails if they differ from the committed ones, and runs the Rust tests against them. It needs `npm ci` in `languages/l0000` and here, and `npm run mirror:install`.
+- Messages are compared by neither side; `tests/expected.json` pins them.
+- A language change goes into the Rust, the contract and the mirror in one PR. Probe new rules with both implementations and pin each disagreement as a program in `tests/programs/`.
+
+## Layout
+
+- `crates/core` (`graffiticode-l0189`), which implements `Dialect` on `graffiticode-l0000`:
+  - `src/vocab.rs`: the vocabulary as data, the source of truth for every word.
+  - `src/lexicon.rs`: the lexicon derived from it.
+  - `src/words.rs`: property, member and container handlers. Each mistake is reported once, at its word. Members and containers carry their node id under `_at` until output.
+  - `src/model.rs`: whole-program checks (contract §6) and the resolved view (§7).
+  - `src/layout.rs`: the deterministic layout (§9). It is Rust-only and the mirror does not compare it.
+  - `src/lib.rs`: dispatch, `PROG`, and `resolved(code)` (the view without layout, for the mirror).
+- `crates/server` (binary `l0189`): `l0000r_server::serve_with(L0189, …)`.
+- `spec/`: `spec.md` (its tables are compared with `vocab.rs` by `tests/vocabulary.rs`), `instructions.md` (for the generator; it insists on copying facts and keeping ids), `usage-guide.md`, `examples.md`, `template.gc`, `scope.json`, `language-info.json`. Every ```gc block and the template are compiled by `tests/docs.rs`.
+- `packages/view` (`@graffiticode/l0189-view`, private, never published): the `/form` bundle. The shared View from `@graffiticode/l0000-view` loads the compiled data (parent grant, relay, origin checks); L0189's `Form` paints the compiled layout as an SVG with the snapshot header and lays out nothing. `build:embed` writes `dist-embed/`; `Form.test.tsx` paints every compiled view in `tests/expected.json`.
+- `crates/core/examples/`: `negatives` (the mirror's `negatives.json`), `check_corpus` (the corpus gate), `fixtures` (`/compile` answers for the Figma plugin's tests and dev fixture loader: `cargo run -q --example fixtures -- <name …>`).
+- `tools/assemble-static.mjs`: builds `./static` (served by the server; `/form` is its `index.html`) from `generated/`, `spec/` and the view bundle. `tools/check-corpus.mjs` with `examples/check_corpus.rs` is the corpus gate (`npm run check-corpus -- <examples.json>`): every program must compile to a software view.
+- `crates/core/tests/programs/*.gc`: one program per file; `invalid-*` must be rejected. `npm run cases` parses them (and the doc blocks) with `@graffiticode/parser` into `cases.json` and `doc-cases.json`. There is no Rust parser.
+- `crates/core/tests/compile.rs`: the reviewed snapshot `expected.json` (`UPDATE_EXPECT=1 cargo test --test compile`, then review the diff). It also checks that the resolved stage equals the compile minus `layout`, and that a moved function keeps its id and call endpoints.
+
+## Commands
+
+```bash
+export PATH="$HOME/.cargo/bin:$PATH"
+npm ci                 # the parser, for `npm run cases`
+cargo test             # needs no Node and no network
+npm run emit           # regenerate generated/ after changing vocab.rs
+npm run cases          # re-parse the test programs and doc blocks
+npm run rust:lint      # clippy -D warnings
+npm run test:view      # the /form view's tests
+npm run rust:static    # build the view and assemble ./static
+npm run rust:dev       # the server on :50189
+```
+
+Adding or changing a word: edit `vocab.rs` and `spec/spec.md` (and the contract), then `npm run emit && npm run cases`.
+
+## Deploying
+
+`deploy.json` has an `l0189` entry: Cloud Run service `l0189` (no `r`: there is no TypeScript service), runtime `l0189-run@graffiticode.iam.gserviceaccount.com`, image from `configs/Dockerfile.l0189.yaml`, snapshot this directory and `languages/l0000`, build step `cargo test --locked`, env `AUTH_URL` only, on the `compilers` network behind the egress proxy (allowed: `api` and `auth`). The image runs `emit --check` in its Rust stage, and `parse-cases --check` and `assemble-static` in its Node stage. The api reaches it through `BASE_URL_L0189`, and sends browsers to `PUBLIC_URL_L0189` (`l0189.graffiticode.org`, on l0013r's allowlist for captures). L0189 is compile-only: it has no interpreter-manifest declaration. It is hidden from the catalog in R0 (plan). Release from the repository root with `npm run deploy -- l0189`, each release separately approved.
