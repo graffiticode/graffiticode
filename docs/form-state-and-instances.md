@@ -101,6 +101,11 @@ Proposed L0179 state (v1):
 
 A single-sheet program uses the first sheet's id. Only cells whose text differs from the program's initial text are kept; an empty text is a clear, kept when the program's cell had text. `derived` holds only `formattedValue`s for known sheets and addresses, and each save replaces it whole.
 
+**How the L0179 View fills them** (`packages/view/src/components/form/save.ts`, `src/sheet/values.ts`):
+- **Changes as typed.** A user edit to a cell reports `set-cell` at once, keyed `sheet!cell`, so one cell's keystrokes coalesce into one pending change. The frame is dirty, and warns before unload, from the first keystroke. Leaving the cell and a save's flush report again only if the text moved. The engine's own writes and a recalculated dependent are never changes.
+- **`derived` for every sheet, unvisited ones included,** calculated by the sheet engine from the loaded model with the learner's texts over it. Each sheet is built as the grid builds it: a cell at every address of its extent that a merge doesn't cover, empty where the model names nothing, because the engine reads an empty cell differently from a missing one (with A1=5, `=A1*B1` is 5, not 51).
+- **A sheet too large to calculate is left out.** A sheet whose extent exceeds 20,000 grid cells, checked from the extent before any address is listed, has no `derived`; its readers show the program's own values, as for a value over 8 KiB. The save itself goes ahead.
+
 **Bounds.** The folded state's canonical JSON is at most 512 KiB, with at most 20,000 overridden cells. A save that would exceed them is refused as `state-too-large`.
 
 ### 3.4 The save fold
