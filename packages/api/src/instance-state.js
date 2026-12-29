@@ -24,6 +24,11 @@ export { stateRefusal };
 // Read at each request, as the interpreter flags are.
 export const instanceStateEnabled = (env = process.env) => env.INSTANCE_STATE === "on";
 
+// The two answers for a chain this server can't hold a state for now: a save is refused
+// definitively, a read is unavailable.
+const NOT_SAVEABLE_REASON = "state-not-saveable";
+const UNAVAILABLE_REASON = "state-unavailable";
+
 // The snapshot bounds (plan Phase 4, format v1), which the View enforces too.
 export const SNAPSHOT_LIMITS = Object.freeze({ bytes: 256 * 1024, changes: 5000, text: 8 * 1024 });
 // The folded state's bounds, checked before it is stored.
@@ -41,7 +46,7 @@ const byteLength = value => Buffer.byteLength(JSON.stringify(value), "utf8");
 // unavailable (a 503), never shown as the template.
 /** @param {{ tasks: any[], interpreterLangs: Set<string>, enabled: boolean, declarations?: any, saving?: boolean }} args */
 export const stateIneligibility = ({ tasks, interpreterLangs, enabled, declarations = INTERPRETER_DECLARATIONS, saving = false }) => {
-  const off = saving ? "state-not-saveable" : "state-unavailable";
+  const off = saving ? NOT_SAVEABLE_REASON : UNAVAILABLE_REASON;
   if (!enabled) return { reason: off, message: "instance states are not enabled on this server" };
   if (!Array.isArray(tasks) || tasks.length !== 1) {
     return { reason: "compound-state-unsupported", message: "an instance state is saved only for a standalone program (a chain of one task)" };
