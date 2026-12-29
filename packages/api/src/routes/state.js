@@ -52,7 +52,7 @@ export const buildPostStateHandler = ({ taskStorer, stateStorer, dataApi, log = 
     const tasks = await taskStorer.get({ id, auth });
     if (!tasks) throw new NotFoundError("Task not found");
     // A standalone program, interpreted now, declaring every change it names.
-    requireStateEligible({ tasks, interpreterLangs: dataApi.interpreterLanguages(), enabled: dataApi.instanceState(), declarations: dataApi.declarations });
+    requireStateEligible({ tasks, interpreterLangs: dataApi.interpreterLanguages(), enabled: dataApi.instanceState(), declarations: dataApi.declarations, saving: true });
     const lang = normalizeLang(tasks[0].lang);
     requireDeclaredChanges({ lang, changes: snapshot.changes, declarations: dataApi.declarations });
     // 2. The state it starts from: its base's, bound to this program and this caller.
@@ -87,7 +87,8 @@ export const buildGetEligibilityHandler = ({ taskStorer, dataApi }) => buildHttp
     }
     throw e;
   }
-  const why = stateIneligibility({ tasks, interpreterLangs: dataApi.interpreterLanguages(), enabled: dataApi.instanceState(), declarations: dataApi.declarations });
+  // The reason POST /state would refuse with.
+  const why = stateIneligibility({ tasks, interpreterLangs: dataApi.interpreterLanguages(), enabled: dataApi.instanceState(), declarations: dataApi.declarations, saving: true });
   res.status(200).json(createSuccessResponse({ data: why ? { eligible: false, reason: why.reason } : { eligible: true } }));
 });
 

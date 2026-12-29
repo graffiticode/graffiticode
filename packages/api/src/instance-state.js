@@ -35,9 +35,14 @@ const byteLength = value => Buffer.byteLength(JSON.stringify(value), "utf8");
 // selection, or null when it can. Decided as data.js decides which stages it
 // interprets (interpretable, l0000FallsBack), so a state is accepted only where
 // it will reach an interpreter.
-/** @param {{ tasks: any[], interpreterLangs: Set<string>, enabled: boolean, declarations?: any }} args */
-export const stateIneligibility = ({ tasks, interpreterLangs, enabled, declarations = INTERPRETER_DECLARATIONS }) => {
-  if (!enabled) return { reason: "state-unavailable", message: "instance states are not enabled on this server" };
+// A save (`saving`) this server won't take now is refused definitively
+// (state-not-saveable, a 409) before anything is stored, so the host releases
+// it and keeps its edits; a read of a handle it can't serve now stays
+// unavailable (a 503), never shown as the template.
+/** @param {{ tasks: any[], interpreterLangs: Set<string>, enabled: boolean, declarations?: any, saving?: boolean }} args */
+export const stateIneligibility = ({ tasks, interpreterLangs, enabled, declarations = INTERPRETER_DECLARATIONS, saving = false }) => {
+  const off = saving ? "state-not-saveable" : "state-unavailable";
+  if (!enabled) return { reason: off, message: "instance states are not enabled on this server" };
   if (!Array.isArray(tasks) || tasks.length !== 1) {
     return { reason: "compound-state-unsupported", message: "an instance state is saved only for a standalone program (a chain of one task)" };
   }
@@ -47,11 +52,11 @@ export const stateIneligibility = ({ tasks, interpreterLangs, enabled, declarati
     return { reason: "changes-not-understood", message: `L${lang} declares no changes, so it has no instance state` };
   }
   if (taskRequiresProtected(task)) {
-    return { reason: "state-unavailable", message: "a program that calls a protected function has no instance state" };
+    return { reason: off, message: "a program that calls a protected function has no instance state" };
   }
   const interpretable = t => interpreterLangs.has(normalizeLang(t?.lang)) && !legacyOnlyTask(t);
   const interpreted = interpretable(task) && !(l0000FallsBack(tasks, interpretable) && lang === "0000");
-  if (!interpreted) return { reason: "state-unavailable", message: `L${lang} isn't interpreted on this server now` };
+  if (!interpreted) return { reason: off, message: `L${lang} isn't interpreted on this server now` };
   return null;
 };
 
@@ -132,11 +137,31 @@ export const checkSaveRequest = body => {
 };
 
 // The change types a save names, all declared by its language, or a refusal.
+// What a save's refusal says: the API's own words for its reason, never the
+// interpreter's message, which can quote what the snapshot supplied (a sheet
+// id, an address, a field name). Only a change's position, a number the API
+// reads from the interpreter's "Error: change N:" prefix, is kept.
+const SAVE_MESSAGES = {
+  "change-refused": "the program refused a change in the snapshot",
+  "derived-refused": "the program refused the snapshot's computed values",
+  "changes-not-understood": "the program doesn't take the snapshot's changes",
+  "state-too-large": "the saved state would be over its bounds",
+  "snapshot-too-large": "the snapshot is over its bounds",
+  "state-program-mismatch": "the state belongs to another program",
+  "state-not-found": "the base names no state you can read",
+};
+export const saveRefusal = (reason, interpreterMessage) => {
+  const position = typeof interpreterMessage === "string" ? /^(?:Error: )?change (\d{1,5}):/.exec(interpreterMessage) : null;
+  const words = SAVE_MESSAGES[reason] ?? "the program refused the save";
+  return stateRefusal(reason, position && reason === "change-refused" ? `the program refused change ${position[1]} in the snapshot` : words);
+};
+
 export const requireDeclaredChanges = ({ lang, changes, declarations = INTERPRETER_DECLARATIONS }) => {
   const declared = new Set(declaredChanges(lang, declarations));
-  const unknown = changes.map(change => change.type).find(type => !declared.has(type));
-  if (unknown !== undefined) {
-    throw stateRefusal("changes-not-understood", `L${normalizeLang(lang)} declares no change of type ${JSON.stringify(String(unknown).slice(0, 64))}`);
+  // Which change, by its position: never its type, which is the snapshot's.
+  const unknown = changes.findIndex(change => !declared.has(change.type));
+  if (unknown >= 0) {
+    throw stateRefusal("changes-not-understood", `change ${unknown} is of a type L${normalizeLang(lang)} doesn't declare`);
   }
 };
 

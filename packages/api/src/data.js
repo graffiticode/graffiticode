@@ -19,7 +19,7 @@ import {
   NO_STORE, PERMANENT, authorityFor, combineRestrictions, getInterpreterLanguages as readInterpreterLanguages,
   interpretedRestrictions, l0000FallsBack, legacyOnlyTask, legacyRestrictions, permanent, sharable, stageCacheKey, withoutStageMetadata,
 } from "./interpret.js";
-import { instanceStateEnabled, requireStateEligible, stateRefusal } from "./instance-state.js";
+import { instanceStateEnabled, requireStateEligible, saveRefusal, stateRefusal } from "./instance-state.js";
 
 // A result with a blocking error: any error but a warning or a note
 // (severity "warning"/"info", error handling 2c). An error without a severity
@@ -129,7 +129,7 @@ const buildInspectModel = ({ interpreter, modelCache, langOverrideStorer, getLan
 // again (nothing was stored).
 const buildApplyState = ({ interpreter, modelCache, langOverrideStorer, getLanguageGenerations, getInterpreterLanguages, declarations, instanceState }) =>
   async ({ tasks, auth, authToken, state, changes, derived }) => {
-    requireStateEligible({ tasks, interpreterLangs: interpreter ? getInterpreterLanguages() : new Set(), enabled: instanceState(), declarations });
+    requireStateEligible({ tasks, interpreterLangs: interpreter ? getInterpreterLanguages() : new Set(), enabled: instanceState(), declarations, saving: true });
     const [task] = tasks;
     const lang = normalizeLang(task.lang);
     const interpreterLang = interpreterLangFor(lang, declarations);
@@ -149,12 +149,15 @@ const buildApplyState = ({ interpreter, modelCache, langOverrideStorer, getLangu
       generation: generations[lang] ?? null,
       overriding: hasBindings(override),
     });
+    // A language's 4xx refusal keeps its status and reason; its message is
+    // ours (instance-state.js saveRefusal), never the language's.
     const refusalOf = reply => {
       const refusal = Array.isArray(reply.errors) ? reply.errors[0] ?? {} : {};
+      const reason = typeof refusal.code === "string" && classify(refusal.code).classified ? refusal.code : undefined;
       return new HttpError({
         code: Number.isInteger(refusal.status) ? refusal.status : 502,
-        message: typeof refusal.message === "string" ? refusal.message : "the language refused the call",
-        reason: typeof refusal.code === "string" ? refusal.code : undefined,
+        message: "Error: the language refused the save",
+        reason,
       });
     };
     if (compiled?.notSent || compiled?.responseLost) throw new UnavailableError("the program's compiler didn't answer");
@@ -170,9 +173,8 @@ const buildApplyState = ({ interpreter, modelCache, langOverrideStorer, getLangu
     if (hasBlockingError(reply)) {
       const error = reply.errors.find(e => !(e && typeof e === "object" && NON_BLOCKING.has(e.severity))) ?? {};
       const reason = typeof error.code === "string" ? error.code : null;
-      const message = typeof error.message === "string" ? error.message.replace(/^Error: /, "") : "the interpreter refused the save";
-      if (reason && classify(reason).classified) throw stateRefusal(reason, message);
-      throw new HttpError({ code: 502, message: `Error: ${message}` });
+      if (reason && classify(reason).classified) throw saveRefusal(reason, error.message);
+      throw new HttpError({ code: 502, message: "Error: the interpreter refused the save" });
     }
     const folded = reply?.data;
     if (!folded || typeof folded !== "object" || Array.isArray(folded)) throw new HttpError({ code: 502, message: "Error: the interpreter returned no state" });
@@ -702,7 +704,10 @@ const buildGetData = ({
       // is never stored or read; one that can't act (L0176's evaluate: the
       // kernel refuses every protected call in it) is stored as its class and
       // its input's expiry allow.
-      const key = stageResults && !overriding && revision
+      // A stage that reads an instance's state is never in the stage cache,
+      // read or written: its result is its reader's cell data, and kept only
+      // as the state itself (storage/states.js). Its model is still cached.
+      const key = stageResults && !overriding && revision && !stageState
         ? stageCacheKey({
           lang,
           interpreterLang,
@@ -713,7 +718,6 @@ const buildGetData = ({
           mode,
           authority: authorityFor(uid),
           input: data,
-          ...(stageState ? { state: stageState } : {}),
         })
         : null;
       const inputSharable = sharable(upstream, now());

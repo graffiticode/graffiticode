@@ -171,10 +171,13 @@ export const REASON_CATEGORIES: Readonly<Record<string, FailureCategory>> = Obje
   // (the pilot is standalone only), and a handle or snapshot for another
   // program. A state the caller isn't on reads as not found. A handle whose
   // head this request won't interpret is unavailable, never shown as the
-  // template.
+  // template. A save this server won't take now (the feature or the head's
+  // interpreter is off, or the program calls a protected function) is
+  // refused definitively before anything is stored: the host releases it.
   ...cat("malformed", ["changes-not-understood", "change-refused", "derived-refused", "snapshot-too-large", "state-too-large", "compound-state-unsupported", "state-program-mismatch"]),
   ...cat("permission", ["state-not-found"]),
   ...cat("unavailable", ["state-unavailable"]),
+  ...cat("conflict", ["state-not-saveable"]),
   // System preview signing limits: Policy's per-instance bucket on
   // system-session mints (and the api's per-client 429s), and Broker's
   // per-session signature allowance. Busy, not denied: a later request, or a

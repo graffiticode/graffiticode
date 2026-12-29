@@ -9,7 +9,7 @@ import { canonicalDigest } from "@graffiticode/common/canonical";
 import { INTERPRETER_DECLARATIONS } from "@graffiticode/common/interpreter-manifest";
 import { NotFoundError } from "../errors/http.js";
 import { buildDataApi } from "../data.js";
-import { getInterpreterLanguages, stageCacheKey } from "../interpret.js";
+import { getInterpreterLanguages } from "../interpret.js";
 import { previewGrantMiddleware } from "../preview-grant.js";
 import { buildMemoryStateStorer } from "../storage/states.js";
 import { buildMemoryStageResultStorer } from "../storage/stage-results.js";
@@ -220,7 +220,8 @@ describe("POST /state", () => {
     const { app, taskStorer, stateStorer } = setup();
     const id = await taskStorer.create({ task: sheet(), uid: "u1" });
     const res = await save(app, "u1", { id, snapshot: snapshotFor(id, { changes: [change("PROT")] }), requestId: "r-1" }).expect(400);
-    expect(res.body.error).toMatchObject({ reason: "change-refused", category: "malformed", message: "Error: change 0: PROT is protected" });
+    // The API's words, with the change's position: never the interpreter's message.
+    expect(res.body.error).toMatchObject({ reason: "change-refused", category: "malformed", message: "Error: the program refused change 0 in the snapshot" });
     expect(stateStorer.entries.size).toBe(0);
   });
 
@@ -255,12 +256,13 @@ describe("POST /state", () => {
     expect(stateStorer.entries.size).toBe(0);
   });
 
-  it("is refused with INSTANCE_STATE off, or the head's interpreter off", async () => {
+  it("is refused definitively with INSTANCE_STATE off, or the head's interpreter off", async () => {
     for (const env of [{ INTERPRETER_L0179: "on" }, { INSTANCE_STATE: "on" }]) {
       const { app, taskStorer, interpreter } = setup({ env });
       const id = await taskStorer.create({ task: sheet(), uid: "u1" });
-      const res = await save(app, "u1", { id, snapshot: snapshotFor(id), requestId: "r-1" }).expect(503);
-      expect(res.body.error.reason).toBe("state-unavailable");
+      // A 4xx: refused before anything is stored, so the host releases the request.
+      const res = await save(app, "u1", { id, snapshot: snapshotFor(id), requestId: "r-1" }).expect(409);
+      expect(res.body.error).toMatchObject({ reason: "state-not-saveable", category: "conflict" });
       expect(interpreter.apply).not.toHaveBeenCalled();
     }
   });
@@ -280,6 +282,33 @@ describe("POST /state", () => {
     expect(res.body.error.message).toBe("preview-grant-not-allowed");
     await request(app).get("/state/eligibility").query({ id }).set("Graffiticode-Preview-Grant", "grant").expect(403);
     expect(interpreter.apply).not.toHaveBeenCalled();
+  });
+
+  it("never echoes what the snapshot supplied in a refusal, whatever the interpreter quoted", async () => {
+    const replies = [
+      // L0179 quotes a sheet id, an address or a field name the snapshot gave.
+      { data: null, errors: [{ code: "change-refused", message: `Error: change 3: sheet "${SECRET}" is not in the program`, from: -1, to: -1 }], revision: "r1" },
+      { data: null, errors: [{ code: "derived-refused", message: `Error: derived has an unexpected field "${SECRET}"`, from: -1, to: -1 }], revision: "r1" },
+      { data: null, errors: [{ code: "state-program-mismatch", message: `Error: the state's sheet "${SECRET}" isn't the program's`, from: -1, to: -1 }], revision: "r1" },
+      { data: null, errors: [{ code: `reason-${SECRET}`, message: `Error: ${SECRET}`, from: -1, to: -1 }], revision: "r1" },
+      // A language's 4xx refusal (lang/compile.js refusalEnvelope).
+      { errors: [{ message: `Language server refused the call (400, bad-request): ${SECRET}`, code: "bad-request", category: "malformed", status: 400, from: -1, to: -1 }], refused: true },
+    ];
+    let next = 0;
+    const { app, taskStorer, logs } = setup({ apply: () => replies[next++] });
+    const id = await taskStorer.create({ task: sheet(), uid: "u1" });
+    const bodies = [];
+    for (let n = 0; n < replies.length; n++) {
+      const res = await save(app, "u1", { id, snapshot: snapshotFor(id, { changes: [{ type: "set-cell", sheet: SECRET, cell: "A1", text: "1" }] }), requestId: `r-${n}` });
+      expect(res.status).toBeGreaterThanOrEqual(400);
+      bodies.push(res.body);
+    }
+    expect(bodies.map(b => b.error.reason)).toEqual(["change-refused", "derived-refused", "state-program-mismatch", undefined, "bad-request"]);
+    expect(bodies[0].error.message).toBe("Error: the program refused change 3 in the snapshot");
+    // A change type the language doesn't declare is named by its position.
+    const undeclared = await save(app, "u1", { id, snapshot: snapshotFor(id, { changes: [{ type: SECRET.toLowerCase() }] }), requestId: "r-x" }).expect(400);
+    expect(undeclared.body.error).toMatchObject({ reason: "changes-not-understood", message: "Error: change 0 is of a type L0179 doesn't declare" });
+    expect(JSON.stringify([...bodies, undeclared.body, ...logs]).toLowerCase()).not.toContain(SECRET.toLowerCase());
   });
 
   it("logs only the request id, sizes and counts: never a snapshot's contents", async () => {
@@ -316,11 +345,12 @@ describe("GET /state/eligibility", () => {
     await expect(ask("u1", id)).resolves.toEqual({ eligible: true });
     await expect(ask("u1", `${head}+${data}`)).resolves.toEqual({ eligible: false, reason: "compound-state-unsupported" });
     await expect(ask("u2", id)).resolves.toEqual({ eligible: false, reason: "not-found" });
+    // The reasons POST /state would refuse with.
     flags.INTERPRETER_L0179 = "off";
-    await expect(ask("u1", id)).resolves.toEqual({ eligible: false, reason: "state-unavailable" });
+    await expect(ask("u1", id)).resolves.toEqual({ eligible: false, reason: "state-not-saveable" });
     flags.INTERPRETER_L0179 = "on";
     flags.INSTANCE_STATE = "off";
-    await expect(ask("u1", id)).resolves.toEqual({ eligible: false, reason: "state-unavailable" });
+    await expect(ask("u1", id)).resolves.toEqual({ eligible: false, reason: "state-not-saveable" });
     expect(stateStorer.entries.size).toBe(0);
     const res = await request(app).get("/state/eligibility").query({ id }).set("X-Test-User", "u1").expect(200);
     expect(res.headers["cache-control"]).toBe("no-store");
@@ -336,16 +366,27 @@ describe("GET /data?handle=", () => {
   };
   const STATE = { v: 1, sheets: { s1: { cells: { A1: { text: "10" } } } }, derived: null };
 
-  it("gives the head's interpreter the state, answered no-store", async () => {
+  it("gives the head's interpreter the state, answered no-store, and keeps no copy of the result", async () => {
     const ctx = setup();
     const { id, handle } = await saved(ctx);
+    const get = jest.spyOn(ctx.stageResults, "get");
+    const put = jest.spyOn(ctx.stageResults, "put");
     const res = await read(ctx.app, "u1", { id, handle }).expect(200);
+    await read(ctx.app, "u1", { id, handle }).expect(200);
+    // The stage cache is neither read nor written for a state-bearing stage.
+    expect(get).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+    expect(ctx.stageResults.entries.size).toBe(0);
+    // The model is still compiled (and cacheable) as for any read.
+    expect(ctx.interpreter.model).toHaveBeenCalled();
     expect(res.body.data.data).toEqual({ by: "0179", state: STATE });
     expect(res.headers["cache-control"]).toBe("no-store");
     expect(ctx.interpreter.interpret.mock.calls.at(-1)[0]).toMatchObject({ state: STATE, mode: "present" });
     // Without a handle the program reads as itself.
     const plain = await read(ctx.app, "u1", { id }).expect(200);
     expect(plain.body.data.data).toEqual({ by: "0179", state: null });
+    // A read without a state uses the stage cache as before.
+    expect(put).toHaveBeenCalledTimes(1);
     expect(ctx.interpreter.interpret.mock.calls.at(-1)[0]).not.toHaveProperty("state");
   });
 
@@ -400,13 +441,6 @@ describe("GET /data?handle=", () => {
     ctx.flags.INSTANCE_STATE = "off";
     expect((await read(ctx.app, "u1", { id, handle }).expect(503)).body.error.reason).toBe("state-unavailable");
     expect(ctx.compile).not.toHaveBeenCalled();
-  });
-
-  it("keys the stage cache by the state only when there is one", async () => {
-    const args = { lang: "0179", interpreterLang: "0179", model: { digest: "d" }, revision: "r1", options: {}, generation: null, mode: "present", authority: "user:u1", input: {} };
-    expect(stageCacheKey(args)).toBe(stageCacheKey({ ...args, state: null }));
-    expect(stageCacheKey({ ...args, state: STATE })).not.toBe(stageCacheKey(args));
-    expect(stageCacheKey({ ...args, state: STATE })).not.toBe(stageCacheKey({ ...args, state: { ...STATE, v: 2 } }));
   });
 
   describe("under a preview grant", () => {

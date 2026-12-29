@@ -155,11 +155,8 @@ export const exactDigest = value => createHash("sha256").update(JSON.stringify(v
 
 // v2 keys the model and the input by their exact text (exactDigest); v1 keyed
 // them key-sorted, so no v1 entry is read again.
-// An instance's state (form-state §3.5) is keyed by its exact text, and only
-// when there is one: every key without one is what it was.
-export const stageCacheKey = ({ lang, interpreterLang, model, revision, options, generation, mode, authority, input, state = null }) =>
+export const stageCacheKey = ({ lang, interpreterLang, model, revision, options, generation, mode, authority, input }) =>
   canonicalDigest({
-    ...(state !== null && state !== undefined ? { state: exactDigest(state) } : {}),
     v: 2,
     lang,
     interpreterLang,

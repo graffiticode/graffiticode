@@ -824,6 +824,10 @@
       "category": "permission",
       "status": 403
     },
+    "state-not-saveable": {
+      "category": "conflict",
+      "status": 409
+    },
     "state-program-mismatch": {
       "category": "malformed",
       "status": 400
