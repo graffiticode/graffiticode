@@ -27,22 +27,28 @@ export interface SaveBridge {
   snapshot(): { derived: ReturnType<typeof derivedValues> };
 }
 
+/**
+ * A dictionary keyed by authored names (sheet ids, addresses). Never a plain object: a sheet whose
+ * id is `__proto__` would set its prototype instead of adding an entry.
+ */
+const dictionary = <T>(): Record<string, T> => Object.create(null);
+
 export const createSaveBridge = (): SaveBridge => {
   const flushers = new Map<string, () => void>();
   let sheets: Array<SheetModel & { id: string }> = [];
-  let texts: Record<string, Record<string, string>> = {};
+  let texts = dictionary<Record<string, string>>();
   let change: ChangeFn | undefined;
   return {
     load(next, nextChange) {
       // A new load is a new baseline: its grids re-seed from it, and so do the texts.
       if (next !== sheets) {
         sheets = next;
-        texts = {};
+        texts = dictionary();
       }
       change = nextChange;
     },
     reportCell(sheet, cell, text) {
-      (texts[sheet] ||= {})[cell] = text;
+      (texts[sheet] ||= dictionary())[cell] = text;
       change?.({ type: "set-cell", sheet, cell, text }, { key: `${sheet}!${cell}` });
     },
     registerFlush(sheet, flush) {

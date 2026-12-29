@@ -35,6 +35,13 @@ describe("sheetValues", () => {
     expect(values.Z9).toBeUndefined();
   });
 
+  test("an address the model doesn't name is an empty cell, as in the grid, not a missing one", () => {
+    // A missing B1 makes `=A1*B1` read 51; the grid's empty B1 makes it 5.
+    const values = sheetValues({ cells: { A1: { text: "5" }, C1: { text: "=A1*B1" } } });
+    expect(values.C1).toEqual({ formattedValue: "5" });
+    expect(values.B1).toBeUndefined();
+  });
+
   test("addresses under a merge never appear, and read as empty", () => {
     const sheet = { cells: { A1: { text: "5", colspan: 2 }, C1: { text: "=A1+B1" } } };
     const values = sheetValues(sheet, { B1: "100" });
@@ -67,5 +74,17 @@ describe("derivedValues", () => {
         s2: { A1: { formattedValue: "4" }, A2: { formattedValue: "16" } },
       },
     });
+  });
+
+  test("any authored sheet id survives serialization, __proto__ included", () => {
+    const sheets = [
+      { id: "__proto__", cells: { A1: { text: "2" } } },
+      { id: "constructor", cells: { A1: { text: "3" } } },
+    ];
+    const texts = JSON.parse('{"__proto__":{"A1":"7"}}');
+    const derived = JSON.parse(JSON.stringify(derivedValues(sheets, texts)));
+    expect(Object.keys(derived.sheets)).toEqual(["__proto__", "constructor"]);
+    expect(derived.sheets.__proto__).toEqual({ A1: { formattedValue: "7" } });
+    expect(derived.sheets.constructor).toEqual({ A1: { formattedValue: "3" } });
   });
 });

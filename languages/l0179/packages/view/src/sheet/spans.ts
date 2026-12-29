@@ -81,3 +81,23 @@ export const gridExtent = (cells: any): { x: number; y: number } => {
   }
   return { x, y };
 };
+
+/**
+ * Every data address the grid has a cell for: each column A through the extent's last, each row 1
+ * through its last, except those under a merge. The grid (TableEditor `makeEditorState`) builds a
+ * node at each, an empty one where the model names nothing, and the engine reads an empty cell
+ * differently from a missing one (with A1=5, `=A1*B1` is 5 over an empty B1 and 51 over a missing
+ * one), so anything that evaluates a sheet without a grid must start from exactly these.
+ */
+export const gridAddresses = (cells: any): string[] => {
+  const { x, y } = gridExtent(cells);
+  const { covered } = spansOf(cells);
+  const names: string[] = [];
+  for (let row = 1; row <= y; row++) {
+    for (let col = 1; col <= x; col++) {
+      const name = `${columnLetter(col)}${row}`;
+      if (!covered.has(name)) names.push(name);
+    }
+  }
+  return names;
+};

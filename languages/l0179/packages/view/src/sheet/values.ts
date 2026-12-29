@@ -10,8 +10,9 @@
  * A visited sheet is calculated the same way, from the same inputs, rather than read out of its
  * grid: one path, and the grid's values are a function of exactly these texts.
  *
- * The cells are built the way the grid builds them (TableEditor `getCell` and the cell plugin's
- * `init`): every address the grid reaches that a merge doesn't cover, its format merged row, then
+ * The cells are built the way the grid builds them (TableEditor `makeEditorState`, `getCell` and
+ * the cell plugin's `init`): a cell at every address of the grid's extent that a merge doesn't
+ * cover (`gridAddresses`), an empty one where the model names nothing, its format merged row, then
  * column, then cell, a link with no label read as its address, and the addresses under a merge as
  * blanks, which the engine keeps and the result never carries. The fold (L0179 crates/core
  * state.rs `checked_derived`) refuses an address outside the grid's extent or under a merge, so
@@ -21,7 +22,7 @@ import { formatCellValue, fixText } from "./formula.js";
 import { buildGraph } from "./graph.js";
 import { recalculate } from "./recalc.js";
 import { createSheetCache } from "./cache.js";
-import { spansOf, gridExtent, columnIndex } from "./spans.js";
+import { spansOf, columnIndex, gridAddresses } from "./spans.js";
 
 /** A cell's text or computed value may hold at most this, in UTF-8 bytes (state.rs MAX_TEXT). */
 export const MAX_VALUE_BYTES = 8 * 1024;
@@ -60,21 +61,19 @@ export const sheetValues = (
   texts: Record<string, string> = {},
 ): Record<string, { formattedValue: string }> => {
   const model = sheet.cells || {};
-  const { x, y } = gridExtent(model);
   const { covered } = spansOf(model);
-  const inGrid = (name: string) => {
-    const m = ADDRESS.exec(name);
-    return !!m && columnIndex(m[1]) <= x && +m[2] <= y && !covered.has(name);
-  };
+  // Every cell the grid has, blanks included: a blank and a missing cell evaluate differently.
+  // A text outside them is one no grid could have produced, and the fold refuses it.
+  const names = gridAddresses(model);
+  const own = (name: string) => Object.prototype.hasOwnProperty.call(texts, name);
 
   const cells: any = {};
-  const names = new Set([...Object.keys(model), ...Object.keys(texts)].filter(inGrid));
   for (const name of names) {
     const { format, link } = formatOf(name, model[name], sheet.columns, sheet.rows);
-    const own = model[name]?.text;
-    const text = name in texts
+    const authored = model[name]?.text;
+    const text = own(name)
       ? texts[name]
-      : own || (typeof link === "string" && WEB_ADDRESS.test(link) ? link : "");
+      : authored || (typeof link === "string" && WEB_ADDRESS.test(link) ? link : "");
     cells[name] = {
       name,
       text: typeof text === "string" ? text : String(text ?? ""),
@@ -96,10 +95,10 @@ export const sheetValues = (
 
   const graph = buildGraph(cells);
   const cache = createSheetCache();
-  const filled = [...names].filter((name) => cells[name].text);
+  const filled = names.filter((name) => cells[name].text);
   const { cells: evaluated } = recalculate({ cells, graph, changed: filled, cache });
 
-  const values: Record<string, { formattedValue: string }> = {};
+  const values: Record<string, { formattedValue: string }> = Object.create(null);
   for (const name of filled) {
     const formattedValue = fixText(formatCellValue({ env: { cells: evaluated }, name, cache }));
     if (utf8Bytes(formattedValue) > MAX_VALUE_BYTES) continue;
@@ -113,8 +112,11 @@ export const derivedValues = (
   sheets: Array<SheetModel & { id: string }>,
   texts: Record<string, Record<string, string>> = {},
 ) => {
-  const out: Record<string, Record<string, { formattedValue: string }>> = {};
-  for (const sheet of sheets) out[sheet.id] = sheetValues(sheet, texts[sheet.id]);
+  // Keyed by authored sheet ids, so never a plain object: `out["__proto__"] = ...` would set the
+  // prototype rather than add the sheet, and the sheet would vanish from the serialized snapshot.
+  const out: Record<string, Record<string, { formattedValue: string }>> = Object.create(null);
+  const has = (key: string) => Object.prototype.hasOwnProperty.call(texts, key);
+  for (const sheet of sheets) out[sheet.id] = sheetValues(sheet, has(sheet.id) ? texts[sheet.id] : {});
   return { sheets: out };
 };
 

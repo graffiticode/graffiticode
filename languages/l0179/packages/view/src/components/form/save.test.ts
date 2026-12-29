@@ -10,6 +10,7 @@ import { SaveSession } from "@graffiticode/l0000-view";
 
 import { schema, makeEditorState, getCellNodeByName, buildCellPlugin } from "./TableEditor";
 import { createSaveBridge } from "./save";
+import { sheetValues, formatCellValue, fixText } from "../../sheet/index.js";
 
 /** A grid over `cells`, reporting committed texts to `reportCell`. */
 const gridOf = (cells: any, reportCell: (cell: string, text: string) => void) => {
@@ -25,10 +26,14 @@ const at = (state: any, name: string) => {
   return state.apply(state.tr.setSelection(TextSelection.near(state.doc.resolve(pos + 1))));
 };
 
-/** Replace the named cell's text, as typing would, with the caret left in it. */
-const type = (state: any, name: string, text: string) => {
+/**
+ * Replace the named cell's text, as typing would, with the caret left in it. `system` marks it as
+ * the engine's own write, which the plugin never reports.
+ */
+const type = (state: any, name: string, text: string, system = false) => {
   const { pos, node } = getCellNodeByName({ state, name });
   const tr = state.tr;
+  if (system) tr.setMeta("systemFormatting", true);
   const paragraph = text ? schema.node("paragraph", null, schema.text(text)) : schema.node("paragraph");
   tr.replaceWith(pos + 1, pos + node.nodeSize - 1, paragraph);
   tr.setSelection(TextSelection.near(tr.doc.resolve(pos + 2)));
@@ -69,25 +74,48 @@ describe("which edits are changes", () => {
     expect(reported).toEqual([["A1", ""]]);
   });
 
-  test("typing a cell back to its own text is no change", () => {
+  test("typing reports the cell as it changes, before focus leaves it", () => {
+    const reported: [string, string][] = [];
+    let { state } = gridOf({ A1: { text: "2" }, B1: { text: "x" } }, (c, t) => reported.push([c, t]));
+    state = at(state, "A1");
+    state = type(state, "A1", "3");
+    expect(reported).toEqual([["A1", "3"]]);
+    state = type(state, "A1", "31");
+    expect(reported).toEqual([["A1", "3"], ["A1", "31"]]);
+    at(state, "B1");
+    expect(reported).toEqual([["A1", "3"], ["A1", "31"]]);
+  });
+
+  test("typing a cell back to its own text reports it again, so the pending change is a no-op", () => {
     const reported: [string, string][] = [];
     let { state } = gridOf({ A1: { text: "2" }, B1: { text: "x" } }, (c, t) => reported.push([c, t]));
     state = at(state, "A1");
     state = type(state, "A1", "3");
     state = type(state, "A1", "2");
     at(state, "B1");
+    expect(reported).toEqual([["A1", "3"], ["A1", "2"]]);
+  });
+
+  test("the engine's own writes into a cell are never reported", () => {
+    const reported: [string, string][] = [];
+    let { state } = gridOf({ A1: { text: "2" }, B1: { text: "x" } }, (c, t) => reported.push([c, t]));
+    state = at(state, "A1");
+    type(state, "A1", "2.00", true);
     expect(reported).toEqual([]);
   });
 });
 
 describe("a save's flush", () => {
   test("reports the focused cell's text while the caret is still in it, and only once", () => {
+    // The safeguard behind per-keystroke reporting: text in the cell that no report has carried
+    // (here, written without one) is a change once a save flushes.
     const reported: [string, string][] = [];
     const grid = gridOf({ A1: { text: "2" }, B1: { text: "x" } }, (c, t) => reported.push([c, t]));
     const { plugin } = grid;
     let { state } = grid;
     state = at(state, "A1");
-    state = type(state, "A1", "9");
+    state = type(state, "A1", "9", true);
+    expect(reported).toEqual([]);
     plugin.flush(state);
     expect(reported).toEqual([["A1", "9"]]);
     plugin.flush(state);
@@ -104,6 +132,38 @@ describe("a save's flush", () => {
     state = at(state, "A1");
     plugin.flush(state);
     expect(reported).toEqual([]);
+  });
+});
+
+describe("derived matches the grid", () => {
+  // What the mounted grid shows for each filled cell, read from its engine.
+  const gridValues = (cells: any) => {
+    const { plugin, state } = gridOf(cells, () => {});
+    const { cells: evaluated, cache } = plugin.getState(state);
+    const out: Record<string, { formattedValue: string }> = {};
+    for (const name of Object.keys(evaluated)) {
+      if (evaluated[name].covered || !evaluated[name].text) continue;
+      out[name] = { formattedValue: fixText(formatCellValue({ env: { cells: evaluated }, name, cache })) };
+    }
+    return out;
+  };
+
+  test.each([
+    ["an empty address a formula reads", { A1: { text: "5" }, C1: { text: "=A1*B1" } }],
+    ["a range over gaps", { A1: { text: "1" }, A3: { text: "4" }, B4: { text: "=SUM(A1:A3)" }, C2: { text: "=A2&\"x\"" } }],
+    ["a merge", { A1: { text: "5", colspan: 2 }, C1: { text: "=A1*B1" }, A2: { text: "=C1+B2" } }],
+    ["formats and a link", { A1: { text: "1234.5", format: "$#,##0.00" }, B1: { text: "=A1*2" }, C1: { link: "https://example.com" } }],
+  ])("the headless values equal the grid's: %s", (_, cells) => {
+    expect(sheetValues({ cells })).toEqual(gridValues(cells));
+  });
+
+  test("an unopened sheet's formula over an empty cell saves the grid's value", () => {
+    const bridge = createSaveBridge();
+    bridge.load([
+      { id: "s1", cells: { A1: { text: "1" } } },
+      { id: "s2", cells: { A1: { text: "5" }, C1: { text: "=A1*B1" } } },
+    ], () => {});
+    expect(bridge.snapshot().derived.sheets.s2.C1).toEqual({ formattedValue: "5" });
   });
 });
 
@@ -178,6 +238,27 @@ describe("end to end with the shared View's SaveSession", () => {
       changes: [{ type: "set-cell", sheet: "s1", cell: "A1", text: "7" }],
       derived: { sheets: { s1: { A1: { formattedValue: "7" }, B1: { formattedValue: "70" } } } },
     });
+  });
+
+  test("the first keystroke makes the frame dirty, before the learner leaves the cell or saves", () => {
+    const { session, set, get } = setup();
+    expect(session.dirty).toBe(false);
+    set(at(get(), "A1"));
+    expect(session.dirty).toBe(false);
+    set(type(get(), "A1", "7"));
+    expect(session.dirty).toBe(true);
+  });
+
+  test("a sheet whose id is __proto__ keeps its edits and values", () => {
+    const session = new SaveSession("program-1", null);
+    const bridge = createSaveBridge();
+    bridge.load([{ id: "__proto__", cells: { A1: { text: "2" }, B1: { text: "=A1*10" } } }], session.change.bind(session));
+    session.registerSnapshot(() => bridge.snapshot());
+    bridge.reportCell("__proto__", "A1", "4");
+    const reply: any = JSON.parse(JSON.stringify(session.request("r1")));
+    expect(reply.snapshot.changes).toEqual([{ type: "set-cell", sheet: "__proto__", cell: "A1", text: "4" }]);
+    expect(Object.keys(reply.snapshot.derived.sheets)).toEqual(["__proto__"]);
+    expect(reply.snapshot.derived.sheets.__proto__).toEqual({ A1: { formattedValue: "4" }, B1: { formattedValue: "40" } });
   });
 
   test("editing one cell many times is one change; an untouched form is clean", () => {
