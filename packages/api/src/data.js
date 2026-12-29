@@ -19,6 +19,7 @@ import {
   NO_STORE, PERMANENT, authorityFor, combineRestrictions, getInterpreterLanguages as readInterpreterLanguages,
   interpretedRestrictions, l0000FallsBack, legacyOnlyTask, legacyRestrictions, permanent, sharable, stageCacheKey, withoutStageMetadata,
 } from "./interpret.js";
+import { instanceStateEnabled, requireStateEligible, stateRefusal } from "./instance-state.js";
 
 // A result with a blocking error: any error but a warning or a note
 // (severity "warning"/"info", error handling 2c). An error without a severity
@@ -116,6 +117,66 @@ const buildInspectModel = ({ interpreter, modelCache, langOverrideStorer, getLan
     const model = compiled?.model;
     if (!model || typeof model.digest !== "string") throw new UnavailableError(`stage s${stage}'s compiler returned no model`);
     return { available: true, ...about, kind: model.kind === "value" ? "value" : "plan", revision, digest: model.digest, model, errors };
+  };
+
+// A save's fold (form-state §3.4, plan Phase 3 step 4): the head's model,
+// routed and cached exactly as /data routes and caches the same stage, then
+// its interpreter's `apply` with the state the save starts from (null for the
+// template's), the save's changes and the form's computed values. Returns the
+// folded state; anything else is a refusal. A refusal the language gives
+// (change-refused, derived-refused, state-too-large, ...) keeps its reason, so
+// its status is definitive; a call that wasn't answered is a 503, safe to send
+// again (nothing was stored).
+const buildApplyState = ({ interpreter, modelCache, langOverrideStorer, getLanguageGenerations, getInterpreterLanguages, declarations, instanceState }) =>
+  async ({ tasks, auth, authToken, state, changes, derived }) => {
+    requireStateEligible({ tasks, interpreterLangs: interpreter ? getInterpreterLanguages() : new Set(), enabled: instanceState(), declarations });
+    const [task] = tasks;
+    const lang = normalizeLang(task.lang);
+    const interpreterLang = interpreterLangFor(lang, declarations);
+    const uid = auth?.uid;
+    const override = uid && langOverrideStorer ? await langOverrideStorer.get({ uid }) : undefined;
+    const routeFor = l => bindingFor(override?.bindings, l);
+    const generations = getLanguageGenerations();
+    const { compiled } = await modelForStage({
+      interpreter,
+      modelCache,
+      lang,
+      code: task.code,
+      options: undefined,
+      authToken,
+      uid,
+      baseUrl: routeFor(task.lang),
+      generation: generations[lang] ?? null,
+      overriding: hasBindings(override),
+    });
+    const refusalOf = reply => {
+      const refusal = Array.isArray(reply.errors) ? reply.errors[0] ?? {} : {};
+      return new HttpError({
+        code: Number.isInteger(refusal.status) ? refusal.status : 502,
+        message: typeof refusal.message === "string" ? refusal.message : "the language refused the call",
+        reason: typeof refusal.code === "string" ? refusal.code : undefined,
+      });
+    };
+    if (compiled?.notSent || compiled?.responseLost) throw new UnavailableError("the program's compiler didn't answer");
+    if (compiled?.refused) throw refusalOf(compiled);
+    if (hasBlockingError(compiled)) throw stateRefusal("bad-request", "the program doesn't compile, so it takes no state");
+    const model = compiled?.model;
+    if (!model || typeof model.digest !== "string") throw new UnavailableError("the program's compiler returned no model");
+    const baseUrl = interpreterLang === lang ? routeFor(task.lang) : routeFor(interpreterLang);
+    // An apply runs as no one (the kernel's `apply`): no token goes with it.
+    const reply = await interpreter.apply({ lang: interpreterLang, model, state, changes, derived, uid, baseUrl });
+    if (reply?.notSent || reply?.responseLost) throw new UnavailableError("the interpreter didn't answer");
+    if (reply?.refused) throw refusalOf(reply);
+    if (hasBlockingError(reply)) {
+      const error = reply.errors.find(e => !(e && typeof e === "object" && NON_BLOCKING.has(e.severity))) ?? {};
+      const reason = typeof error.code === "string" ? error.code : null;
+      const message = typeof error.message === "string" ? error.message.replace(/^Error: /, "") : "the interpreter refused the save";
+      if (reason && classify(reason).classified) throw stateRefusal(reason, message);
+      throw new HttpError({ code: 502, message: `Error: ${message}` });
+    }
+    const folded = reply?.data;
+    if (!folded || typeof folded !== "object" || Array.isArray(folded)) throw new HttpError({ code: 502, message: "Error: the interpreter returned no state" });
+    return folded;
   };
 
 const ARTIFACT_WRITE_ATTEMPTS = 3;
@@ -222,7 +283,9 @@ const buildGetData = ({
   // D2 (C6): a compile through a connection whose chain is command-eligible
   // runs as a command and answers in this envelope (commands/bridge.js); it
   // answers null for any other chain, which then runs as today.
-  commandBridge = null
+  commandBridge = null,
+  // INSTANCE_STATE (instance-state.js), read at each request's start.
+  instanceState = instanceStateEnabled
 }) => {
   const readArtifact = buildReadArtifact({ compile, artifactStorer, allocateInvocation, audit });
 
@@ -328,7 +391,11 @@ const buildGetData = ({
     // the stage cache, and it never runs as a command (which Policy records).
     // It may still be answered from what those caches already hold, read
     // without writing (compileStorer.peek).
-    persist = true
+    persist = true,
+    // An instance's state (form-state §3.5), already bound to this chain and
+    // its reader (instance-state.js bindState), or null. Only the head's
+    // interpreted stage receives it.
+    state = /** @type {any} */ (null)
   }) => {
     // Captured before anything else and kept for this request's read and its
     // write: a request that started without a generation, or before one was
@@ -347,6 +414,16 @@ const buildGetData = ({
       checkGenerationWithDataTask({ generation, active, tasks });
     } else {
       checkGeneration({ generation, active, tasks });
+    }
+    // A state is read only where this request interprets the head (plan
+    // Phase 3), decided from the same selection that routes the stages and
+    // before any cache is consulted. Anything else is refused: a handle never
+    // falls through to a compile that would show the template.
+    if (state !== null) {
+      if (connectionId || publicationId) throw stateRefusal("bad-request", "an instance's state isn't read through a connection or a publication");
+      requireStateEligible({ tasks, interpreterLangs, enabled: instanceState(), declarations });
+      // What it answers is the reader's own: never held by a browser or the CDN.
+      if (typeof action === "object") action.noStore = true;
     }
     // Every language in the chain with a switch generation scopes it too.
     const cacheKey = compileCacheKey({ id, generation, tasks, generations });
@@ -488,7 +565,7 @@ const buildGetData = ({
     // decides). A command-only chain (commandOnlyChain: L0013's capture once
     // its commands are on) always asks the bridge, which refuses rather than
     // let it reach this legacy compile and its direct upload.
-    if (persist && !connectionId && (scopesEnabled() || commandOnlyChain(tasks))) {
+    if (persist && !connectionId && state === null && (scopesEnabled() || commandOnlyChain(tasks))) {
       if (commandBridge) {
         const bridged = await commandBridge({ tasks, id, auth, authToken, connectionId: null, options, idempotencyKey, client });
         if (bridged) return commandAnswer(evidence, bridged);
@@ -566,6 +643,8 @@ const buildGetData = ({
       const interpreterLang = interpreterLangFor(lang, declarations);
       const stage = `s${index}`;
       const mode = index === 0 ? "present" : "evaluate";
+      // The instance's state, for the head only.
+      const stageState = index === 0 ? state : null;
       const modelBaseUrl = routeFor(task.lang);
       const baseUrl = interpreterLang === lang ? modelBaseUrl : routeFor(interpreterLang);
       // How long each call took (ms), so a stage-cache hit's latency (still a model
@@ -634,6 +713,7 @@ const buildGetData = ({
           mode,
           authority: authorityFor(uid),
           input: data,
+          ...(stageState ? { state: stageState } : {}),
         })
         : null;
       const inputSharable = sharable(upstream, now());
@@ -657,7 +737,7 @@ const buildGetData = ({
           return { out: hit.data, own, baseUrl, hit: true, record: { ...record, revision, cache: "hit" } };
         }
       }
-      const reply = await timed("interpret", () => interpreter.interpret({ lang: interpreterLang, model, input: data, mode, auth: authToken, options, uid, baseUrl }));
+      const reply = await timed("interpret", () => interpreter.interpret({ lang: interpreterLang, model, input: data, mode, ...(stageState ? { state: stageState } : {}), auth: authToken, options, uid, baseUrl }));
       // A cached model from before a deploy: the next request compiles it afresh.
       if (cachedModel && typeof reply?.revision === "string" && reply.revision !== revision) modelCache.drop(modelKey);
       const own = reply?.responseLost || reply?.refused ? NO_STORE : capped(reply);
@@ -941,10 +1021,16 @@ export const buildDataApi = ({
   compile, langOverrideStorer, validateOutput, allocateInvocation, artifactStorer, publications, audit, chainAdmission = null,
   admissionWanted = _connectionId => false, getActiveGeneration = readActiveGeneration, getLanguageGenerations = readLanguageGenerations,
   interpreter = null, stageResults = null, modelCache = null, getInterpreterLanguages = readInterpreterLanguages, declarations = INTERPRETER_DECLARATIONS,
-  onStage = logStage, now = Date.now, commandEnvelope = null, commandBridge = null
+  onStage = logStage, now = Date.now, commandEnvelope = null, commandBridge = null, instanceState = instanceStateEnabled
 }) => {
   return {
-    get: buildGetData({ compile, langOverrideStorer, validateOutput, allocateInvocation, artifactStorer, publications, audit, chainAdmission, admissionWanted, getActiveGeneration, getLanguageGenerations, interpreter, stageResults, modelCache, getInterpreterLanguages, declarations, onStage, now, commandEnvelope, commandBridge }),
-    model: buildInspectModel({ interpreter, modelCache, langOverrideStorer, getLanguageGenerations, getInterpreterLanguages })
+    get: buildGetData({ compile, langOverrideStorer, validateOutput, allocateInvocation, artifactStorer, publications, audit, chainAdmission, admissionWanted, getActiveGeneration, getLanguageGenerations, interpreter, stageResults, modelCache, getInterpreterLanguages, declarations, onStage, now, commandEnvelope, commandBridge, instanceState }),
+    model: buildInspectModel({ interpreter, modelCache, langOverrideStorer, getLanguageGenerations, getInterpreterLanguages }),
+    apply: buildApplyState({ interpreter, modelCache, langOverrideStorer, getLanguageGenerations, getInterpreterLanguages, declarations, instanceState }),
+    // Whether this request would interpret a chain's head (instance-state.js),
+    // with this api's selection: for GET /state/eligibility.
+    interpreterLanguages: () => (interpreter ? getInterpreterLanguages() : new Set()),
+    instanceState,
+    declarations,
   };
 };

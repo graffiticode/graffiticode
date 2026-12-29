@@ -63,6 +63,28 @@ describe("comp", () => {
     });
   });
 
+  // Instance state (form-state plan Phase 3): a read sends its state only
+  // when there is one, and a save's fold is exactly the kernel's `apply`
+  // body (languages/l0000/crates/server/tests/app.rs comp_js_apply).
+  describe("instance state", () => {
+    it("sends a read's state only when there is one, and an apply as the kernel takes it", async () => {
+      const langCompile = /** @type {any} */ (jest.fn()).mockResolvedValue({ data: 1, errors: [] });
+      const interpreter = buildInterpreter({ langCompile });
+      const model = { digest: "d" };
+      await interpreter.interpret({ lang: "0179", model, input: {}, mode: "present" });
+      await interpreter.interpret({ lang: "0179", model, input: {}, mode: "present", state: { v: 1, sheets: {} } });
+      const changes = [{ type: "set-cell", sheet: "s1", cell: "A1", text: "10" }];
+      await interpreter.apply({ lang: "0179", model, state: null, changes, derived: null, uid: "u1", baseUrl: "https://pinned" });
+      expect(langCompile.mock.calls).toEqual([
+        ["L0179", { model, input: {}, mode: "present", auth: null, options: {} }, { uid: null, path: "/interpret", retryReset: true }],
+        ["L0179", { model, input: {}, mode: "present", state: { v: 1, sheets: {} }, auth: null, options: {} }, { uid: null, path: "/interpret", retryReset: true }],
+        ["L0179", { model, state: null, changes, derived: null, operation: "apply", auth: null, options: {} }, { uid: "u1", path: "/interpret", retryReset: true, baseUrl: "https://pinned" }],
+      ]);
+      // Key for key, in the kernel test's order.
+      expect(Object.keys(langCompile.mock.calls[2][1])).toEqual(["model", "state", "changes", "derived", "operation", "auth", "options"]);
+    });
+  });
+
   describe("a stored task's lang, however it is written", () => {
     beforeEach(async () => {
       await clearFirestore();

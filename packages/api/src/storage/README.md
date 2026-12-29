@@ -44,3 +44,15 @@ Combines one or more `Id`s together into a single such that the returned `Id` ca
 
 1. `Get(Create(Task1)) == [Task1]`
 1. `Get(AppendIds(Create(Task1), Create(Task2))) == [Task1, Task2]`
+
+## State DAO API (`states.js`)
+
+An instance's state, apart from its program (`docs/form-state-and-instances.md` §3.4). States are never anonymous or public, and clients never reach the `states` collection (`firestore.rules`).
+
+### `Create({ programId, lang, state, uid }) -> stateId`
+
+Stores `state` for the program `programId` and returns its id, a digest of the program and the state's exact JSON text. The same state saved twice is one document, with each saver on its ACL (one transaction).
+
+### `Get({ id, uid }) -> { programId, lang, state }`
+
+Returns the state for a `uid` on its ACL. A missing state, a reader not on the ACL and an anonymous reader are refused alike (`state-not-found`).

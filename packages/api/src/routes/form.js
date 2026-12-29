@@ -4,6 +4,7 @@ import { allInGenerationLang, getActiveGeneration, getLanguageGenerations, langu
 import { buildGetTasks } from "./tasks.js";
 import { renderReadAuth, requireReadOnlyChain } from "../render-grant.js";
 import { namesCredential } from "../preview-grant.js";
+import { MAX_HANDLE } from "../state-handle.js";
 import {
   buildHttpHandler,
   createSuccessResponse,
@@ -52,6 +53,16 @@ const resolveFormTarget = async ({ req, getTasks, pingLang, getBaseUrlForLanguag
   if (connection && publication) {
     throw new InvalidArgumentError("choose a connection or a publication, not both");
   }
+  // An instance (?handle=, form-state plan Phase 3): the View reads it from
+  // its own URL as its save base, and its data URL reads the instance. The
+  // handle is opaque here; /data binds it to the id and its reader.
+  const handle = req.query.handle;
+  if (handle !== undefined && (typeof handle !== "string" || !handle.startsWith("h1.") || handle.length > MAX_HANDLE)) {
+    throw new InvalidArgumentError("handle must be an instance handle");
+  }
+  if (handle !== undefined && (connection || publication)) {
+    throw new InvalidArgumentError("an instance isn't viewed through a connection or a publication");
+  }
   const protocol = req.headers.host.indexOf("localhost") !== -1 && "http" || "https";
   let lang;
   if (ids.length === 1) {
@@ -68,6 +79,10 @@ const resolveFormTarget = async ({ req, getTasks, pingLang, getBaseUrlForLanguag
     if (publication) {
       params.set("publication", publication);
       dataParams.set("publication", publication);
+    }
+    if (handle !== undefined) {
+      params.set("handle", handle);
+      dataParams.set("handle", handle);
     }
     // Under a render grant, the pinned chain's tasks are read under its
     // subject's ACLs, and nothing else is (render-grant.js).

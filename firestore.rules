@@ -22,6 +22,11 @@ service cloud.firestore {
       }
     }
 
+    // Instance states (packages/api/src/storage/states.js): the API's only.
+    match /states/{state} {
+      allow read, write: if false;
+    }
+
     match /api-keys/{apiKey} {
       allow read: if isOwnerOrAdmin();
       allow write: if false;
