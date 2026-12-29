@@ -34,6 +34,7 @@ export const getData = async ({
   id,
   connection,
   publication,
+  handle,
   generation,
   generations,
   endpoint,
@@ -43,6 +44,7 @@ export const getData = async ({
   id: string;
   connection?: string;
   publication?: string;
+  handle?: string;
 } & DataLoadSource) => {
-  return await getApiDataLoad({ accessToken, previewGrant, id, connection, publication, generation, generations, endpoint });
+  return await getApiDataLoad({ accessToken, previewGrant, id, connection, publication, handle, generation, generations, endpoint });
 };

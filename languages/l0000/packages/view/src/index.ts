@@ -24,3 +24,6 @@ export type { DataLoadSource, DataGenerations } from "./lib/api";
 // language with its own View or signer (L0013, L0176) asks for it exactly as this one does.
 export { createParentGrant, pageParentGrant, exactOrigin, grantHost, fetchWithParentGrant, PREVIEW_GRANT_HEADER, PREVIEW_GRANT_HOSTS, AUTH_REQUEST, AUTH_ANSWER, PreviewGrantUnavailable } from "./lib/parent-grant";
 export type { ParentGrant } from "./lib/parent-grant";
+// Host protocol v3 (instance saves): the session the View runs, for a language with its own View.
+export { SaveSession, SAVE_PROTOCOL, SNAPSHOT_FORMAT, SNAPSHOT_LIMITS, withinLimits } from "./lib/save-session";
+export type { Snapshot, SaveReply, SnapshotFn, SnapshotDerived, StateChange } from "./lib/save-session";
