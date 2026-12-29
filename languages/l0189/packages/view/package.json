@@ -1,0 +1,32 @@
+{
+  "name": "@graffiticode/l0189-view",
+  "private": true,
+  "version": "0.1.0",
+  "description": "L0189 view — paints a compiled software view (no layout of its own) inside the shared View from @graffiticode/l0000-view. Built into the /form bundle only; never published.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --config vite.embed.config.ts",
+    "build:embed": "vite build --config vite.embed.config.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@graffiticode/l0000-view": "^0.7.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.0",
+    "@testing-library/react": "^16.1.0",
+    "@types/react": "^18.3.11",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^6.1.1",
+    "jsdom": "^25.0.1",
+    "typescript": "^5.6.3",
+    "vite": "^8.3.0",
+    "vitest": "^5.0.1"
+  },
+  "sideEffects": [
+    "*.css"
+  ]
+}

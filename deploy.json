@@ -143,6 +143,8 @@
         "INTERPRETER_L0186": "on",
         "BASE_URL_L0187": "https://l0187-sja7fatcta-uc.a.run.app",
         "PUBLIC_URL_L0187": "https://l0187.graffiticode.org",
+        "BASE_URL_L0189": "https://l0189-sja7fatcta-uc.a.run.app",
+        "PUBLIC_URL_L0189": "https://l0189.graffiticode.org",
         "COMPILE_GENERATION_L0187": "interp-1",
         "INTERPRETER_L0187": "on",
         "BASE_URL_L0174": "https://l0174r-sja7fatcta-uc.a.run.app",
@@ -988,6 +990,7 @@
           "l0185.graffiticode.org",
           "l0186.graffiticode.org",
           "l0187.graffiticode.org",
+          "l0189.graffiticode.org",
           "policy-sja7fatcta-uc.a.run.app",
           "storage.googleapis.com",
           "www.googleapis.com"
@@ -2005,6 +2008,62 @@
         "languages/l0187",
         "languages/l0000",
         "configs/Dockerfile.l0187.yaml"
+      ],
+      "minInstances": 0
+    },
+    "l0189": {
+      "image": "us-central1-docker.pkg.dev/graffiticode/services/l0189",
+      "dockerfile": "configs/Dockerfile.l0189.yaml",
+      "build": { "timeoutSeconds": 3600, "machineType": "E2_HIGHCPU_8" },
+      "port": 8080,
+      "access": "public",
+      "retireTags": true,
+      "runtimeServiceAccount": "l0189-run@graffiticode.iam.gserviceaccount.com",
+      "network": {
+        "network": "compilers",
+        "subnet": "compilers-default",
+        "tags": [
+          "compiler"
+        ],
+        "proxy": "http://10.8.0.2:3128",
+        "ca": {
+          "secret": "egress-proxy-ca-bundle:1",
+          "path": "/etc/egress-ca/ca.pem"
+        },
+        "allow": [
+          "api.graffiticode.org",
+          "auth.graffiticode.org"
+        ]
+      },
+      "exclude": [],
+      "steps": [
+        {
+          "name": "rust:1.99-bookworm",
+          "entrypoint": "cargo",
+          "dir": "languages/l0189",
+          "args": [
+            "test",
+            "--locked"
+          ]
+        }
+      ],
+      "env": {
+        "AUTH_URL": "https://auth.graffiticode.org"
+      },
+      "smoke": [
+        {
+          "path": "/",
+          "status": 200
+        },
+        {
+          "path": "/lexicon.json",
+          "status": 200
+        }
+      ],
+      "include": [
+        "languages/l0189",
+        "languages/l0000",
+        "configs/Dockerfile.l0189.yaml"
       ],
       "minInstances": 0
     }

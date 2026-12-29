@@ -32,6 +32,8 @@ Like L0187, it is Rust-only in production: there is no `packages/api`.
   - `src/lib.rs`: dispatch, `PROG`, and `resolved(code)` (the view without layout, for the mirror).
 - `crates/server` (binary `l0189`): `l0000r_server::serve_with(L0189, …)`.
 - `spec/`: `spec.md` (its tables are compared with `vocab.rs` by `tests/vocabulary.rs`), `instructions.md` (for the generator; it insists on copying facts and keeping ids), `usage-guide.md`, `examples.md`, `template.gc`, `scope.json`, `language-info.json`. Every ```gc block and the template are compiled by `tests/docs.rs`.
+- `packages/view` (`@graffiticode/l0189-view`, private, never published): the `/form` bundle. The shared View from `@graffiticode/l0000-view` loads the compiled data (parent grant, relay, origin checks); L0189's `Form` paints the compiled layout as an SVG with the snapshot header and lays out nothing. `build:embed` writes `dist-embed/`; `Form.test.tsx` paints every compiled view in `tests/expected.json`.
+- `tools/assemble-static.mjs`: builds `./static` (served by the server; `/form` is its `index.html`) from `generated/`, `spec/` and the view bundle. `tools/check-corpus.mjs` with `examples/check_corpus.rs` is the corpus gate (`npm run check-corpus -- <examples.json>`): every program must compile to a software view.
 - `crates/core/tests/programs/*.gc`: one program per file; `invalid-*` must be rejected. `npm run cases` parses them (and the doc blocks) with `@graffiticode/parser` into `cases.json` and `doc-cases.json`. There is no Rust parser.
 - `crates/core/tests/compile.rs`: the reviewed snapshot `expected.json` (`UPDATE_EXPECT=1 cargo test --test compile`, then review the diff). It also checks that the resolved stage equals the compile minus `layout`, and that a moved function keeps its id and call endpoints.
 
@@ -44,6 +46,13 @@ cargo test             # needs no Node and no network
 npm run emit           # regenerate generated/ after changing vocab.rs
 npm run cases          # re-parse the test programs and doc blocks
 npm run rust:lint      # clippy -D warnings
+npm run test:view      # the /form view's tests
+npm run rust:static    # build the view and assemble ./static
+npm run rust:dev       # the server on :50189
 ```
 
 Adding or changing a word: edit `vocab.rs` and `spec/spec.md` (and the contract), then `npm run emit && npm run cases`.
+
+## Deploying
+
+`deploy.json` has an `l0189` entry: Cloud Run service `l0189` (no `r`: there is no TypeScript service), runtime `l0189-run@graffiticode.iam.gserviceaccount.com`, image from `configs/Dockerfile.l0189.yaml`, snapshot this directory and `languages/l0000`, build step `cargo test --locked`, env `AUTH_URL` only, on the `compilers` network behind the egress proxy (allowed: `api` and `auth`). The image runs `emit --check` in its Rust stage, and `parse-cases --check` and `assemble-static` in its Node stage. The api reaches it through `BASE_URL_L0189`, and sends browsers to `PUBLIC_URL_L0189` (`l0189.graffiticode.org`, on l0013r's allowlist for captures). L0189 is compile-only: it has no interpreter-manifest declaration. It is hidden from the catalog in R0 (plan). Release from the repository root with `npm run deploy -- l0189`, each release separately approved.
