@@ -1,0 +1,13 @@
+software [
+  module [
+    module [
+      function id "parse" name "parse" path "packages/parser/src/parse.js" line 5 {}
+    ] id "parser" name "Parser" {}
+    function id "post-task" name "postTask" path "packages/api/src/routes/task.js" line 20 {}
+  ] id "api" name "API" {}
+  module [
+    function id "run" name "run" path "packages/runner/src/run.js" line 2 {}
+  ] id "runner" name "Runner" {}
+  calls from "post-task" to "parse" {}
+  calls from "parse" to "run" {}
+] repo "graffiticode/graffiticode" revision "cd1941eb" time "2026-12-29T10:00:00Z" expand ["api"] {}..

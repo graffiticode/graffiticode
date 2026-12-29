@@ -1,0 +1,9 @@
+software [
+  module [
+    function id "post-task" name "postTask" path "packages/api/src/routes/task.js" line 20 {}
+  ] id "api" name "Task API" {}
+  module [
+    function id "save-state" name "saveState" path "packages/api/src/storage.js" line 48 {}
+  ] id "storage" name "Task storage" {}
+  calls from "post-task" to "save-state" {}
+] repo "graffiticode/graffiticode" revision "cd1941eb" time "2026-12-29T10:00:00Z" scope "Task submission" {}..

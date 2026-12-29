@@ -1,0 +1,12 @@
+software [
+  module [
+    function id "a1" name "first" path "src/a.ts" line 1 {}
+    function id "a2" name "second" path "src/a.ts" line 9 {}
+  ] id "a" name "A" {}
+  module [
+    function id "b1" name "third" path "src/b.ts" line 3 {}
+  ] id "b" name "B" {}
+  calls from "a1" to "a2" {}
+  calls from "a2" to "b1" {}
+  calls from "b1" to "a1" inferred true {}
+] repo "graffiticode/graffiticode" revision "cd1941eb" time "2026-12-29T10:00:00Z" level FUNCTION {}..

@@ -1,0 +1,1351 @@
+{
+  "collapsed": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "cd1941eb",
+        "time": "2026-12-29T10:00:00Z"
+      },
+      "nodes": [
+        {
+          "id": "a",
+          "kind": "module",
+          "name": "A",
+          "parent": null
+        },
+        {
+          "id": "a1",
+          "kind": "function",
+          "name": "first",
+          "parent": "a",
+          "source": {
+            "path": "src/a.ts",
+            "line": 1
+          }
+        },
+        {
+          "id": "a2",
+          "kind": "function",
+          "name": "second",
+          "parent": "a",
+          "source": {
+            "path": "src/a.ts",
+            "line": 9
+          }
+        },
+        {
+          "id": "b",
+          "kind": "module",
+          "name": "B",
+          "parent": null
+        },
+        {
+          "id": "b1",
+          "kind": "function",
+          "name": "third",
+          "parent": "b",
+          "source": {
+            "path": "src/b.ts",
+            "line": 3
+          }
+        },
+        {
+          "id": "b2",
+          "kind": "function",
+          "name": "fourth",
+          "parent": "b",
+          "source": {
+            "path": "src/b.ts",
+            "line": 30
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "a1->b1",
+          "from": "a1",
+          "to": "b1",
+          "inferred": false
+        },
+        {
+          "id": "a2->b2",
+          "from": "a2",
+          "to": "b2",
+          "inferred": true
+        },
+        {
+          "id": "a1->a2",
+          "from": "a1",
+          "to": "a2",
+          "inferred": false
+        }
+      ],
+      "view": {
+        "level": "MODULE",
+        "expand": [],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "a",
+          "b"
+        ],
+        "open": [],
+        "edges": [
+          {
+            "id": "a->b",
+            "from": "a",
+            "to": "b",
+            "calls": [
+              "a1->b1",
+              "a2->b2"
+            ],
+            "inferred": false
+          }
+        ]
+      },
+      "layout": {
+        "width": 890,
+        "height": 240,
+        "boxes": [
+          {
+            "id": "a",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "b",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "a->b",
+            "points": [
+              [
+                340,
+                132
+              ],
+              [
+                480,
+                132
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "function-level": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "cd1941eb",
+        "time": "2026-12-29T10:00:00Z"
+      },
+      "nodes": [
+        {
+          "id": "a",
+          "kind": "module",
+          "name": "A",
+          "parent": null
+        },
+        {
+          "id": "a1",
+          "kind": "function",
+          "name": "first",
+          "parent": "a",
+          "source": {
+            "path": "src/a.ts",
+            "line": 1
+          }
+        },
+        {
+          "id": "a2",
+          "kind": "function",
+          "name": "second",
+          "parent": "a",
+          "source": {
+            "path": "src/a.ts",
+            "line": 9
+          }
+        },
+        {
+          "id": "b",
+          "kind": "module",
+          "name": "B",
+          "parent": null
+        },
+        {
+          "id": "b1",
+          "kind": "function",
+          "name": "third",
+          "parent": "b",
+          "source": {
+            "path": "src/b.ts",
+            "line": 3
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "a1->a2",
+          "from": "a1",
+          "to": "a2",
+          "inferred": false
+        },
+        {
+          "id": "a2->b1",
+          "from": "a2",
+          "to": "b1",
+          "inferred": false
+        },
+        {
+          "id": "b1->a1",
+          "from": "b1",
+          "to": "a1",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "level": "FUNCTION",
+        "expand": [],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "a",
+          "a1",
+          "a2",
+          "b",
+          "b1"
+        ],
+        "open": [
+          "a",
+          "b"
+        ],
+        "edges": [
+          {
+            "id": "a1->a2",
+            "from": "a1",
+            "to": "a2",
+            "calls": [
+              "a1->a2"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "a2->b1",
+            "from": "a2",
+            "to": "b1",
+            "calls": [
+              "a2->b1"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "b1->a1",
+            "from": "b1",
+            "to": "a1",
+            "calls": [
+              "b1->a1"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "layout": {
+        "width": 890,
+        "height": 298,
+        "boxes": [
+          {
+            "id": "a",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 154,
+            "open": true
+          },
+          {
+            "id": "a1",
+            "x": 52,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "a2",
+            "x": 52,
+            "y": 206,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "b",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 108,
+            "open": true
+          },
+          {
+            "id": "b1",
+            "x": 492,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "a1->a2",
+            "points": [
+              [
+                328,
+                180
+              ],
+              [
+                364,
+                180
+              ],
+              [
+                364,
+                226
+              ],
+              [
+                328,
+                226
+              ]
+            ]
+          },
+          {
+            "edge": "a2->b1",
+            "points": [
+              [
+                328,
+                226
+              ],
+              [
+                390,
+                226
+              ],
+              [
+                390,
+                180
+              ],
+              [
+                492,
+                180
+              ]
+            ]
+          },
+          {
+            "edge": "b1->a1",
+            "points": [
+              [
+                768,
+                180
+              ],
+              [
+                804,
+                180
+              ],
+              [
+                804,
+                180
+              ],
+              [
+                328,
+                180
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "hidden-calls": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "cd1941eb",
+        "time": "2026-12-29T10:00:00Z"
+      },
+      "nodes": [
+        {
+          "id": "a",
+          "kind": "module",
+          "name": "A",
+          "parent": null
+        },
+        {
+          "id": "a1",
+          "kind": "function",
+          "name": "first",
+          "parent": "a",
+          "source": {
+            "path": "src/a.ts",
+            "line": 1
+          }
+        },
+        {
+          "id": "b",
+          "kind": "module",
+          "name": "B",
+          "parent": null
+        },
+        {
+          "id": "b1",
+          "kind": "function",
+          "name": "third",
+          "parent": "b",
+          "source": {
+            "path": "src/b.ts",
+            "line": 3
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "a1->b1",
+          "from": "a1",
+          "to": "b1",
+          "inferred": false
+        }
+      ],
+      "view": {
+        "level": "MODULE",
+        "expand": [],
+        "show": [],
+        "visible": [
+          "a",
+          "b"
+        ],
+        "open": [],
+        "edges": []
+      },
+      "layout": {
+        "width": 450,
+        "height": 368,
+        "boxes": [
+          {
+            "id": "a",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "b",
+            "x": 40,
+            "y": 232,
+            "w": 300,
+            "h": 96,
+            "open": false
+          }
+        ],
+        "routes": []
+      }
+    }
+  },
+  "invalid-bad-time": {
+    "errors": [
+      {
+        "message": "time: expecting an ISO-8601 time with a zone, such as \"2026-12-29T10:00:00Z\". Got the string \"yesterday\".",
+        "from": 171,
+        "to": 175,
+        "code": "invalid-value"
+      }
+    ]
+  },
+  "invalid-bad-values": {
+    "errors": [
+      {
+        "message": "line: expecting a whole number of at least 1. Got the number 0.",
+        "from": 62,
+        "to": 66,
+        "code": "invalid-value"
+      },
+      {
+        "message": "path: expecting a repository-relative path such as \"packages/api/src/task.ts\" (no leading `/`, no `..`). Got the string \"/abs/f.ts\".",
+        "from": 45,
+        "to": 49,
+        "code": "invalid-value"
+      }
+    ]
+  },
+  "invalid-call-to-module": {
+    "errors": [
+      {
+        "message": "calls: `to` names the module \"m\". A call connects two functions; name the function inside it.",
+        "from": 143,
+        "to": 148,
+        "code": "call-to-module"
+      }
+    ]
+  },
+  "invalid-dangling-call": {
+    "errors": [
+      {
+        "message": "calls: `to` names \"missing\", which no function declares. Declare it with `function id \"missing\" …`, or fix the id.",
+        "from": 143,
+        "to": 148,
+        "code": "unknown-target"
+      }
+    ]
+  },
+  "invalid-duplicate-call": {
+    "errors": [
+      {
+        "message": "calls: the call from \"f\" to \"g\" is declared twice. Declare each call once.",
+        "from": 168,
+        "to": 173,
+        "code": "duplicate-call"
+      }
+    ]
+  },
+  "invalid-duplicate-id": {
+    "errors": [
+      {
+        "message": "The id \"f\" is declared twice. Every module and function needs its own id.",
+        "from": 152,
+        "to": 160,
+        "code": "duplicate-id"
+      }
+    ]
+  },
+  "invalid-empty": {
+    "errors": [
+      {
+        "message": "software: needs at least one module, e.g. software [ module [ … ] id \"api\" name \"Task API\" {} ] … {}.",
+        "from": 0,
+        "to": 8,
+        "code": "empty-software"
+      }
+    ]
+  },
+  "invalid-misplaced": {
+    "errors": [
+      {
+        "message": "software: item 1 is a function, which a software cannot hold. A software holds: module, calls.",
+        "from": 0,
+        "to": 8,
+        "code": "misplaced-item"
+      }
+    ]
+  },
+  "invalid-missing-revision": {
+    "errors": [
+      {
+        "message": "software: needs `revision`, e.g. software [ … ] repo \"acme/backend\" revision \"4f1c2e9\" time \"2026-12-29T10:00:00Z\" {}.",
+        "from": 0,
+        "to": 8,
+        "code": "missing-property"
+      }
+    ]
+  },
+  "invalid-self-call": {
+    "errors": [
+      {
+        "message": "calls: \"f\" calls itself. L0189 does not draw recursion yet; leave the call out.",
+        "from": 143,
+        "to": 148,
+        "code": "self-call"
+      }
+    ]
+  },
+  "invalid-unknown-expand": {
+    "errors": [
+      {
+        "message": "software: `expand` names \"nope\", which no module declares. It lists module ids.",
+        "from": 0,
+        "to": 8,
+        "code": "unknown-expand"
+      }
+    ]
+  },
+  "invalid-unknown-property": {
+    "errors": [
+      {
+        "message": "Undefined reference 'colour'.",
+        "from": 68,
+        "to": 74
+      }
+    ]
+  },
+  "nested": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "cd1941eb",
+        "time": "2026-12-29T10:00:00Z"
+      },
+      "nodes": [
+        {
+          "id": "api",
+          "kind": "module",
+          "name": "API",
+          "parent": null
+        },
+        {
+          "id": "parser",
+          "kind": "module",
+          "name": "Parser",
+          "parent": "api"
+        },
+        {
+          "id": "parse",
+          "kind": "function",
+          "name": "parse",
+          "parent": "parser",
+          "source": {
+            "path": "packages/parser/src/parse.js",
+            "line": 5
+          }
+        },
+        {
+          "id": "post-task",
+          "kind": "function",
+          "name": "postTask",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/task.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "runner",
+          "kind": "module",
+          "name": "Runner",
+          "parent": null
+        },
+        {
+          "id": "run",
+          "kind": "function",
+          "name": "run",
+          "parent": "runner",
+          "source": {
+            "path": "packages/runner/src/run.js",
+            "line": 2
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "post-task->parse",
+          "from": "post-task",
+          "to": "parse",
+          "inferred": false
+        },
+        {
+          "id": "parse->run",
+          "from": "parse",
+          "to": "run",
+          "inferred": false
+        }
+      ],
+      "view": {
+        "level": "MODULE",
+        "expand": [
+          "api"
+        ],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "api",
+          "parser",
+          "post-task",
+          "runner"
+        ],
+        "open": [
+          "api"
+        ],
+        "edges": [
+          {
+            "id": "post-task->parser",
+            "from": "post-task",
+            "to": "parser",
+            "calls": [
+              "post-task->parse"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "parser->runner",
+            "from": "parser",
+            "to": "runner",
+            "calls": [
+              "parse->run"
+            ],
+            "inferred": false
+          }
+        ]
+      },
+      "layout": {
+        "width": 890,
+        "height": 354,
+        "boxes": [
+          {
+            "id": "api",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 210,
+            "open": true
+          },
+          {
+            "id": "parser",
+            "x": 56,
+            "y": 160,
+            "w": 268,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "post-task",
+            "x": 52,
+            "y": 262,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "runner",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "post-task->parser",
+            "points": [
+              [
+                328,
+                282
+              ],
+              [
+                364,
+                282
+              ],
+              [
+                364,
+                188
+              ],
+              [
+                324,
+                188
+              ]
+            ]
+          },
+          {
+            "edge": "parser->runner",
+            "points": [
+              [
+                324,
+                188
+              ],
+              [
+                382,
+                188
+              ],
+              [
+                382,
+                132
+              ],
+              [
+                480,
+                132
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "task-path": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "cd1941eb",
+        "time": "2026-12-29T10:00:00Z"
+      },
+      "scope": "How a task reaches the interpreter",
+      "nodes": [
+        {
+          "id": "api",
+          "kind": "module",
+          "name": "Task API",
+          "parent": null,
+          "role": "HTTP routes",
+          "source": {
+            "path": "packages/api/src/routes"
+          }
+        },
+        {
+          "id": "post-task",
+          "kind": "function",
+          "name": "postTask",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/task.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "get-data",
+          "kind": "function",
+          "name": "getData",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 31
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "getBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 12
+          }
+        },
+        {
+          "id": "compile",
+          "kind": "function",
+          "name": "compile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 40
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "module",
+          "name": "Task storage",
+          "parent": null
+        },
+        {
+          "id": "save-state",
+          "kind": "function",
+          "name": "saveState",
+          "parent": "storage",
+          "source": {
+            "path": "packages/api/src/storage.js",
+            "line": 48
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "post-task->save-state",
+          "from": "post-task",
+          "to": "save-state",
+          "inferred": false
+        },
+        {
+          "id": "get-data->base-url",
+          "from": "get-data",
+          "to": "base-url",
+          "inferred": false
+        },
+        {
+          "id": "get-data->compile",
+          "from": "get-data",
+          "to": "compile",
+          "inferred": false
+        },
+        {
+          "id": "compile->save-state",
+          "from": "compile",
+          "to": "save-state",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "level": "MODULE",
+        "expand": [
+          "lang"
+        ],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "api",
+          "lang",
+          "base-url",
+          "compile",
+          "storage"
+        ],
+        "open": [
+          "lang"
+        ],
+        "edges": [
+          {
+            "id": "api->storage",
+            "from": "api",
+            "to": "storage",
+            "calls": [
+              "post-task->save-state"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "api->base-url",
+            "from": "api",
+            "to": "base-url",
+            "calls": [
+              "get-data->base-url"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "api->compile",
+            "from": "api",
+            "to": "compile",
+            "calls": [
+              "get-data->compile"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "compile->storage",
+            "from": "compile",
+            "to": "storage",
+            "calls": [
+              "compile->save-state"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "layout": {
+        "width": 1330,
+        "height": 298,
+        "boxes": [
+          {
+            "id": "api",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "lang",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 154,
+            "open": true
+          },
+          {
+            "id": "base-url",
+            "x": 492,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "compile",
+            "x": 492,
+            "y": 206,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "storage",
+            "x": 920,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "api->storage",
+            "points": [
+              [
+                340,
+                132
+              ],
+              [
+                920,
+                132
+              ]
+            ]
+          },
+          {
+            "edge": "api->base-url",
+            "points": [
+              [
+                340,
+                132
+              ],
+              [
+                406,
+                132
+              ],
+              [
+                406,
+                180
+              ],
+              [
+                492,
+                180
+              ]
+            ]
+          },
+          {
+            "edge": "api->compile",
+            "points": [
+              [
+                340,
+                132
+              ],
+              [
+                416,
+                132
+              ],
+              [
+                416,
+                226
+              ],
+              [
+                492,
+                226
+              ]
+            ]
+          },
+          {
+            "edge": "compile->storage",
+            "points": [
+              [
+                768,
+                226
+              ],
+              [
+                824,
+                226
+              ],
+              [
+                824,
+                132
+              ],
+              [
+                920,
+                132
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "task-path-moved": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "5e0a7b1",
+        "time": "2026-12-29T11:30:00Z"
+      },
+      "scope": "How a task reaches the interpreter",
+      "nodes": [
+        {
+          "id": "api",
+          "kind": "module",
+          "name": "Task API",
+          "parent": null,
+          "role": "HTTP routes",
+          "source": {
+            "path": "packages/api/src/routes"
+          }
+        },
+        {
+          "id": "post-task",
+          "kind": "function",
+          "name": "postTask",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/task.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "get-data",
+          "kind": "function",
+          "name": "getData",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 31
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "getBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 12
+          }
+        },
+        {
+          "id": "compile",
+          "kind": "function",
+          "name": "compile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 40
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "module",
+          "name": "Task storage",
+          "parent": null
+        },
+        {
+          "id": "store",
+          "kind": "module",
+          "name": "Workflow store",
+          "parent": null
+        },
+        {
+          "id": "save-state",
+          "kind": "function",
+          "name": "saveState",
+          "parent": "store",
+          "source": {
+            "path": "packages/api/src/workflow-store.js",
+            "line": 9
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "post-task->save-state",
+          "from": "post-task",
+          "to": "save-state",
+          "inferred": false
+        },
+        {
+          "id": "get-data->base-url",
+          "from": "get-data",
+          "to": "base-url",
+          "inferred": false
+        },
+        {
+          "id": "get-data->compile",
+          "from": "get-data",
+          "to": "compile",
+          "inferred": false
+        },
+        {
+          "id": "compile->save-state",
+          "from": "compile",
+          "to": "save-state",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "level": "MODULE",
+        "expand": [
+          "store"
+        ],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "api",
+          "lang",
+          "storage",
+          "store",
+          "save-state"
+        ],
+        "open": [
+          "store"
+        ],
+        "edges": [
+          {
+            "id": "api->save-state",
+            "from": "api",
+            "to": "save-state",
+            "calls": [
+              "post-task->save-state"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "api->lang",
+            "from": "api",
+            "to": "lang",
+            "calls": [
+              "get-data->base-url",
+              "get-data->compile"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "lang->save-state",
+            "from": "lang",
+            "to": "save-state",
+            "calls": [
+              "compile->save-state"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "layout": {
+        "width": 1330,
+        "height": 368,
+        "boxes": [
+          {
+            "id": "api",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "lang",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "storage",
+            "x": 40,
+            "y": 232,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "store",
+            "x": 920,
+            "y": 104,
+            "w": 300,
+            "h": 108,
+            "open": true
+          },
+          {
+            "id": "save-state",
+            "x": 932,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "api->save-state",
+            "points": [
+              [
+                340,
+                132
+              ],
+              [
+                616,
+                132
+              ],
+              [
+                616,
+                180
+              ],
+              [
+                932,
+                180
+              ]
+            ]
+          },
+          {
+            "edge": "api->lang",
+            "points": [
+              [
+                340,
+                132
+              ],
+              [
+                480,
+                132
+              ]
+            ]
+          },
+          {
+            "edge": "lang->save-state",
+            "points": [
+              [
+                780,
+                132
+              ],
+              [
+                836,
+                132
+              ],
+              [
+                836,
+                180
+              ],
+              [
+                932,
+                180
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

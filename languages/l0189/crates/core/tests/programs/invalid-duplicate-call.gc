@@ -1,0 +1,1 @@
+software [ module [ function id "f" name "f" path "src/f.ts" line 1 {} function id "g" name "g" path "src/g.ts" line 2 {} ] id "m" name "M" {} calls from "f" to "g" {} calls from "f" to "g" {} ] repo "graffiticode/graffiticode" revision "cd1941eb" time "2026-12-29T10:00:00Z" {}..
