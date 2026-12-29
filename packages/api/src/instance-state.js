@@ -118,9 +118,9 @@ export const checkSaveRequest = body => {
     throw Object.assign(stateRefusal("snapshot-too-large", `the snapshot has ${changes.length} changes, over ${SNAPSHOT_LIMITS.changes}`), { counts });
   }
   for (const [n, change] of changes.entries()) {
-    if (!isObject(change) || typeof change.type !== "string") throw fail(`change ${n} must be an object with a type`);
+    if (!isObject(change) || typeof change.type !== "string") throw fail(`change ${n + 1} must be an object with a type`);
     if (typeof change.text === "string" && Buffer.byteLength(change.text, "utf8") > SNAPSHOT_LIMITS.text) {
-      throw Object.assign(stateRefusal("snapshot-too-large", `change ${n}'s text is over ${SNAPSHOT_LIMITS.text} bytes`), { counts });
+      throw Object.assign(stateRefusal("snapshot-too-large", `change ${n + 1}'s text is over ${SNAPSHOT_LIMITS.text} bytes`), { counts });
     }
   }
   if (derived !== null && !isObject(derived)) throw fail("the snapshot's derived must be an object or null");
@@ -158,10 +158,11 @@ export const saveRefusal = (reason, interpreterMessage) => {
 
 export const requireDeclaredChanges = ({ lang, changes, declarations = INTERPRETER_DECLARATIONS }) => {
   const declared = new Set(declaredChanges(lang, declarations));
-  // Which change, by its position: never its type, which is the snapshot's.
+  // Which change, by its position from 1 (as L0179 counts them): never its
+  // type, which is the snapshot's.
   const unknown = changes.findIndex(change => !declared.has(change.type));
   if (unknown >= 0) {
-    throw stateRefusal("changes-not-understood", `change ${unknown} is of a type L${normalizeLang(lang)} doesn't declare`);
+    throw stateRefusal("changes-not-understood", `change ${unknown + 1} is of a type L${normalizeLang(lang)} doesn't declare`);
   }
 };
 

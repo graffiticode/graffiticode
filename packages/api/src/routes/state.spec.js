@@ -48,7 +48,7 @@ const memoryCompiles = () => ({ async get() { return undefined; }, async create(
 // PROT is refused as protected.
 const fold = ({ state, changes, derived }) => {
   const refused = changes.findIndex(c => c.cell === "PROT");
-  if (refused >= 0) return { data: null, errors: [{ message: `Error: change ${refused}: PROT is protected`, code: "change-refused", from: -1, to: -1 }], revision: "r1" };
+  if (refused >= 0) return { data: null, errors: [{ message: `Error: change ${refused + 1}: PROT is protected`, code: "change-refused", from: -1, to: -1 }], revision: "r1" };
   const sheets = JSON.parse(JSON.stringify(state?.sheets ?? {}));
   for (const c of changes) ((sheets[c.sheet] ??= { cells: {} }).cells[c.cell] = { text: c.text });
   return { data: { v: 1, sheets, derived }, errors: [], revision: "r1" };
@@ -221,7 +221,7 @@ describe("POST /state", () => {
     const id = await taskStorer.create({ task: sheet(), uid: "u1" });
     const res = await save(app, "u1", { id, snapshot: snapshotFor(id, { changes: [change("PROT")] }), requestId: "r-1" }).expect(400);
     // The API's words, with the change's position: never the interpreter's message.
-    expect(res.body.error).toMatchObject({ reason: "change-refused", category: "malformed", message: "Error: the program refused change 0 in the snapshot" });
+    expect(res.body.error).toMatchObject({ reason: "change-refused", category: "malformed", message: "Error: the program refused change 1 in the snapshot" });
     expect(stateStorer.entries.size).toBe(0);
   });
 
@@ -307,7 +307,7 @@ describe("POST /state", () => {
     expect(bodies[0].error.message).toBe("Error: the program refused change 3 in the snapshot");
     // A change type the language doesn't declare is named by its position.
     const undeclared = await save(app, "u1", { id, snapshot: snapshotFor(id, { changes: [{ type: SECRET.toLowerCase() }] }), requestId: "r-x" }).expect(400);
-    expect(undeclared.body.error).toMatchObject({ reason: "changes-not-understood", message: "Error: change 0 is of a type L0179 doesn't declare" });
+    expect(undeclared.body.error).toMatchObject({ reason: "changes-not-understood", message: "Error: change 1 is of a type L0179 doesn't declare" });
     expect(JSON.stringify([...bodies, undeclared.body, ...logs]).toLowerCase()).not.toContain(SECRET.toLowerCase());
   });
 
