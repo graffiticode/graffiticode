@@ -9,7 +9,7 @@
 //   host → View   { type: "save-request", v: 3, requestId }       a new id per user save; the same id only to retry
 //   View → host   { type: "state-snapshot", v: 3, requestId, snapshot }               the frozen snapshot
 //                 { type: "state-snapshot", v: 3, requestId, clean: true, handle }    nothing to save; the current base
-//                 { type: "state-snapshot", v: 3, requestId, rejected: "snapshot-too-large" }
+//                 { type: "state-snapshot", v: 3, requestId, rejected: "snapshot-too-large" | "snapshot-failed" }
 //                 { type: "state-snapshot", v: 3, requestId, busy: true }             another save is in flight
 //   host → View   { type: "save-committed", v: 3, requestId, handle }
 //                 { type: "save-failed", v: 3, requestId, outcome: "uncertain" | "rejected", reason, head? }
@@ -21,7 +21,11 @@
 //   always at least one.
 // - `derived` is what the Form computed for display (its `registerSnapshot` function).
 // It is bounded (SNAPSHOT_LIMITS, which the API enforces too): over a bound, the View answers
-// `rejected` at once, and keeps every edit.
+// `rejected` at once, and keeps every edit. A Form whose snapshot function throws, in its flush
+// or in computing its values, is never reported clean or saved with what it had: the View
+// answers `rejected: "snapshot-failed"`, and keeps every edit, any the flush reported included.
+// A new request is answered only while the host saves this frame (`allowNew`); the View
+// decides that from `host-capabilities`.
 //
 // A new requestId first flushes the Form (its snapshot function), so text still in a focused
 // editor becomes a pending change. Only then is the save clean, oversized or a snapshot. A
@@ -61,7 +65,7 @@ export interface Snapshot {
 export type SaveReply =
   | { type: "state-snapshot"; v: 3; requestId: string; snapshot: Snapshot }
   | { type: "state-snapshot"; v: 3; requestId: string; clean: true; handle: string | null }
-  | { type: "state-snapshot"; v: 3; requestId: string; rejected: "snapshot-too-large" }
+  | { type: "state-snapshot"; v: 3; requestId: string; rejected: "snapshot-too-large" | "snapshot-failed" }
   | { type: "state-snapshot"; v: 3; requestId: string; busy: true };
 
 interface Pending {
@@ -153,22 +157,26 @@ export class SaveSession {
     };
   }
 
-  /** The reply to a `save-request`. */
-  request(requestId: unknown): SaveReply | undefined {
+  /**
+   * The reply to a `save-request`, or undefined for none. `allowNew` false (the host hasn't
+   * said it saves this frame, or has said it doesn't) answers only a retry of the request in
+   * flight.
+   */
+  request(requestId: unknown, { allowNew = true }: { allowNew?: boolean } = {}): SaveReply | undefined {
     if (!isRequestId(requestId)) return undefined;
     const reply = <T extends object>(fields: T) => ({ type: "state-snapshot" as const, v: 3 as const, requestId, ...fields });
-    if (this.inFlight) {
-      return this.inFlight.requestId === requestId
-        ? reply({ snapshot: this.inFlight.snapshot })
-        : reply({ busy: true as const });
-    }
+    if (this.inFlight?.requestId === requestId) return reply({ snapshot: this.inFlight.snapshot });
+    if (!allowNew) return undefined;
+    if (this.inFlight) return reply({ busy: true as const });
     // A new save: flush the Form first, so a focused editor's text is a pending change.
-    let derived: unknown = null;
+    let derived: unknown;
     try {
       const answered = this.snapshotFn?.();
       derived = answered && "derived" in answered ? answered.derived ?? null : null;
-    } catch (err) {
-      console.error("the Form's snapshot failed", err);
+    } catch {
+      // Never the exception: it may carry what the Form holds.
+      console.error("the Form's snapshot failed; nothing was saved");
+      return reply({ rejected: "snapshot-failed" as const });
     }
     if (this.pending.length === 0) return reply({ clean: true as const, handle: this.base });
     const snapshot: Snapshot = {

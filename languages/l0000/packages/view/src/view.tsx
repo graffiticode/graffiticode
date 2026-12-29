@@ -107,8 +107,9 @@
 // v3 adds saving (lib/save-session.ts has the messages and their rules). A Form reports its
 // changes through `state.change` and registers a snapshot function through
 // `state.registerSnapshot`. The host says whether it saves this frame (`host-capabilities`);
-// only once it says `save: true` does Cmd-S / Ctrl-S in the frame post `save-intent`, and does
-// leaving the page with unsaved changes ask first. A host that never says so (a v1 or v2 host)
+// only once it says `save: true` does Cmd-S / Ctrl-S in the frame post `save-intent`, does
+// leaving the page with unsaved changes ask first, and is a new `save-request` answered (a
+// retry of one already in flight is answered either way). A host that never says so (a v1 or v2 host)
 // sees nothing new. On `save-request` the View flushes the Form and answers
 // `state-snapshot`: a frozen snapshot, `clean` (with the current handle), `rejected`
 // (`snapshot-too-large`) or `busy` while another save is in flight. `save-committed` advances
@@ -483,6 +484,8 @@ export const View = ({
   const change = useCallback((c: StateChange, options?: { key?: string }) => session?.change(c, options), [session]);
   const registerSnapshot = useCallback((fn: SnapshotFn) => session?.registerSnapshot(fn) ?? (() => {}), [session]);
   const [saving, setSaving] = useState(false);
+  // Read by the message handler: a new save request is answered only while the host saves this frame.
+  const savingRef = useRef(false);
   const [dirty, setDirty] = useState(false);
   useEffect(() => session?.subscribe(() => setDirty(session.dirty)), [session]);
   // The host's messages, from the window that framed this View at its exact origin only.
@@ -495,10 +498,11 @@ export const View = ({
       if (!message || typeof message !== "object" || message.v !== SAVE_PROTOCOL) return;
       switch (message.type) {
         case "host-capabilities":
-          setSaving(message.save === true);
+          savingRef.current = message.save === true;
+          setSaving(savingRef.current);
           break;
         case "save-request": {
-          const reply = session.request(message.requestId);
+          const reply = session.request(message.requestId, { allowNew: savingRef.current });
           if (reply) window.parent.postMessage(reply, hostOrigin);
           break;
         }

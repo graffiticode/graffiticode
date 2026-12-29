@@ -90,6 +90,7 @@ describe("host protocol v3", () => {
     await mount(`?id=prog&handle=h1.abc${ORIGIN}`);
     act(() => formState.change!({ type: "set-cell", sheet: "s1", cell: "B1", text: "2" }, { key: "s1!B1" }));
     flushText = "still in the editor";
+    await fromHost({ type: "host-capabilities", v: 3, save: true });
     await fromHost({ type: "save-request", v: 3, requestId: "r1" });
     expect(replies()).toEqual([
       {
@@ -118,13 +119,16 @@ describe("host protocol v3", () => {
   test("messages from another window or another origin are ignored", async () => {
     await mount(`?id=prog${ORIGIN}`);
     act(() => formState.change!({ type: "set-cell", sheet: "s1", cell: "A1", text: "1" }));
+    await fromHost({ type: "host-capabilities", v: 3, save: true });
+    posted = [];
     const other = { postMessage: () => {} } as any;
     await fromHost({ type: "save-request", v: 3, requestId: "r1" }, { source: other });
     await fromHost({ type: "save-request", v: 3, requestId: "r1" }, { origin: "https://evil.example" });
-    await fromHost({ type: "host-capabilities", v: 3, save: true }, { origin: "https://evil.example" });
-    fireEvent.keyDown(window, { key: "s", metaKey: true });
+    await fromHost({ type: "host-capabilities", v: 3, save: false }, { origin: "https://evil.example" });
     expect(replies()).toEqual([]);
-    expect(intents()).toEqual([]);
+    // The foreign opt-out changed nothing: the real host's request is still answered.
+    await fromHost({ type: "save-request", v: 3, requestId: "r1" });
+    expect(replies()).toHaveLength(1);
   });
 
   test("Cmd-S and Ctrl-S ask the host to save only after it says it saves this frame", async () => {
@@ -161,6 +165,24 @@ describe("host protocol v3", () => {
     await fromHost({ type: "save-request", v: 3, requestId: "r1" });
     await fromHost({ type: "save-committed", v: 3, requestId: "r1", handle: "h1.one" });
     expect(leave()).toBe(false);
+  });
+
+  test("a save request is answered only once the host says it saves this frame, and not after it says it doesn't", async () => {
+    await mount(`?id=prog${ORIGIN}`);
+    act(() => formState.change!({ type: "set-cell", sheet: "s1", cell: "A1", text: "1" }));
+    // Before opting in: no snapshot leaves the frame.
+    await fromHost({ type: "save-request", v: 3, requestId: "r1" });
+    expect(replies()).toEqual([]);
+    await fromHost({ type: "host-capabilities", v: 3, save: true });
+    await fromHost({ type: "save-request", v: 3, requestId: "r2" });
+    expect(replies().map((r) => r.requestId)).toEqual(["r2"]);
+    // After opting out: a retry of the request in flight is still answered; a new one isn't.
+    await fromHost({ type: "host-capabilities", v: 3, save: false });
+    await fromHost({ type: "save-request", v: 3, requestId: "r2" });
+    await fromHost({ type: "save-committed", v: 3, requestId: "r2", handle: "h1.one" });
+    act(() => formState.change!({ type: "set-cell", sheet: "s1", cell: "B1", text: "2" }));
+    await fromHost({ type: "save-request", v: 3, requestId: "r3" });
+    expect(replies().map((r) => r.requestId)).toEqual(["r2", "r2"]);
   });
 
   test("without an exact ?origin= there is no host: nothing is answered", async () => {

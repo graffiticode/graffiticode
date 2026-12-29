@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Host protocol v3's save session (lib/save-session.ts): snapshots, their outcomes, and the
 // rules that keep edits pending.
-import { describe, test, expect } from "vitest";
+import { describe, test, expect, vi } from "vitest";
 import { SaveSession, SNAPSHOT_LIMITS } from "./save-session";
 
 const cell = (cellName: string, text: string) => ({ type: "set-cell", sheet: "s1", cell: cellName, text });
@@ -143,6 +143,60 @@ describe("SaveSession", () => {
     edit(session, "A1", "2");
     expect(snapshotOf(session.request("r1"))).toEqual(first);
     expect(first.changes).toEqual([cell("A1", "1")]);
+  });
+
+  test("a Form whose flush throws is rejected, never clean, and logs nothing of what it held", () => {
+    const session = new SaveSession("prog", "h1.base");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    // Nothing pending yet: the focused edit was never flushed. Without the rejection this
+    // would answer clean, as saved.
+    session.registerSnapshot(() => {
+      throw new Error("SECRET focused text");
+    });
+    expect(session.request("r1")).toEqual({ type: "state-snapshot", v: 3, requestId: "r1", rejected: "snapshot-failed" });
+    expect(session.busy).toBe(false);
+    expect(session.handle).toBe("h1.base");
+    expect(log).toHaveBeenCalledWith("the Form's snapshot failed; nothing was saved");
+    expect(JSON.stringify(log.mock.calls)).not.toContain("SECRET");
+    log.mockRestore();
+  });
+
+  test("a Form that throws after its flush, before its values are ready, is rejected and keeps every edit", () => {
+    const session = new SaveSession("prog");
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    edit(session, "B1", "2");
+    let fail = true;
+    session.registerSnapshot(() => {
+      edit(session, "A1", "flushed");
+      if (fail) throw new Error("SECRET");
+      return { derived: { sheets: { s1: { A1: { formattedValue: "flushed" } } } } };
+    });
+    // Never a snapshot with null computed values in place of the Form's.
+    expect(session.request("r1")).toMatchObject({ requestId: "r1", rejected: "snapshot-failed" });
+    expect(session.busy).toBe(false);
+    expect(session.dirty).toBe(true);
+    // The next save, once the Form recovers, has both edits and its values.
+    fail = false;
+    const snapshot = snapshotOf(session.request("r2"));
+    expect(snapshot.changes).toEqual([cell("B1", "2"), cell("A1", "flushed")]);
+    expect(snapshot.derived).toEqual({ sheets: { s1: { A1: { formattedValue: "flushed" } } } });
+    log.mockRestore();
+  });
+
+  test("a new request is answered only when allowed; a retry of the one in flight always is", () => {
+    const session = new SaveSession("prog");
+    let flushes = 0;
+    session.registerSnapshot(() => {
+      flushes++;
+      return null;
+    });
+    edit(session, "A1", "1");
+    expect(session.request("r1", { allowNew: false })).toBeUndefined();
+    expect(flushes).toBe(0);
+    expect(session.busy).toBe(false);
+    const first = snapshotOf(session.request("r1"));
+    expect(snapshotOf(session.request("r1", { allowNew: false }))).toEqual(first);
+    expect(session.request("r2", { allowNew: false })).toBeUndefined();
   });
 
   test("a request id that isn't one gets no answer", () => {
