@@ -6,7 +6,7 @@ Guidance for Claude Code when working in this directory.
 
 L0189 is a Graffiticode dialect for **software visualization**: a snapshot of a codebase's modules, functions (with repository path and line) and calls, supplied by a coding agent that has read the code. The compiler checks it, resolves the view (which modules are open, which calls are drawn between which visible owners) and lays it out for the Graffiticode Figma plugin (Figma Design) and the form.
 
-- Brief: `docs/L0189-software-visualization.md`. Plan: `docs/l0189-implementation-plan.md` (R0 is compile-only; interpretation, form controls, baselines and reconciliation are R1).
+- Brief: `docs/l0189-software-visualization.md`. Plan: `docs/l0189-implementation-plan.md` (R0 is compile-only; interpretation, form controls, baselines and reconciliation are R1).
 - Contract: `docs/l0189-language-design.md`. It is what the TypeScript mirror is written from. A rule it does not state goes into it first.
 
 Like L0187, it is Rust-only in production: there is no `packages/api`.

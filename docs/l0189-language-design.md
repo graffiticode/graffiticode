@@ -1,6 +1,6 @@
 # L0189 language design · R0 contract
 
-**Status:** R0 contract, 2026-12-29. Brief: [L0189-software-visualization.md](L0189-software-visualization.md). Plan: [l0189-implementation-plan.md](l0189-implementation-plan.md).
+**Status:** R0 contract, 2026-12-29. Brief: [l0189-software-visualization.md](l0189-software-visualization.md). Plan: [l0189-implementation-plan.md](l0189-implementation-plan.md).
 
 This document is the contract for L0189's compiler up to its resolved view. The Rust compiler (`languages/l0189/crates/core`) implements it. The TypeScript test mirror (`languages/l0189/packages/core`) is written from it and from `languages/l0189/spec/spec.md`, never from the Rust. A rule the mirror needs that this document does not state is added here first.
 
