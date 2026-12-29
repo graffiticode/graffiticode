@@ -101,12 +101,28 @@
 // count it started from (`editSeq`); the reducer ignores ANY outcome for an edit a later one
 // has superseded (accepted, diagnostics or failed, and its errors with it). The request
 // counter (`latestCompile`) is separate and only decides which response the async path keeps.
+//
+// ── Host protocol v3: saving an instance ───────────────────────────────────────────────────
+//
+// v3 adds saving (lib/save-session.ts has the messages and their rules). A Form reports its
+// changes through `state.change` and registers a snapshot function through
+// `state.registerSnapshot`. The host says whether it saves this frame (`host-capabilities`);
+// only once it says `save: true` does Cmd-S / Ctrl-S in the frame post `save-intent`, and does
+// leaving the page with unsaved changes ask first. A host that never says so (a v1 or v2 host)
+// sees nothing new. On `save-request` the View flushes the Form and answers
+// `state-snapshot`: a frozen snapshot, `clean` (with the current handle), `rejected`
+// (`snapshot-too-large`) or `busy` while another save is in flight. `save-committed` advances
+// the frame's base handle in place; `save-failed` keeps the request for a retry (`uncertain`)
+// or releases it (`rejected`). The View never saves: the host does, as its user. Messages
+// count only from `window.parent` at the exact `?origin=`. `?handle=` (or the `handle` prop)
+// names the instance the frame loads and saves onto, and its data load reads it.
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { ComponentType, CSSProperties } from "react";
 import useSWR from "swr";
 import { compile, getData } from "./swr/fetchers";
 import { DataLoad, dataSourceFor, type DataLoadSource } from "./lib/api";
-import { pageParentGrant, type ParentGrant } from "./lib/parent-grant";
+import { exactOrigin, pageParentGrant, type ParentGrant } from "./lib/parent-grant";
+import { SAVE_PROTOCOL, SaveSession, type SnapshotFn, type StateChange } from "./lib/save-session";
 import { isDisplayOnlyCapture, signalCapture, type CapturePhase } from "./lib/capture";
 import "./index.css";
 
@@ -178,6 +194,19 @@ export interface FormProps {
      * tell the learner. Absent while nothing has expired.
      */
     expired?: boolean;
+    /**
+     * Report a change to the instance's state (host protocol v3): the language's own change,
+     * L0179's `set-cell`. With `key`, a later change with the same key replaces the earlier
+     * pending one. A Form that reports none is never saved. The View always passes it; a host
+     * that mounts a Form without the View (the MCP widget) may not, so call it as `change?.()`.
+     */
+    change?: (change: StateChange, options?: { key?: string }) => void;
+    /**
+     * Register the function a save calls first: it flushes the Form's active editor (reporting
+     * what it holds through `change`) and answers `{ derived }`, the Form's computed values for
+     * display, or null. Returns its unregistration. Optional, as `change` is.
+     */
+    registerSnapshot?: (fn: SnapshotFn) => () => void;
   };
 }
 
@@ -381,6 +410,7 @@ export const View = ({
   accessToken: accessTokenProp,
   connection: connectionProp,
   publication: publicationProp,
+  handle: handleProp,
 }: {
   Form: FormComponent;
   reduce?: LanguageReducer;
@@ -403,12 +433,17 @@ export const View = ({
    */
   connection?: string;
   publication?: string;
+  /** The instance to load and save onto (host protocol v3). Falls back to `?handle=`. */
+  handle?: string;
 }) => {
   const [params] = useState(() => new URLSearchParams(window.location.search));
   const id = idProp ?? params.get("id") ?? undefined;
   const connection = connectionProp ?? params.get("connection") ?? undefined;
   const publication = publicationProp ?? params.get("publication") ?? undefined;
   const [targetOrigin] = useState<string | undefined>(params.get("origin") ?? undefined);
+  // The instance this frame loaded, read once: a commit advances the session's base in place,
+  // and never reloads.
+  const [handle] = useState<string | undefined>(() => handleProp ?? params.get("handle") ?? undefined);
   // `?auth=parent` (G phase 3): the page that framed this View holds its credential, a
   // preview grant, and hands it over by postMessage at `?origin=` (lib/parent-grant.ts). The
   // URL then never carries one, and `?access_token=` is ignored. A host passing `accessToken`
@@ -441,6 +476,65 @@ export const View = ({
     outcomeCount: 0,
   }));
   const { data, renderData, compileSeq, version, source, errors, outcome, outcomeCount } = state;
+
+  // The save session (host protocol v3, lib/save-session.ts): one per mounted frame, for the
+  // program it loaded. None in the display-only capture context, or without an item.
+  const [session] = useState<SaveSession | null>(() => (id && !displayOnly ? new SaveSession(id, handle ?? null) : null));
+  const change = useCallback((c: StateChange, options?: { key?: string }) => session?.change(c, options), [session]);
+  const registerSnapshot = useCallback((fn: SnapshotFn) => session?.registerSnapshot(fn) ?? (() => {}), [session]);
+  const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  useEffect(() => session?.subscribe(() => setDirty(session.dirty)), [session]);
+  // The host's messages, from the window that framed this View at its exact origin only.
+  const hostOrigin = exactOrigin(targetOrigin);
+  useEffect(() => {
+    if (!session || !hostOrigin) return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== window.parent || event.origin !== hostOrigin) return;
+      const message = event.data;
+      if (!message || typeof message !== "object" || message.v !== SAVE_PROTOCOL) return;
+      switch (message.type) {
+        case "host-capabilities":
+          setSaving(message.save === true);
+          break;
+        case "save-request": {
+          const reply = session.request(message.requestId);
+          if (reply) window.parent.postMessage(reply, hostOrigin);
+          break;
+        }
+        case "save-committed":
+          session.committed(message.requestId, message.handle);
+          break;
+        case "save-failed":
+          session.failed(message.requestId, message.outcome);
+          break;
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [session, hostOrigin]);
+  // Cmd-S / Ctrl-S inside the frame never reaches the host's page: the View asks the host to
+  // save, once the host has said it saves this frame.
+  useEffect(() => {
+    if (!saving || !hostOrigin) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== "s") return;
+      event.preventDefault();
+      window.parent.postMessage({ type: "save-intent", v: SAVE_PROTOCOL }, hostOrigin);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [saving, hostOrigin]);
+  // Unsaved changes in a frame its host saves: leaving asks first.
+  useEffect(() => {
+    if (!saving || !dirty) return;
+    const onUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onUnload);
+    return () => window.removeEventListener("beforeunload", onUnload);
+  }, [saving, dirty]);
 
   const post = (message: any) => {
     if (targetOrigin) window.parent.postMessage(message, targetOrigin);
@@ -503,7 +597,7 @@ export const View = ({
   // view through one (lib/api.ts dataSourceFor; installation boundary I4).
   const [dataGenerations] = useState<DataLoadSource>(() => (id ? dataSourceFor(window.location.search, id, { connection, origin: targetOrigin }) : {}));
   // The grant is never in the key: renewing it must not reload the item.
-  const dataKey = id ? { accessToken, ...(previewGrant ? { auth: "parent" } : {}), id, connection, publication, ...dataGenerations } : null;
+  const dataKey = id ? { accessToken, ...(previewGrant ? { auth: "parent" } : {}), id, connection, publication, ...(handle ? { handle } : {}), ...dataGenerations } : null;
   const loadData = (key: NonNullable<typeof dataKey>) => getData({ ...key, previewGrant });
   const getDataResp = useSWR(dataKey, loadData, {
     revalidateOnFocus: false,
@@ -671,8 +765,8 @@ export const View = ({
   const shown =
     checked && result && isPlainObject(formData) ? { ...formData, showValidationUI: true } : formData;
   const formState = useMemo(
-    () => ({ data: shown, errors, apply, ...(expired ? { expired: true } : {}) }),
-    [shown, errors, expired],
+    () => ({ data: shown, errors, apply, change, registerSnapshot, ...(expired ? { expired: true } : {}) }),
+    [shown, errors, expired, change, registerSnapshot],
   );
 
   // Render priority: real content first; otherwise surface why there's none.

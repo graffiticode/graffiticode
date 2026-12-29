@@ -120,6 +120,7 @@ export const getApiData = async (args: {
   id: string;
   connection?: string;
   publication?: string;
+  handle?: string;
 } & DataLoadSource) => (await getApiDataLoad(args)).payload;
 
 export const getApiDataLoad = async ({
@@ -128,6 +129,7 @@ export const getApiDataLoad = async ({
   id,
   connection,
   publication,
+  handle,
   generation,
   generations,
   endpoint,
@@ -137,10 +139,13 @@ export const getApiDataLoad = async ({
   id: string;
   connection?: string;
   publication?: string;
+  /** An instance's handle (host protocol v3): the api reads the item with its state. */
+  handle?: string;
 } & DataLoadSource) => {
   const query = new URLSearchParams({ id });
   if (connection) query.set("connection", connection);
   if (publication) query.set("publication", publication);
+  if (handle) query.set("handle", handle);
   if (generation) query.set("generation", generation);
   if (generations) query.set("generations", generations);
   // The host's relay when the view was opened through one (dataSourceFor).
