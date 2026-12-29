@@ -84,7 +84,7 @@ A **change** is a pure, foldable description of one user edit, defined by the la
 
 - **Inputs, not outputs.** For L0179 the state is what the user entered: cell text and formulas, per sheet. There is no copy of validation, title or layout. The one exception is a display-only cache of the values the form computed (`derived`, §5.2), which a reader may show and which `apply` never validates edits against.
 - **Canonical and language-owned.** The interpreter defines its shape and validates it. A change the program wouldn't accept, such as a cell the program protects, is refused when folded.
-- **Content-addressed.** The state id is the digest of the canonical state together with the program it applies to. The same edits on the same program give the same id.
+- **Content-addressed.** The state id is a digest of the program it applies to and the state's exact JSON serialization, key order included (`packages/api/src/storage/states.js`). The fold is deterministic, so the same edits folded onto the same base on the same program give the same id. Two states equal as values but serialized in a different key order are different states.
 - **Not a task.** States live in their own store, with the same access model as tasks. A state never appears in a chain id and is never compiled.
 
 Proposed L0179 state (v1):
@@ -102,7 +102,7 @@ Proposed L0179 state (v1):
 A single-sheet program uses the first sheet's id. Only cells whose text differs from the program's initial text are kept; an empty text is a clear, kept when the program's cell had text. `derived` holds only `formattedValue`s for known sheets and addresses, and each save replaces it whole.
 
 **How the L0179 View fills them** (`packages/view/src/components/form/save.ts`, `src/sheet/values.ts`):
-- **Changes as typed.** A user edit to a cell reports `set-cell` at once, keyed `sheet!cell`, so one cell's keystrokes coalesce into one pending change. The frame is dirty, and warns before unload, from the first keystroke. Leaving the cell and a save's flush report again only if the text moved. The engine's own writes and a recalculated dependent are never changes.
+- **Changes as typed.** A user edit to a cell reports `set-cell` at once, keyed `sheet!cell`, so one cell's keystrokes coalesce into one pending change. When the host has enabled saving (`host-capabilities { save: true }`, §4.1), the frame is dirty, and warns before unload, from the first keystroke; otherwise the frame behaves as it does today. Leaving the cell and a save's flush report again only if the text moved. The engine's own writes and a recalculated dependent are never changes.
 - **`derived` for every sheet, unvisited ones included,** calculated by the sheet engine from the loaded model with the learner's texts over it. Each sheet is built as the grid builds it: a cell at every address of its extent that a merge doesn't cover, empty where the model names nothing, because the engine reads an empty cell differently from a missing one (with A1=5, `=A1*B1` is 5, not 51).
 - **A sheet too large to calculate is left out.** A sheet whose extent exceeds 20,000 grid cells, checked from the extent before any address is listed, has no `derived`; its readers show the program's own values, as for a value over 8 KiB. The save itself goes ahead.
 
@@ -146,7 +146,9 @@ GET /data?id=<program chain id>&handle=<handle>
 3. the caller is on the state's ACL;
 4. the caller can read every task of the chain.
 
-The API runs the program's chain as today, passing the state only to the head, interpreted as `get` in `present` mode. The stage cache key adds the state digest only when there is one. In the pilot, handle reads are `no-store`.
+The API runs the program's chain as today, passing the state only to the head, interpreted as `get` in `present` mode.
+
+**Caching.** A handle-backed read **bypasses the stage-result cache**: the stage that reads the state is never looked up in it or stored to it. The **model cache is kept**, since the model is a pure function of the program's code and never of state. Handle reads are `no-store`. A cacheable handle read is deferred.
 
 A handle is refused, never rendered as the template, when the head won't actually be interpreted by this request (the feature flag or the language's interpreter is off), when the head declares no changes, or with `connection` or `publication`. A preview grant may read a handle for the chain it pins, but never save.
 
@@ -165,12 +167,12 @@ A handle is refused, never rendered as the template, when the head won't actuall
 
 - **Save as instance** (the first save from a template's form) creates a new instance item. The template doesn't change.
 - **Save** on an instance updates its handle in place. The item is a mutable pointer, as items are today. A handle change is a content change: it advances the item's revision, and each `(taskId, handle)` pair is its own version.
-- **When an instance's program changes**, its handle is cleared, unless the same update supplies a handle bound to the new program. The old pair stays in history.
+- **When an instance's program changes**, its handle is cleared, and the old `(taskId, handle)` pair stays in history. A content update never carries a handle: only a save writes one (§4.1).
 - **Make this the initial state** is an authoring act on a template. It is out of scope for v1: today it means editing the program (L0179 cell text is in the code). It's listed so it isn't confused with save.
-- **An instance pins its program.** Its `taskId` is content-addressed, so editing the template doesn't move existing instances. Moving an instance to a new program version means folding its state onto the new model. For L0179 that works when cells keep their addresses: the interpreter refuses cells the new program doesn't have.
+- **An instance pins its program.** Its `taskId` is content-addressed, so editing the template doesn't move existing instances. Moving an instance to a new program starts it from that program's initial state; the old state isn't carried over. Folding an old state onto a new program is deferred.
 - **Handles:**
   - **Inside a host:** the instance item, which holds the handle a save returned (§4.1).
-  - **For sharing, without an item:** `/form?id=<program chain id>&handle=<handle>`.
+  - **Without an item:** `/form?id=<program chain id>&handle=<handle>`. It opens the instance only for a reader already on the state's ACL who can read the chain (§3.5). Possessing the URL grants no access.
 
 ### 4.1 Saving
 
@@ -192,6 +194,7 @@ Today there is no way to save an item's dynamic state (§2.2). **The host asks; 
 2. On a new `requestId` the View first flushes the active editor, so text in a focused cell counts. Then:
    - **clean** (no pending changes): `state-snapshot { requestId, clean: true, handle }`, and the host doesn't call its server;
    - **oversized**: `state-snapshot { requestId, rejected: "snapshot-too-large" }`, and the edits stay dirty;
+   - **snapshot failed** (the Form's snapshot threw): `state-snapshot { requestId, rejected: "snapshot-failed" }`, and every edit stays dirty, any the flush reported included;
    - otherwise it **freezes** a snapshot and replies `state-snapshot { requestId, snapshot }`. A repeated `requestId` gets the same frozen snapshot, never a fresh one.
 3. The host's server, under the user: `POST /state`, then one item transaction that commits the handle, the revision, the version, a per-request receipt and any outbox intent.
 4. Host → View: `save-committed { requestId, handle }`, or `save-failed { requestId, outcome: "uncertain" | "rejected", reason, head? }`.
@@ -199,7 +202,7 @@ Today there is no way to save an item's dynamic state (§2.2). **The host asks; 
 **Outcomes.**
 - **Committed:** the View advances its base handle in place and drops the changes the snapshot covered. Later edits stay pending.
 - **Uncertain** (a timeout, a network failure, a 5xx): the frozen request stays, and the host retries with the same id. The server is idempotent on it, so a commit that landed is reported, not repeated.
-- **Rejected** (a revision conflict, a binding, authorization or validation refusal): the request is released, and every edit stays dirty. On a conflict the host offers Overwrite only when the program hasn't changed; otherwise only Reload.
+- **Rejected** (a revision conflict, a binding, authorization or validation refusal, or the View's own `snapshot-too-large` or `snapshot-failed`, which the host reports at once without calling its server): the request is released, and every edit stays dirty. A rejection is definitive and never retried as uncertain. On a conflict the host offers Overwrite only when the program hasn't changed; otherwise only Reload.
 
 Only one save is in flight per frame. The host bounds each wait, and a bundle that never answers simply can't save.
 
@@ -230,10 +233,10 @@ A host that never sends `save: true` never saves, so existing embeds see no chan
 | Piece | Today | Pilot |
 |---|---|---|
 | Form | reports `update { cells: { A1: { text, formattedValue } } }` | reports `set-cell { sheet, cell, text }` changes as well; computes locally as now |
-| View | `reduce` merges cells into `data.interaction.cells`; posts the whole model to `/compile` | accumulates changes; saves with `POST /state`; `reduce` stays only for the Form's own display |
+| View | `reduce` merges cells into `data.interaction.cells`; posts the whole model to `/compile` | accumulates changes and prepares the snapshot when the host asks; never calls `POST /state`. The per-edit `/compile` path stays unchanged in the pilot |
 | Interpreter (`crates/core`) | `PROG` lays upstream data over the output | `apply` folds changes into the v1 state; `get` lays the state's cell text over the program's cells, and stops laying a full model over the output for an instance |
 | Manifest | `dispatchEvents: []` | `changes: ["set-cell"]` |
-| API | `POST /compile { id, data }` | `POST /state`, `GET /state/eligibility`, `GET /data?handle=`; `/compile` unchanged for everything else |
+| API | `POST /compile { id, data }` | `POST /state` (called by the host's server), `GET /state/eligibility`, `GET /data?handle=`; `/compile` unchanged |
 | Console / app | console discards edits; app puts a chain id in the URL | save-as-instance and save (§4.1); the app keeps `/api/data-task` wherever Save isn't offered |
 
 `PROG`'s upstream overlay stays for a compound program. L0179 reads `params` and `limit` from its upstream stage to expand template variables; that stage is part of the program, not state.
@@ -257,7 +260,7 @@ Recommendation: **(c) for the pilot, (a) before general rollout.** The pilot pro
 
 1. **Design accepted** (this document): principle, state v1, the `POST /state` contract, the instance item.
 2. **Interpreter.** `apply` and state-aware `get` in `crates/core`, with fixtures, and the mirror updated so `lang-differential.sh` covers them. Not released.
-3. **API.** The state store, `POST /state`, `GET /state/eligibility`, `GET /data?handle=`, the stage cache key, the `changes` and `saveTargets` declarations. Behind a flag, off.
+3. **API.** The state store, `POST /state`, `GET /state/eligibility`, `GET /data?handle=` (bypassing the stage-result cache, keeping the model cache), the `changes` and `saveTargets` declarations. Behind a flag, off.
 4. **View and Form.** `set-cell` changes, change accumulation, save. Published as a new `l0179-view`. The shared View gains the generic save path, and `l0000-view` gets a minor bump.
 5. **Hosts.** Console save-as-instance and save; app URL handle. Each is a separate release.
 6. **Activation for L0179**, separately approved.
@@ -285,7 +288,7 @@ Today form data enters at the **tail** and every stage reruns. For single-stage 
 ## 9. Open questions
 
 - **Q1. State store.** *Decided 2026-12-28:* its own Firestore collection, `states`, server-only, with a uid ACL merged atomically when two users save identical states.
-- **Q2. State id.** *Decided:* a digest of state plus program, and the handle is bound to its program on every use (§3.5).
+- **Q2. State id.** *Decided:* a digest of the program and the state's exact JSON serialization, and the handle is bound to its program on every use (§3.5).
 - **Q3. Durability.** Is losing edits since the last autosave acceptable everywhere, or does the console need a server-side draft?
 - **Q4. Computed values.** *Decided:* (c) for the pilot; (a) or (b) before general rollout.
 - **Q5. Scoring responses.** L0179's `response` action (sheet-qualified answers for Check) is derived from cell text. Is it ever state of its own, or always computed from state?
