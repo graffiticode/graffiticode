@@ -165,6 +165,16 @@ export const REASON_CATEGORIES: Readonly<Record<string, FailureCategory>> = Obje
   ...cat("permission", ["intent-not-registered", "intent-mismatch", "command-claims-required", "token-not-logged"]),
   ...cat("permission", ["command-not-found"]),
   ...cat("malformed", ["input-too-large"]),
+  // Instance state (docs/form-state-and-instances.md §3.4-§3.5): a language
+  // that declares no changes, a change or derived cache its interpreter
+  // refuses, a snapshot or folded state past its bounds, a compound chain
+  // (the pilot is standalone only), and a handle or snapshot for another
+  // program. A state the caller isn't on reads as not found. A handle whose
+  // head this request won't interpret is unavailable, never shown as the
+  // template.
+  ...cat("malformed", ["changes-not-understood", "change-refused", "derived-refused", "snapshot-too-large", "state-too-large", "compound-state-unsupported", "state-program-mismatch"]),
+  ...cat("permission", ["state-not-found"]),
+  ...cat("unavailable", ["state-unavailable"]),
   // System preview signing limits: Policy's per-instance bucket on
   // system-session mints (and the api's per-client 429s), and Broker's
   // per-session signature allowance. Busy, not denied: a later request, or a

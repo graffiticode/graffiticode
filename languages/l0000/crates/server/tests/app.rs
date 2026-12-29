@@ -1492,3 +1492,170 @@ async fn a_csp_report_is_taken_within_its_limit() {
 fn form_page_limit() -> usize {
     l0000r_server::form_page::REPORT_LIMIT
 }
+
+// Instance state (docs/form-state-and-instances.md §3.4-§3.5): `/interpret`'s `apply`, and a
+// read that presents a state.
+
+/// A dialect that declares changes: its apply shows what it was given, refusing any change but
+/// `set-cell`; its interpretation shows the instance state it was offered.
+struct Folding;
+
+#[async_trait]
+impl graffiticode_l0000::Dialect for Folding {
+    fn lang_id(&self) -> &str {
+        "0000"
+    }
+    async fn interpret(
+        &self,
+        _model: &graffiticode_l0000::Model,
+        input: &Value,
+        state: Option<&Value>,
+        _mode: graffiticode_l0000::Mode,
+    ) -> Option<Result<Value, Vec<graffiticode_l0000::Diagnostic>>> {
+        Some(Ok(json!({ "input": input, "state": state })))
+    }
+    async fn apply(
+        &self,
+        _model: &graffiticode_l0000::Model,
+        baseline: &Value,
+        state: Option<&Value>,
+        changes: &[Value],
+        derived: Option<&Value>,
+    ) -> Option<Result<Value, Vec<graffiticode_l0000::Diagnostic>>> {
+        if changes.iter().any(|change| change["type"] != "set-cell") {
+            return Some(Err(vec![
+                graffiticode_l0000::Diagnostic::new("Error: not a change").with_code("change-refused"),
+            ]));
+        }
+        Some(Ok(json!({ "v": 1, "baseline": baseline, "prior": state, "changes": changes, "derived": derived })))
+    }
+}
+
+async fn folding_model(server: &Server) -> Value {
+    compile(&server.app, json!({ "code": add_1_2(), "data": {}, "form": "model" })).await.json()["model"].clone()
+}
+
+/// Exactly what the API's `comp.js` sends for an apply.
+fn comp_js_apply(model: &Value, state: Value, changes: Value, derived: Value) -> Value {
+    json!({ "model": model, "state": state, "changes": changes, "derived": derived, "operation": "apply", "auth": null, "options": {} })
+}
+
+#[tokio::test]
+async fn an_apply_folds_changes_against_the_program_s_baseline() {
+    let server = server_for(Compiler::new(Folding));
+    let model = folding_model(&server).await;
+    let change = json!({ "type": "set-cell", "sheet": "s1", "cell": "A1", "text": "10" });
+    let derived = json!({ "sheets": { "s1": { "A1": { "formattedValue": "10" } } } });
+    let reply = interpret(&server.app, comp_js_apply(&model, Value::Null, json!([change]), derived.clone())).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let body = reply.json();
+    assert_eq!(body["errors"], json!([]));
+    // The baseline is the program's result with no input and no state (1 + 2).
+    assert_eq!(body["data"], json!({ "v": 1, "baseline": 3, "prior": null, "changes": [change], "derived": derived }));
+    assert_eq!(body["revision"], json!(REVISION));
+    // A second save folds onto the first.
+    let prior = body["data"].clone();
+    let reply = interpret(&server.app, comp_js_apply(&model, prior.clone(), json!([change]), Value::Null)).await;
+    assert_eq!(reply.json()["data"]["prior"], prior);
+}
+
+#[tokio::test]
+async fn an_apply_the_dialect_refuses_answers_its_refusal() {
+    let server = server_for(Compiler::new(Folding));
+    let model = folding_model(&server).await;
+    let reply =
+        interpret(&server.app, comp_js_apply(&model, Value::Null, json!([{ "type": "drop-table" }]), Value::Null))
+            .await;
+    let body = reply.json();
+    assert_eq!(body["errors"][0]["code"], json!("change-refused"), "{body}");
+}
+
+#[tokio::test]
+async fn a_language_that_declares_no_changes_can_t_apply() {
+    let server = server();
+    let model =
+        compile(&server.app, json!({ "code": add_1_2(), "data": {}, "form": "model" })).await.json()["model"].clone();
+    let reply =
+        interpret(&server.app, comp_js_apply(&model, Value::Null, json!([{ "type": "set-cell" }]), Value::Null)).await;
+    let body = reply.json();
+    assert_eq!(body["errors"][0]["code"], json!("changes-not-understood"), "{body}");
+}
+
+#[tokio::test]
+async fn an_apply_s_request_is_checked_before_anything_runs() {
+    let server = server_for(Compiler::new(Folding));
+    let model = folding_model(&server).await;
+    let change = json!([{ "type": "set-cell" }]);
+    let bad = |mutate: &dyn Fn(&mut Value)| {
+        let mut body = comp_js_apply(&model, Value::Null, change.clone(), Value::Null);
+        mutate(&mut body);
+        body
+    };
+    for (label, body) in [
+        ("input", bad(&|b| b["input"] = json!({}))),
+        ("no changes", bad(&|b| b["changes"] = json!([]))),
+        ("changes not an array", bad(&|b| b["changes"] = json!({}))),
+        (
+            "no state key",
+            bad(&|b| {
+                b.as_object_mut().unwrap().remove("state");
+            }),
+        ),
+        (
+            "no derived key",
+            bad(&|b| {
+                b.as_object_mut().unwrap().remove("derived");
+            }),
+        ),
+        ("state not an object", bad(&|b| b["state"] = json!("s"))),
+        ("recorded", bad(&|b| b["recorded"] = json!({ "completed": {} }))),
+        ("commandSession", bad(&|b| b["commandSession"] = json!("cs"))),
+        (
+            "no model",
+            bad(&|b| {
+                b.as_object_mut().unwrap().remove("model");
+            }),
+        ),
+    ] {
+        assert_eq!(interpret(&server.app, body).await.status, StatusCode::BAD_REQUEST, "{label}");
+    }
+}
+
+#[tokio::test]
+async fn an_oversized_apply_is_refused() {
+    let server = server_for(Compiler::new(Folding));
+    let model = folding_model(&server).await;
+    let big = "x".repeat(600 * 1024);
+    for body in [
+        comp_js_apply(&model, json!({ "v": 1, "big": big }), json!([{ "type": "set-cell" }]), Value::Null),
+        comp_js_apply(
+            &model,
+            Value::Null,
+            json!([{ "type": "set-cell", "text": "x".repeat(300 * 1024) }]),
+            Value::Null,
+        ),
+        comp_js_apply(&model, Value::Null, Value::Array(vec![json!({ "type": "set-cell" }); 5_001]), Value::Null),
+    ] {
+        assert_eq!(interpret(&server.app, body).await.status, StatusCode::PAYLOAD_TOO_LARGE);
+    }
+}
+
+#[tokio::test]
+async fn a_read_still_needs_its_input_and_may_present_a_state() {
+    let server = server_for(Compiler::new(Folding));
+    let model = folding_model(&server).await;
+    let reply = interpret(&server.app, json!({ "model": model, "mode": "present" })).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "get without input");
+    let state = json!({ "v": 1, "sheets": {} });
+    let reply = interpret(&server.app, json!({ "model": model, "input": {}, "state": state, "mode": "present" })).await;
+    assert_eq!(reply.json()["data"], json!({ "input": {}, "state": state }));
+    // Only a read or an apply takes a state, and only an apply takes changes.
+    for body in [
+        json!({ "model": model, "input": {}, "state": "s" }),
+        json!({ "model": model, "input": {}, "changes": [] }),
+        json!({ "model": model, "input": {}, "derived": {} }),
+        json!({ "model": model, "input": {}, "state": state, "operation": "materialize", "recorded": { "completed": {} } }),
+    ] {
+        assert_eq!(interpret(&server.app, body).await.status, StatusCode::BAD_REQUEST);
+    }
+}

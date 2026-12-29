@@ -379,6 +379,9 @@ pub struct ExecContext {
     /// What the result is for (design §5): `present` for `/compile` and a command's `start`,
     /// the request's mode for `/interpret`.
     mode: Mode,
+    /// An instance's state (docs/form-state-and-instances.md §3.3), for an interpretation of
+    /// the head stage that reads one. `None` for a compile, a command and every other stage.
+    instance_state: Option<Json>,
 }
 
 impl ExecContext {
@@ -409,6 +412,7 @@ impl ExecContext {
             pending_recorded: None,
             restriction: None,
             mode: Mode::Present,
+            instance_state: None,
         }
     }
 
@@ -437,6 +441,16 @@ impl ExecContext {
 
     pub(crate) fn set_mode(&mut self, mode: Mode) {
         self.mode = mode;
+    }
+
+    /// The instance state this interpretation presents, if any (form-state §3.5). Only the
+    /// head stage of an instance read has one.
+    pub fn instance_state(&self) -> Option<&Json> {
+        self.instance_state.as_ref()
+    }
+
+    pub(crate) fn set_instance_state(&mut self, state: Option<Json>) {
+        self.instance_state = state;
     }
 
     /// This compile's cache restriction, if any dialect set one.

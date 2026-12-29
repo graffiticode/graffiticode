@@ -178,7 +178,34 @@ pub trait Dialect: Send + Sync {
     /// differs from evaluating the program against its input (signing in `present` mode,
     /// fetching). `None` declines, and the kernel evaluates the plan, exactly as `/compile` does
     /// today. A value model is never offered: it is interpreted by identity.
-    async fn interpret(&self, _model: &Model, _input: &Json, _mode: Mode) -> Option<Result<Json, Vec<Diagnostic>>> {
+    /// `state` is the instance state of an instance read (docs/form-state-and-instances.md
+    /// §3.5), offered only to the head stage; the kernel's own evaluation reads it through
+    /// [`Evaluator::state`](crate::Evaluator::state).
+    async fn interpret(
+        &self,
+        _model: &Model,
+        _input: &Json,
+        _state: Option<&Json>,
+        _mode: Mode,
+    ) -> Option<Result<Json, Vec<Diagnostic>>> {
+        None
+    }
+
+    /// Folds an instance's `changes` into its `state` (docs/form-state-and-instances.md §3.4),
+    /// for a language that declares changes. `baseline` is what the program produces with no
+    /// state, which edits and clears are validated against; `state` is the instance's current
+    /// state (`None` for a first save); `derived` is the form's display-only cache of computed
+    /// values, which replaces the state's whole. Returns the new state, or the refusals of the
+    /// first change it can't apply. Pure: nothing is read or written. `None` declines, and the
+    /// server answers `changes-not-understood`.
+    async fn apply(
+        &self,
+        _model: &Model,
+        _baseline: &Json,
+        _state: Option<&Json>,
+        _changes: &[Json],
+        _derived: Option<&Json>,
+    ) -> Option<Result<Json, Vec<Diagnostic>>> {
         None
     }
 

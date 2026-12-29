@@ -66,6 +66,12 @@ impl Compilation {
     fn of(result: Result<Value, Vec<Diagnostic>>, mode: Mode) -> Self {
         Self { result, effects: Vec::new(), occurrences: None, restriction: None, mode, replayed: None, resume: None }
     }
+
+    /// An apply's answer ([`Compiler::apply`]) as a compilation, so the server sends it in the
+    /// same envelope: the new state as its data, in `evaluate` mode (it is data, never shown).
+    pub fn applied(result: Result<Json, Vec<Diagnostic>>) -> Self {
+        Self::of(result.map(|json| Value::from_json(&json)), Mode::Evaluate)
+    }
 }
 
 impl Compiler {
@@ -206,15 +212,25 @@ impl Compiler {
     /// either. `identity` is the caller's verified identity and becomes this invocation's
     /// [`ExecContext`].
     pub async fn compile(&self, code: &Json, data: &Json, config: &Json, identity: Identity) -> Compilation {
-        self.compile_in(code, data, config, identity, Mode::Present).await
+        self.compile_in(code, data, None, config, identity, Mode::Present).await
     }
 
     /// [`compile`](Self::compile) for a result in `mode`: a compile is `present`; an
     /// interpretation the dialect declines evaluates its plan in the request's mode.
-    async fn compile_in(&self, code: &Json, data: &Json, config: &Json, identity: Identity, mode: Mode) -> Compilation {
+    /// `state` is an instance's state, offered only to an instance read's head (form-state §3.5).
+    async fn compile_in(
+        &self,
+        code: &Json,
+        data: &Json,
+        state: Option<&Json>,
+        config: &Json,
+        identity: Identity,
+        mode: Mode,
+    ) -> Compilation {
         let mut exec = ExecContext::new(identity);
         exec.set_policy(self.policy.clone());
         exec.set_mode(mode);
+        exec.set_instance_state(state.cloned());
         let result = self.run(code, data, config, &mut exec, None).await;
         let occurrences = exec.command_occurrences().cloned();
         let restriction = exec.restriction();
@@ -353,6 +369,23 @@ impl Compiler {
         mode: Mode,
         identity: Identity,
     ) -> Compilation {
+        self.interpret_with_state(model, input, None, config, mode, identity).await
+    }
+
+    /// [`interpret`](Self::interpret) for an instance read (docs/form-state-and-instances.md
+    /// §3.5): `state` is the instance's state, which the API offers only to the head stage. The
+    /// dialect's [`Dialect::interpret`] sees it, and so does the kernel's evaluation of a plan,
+    /// through [`Evaluator::state`](crate::Evaluator::state). A value model has nothing to
+    /// overlay a state on, so one with a state is refused rather than shown without it.
+    pub async fn interpret_with_state(
+        &self,
+        model: &Model,
+        input: &Json,
+        state: Option<&Json>,
+        config: &Json,
+        mode: Mode,
+        identity: Identity,
+    ) -> Compilation {
         if model.lang != self.dialect.lang_id() {
             let refused = Diagnostic::new(format!(
                 "Error: a model from L{} can't be interpreted by L{}",
@@ -365,11 +398,56 @@ impl Compiler {
         // A read never runs as a command, whatever it carries.
         let identity = Identity { command_session: None, ..identity };
         match &model.kind {
+            ModelKind::Value(_) if state.is_some() => Compilation::of(
+                Err(vec![refusal("Error: a value model has no instance state to present.", "state-unavailable")]),
+                mode,
+            ),
             ModelKind::Value(value) => Compilation::of(Ok(Value::from_json(value)), mode),
-            ModelKind::Plan(program) => match self.dialect.interpret(model, input, mode).await {
+            ModelKind::Plan(program) => match self.dialect.interpret(model, input, state, mode).await {
                 Some(result) => Compilation::of(result.map(|json| Value::from_json(&json)), mode),
-                None => self.compile_in(program, input, config, identity, mode).await,
+                None => self.compile_in(program, input, state, config, identity, mode).await,
             },
+        }
+    }
+
+    /// Folds an instance's `changes` into its `state` (docs/form-state-and-instances.md §3.4):
+    /// the program's baseline (its result with no input and no state, evaluated in `evaluate`
+    /// mode, so nothing protected runs) and the request go to [`Dialect::apply`], which returns
+    /// the new state. It runs with no one's identity: only `memory` is kept. Refused for a
+    /// model of another language, no changes, and a language that declares none.
+    pub async fn apply(
+        &self,
+        model: &Model,
+        state: Option<&Json>,
+        changes: &[Json],
+        derived: Option<&Json>,
+        config: &Json,
+        memory: crate::memory::Memory,
+    ) -> Result<Json, Vec<Diagnostic>> {
+        if model.lang != self.dialect.lang_id() {
+            return Err(vec![refusal(
+                format!("Error: a model from L{} can't be applied by L{}", model.lang, self.dialect.lang_id()),
+                "model-language-mismatch",
+            )]);
+        }
+        if changes.is_empty() {
+            return Err(vec![refusal("Error: an apply needs at least one change.", "bad-request")]);
+        }
+        let baseline = match &model.kind {
+            ModelKind::Value(value) => value.clone(),
+            ModelKind::Plan(program) => {
+                let identity = Identity { memory, ..Identity::default() };
+                let empty = Json::Object(Default::default());
+                let evaluated = self.compile_in(program, &empty, None, config, identity, Mode::Evaluate).await;
+                evaluated.result?.to_json().unwrap_or(Json::Null)
+            }
+        };
+        match self.dialect.apply(model, &baseline, state, changes, derived).await {
+            Some(result) => result,
+            None => Err(vec![refusal(
+                format!("Error: L{} declares no changes to apply.", self.dialect.lang_id()),
+                "changes-not-understood",
+            )]),
         }
     }
 
