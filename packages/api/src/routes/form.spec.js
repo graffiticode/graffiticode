@@ -67,6 +67,25 @@ describe("routes/form", () => {
     expect(new URL(location.searchParams.get("url")).searchParams.get("publication")).toBe("pub-1234");
   });
 
+  // An instance (form-state plan Phase 3): the View reads its handle from its
+  // own URL, and its data URL reads the instance. /form doesn't read it.
+  it("should carry an instance's handle through to the view and its data url", async () => {
+    const res = await request(app)
+      .post("/task")
+      .set("x-graffiticode-storage-type", "ephemeral")
+      .send({ task: TASK1 })
+      .expect(200);
+    const id = res.body.data.id;
+    const handle = "h1.eyJpZCI6IngiLCJzdGF0ZSI6InkifQ";
+    const redirect = await request(app).get("/form").query({ id, handle }).expect(302);
+    const location = new URL(redirect.headers.location);
+    expect(location.searchParams.get("handle")).toBe(handle);
+    expect(new URL(location.searchParams.get("url")).searchParams.get("handle")).toBe(handle);
+    // Not a handle, or beside a publication: refused.
+    await request(app).get("/form").query({ id, handle: "not-a-handle" }).expect(400);
+    await request(app).get("/form").query({ id, handle, publication: "pub-1234" }).expect(400);
+  });
+
   it("should refuse a connection from an anonymous caller", async () => {
     const res = await request(app)
       .post("/task")

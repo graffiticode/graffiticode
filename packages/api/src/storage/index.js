@@ -3,6 +3,7 @@ import { buildCompileStorer } from "./compile.js";
 import { buildLangOverrideStorer } from "./lang-override.js";
 import { buildArtifactStorer } from "./artifacts.js";
 import { buildStageResultStorer } from "./stage-results.js";
+import { buildStateStorer } from "./states.js";
 
 export const createStorers = () => {
   const compileStorer = buildCompileStorer();
@@ -10,5 +11,6 @@ export const createStorers = () => {
   const langOverrideStorer = buildLangOverrideStorer();
   const artifactStorer = buildArtifactStorer();
   const stageResultStorer = buildStageResultStorer();
-  return { compileStorer, taskStorer, langOverrideStorer, artifactStorer, stageResultStorer };
+  const stateStorer = buildStateStorer();
+  return { compileStorer, taskStorer, langOverrideStorer, artifactStorer, stageResultStorer, stateStorer };
 };

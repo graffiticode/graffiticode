@@ -12,5 +12,6 @@ export { default as model } from "./model.js";
 export { default as langOverrides } from "./lang-override.js";
 export { default as root } from "./root.js";
 export { default as tasks } from "./tasks.js";
+export { default as state } from "./state.js";
 export { default as publications } from "./publications.js";
 export { default as preview, previewSignBodyParser } from "./preview.js";

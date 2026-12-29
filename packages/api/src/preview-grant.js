@@ -48,7 +48,9 @@ export const PREVIEW_GRANT_HEADER = "graffiticode-preview-grant";
 
 // The routes a grant may be used on, and the query parameters each may carry.
 const ALLOWED = {
-  "GET /data": new Set(["id", "generation", "generations"]),
+  // `handle`: an instance's state, read as the grant's subject on its pinned
+  // chain (routes/data.js). A grant never saves one: POST /state isn't here.
+  "GET /data": new Set(["id", "generation", "generations", "handle"]),
   "POST /compile": new Set(),
   "POST /preview/sign": new Set(),
 };

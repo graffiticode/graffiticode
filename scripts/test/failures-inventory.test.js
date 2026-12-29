@@ -29,6 +29,7 @@ const FORMS = [
   /\bnew NotWritten\("([a-z0-9-]+)"/g, // broker: a write that wrote nothing, with its reason (C5, gcs.js)
   /\brefused\(res, [^;]*?"([a-z0-9-]+)"(?: : "([a-z0-9-]+)")?\);/g, // api: refused(res, status, "reason") (/command, B5)
   /\bconst [A-Z_]+_REASON = "([a-z0-9-]+)";/g, // api: a named fallback reason (PREFLIGHT_REFUSED_REASON, error handling 1c)
+  /\bstateRefusal\("([a-z0-9-]+)"/g, // api: an instance-state refusal (instance-state.js, form-state Phase 3)
 ];
 // Reasons returned from a function rather than in one of the forms above.
 const RETURNED = {
@@ -63,7 +64,10 @@ const NOT_REFUSALS = new Set(["canary-during-maintenance", "system-preview", "pu
   "legacy-unsettled", "legacy-no-settlement-record", "command-settled",
   // GET /model (console plan B): a completed inspection that has no model to show, a 200 with
   // available: false. Nothing was refused; a request that fails is an error envelope.
-  "model-inspection-unsupported"]);
+  "model-inspection-unsupported",
+  // GET /state/eligibility (form-state Phase 3): a chain the caller can't read, answered as a
+  // 200 with eligible: false, like one that isn't there. Nothing was refused.
+  "not-found"]);
 
 const functionBody = (text, name) => {
   const start = text.search(new RegExp(`const ${name} = `));
@@ -119,9 +123,10 @@ const EMITTED_ELSEWHERE = new Set(["credentials-refused", "generation-failed", "
 // be registered ahead of its emitter: the form-state plan's kernel phase registers the
 // reasons its later phases emit (L0179's fold, the api's /state routes). An api emitter
 // takes its reason out of this set once the scan reads it.
-const EMITTED_BY_LANGUAGES = new Set(["changes-not-understood", "state-unavailable", "change-refused", "derived-refused", "snapshot-too-large", "state-too-large", "compound-state-unsupported", "state-program-mismatch", "state-not-found"]);
-// Registered ahead of their emitters (form-state plan, phase 3).
-const REGISTERED_AHEAD = new Set(["snapshot-too-large", "compound-state-unsupported", "state-not-found"]);
+// L0179's fold alone emits these two; the api relays them (instance-state.js saveRefusal).
+const EMITTED_BY_LANGUAGES = new Set(["change-refused", "derived-refused"]);
+// Registered ahead of their emitters: none now.
+const REGISTERED_AHEAD = new Set();
 
 // Every language crate's Rust source (languages/<lang>/crates/<crate>/src), and nothing else.
 const rustSources = () => {

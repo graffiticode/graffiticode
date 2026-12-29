@@ -71,7 +71,7 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
     // I4 evidence (docs/i4-rollout-plan.md §2): one line per admitted request.
     telemetry: identityTelemetry === undefined ? buildIdentityTelemetry() : identityTelemetry,
   });
-  const { taskStorer, compileStorer, langOverrideStorer, artifactStorer, stageResultStorer } = createStorers();
+  const { taskStorer, compileStorer, langOverrideStorer, artifactStorer, stageResultStorer, stateStorer } = createStorers();
   const { compile: langCompile, validateOutput, getBaseUrlForLanguage, getPublicBaseUrlForLanguage, getLangAsset, pingLang } = buildLang({ langOverrideStorer });
   // POLICY_URL (the policy service's run.app URL) enables compiles through a
   // selected connection; without it they are refused, never run unguarded.
@@ -309,7 +309,9 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
     app.use("/command", buildCommandRouter({ taskStorer, policy: commandWorker.policy, run: commandWorker.run, worker: commandWorker.worker, legacy, eligible, materialize: commandWorker.materialize, enqueueWake }));
   }
   app.use("/config", routes.configHandler);
-  app.use("/data", routes.data({ taskStorer, compileStorer, dataApi, signingLimiter }));
+  app.use("/data", routes.data({ taskStorer, compileStorer, dataApi, signingLimiter, stateStorer }));
+  // Instance states (form-state plan Phase 3), behind INSTANCE_STATE=on.
+  app.use("/state", routes.state({ taskStorer, stateStorer, dataApi }));
   app.use("/model", routes.model({ taskStorer, dataApi }));
   app.use("/preview", routes.preview({ compile, signingLimiter, interpreter, modelCache }));
   app.use("/lang-overrides", routes.langOverrides({ langOverrideStorer }));

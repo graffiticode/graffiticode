@@ -27,7 +27,8 @@ export const buildCompile = ({ langCompile, callerIdentity = async _lang => null
 // An interpreted stage's two calls to its language's service (interpreter plan
 // B3), with the same token, options and identity headers a compile carries:
 //   model      POST /compile { code, data: {}, form: "model" } -> { model, errors, revision }
-//   interpret  POST /interpret { model, input, mode } -> the compile envelope, with revision
+//   interpret  POST /interpret { model, input, mode, state? } -> the compile envelope, with revision
+//   apply      POST /interpret { model, state, changes, derived, operation: "apply" } -> { data: state }
 // `input` is the upstream stage's envelope, exactly what a legacy compile
 // receives as `data`. Both calls have no effects (commands are B5), so a
 // connection reset is retried once (lang/compile.js, retryReset).
@@ -39,8 +40,17 @@ export const buildInterpreter = ({ langCompile, callerIdentity = async _lang => 
   return {
     model: ({ lang, code, auth = null, options = {}, uid = null, baseUrl = null }) =>
       post(lang, "/compile", { code, data: {}, auth, options, form: "model" }, { uid, baseUrl }),
-    interpret: ({ lang, model, input, mode, auth = null, options = {}, uid = null, baseUrl = null }) =>
-      post(lang, "/interpret", { model, input, mode, auth, options }, { uid, baseUrl }),
+    // `state`: an instance's state (form-state §3.5), sent only when there is
+    // one, so a read without one is the request it has always been.
+    interpret: ({ lang, model, input, mode, state = null, auth = null, options = {}, uid = null, baseUrl = null }) =>
+      post(lang, "/interpret", { model, input, mode, ...(state ? { state } : {}), auth, options }, { uid, baseUrl }),
+    // A save's fold (form-state §3.4, plan Phase 3): the program's model, the
+    // state the save starts from (null for the template's), the save's changes
+    // and the form's computed values (null for none). Exactly the kernel's
+    // `apply` body: no input, no mode, no command fields. It reads the program
+    // and runs nothing, so a reset is retried like a read.
+    apply: ({ lang, model, state = null, changes, derived = null, auth = null, options = {}, uid = null, baseUrl = null }) =>
+      post(lang, "/interpret", { model, state, changes, derived, operation: "apply", auth, options }, { uid, baseUrl }),
   };
 };
 

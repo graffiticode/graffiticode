@@ -15,6 +15,7 @@ import {
 } from "./utils.js";
 import { renderReadAuth, requireReadOnlyChain } from "../render-grant.js";
 import { previewGrantAuth, requirePreviewableChain } from "../preview-grant.js";
+import { bindState } from "../instance-state.js";
 
 export const buildGetData = ({ taskStorer, compileStorer, dataApi }) => {
   // `action` is an out-param the caller can supply to learn about the compile
@@ -29,7 +30,9 @@ export const buildGetData = ({ taskStorer, compileStorer, dataApi }) => {
     // ?evidence=generations: one object per id, filled with that id's evidence.
     evidence = /** @type {any[] | null} */ (null),
     // False under a preview grant: nothing the compile makes is kept (data.js).
-    persist = true
+    persist = true,
+    // An instance's state, bound to the one id (?handle=, instance-state.js).
+    state = /** @type {any} */ (null)
   }) => {
     if (ids.length < 1) {
       throw new InvalidArgumentError("must provide at least one id");
@@ -53,6 +56,7 @@ export const buildGetData = ({ taskStorer, compileStorer, dataApi }) => {
       namedGenerations,
       generationDataTask,
       persist,
+      ...(state !== null ? { state } : {}),
       ...(evidence ? { evidence: evidence[i] } : {}),
       ...(preloadedTasks ? { preloadedTasks: preloadedTasks[i] } : {})
     })));
@@ -70,13 +74,31 @@ export const buildGetData = ({ taskStorer, compileStorer, dataApi }) => {
 // an error anywhere.
 const carriesErrors = data => (Array.isArray(data) ? data.some(carriesErrors) : Boolean(data?.errors?.length));
 
-const buildGetDataHandler = ({ taskStorer, compileStorer, dataApi, signingLimiter = null }) => {
+// ?handle=<h> (form-state plan Phase 3): read one id as an instance, its
+// state given to the head's interpreted stage. Bound before anything is
+// compiled or read from a cache (instance-state.js bindState): the handle
+// names this id, its state was saved for this id, and `uid` (the caller, or a
+// preview grant's subject) is on its ACL. The chain's tasks are read first,
+// under the reader's own ACLs. One id, no connection, no publication.
+const readHandle = (req, ids) => {
+  const handle = req.query.handle;
+  if (handle === undefined) return null;
+  if (typeof handle !== "string") throw new InvalidArgumentError("handle must be one value");
+  if (ids.length !== 1) throw new InvalidArgumentError("a handle names one id");
+  if (req.query.connection !== undefined || req.query.publication !== undefined) {
+    throw new InvalidArgumentError("an instance's state isn't read through a connection or a publication");
+  }
+  return handle;
+};
+
+const buildGetDataHandler = ({ taskStorer, compileStorer, dataApi, signingLimiter = null, stateStorer = null }) => {
   const getData = buildGetData({ taskStorer, compileStorer, dataApi });
   return buildHttpHandler(async (req, res) => {
     if (req.renderGrant || req.previewGrant) return grantData(req, res);
     const auth = req.auth.context;
     const authToken = parseAuthTokenFromRequest(req);
     const ids = parseIdsFromRequest(req);
+    const handle = readHandle(req, ids);
     // ?refresh=1 recompiles instead of answering from the compile cache, and
     // writes the fresh result back. A taskId is content-addressed over
     // {lang, code} and carries no compiler version, so after a language ships a
@@ -112,15 +134,16 @@ const buildGetDataHandler = ({ taskStorer, compileStorer, dataApi, signingLimite
     // preview session, so each is charged, before anything dispatches. The
     // tasks are loaded once, here, and handed on.
     let preloadedTasks;
-    if (signingLimiter && !connectionId && !publicationId && ids.length > 0) {
+    if ((signingLimiter || handle !== null) && !connectionId && !publicationId && ids.length > 0) {
       preloadedTasks = await Promise.all(ids.map(id => taskStorer.get({ id, auth })));
-      await signingLimiter.charge(req, preloadedTasks.reduce((n, tasks) => n + countSigningStages(tasks), 0));
+      if (signingLimiter) await signingLimiter.charge(req, preloadedTasks.reduce((n, tasks) => n + countSigningStages(tasks), 0));
     }
+    const state = handle === null ? null : await bindState({ handle, id: ids[0], uid: auth?.uid, stateStorer });
     const action = {};
     // GET /data is a view: through a connection it reads the caller's stored
     // result; through a publication, the published one.
     const evidence = wantsEvidence ? ids.map(id => ({ id })) : null;
-    const data = await getData({ auth, authToken, ids, action, refresh, connectionId, publicationId, read: true, generation, namedGenerations, preloadedTasks, evidence });
+    const data = await getData({ auth, authToken, ids, action, refresh, connectionId, publicationId, read: true, generation, namedGenerations, preloadedTasks, evidence, state });
     // A refreshed response must not be held anywhere. The id is immutable but
     // we just proved its data is not, and the whole point of asking was to get
     // past a stale copy — an immutable header here would plant another one in
@@ -133,7 +156,8 @@ const buildGetDataHandler = ({ taskStorer, compileStorer, dataApi, signingLimite
     const body = evidence ? { ...answer, evidence } : answer;
     // Evidence describes the generations in service when this request ran, so
     // an answer carrying it is never held: a later read must ask again.
-    if (refresh || evidence) {
+    // An instance is its reader's own: never held.
+    if (refresh || evidence || state !== null) {
       setNoStoreCacheHeaders(res);
       res.status(200).json(body);
       return;
@@ -167,19 +191,24 @@ const buildGetDataHandler = ({ taskStorer, compileStorer, dataApi, signingLimite
   // grant's still uses the compile caches, as it always has.
   async function grantData(req, res) {
     const ids = parseIdsFromRequest(req);
+    const handle = readHandle(req, ids);
     const readAuth = req.renderGrant ? renderReadAuth(req.renderGrant) : previewGrantAuth(req.previewGrant);
     const preloadedTasks = await Promise.all(ids.map(id => taskStorer.get({ id, auth: readAuth })));
     // Read-only: no stage that could act outside Policy is ever dispatched.
     if (req.renderGrant) requireReadOnlyChain(preloadedTasks);
     else requirePreviewableChain(preloadedTasks);
     if (signingLimiter) await signingLimiter.charge(req, preloadedTasks.reduce((n, tasks) => n + countSigningStages(tasks), 0));
+    // A preview grant reads an instance as its subject, on the grant's pinned
+    // chain (preview-grant.js namedChain) only. A render grant reads none.
+    if (handle !== null && !req.previewGrant) throw new InvalidArgumentError("a render grant reads no instance");
+    const state = handle === null ? null : await bindState({ handle, id: ids[0], uid: readAuth.uid, stateStorer });
     const generation = parseGenerationParam(req.query.generation);
     const namedGenerations = parseGenerationsParam(req.query.generations);
     const action = {};
     // A preview grant keeps nothing (data.js `persist`); a render grant's read
     // is as before.
     const persist = !req.previewGrant;
-    const data = await getData({ auth: null, authToken: null, ids, action, read: true, generation, namedGenerations, preloadedTasks, persist });
+    const data = await getData({ auth: null, authToken: null, ids, action, read: true, generation, namedGenerations, preloadedTasks, persist, state });
     const body = action.expiresAt !== undefined
       ? { ...createSuccessResponse({ data }), refreshAt: new Date(action.expiresAt).toISOString() }
       : createSuccessResponse({ data });
@@ -190,9 +219,9 @@ const buildGetDataHandler = ({ taskStorer, compileStorer, dataApi, signingLimite
 
 // `signingLimiter` (signing-limit.js), when given, charges each request's
 // system signing stages; without one nothing is charged.
-export default ({ taskStorer, compileStorer, dataApi, signingLimiter = null }) => {
+export default ({ taskStorer, compileStorer, dataApi, signingLimiter = null, stateStorer = null }) => {
   // @ts-expect-error TS-MIGRATE: express Router is callable; its types reject `new`
   const router = new Router();
-  router.get("/", buildGetDataHandler({ taskStorer, compileStorer, dataApi, signingLimiter }));
+  router.get("/", buildGetDataHandler({ taskStorer, compileStorer, dataApi, signingLimiter, stateStorer }));
   return router;
 };
