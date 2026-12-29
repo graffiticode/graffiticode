@@ -1684,6 +1684,18 @@ export const buildCellPlugin = formState => {
   // skipped: `getCellNodeByName` resolves a covered position to the ANCHOR's node, and writing
   // there would put B1's text into A1.
   const { covered } = spansOf(formState?.data?.interaction?.cells);
+  // Each data cell's text as last reported (docs/form-state-and-instances.md: a save's
+  // `set-cell` changes): reported as the learner types, again when focus leaves the cell, and by
+  // a save's flush, each only when it moved. Seeded from the document this state was built from,
+  // so a cell the learner never edits is never a change. A cell's own text is the only thing reported:
+  // a dependent that recalculates changes its value, never its text, and its value reaches a
+  // save as `derived` (../../sheet/values.ts), not as a change.
+  let known: Record<string, string> = {};
+  const report = (name: string, text: string) => {
+    if (!name || covered.has(name) || !(name in known) || known[name] === text) return;
+    known[name] = text;
+    formState?.reportCell?.(name, text);
+  };
   const self = new Plugin({
     view(_editorView) {
       return {
@@ -1850,6 +1862,10 @@ export const buildCellPlugin = formState => {
           const readers = graph.dependents.get(name);
           allCells[name] = { ...evaluated[name], deps: readers ? [...readers] : [] };
         }
+        known = {};
+        for (const name of Object.keys(allCells)) {
+          if (!covered.has(name)) known[name] = allCells[name].text ?? "";
+        }
         const value = {
           lastFocusedCell: null,
           blurredCell: null,
@@ -1959,6 +1975,8 @@ export const buildCellPlugin = formState => {
                 ...out.changed,
               ],
             };
+            // Leaving a cell commits its text: a change, if it moved.
+            report(lastFocusedCell, cells[lastFocusedCell]?.text ?? "");
           }
           value = {
             ...value,
@@ -2016,6 +2034,11 @@ export const buildCellPlugin = formState => {
               },
             },
           };
+          // A user's edit to the focused cell is a change as it happens, not only when focus
+          // leaves: the shared View counts the frame dirty, and warns before it is closed, from
+          // the first keystroke. The View keys changes by sheet and cell, so typing coalesces to
+          // one. The engine's own writes (`systemFormatting`) are never the learner's text.
+          if (tr.docChanged && !tr.getMeta("systemFormatting")) report(name, text);
         }
         // Rebuilding is O(cells) and drags a full rescore with it — a document walk, a colour and
         // a style string per cell, and a fresh DecorationSet over the whole array. It ran
@@ -2174,6 +2197,15 @@ export const buildCellPlugin = formState => {
       }
     }
   });
+  // A save's flush: the focused cell's text, still in the editor, becomes a change now rather
+  // than when focus leaves it. Read from the document, which shows a focused cell's own text.
+  (self as any).flush = (editorState) => {
+    const name = self.getState(editorState)?.lastFocusedCell;
+    if (!name) return;
+    const { node } = getCellNodeByName({ state: editorState, name });
+    if (!node || !isTableCellOrHeader(node)) return;
+    report(name, node.textContent.trim());
+  };
   return self;
 }
 
@@ -2566,6 +2598,8 @@ export const TableEditor = ({ state, onEditorViewChange = undefined }: any) => {
     }
   };
   const cellPlugin = buildCellPlugin(state);
+  // The cell plugin the editor's current state was built with; a save flushes through it.
+  const livePluginRef = useRef(null);
   const menuPlugin = buildMenuPlugin(state);
   const plugins = [
     // columnResizing() is NOT optional, and is not only a drag affordance: it renders the
@@ -2619,6 +2653,7 @@ export const TableEditor = ({ state, onEditorViewChange = undefined }: any) => {
         plugins,
       });
     }
+    livePluginRef.current = cellPlugin;
     const fix = fixTables(initEditorState);
     if (fix) initEditorState = initEditorState.apply(fix.setMeta('addToHistory', false));
     const editorView = new EditorView(editorRef.current, {
@@ -2643,6 +2678,11 @@ export const TableEditor = ({ state, onEditorViewChange = undefined }: any) => {
       }
     };
   }, []);
+  // A save flushes the focused cell first (Form.tsx registers the snapshot for every sheet).
+  useEffect(() => {
+    if (!editorView || !state.registerFlush) return;
+    return state.registerFlush(() => livePluginRef.current?.flush?.(editorView.state));
+  }, [editorView]);
   // Feedback visibility reaches the plugins only this way: they hold the `state` they were built
   // with. A check lays `showValidationUI` over the model without touching `interaction.cells`, so
   // it re-renders this without re-seeding the document (which would throw the caret to A1).
@@ -2671,6 +2711,7 @@ export const TableEditor = ({ state, onEditorViewChange = undefined }: any) => {
         schema,
         plugins,
       }, editorStateData);
+      livePluginRef.current = cellPlugin;
       editorView.updateState(newEditorState);
       const { pos } = getCellNodeByName({state: newEditorState, name: "A1"});
       if (!pos) return;
