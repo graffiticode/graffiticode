@@ -4,21 +4,33 @@ Graffiticode language design brief · Draft 2 · December 28, 2026
 
 ## Purpose
 
-Give a developer working with Codex or Claude Code a persistent visual answer to two questions. **What is the agent changing? How does that change fit into the system?**
+Help developers working with coding agents understand existing software and how it changes. L0189 describes software entities and relationships, how to present them and how they evolve over time. The developer’s question guides the scope and level of detail.
 
-Keep the conversation in the CLI. Use Figma Design for spatial exploration and animated review. L0189 describes software entities, relationships and how to present changes over time. Its name leaves room for execution traces and other forms beyond Figma.
+A single snapshot can support code archaeology, such as following a request through unfamiliar code or finding which component owns a responsibility. Comparing snapshots can help a developer understand a change and how it fits into the surrounding system. Either can be a starting point.
 
-## The first experience
+The proposed integration keeps the conversation in the CLI and uses Figma Design for spatial exploration and animated review. The language leaves room for execution traces and other forms of visualization.
 
-A developer asks, “Show me how a task reaches the interpreter. Keep the rest of the backend collapsed.” The agent inspects the repository and creates an L0189 item through Graffiticode MCP. The developer opens the GC form to check the snapshot and choose which relationships to show, then opens the Figma plugin, binds a frame to the item and moves the interpreter next to the compiler.
+## Value proposition
 
-“Extract the persistence logic into a workflow store and show me what moved.” The agent edits the repository, checks the result and updates the same item. The store appears beside the interpreter. A function moves into it and its incoming call follows. Everything unrelated stays where the developer put it.
+A coding agent can already answer a focused question with an explanation and a static diagram. L0189 adds a versioned model that developers can revisit, explore and share. A developer can change abstraction levels or follow a dependency within the supplied snapshot without asking the agent to inspect the code again. Across revisions, stable identities let the view show what moved while preserving useful layout and notes. A teammate can open the view after the coding session ends, check the source revision and verify the relevant relationships in the repository.
 
-The developer can inspect the result on the canvas or replay the change. The test of success is whether they can explain who now owns persistence and who calls it.
+The extra generation step and canvas setup have to earn their cost. The case for L0189 is strongest when the view saves work on a follow-up question, an update or a handoff. A one-off explanation may be faster to deliver as a static diagram.
+
+## Example · Explore an existing codebase
+
+In an unfamiliar backend, a developer might ask, “What are the main parts of this system?”, “How does a submitted task reach the interpreter?” or “Who reads and writes task state?” Each question suggests a different view of the same codebase, from a module overview to a focused call path or a map of who owns and uses a piece of state. Source references let the developer check what they see against the code.
+
+The agent can inspect the repository and create an L0189 item through Graffiticode MCP. The developer can inspect the snapshot in the GC form and bind a Figma frame to the item. Follow-up questions can focus facts already in the snapshot or lead the agent to inspect more of the repository.
+
+## Example · Understand a change
+
+A developer might ask, “What changed when persistence moved into a workflow store?” A comparison can show the function changing owners, its incoming call following it and surrounding modules staying in place. The developer may be reviewing an existing change or asking an agent to visualize work as it progresses.
+
+The developer can inspect the result on the canvas or replay the change. In this example, the view should help them explain who now owns persistence and who calls it.
 
 ## First release boundary
 
-Use agent-supplied snapshots at meaningful checkpoints. The agent submits a complete description of the chosen scope through create_item and subsequent update_item calls. Each accepted revision compiles independently. The interpreter never calls the CLI. No filesystem watcher, persistent CLI session or new MCP operation is required for this workflow.
+Use agent-supplied snapshots for exploration and at meaningful change checkpoints. The agent creates an item with `create_item` and can describe subsequent changes with `update_item`. Each accepted item revision represents a complete snapshot of its chosen scope and compiles independently. An exploration can use one source revision across several views. A follow-up that widens the inspected scope can add facts at that same source revision. The interpreter never calls the CLI. No filesystem watcher, persistent CLI session or new MCP operation is required for this workflow.
 
 Show the source revision and snapshot time on the frame. For uncommitted work include a working-tree snapshot identifier. Between updates the view represents the last submitted snapshot. It cannot establish everything the agent read, changed or executed.
 
@@ -86,11 +98,13 @@ Program edits recompile the model. Panning, selection and manual positioning do 
 
 ## Responsibilities
 
-**Coding agent.** Inspect local source, assign stable identities, supply source references and update at agreed checkpoints. Send only the metadata needed for the view. Keep source bodies, secrets and runtime payloads out of snapshots by default.
+**Coding agent and local tools.** The MCP client interprets the developer’s question, scopes the investigation and checks which claims the evidence supports. Search and file reads help with discovery. Git supplies revisions and diffs. Where available, language servers, compiler APIs or static analyzers can resolve definitions, references and some call targets. Tests and traces can supply evidence of observed behavior when relevant. The choice of tools depends on the question and the repository. The agent supplies source references, distinguishes static evidence, inference and observed execution, and carries stable identities across revisions where it can establish continuity. Send only the metadata needed for the view. Keep source bodies, secrets and runtime payloads out of snapshots by default.
 
-**Compiler.** Validate unique IDs, endpoint references, acyclic containment, available view targets and valid motion settings. Normalize defaults into a versioned model containing the source graph, view rules and transition policy. Reject invalid revisions with actionable diagnostics. Structural validation cannot prove the submitted graph matches the repository.
+**Graffiticode generator.** The agent calls `create_item(language="L0189", description=…)` with a natural-language brief that includes the question, source revision, scope, relevant facts and desired view. For a follow-up, `update_item(item_id, modification=…)` can describe what changed, what retains its identity and how to present it. The language-specific LLM turns that request into an L0189 program and can choose labels, grouping and an initial view. Repository claims come from the submitted evidence. If larger analyzer outputs prove hard to carry faithfully in prose, a structured snapshot alongside the prompt is an option for preserving exact IDs, relationships and provenance.
 
-**Interpreter.** Compare the accepted model with the previous one. Resolve visibility, preserve compatible state and emit an ordered set of semantic changes. A view filter produces a hide action. A confirmed source deletion produces a removal. Applying an identical revision twice produces no further changes.
+**Compiler.** Parse and validate the L0189 program deterministically. Check unique IDs, endpoint references, acyclic containment, available view targets and valid motion settings. Normalize defaults into a versioned model containing the source graph, view rules and transition policy. Reject invalid revisions with actionable diagnostics. Structural validation cannot prove the submitted graph matches the repository.
+
+**Interpreter.** Compute the view from the model using graph operations such as finding dependencies within a given depth and drawing edges between the nearest visible owners. Compare with the previously applied model, preserve compatible state and emit an ordered set of semantic changes. A view filter produces a hide action. A confirmed source deletion produces a removal. Applying an identical revision twice produces no further changes.
 
 **GC form.** Display snapshot and synchronization state, validate view overrides against the model and report which settings the plugin has applied.
 
@@ -100,7 +114,7 @@ Program edits recompile the model. Panning, selection and manual positioning do 
 
 For the first prototype, run reconciliation in the plugin against the last applied model and document mapping. Test a manual refresh before adding polling. Record the applied revision only after successful rendering. On reconnect, fetch the latest accepted model and reconcile from the last successful state. Ignore stale responses and repair partially applied changes by logical ID.
 
-Maintain one editable current frame. Generate a separate before-and-after prototype for replay. Use a stable overlay layer for a moving function so a change in parent need not break layer matching. Sequence the arrival of the store, movement of the function and update of its call edge. Label the old and new owner in the static view as well.
+Maintain one editable current frame. A separate before-and-after prototype can support replay. For the persistence example, a replay could show the store appearing, the function moving and its call edge following. A stable overlay layer is one option to test for matching a function across parents. The static view can label the old and new owner.
 
 Verify cross-frame matching and connector behavior in a Figma spike. If motion is unreliable, use labeled before-and-after highlights. Smooth live animation in the editor is an open feasibility question.
 
@@ -110,7 +124,17 @@ Select two functions and ask the CLI, “Why are these coupled?” The plugin pu
 
 Add a separate event input only when frequent changes justify it. A local observer could then supply source updates or recorded traces without recompiling presentation rules. Neither extension requires the interpreter to initiate communication with a coding agent.
 
-## Prototype acceptance tests
+## Prototype checks
+
+### Value against a static diagram
+
+One possible baseline is a coding agent using the same repository evidence to produce and maintain a Mermaid diagram. Compare time to a correct answer on the first question and on a return visit after a change. Include setup and refresh effort, and check whether a teammate can verify the answer from source. Look for savings on revisiting, updating or sharing the view.
+
+### Code archaeology
+
+Choose a question about existing code and check whether a developer can answer it from the view and verify the answer in source. If the exploration widens at the same source revision, newly included facts appear as part of the expanded scope.
+
+### Change review and synchronization
 
 1. Move a function between modules. Preserve its identity and show the caller correctly at both abstraction levels.
 2. Pin a module and annotate it. Refresh twice, close the plugin and reopen it. The position and note survive without duplicate objects.
@@ -123,9 +147,8 @@ Add a separate event input only when frequent changes justify it. A local observ
 
 ## Decisions for the prototype
 
+- Which developer questions benefit from a visual answer, and what level of detail helps in each case?
 - Can agents preserve IDs reliably across independent sessions, or should GC supply an identity registry?
 - Which checkpoint gives reviewers the clearest story — a completed refactor, a passing test run or an explicit request?
 - How should the plugin retrieve accepted revisions and persist mappings across shared file edits?
 - Does animated replay improve a reviewer’s ability to explain a refactor compared with a labeled static diff?
-
-Start with one real extraction in the Graffiticode backend. Evaluate that last question before investing in continuous monitoring or trace playback.
