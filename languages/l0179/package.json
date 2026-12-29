@@ -28,7 +28,7 @@
     "rust:dev": "AUTH_URL=\"http://127.0.0.1:4100\" PORT=50179 cargo run -p l0179r-server",
     "rust:test": "cargo test",
     "rust:lint": "cargo clippy --all-targets -- -D warnings",
-    "rust:fixtures": "npm --prefix packages/core run build && node crates/core/tests/conformance/generate.mjs",
+    "rust:fixtures": "npm --prefix packages/core run build && node crates/core/tests/conformance/generate.mjs && node crates/core/tests/conformance/generate-state.mjs",
     "test:differential": "../../scripts/lang-differential.sh l0179",
     "test:mirror": "npm --prefix packages/core test",
     "mirror:install": "npm ci --prefix packages/core"

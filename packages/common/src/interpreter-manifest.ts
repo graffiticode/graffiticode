@@ -42,6 +42,15 @@
 //                nothing (it has no /interpret).
 //   dispatchEvents  the events `dispatch` accepts. Only a language that
 //                declares `dispatch` may declare any.
+//   changes      the instance-state changes the language's `apply` folds
+//                (docs/form-state-and-instances.md §3.4), e.g. L0179's
+//                `set-cell`. Absent means none: POST /state refuses a
+//                language that declares none, and a handle is never read for
+//                it. Only an interpreter may declare any.
+//   saveTargets  where a host's save of the language's form goes (§4.1):
+//                `instance` (an instance state, needing declared changes) and
+//                `itembank` (the connection's external write, L0176). Absent
+//                means none: the host offers no Save.
 //
 // Preflight for new work (execution observation plan W1): the API refuses
 // new work in an operation a stage's language doesn't declare with
@@ -50,7 +59,7 @@
 // must declare it. A key that already holds a command is served from its
 // record whatever this says now (B5 §6).
 
-export const INTERPRETER_MANIFEST_VERSION = 14;
+export const INTERPRETER_MANIFEST_VERSION = 15;
 
 // From loosest to strictest.
 export const CACHE_CLASSES = Object.freeze(["immutable", "shared", "private", "no-store"] as const);
@@ -63,12 +72,18 @@ export type InterpretMode = typeof INTERPRET_MODES[number];
 export const INTERPRET_OPERATIONS = Object.freeze(["get", "start", "dispatch"] as const);
 export type InterpretOperation = typeof INTERPRET_OPERATIONS[number];
 
+// Where a host's save goes (docs/form-state-and-instances.md §4.1).
+export const SAVE_TARGETS = Object.freeze(["instance", "itembank"] as const);
+export type SaveTarget = typeof SAVE_TARGETS[number];
+
 export type InterpreterDeclaration = Readonly<{
   interpreter: "compile-only" | "interpreter";
   cacheCaps: Readonly<Record<InterpretMode, CacheClass>>;
   interprets?: readonly string[];
   operations: readonly InterpretOperation[];
   dispatchEvents: readonly string[];
+  changes?: readonly string[];
+  saveTargets?: readonly SaveTarget[];
 }>;
 
 // Languages are added as each is upgraded (plan Track C). A declaration turns
@@ -190,6 +205,7 @@ export const INTERPRETER_DECLARATIONS: Readonly<Record<string, InterpreterDeclar
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "no-store" }),
     operations: GET_START,
     dispatchEvents: NO_EVENTS,
+    saveTargets: Object.freeze(["itembank"] as const),
   }),
   "0177": Object.freeze({
     interpreter: "interpreter",
@@ -203,11 +219,15 @@ export const INTERPRETER_DECLARATIONS: Readonly<Record<string, InterpreterDeclar
     operations: GET,
     dispatchEvents: NO_EVENTS,
   }),
+  // The instance-state pilot (docs/form-state-and-instances.md): a save folds
+  // the form's `set-cell` changes into an instance state.
   "0179": Object.freeze({
     interpreter: "interpreter",
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
     operations: GET,
     dispatchEvents: NO_EVENTS,
+    changes: Object.freeze(["set-cell"]),
+    saveTargets: Object.freeze(["instance"] as const),
   }),
   "0180": Object.freeze({
     interpreter: "interpreter",
@@ -286,6 +306,19 @@ export const declaresOperation = (
   declarations: Readonly<Record<string, InterpreterDeclaration>> = INTERPRETER_DECLARATIONS,
 ): boolean => interpreterDeclarationFor(lang, declarations).operations.includes(operation);
 
+// The instance-state changes a language declares (none when it has no
+// declaration or declares none).
+export const declaredChanges = (
+  lang: unknown,
+  declarations: Readonly<Record<string, InterpreterDeclaration>> = INTERPRETER_DECLARATIONS,
+): readonly string[] => interpreterDeclarationFor(lang, declarations).changes ?? NO_EVENTS;
+
+// Where a host's save of a language's form may go.
+export const saveTargetsFor = (
+  lang: unknown,
+  declarations: Readonly<Record<string, InterpreterDeclaration>> = INTERPRETER_DECLARATIONS,
+): readonly SaveTarget[] => interpreterDeclarationFor(lang, declarations).saveTargets ?? [];
+
 // The language that interprets models `producer` produced: the one whose
 // declaration names it in `interprets`, else the producer itself.
 export const interpreterLangFor = (
@@ -350,6 +383,22 @@ export const manifestProblems = (declarations: Readonly<Record<string, unknown>>
       for (const ev of events) if (typeof ev !== "string" || !EVENT_RE.test(ev)) problems.push(`${lang}: dispatch event ${ev} is not a lowercase hyphenated name`);
       if (new Set(events).size !== events.length) problems.push(`${lang}: dispatchEvents repeat`);
       if (events.length > 0 && !(Array.isArray(operations) && operations.includes("dispatch"))) problems.push(`${lang}: dispatchEvents without dispatch`);
+    }
+    // Instance state: changes are an interpreter's, and an `instance` save
+    // needs some to fold.
+    const changes: unknown = d.changes ?? [];
+    const targets: unknown = d.saveTargets ?? [];
+    if (!Array.isArray(changes)) problems.push(`${lang}: changes must be a list`);
+    else {
+      for (const ch of changes) if (typeof ch !== "string" || !EVENT_RE.test(ch)) problems.push(`${lang}: change ${ch} is not a lowercase hyphenated name`);
+      if (new Set(changes).size !== changes.length) problems.push(`${lang}: changes repeat`);
+      if (changes.length > 0 && d.interpreter !== "interpreter") problems.push(`${lang}: only an interpreter declares changes`);
+    }
+    if (!Array.isArray(targets)) problems.push(`${lang}: saveTargets must be a list`);
+    else {
+      for (const t of targets) if (!SAVE_TARGETS.includes(t as SaveTarget)) problems.push(`${lang}: save target ${t} is not one of ${SAVE_TARGETS.join(", ")}`);
+      if (new Set(targets).size !== targets.length) problems.push(`${lang}: saveTargets repeat`);
+      if (targets.includes("instance") && !(Array.isArray(changes) && changes.length > 0)) problems.push(`${lang}: an instance save target needs changes`);
     }
     // C4's per-viewer get-or-create was retired with its assignment design (2026-12-03).
     if ("getOrCreate" in d) problems.push(`${lang}: getOrCreate is retired`);
