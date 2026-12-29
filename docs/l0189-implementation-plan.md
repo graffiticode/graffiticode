@@ -1,6 +1,6 @@
 # L0189 implementation plan
 
-**Status:** approved 2026-12-29. R0 chunk 1 (compiler crate, `9768f197`) and chunk 2 (contract and spec docs) on branch `l0189-r0`. Brief: [L0189-software-visualization.md](L0189-software-visualization.md). Language contract: [l0189-language-design.md](l0189-language-design.md).
+**Status:** approved 2026-12-29. R0 chunk 1 (compiler crate, `9768f197`), chunk 2 (contract and spec docs, `0d4ea034`) and chunk 3 (TypeScript mirror and differential) on branch `l0189-r0`. Brief: [L0189-software-visualization.md](L0189-software-visualization.md). Language contract: [l0189-language-design.md](l0189-language-design.md).
 
 ## Context
 `docs/L0189-software-visualization.md` (Draft 3, `cd1941eb`) describes a language for software entities and relationships. An agent writes snapshots to it through Graffiticode MCP, the GC form controls the view, and a Figma Design plugin draws the result. The brief covers a full release: stable-ID reconciliation, the frame synchronization record, form overrides as interpreter data, baselines and replay. The owner wants a **quick first release boundary that proves the loop end to end, including rendering in Figma Design**, with a clear path to that fuller release.

@@ -11,6 +11,16 @@ L0189 is a Graffiticode dialect for **software visualization**: a snapshot of a 
 
 Like L0187, it is Rust-only in production: there is no `packages/api`.
 
+## The TypeScript mirror
+
+`packages/core` (`@graffiticode/l0189`, never released) is an independent TypeScript implementation used only as a test (`docs/typescript-reference-compilers.md`). It was written from the contract and `spec/spec.md`, never from the Rust. It covers evaluation (`src/evaluate.ts`, `src/values.ts`), the whole-program checks and the resolved view (`src/model.ts`). Layout is Rust-only.
+
+- `npm run rust:fixtures` builds it and runs `crates/core/tests/conformance/generate.mjs`. That writes `cases.json` (the mirror's errors by code and position, or its view, for every program) and `negatives.json` (the Rust's rejections, from `examples/negatives.rs`). `PROVENANCE.md` there says who writes what.
+- `tests/conformance.rs` compares the Rust's `resolved(code)` with `cases.json`, only under `LANG_DIFFERENTIAL=1`, so a plain `cargo test` (and the deploy) never reads a mirror fixture. The mirror's `src/negatives.test.ts` rejects each Rust negative with the same errors.
+- `npm run test:differential` (`scripts/lang-differential.sh l0189`) regenerates the fixtures, fails if they differ from the committed ones, and runs the Rust tests against them. It needs `npm ci` in `languages/l0000` and here, and `npm run mirror:install`.
+- Messages are compared by neither side; `tests/expected.json` pins them.
+- A language change goes into the Rust, the contract and the mirror in one PR. Probe new rules with both implementations and pin each disagreement as a program in `tests/programs/`.
+
 ## Layout
 
 - `crates/core` (`graffiticode-l0189`), which implements `Dialect` on `graffiticode-l0000`:

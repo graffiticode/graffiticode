@@ -1,0 +1,8 @@
+software [
+  module [
+    function id "-f" name "f" path "./src/f.ts" line 1.5 {}
+    function id "g" name "  " path "src//g.ts" line 10000001 {}
+    function id "h" name "h" path "a\\b.ts" line 3 {}
+    function id "k" name "k" path "https://x/y.ts" line 3 {}
+  ] id "m" name "M" role "" {}
+] repo "acme/app" revision "4f1c2e9" time "2026-12-29T10:00:00Z" level CALLS expand ["m" 7] show [MODULE] {}..

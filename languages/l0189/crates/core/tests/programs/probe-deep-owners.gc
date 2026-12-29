@@ -1,0 +1,12 @@
+software [
+  module [
+    module [ module [ function id "a3" name "deep" path "src/a/b/c.ts" line 7 {} ] id "a2" name "A2" {} ] id "a1" name "A1" path "src/a" {}
+    function id "a0" name "top" path "src/a.ts" line 1 {}
+  ] id "a" name "A" role "Front" {}
+  module [ function id "b0" name "b" path "src/b.ts" line 1 {} function id "b1" name "b1" path "src/b.ts" line 9 {} ] id "b" name "B" {}
+  calls from "a3" to "b0" {}
+  calls from "a0" to "b0" inferred true {}
+  calls from "a3" to "a0" {}
+  calls from "b1" to "a3" inferred true {}
+  calls from "b0" to "b1" {}
+] repo "acme/app" revision "4f1c2e9" time "2026-12-29T10:00:00Z" expand ["a" "a2"] scope "Deep" {}..

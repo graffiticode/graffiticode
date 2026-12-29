@@ -43,7 +43,7 @@ There are three construct shapes, and a closed set of tags.
 | `name`, `role`, `repo`, `revision`, `scope` | text | a string that is not empty or all whitespace, of at most 400 characters (Unicode scalar values) |
 | `path` | path | a string of 1 to 400 bytes with no leading `/`, no `\`, no `://`, and no part (split on `/`) that is empty or `..` |
 | `line` | line | a number that is a whole number from 1 to 10,000,000 |
-| `time` | time | `YYYY-MM-DDTHH:MM`, then optionally `:SS` and optionally `.` with one or more digits, then `Z` or `±HH:MM`. Only the digit positions and separators are checked, not the calendar. |
+| `time` | time | `YYYY-MM-DDTHH:MM`, then optionally `:SS` (itself optionally followed by `.` and one or more digits: a fraction needs seconds), then `Z` or `±HH:MM`. Only the digit positions and separators are checked, not the calendar. |
 | `level` | tag | `MODULE` or `FUNCTION` |
 | `expand` | id list | a list whose items are all ids |
 | `show` | tag list | a list whose items are all `CALLS` (it may be empty) |
@@ -83,7 +83,7 @@ Each word evaluates its arguments first, in order.
    - Anything else, including `{}`: report `misplaced-item`.
 4. Evaluate to `{c: {settings, children}}`.
 
-**Program.** If evaluating the top-level expressions reported anything, the program reports nothing more. Otherwise, unless there is exactly one top-level value and it is a single-key record `{software: …}`, report `program-shape` at the program. Then the whole-program checks (§6) run.
+**Program.** If evaluating the top-level expressions reported anything, the program reports nothing more. Otherwise, unless there is exactly one top-level value and it is a single-key record `{software: …}`, report `program-shape` at the program, which has no position (`from` and `to` are -1). Then the whole-program checks (§6) run.
 
 ## 6. Whole-program checks
 
