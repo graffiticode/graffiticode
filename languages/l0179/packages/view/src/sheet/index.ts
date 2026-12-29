@@ -46,7 +46,7 @@ export type { RecalcResult } from "./recalc.js";
 export { getResponses, getChangedCells } from "./payload.js";
 
 // A sheet's display values without a grid: a save's `derived`, for unvisited sheets too.
-export { sheetValues, derivedValues, MAX_VALUE_BYTES } from "./values.js";
+export { sheetValues, derivedValues, calculable, MAX_VALUE_BYTES, MAX_GRID_CELLS } from "./values.js";
 export type { SheetModel } from "./values.js";
 
 export {

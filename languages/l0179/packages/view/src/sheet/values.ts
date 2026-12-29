@@ -22,10 +22,26 @@ import { formatCellValue, fixText } from "./formula.js";
 import { buildGraph } from "./graph.js";
 import { recalculate } from "./recalc.js";
 import { createSheetCache } from "./cache.js";
-import { spansOf, columnIndex, gridAddresses } from "./spans.js";
+import { spansOf, columnIndex, gridAddresses, gridExtent } from "./spans.js";
 
 /** A cell's text or computed value may hold at most this, in UTF-8 bytes (state.rs MAX_TEXT). */
 export const MAX_VALUE_BYTES = 8 * 1024;
+
+/**
+ * The most grid cells a sheet may have for a save to calculate its values (state.rs MAX_CELLS, the
+ * most a state may override). Evaluating a sheet builds a cell at every address of its extent, so
+ * one authored cell far down an unopened sheet (A1 and Z100000) would otherwise have a save
+ * allocate millions of them. Checked from the extent, before any address is listed; a sheet over
+ * it has no `derived`, and its readers show the program's own values, as for a value too long to
+ * keep. The save itself goes ahead: its changes don't depend on it.
+ */
+export const MAX_GRID_CELLS = 20_000;
+
+/** Whether a sheet is small enough for a save to calculate. O(authored cells). */
+export const calculable = (sheet: SheetModel): boolean => {
+  const { x, y } = gridExtent(sheet.cells || {});
+  return x * y <= MAX_GRID_CELLS;
+};
 
 const ADDRESS = /^([A-Z])([1-9][0-9]*)$/;
 const WEB_ADDRESS = /^https?:\/\/[^\s]+$/i;
@@ -61,6 +77,7 @@ export const sheetValues = (
   texts: Record<string, string> = {},
 ): Record<string, { formattedValue: string }> => {
   const model = sheet.cells || {};
+  if (!calculable(sheet)) return Object.create(null);
   const { covered } = spansOf(model);
   // Every cell the grid has, blanks included: a blank and a missing cell evaluate differently.
   // A text outside them is one no grid could have produced, and the fold refuses it.
@@ -107,7 +124,8 @@ export const sheetValues = (
   return values;
 };
 
-/** `sheetValues` for each sheet, keyed by its id: a save's whole `derived`. */
+/** `sheetValues` for each sheet, keyed by its id: a save's whole `derived`. A sheet too large to
+ * calculate (`calculable`) is left out, which the fold accepts. */
 export const derivedValues = (
   sheets: Array<SheetModel & { id: string }>,
   texts: Record<string, Record<string, string>> = {},
@@ -116,7 +134,7 @@ export const derivedValues = (
   // prototype rather than add the sheet, and the sheet would vanish from the serialized snapshot.
   const out: Record<string, Record<string, { formattedValue: string }>> = Object.create(null);
   const has = (key: string) => Object.prototype.hasOwnProperty.call(texts, key);
-  for (const sheet of sheets) out[sheet.id] = sheetValues(sheet, has(sheet.id) ? texts[sheet.id] : {});
+  for (const sheet of sheets) if (calculable(sheet)) out[sheet.id] = sheetValues(sheet, has(sheet.id) ? texts[sheet.id] : {});
   return { sheets: out };
 };
 

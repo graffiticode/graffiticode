@@ -3,7 +3,7 @@
  * A save's `derived`: display values computed without a grid (./values.ts).
  */
 import { describe, expect, test } from "vitest";
-import { sheetValues, derivedValues, MAX_VALUE_BYTES } from "./index.js";
+import { sheetValues, derivedValues, calculable, MAX_VALUE_BYTES } from "./index.js";
 
 describe("sheetValues", () => {
   test("a fresh template's formula has its value, though no grid ever ran it", () => {
@@ -86,5 +86,16 @@ describe("derivedValues", () => {
     expect(Object.keys(derived.sheets)).toEqual(["__proto__", "constructor"]);
     expect(derived.sheets.__proto__).toEqual({ A1: { formattedValue: "7" } });
     expect(derived.sheets.constructor).toEqual({ A1: { formattedValue: "3" } });
+  });
+
+  test("a sheet too large to calculate is left out, without listing its addresses", () => {
+    const sparse = { id: "big", cells: { A1: { text: "1" }, Z100000: { text: "=A1" } } };
+    expect(calculable(sparse)).toBe(false);
+    expect(calculable({ cells: { T1000: { text: "1" } } })).toBe(true);
+    const started = performance.now();
+    const { sheets } = derivedValues([{ id: "s1", cells: { A1: { text: "2" } } }, sparse]);
+    expect(performance.now() - started).toBeLessThan(200);
+    expect(Object.keys(sheets)).toEqual(["s1"]);
+    expect(sheetValues(sparse)).toEqual({});
   });
 });

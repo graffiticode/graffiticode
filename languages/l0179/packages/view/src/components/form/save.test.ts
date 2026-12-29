@@ -261,6 +261,36 @@ describe("end to end with the shared View's SaveSession", () => {
     expect(reply.snapshot.derived.sheets.__proto__).toEqual({ A1: { formattedValue: "4" }, B1: { formattedValue: "40" } });
   });
 
+  test("saving from the first sheet beside a large, sparse, unopened sheet returns promptly", () => {
+    const session = new SaveSession("program-1", null);
+    const bridge = createSaveBridge();
+    const sparse = { id: "s2", cells: { A1: { text: "1" }, Z100000: { text: "=A1" } } };
+    bridge.load([{ id: "s1", cells: { A1: { text: "2" } } }, sparse], session.change.bind(session));
+    session.registerSnapshot(() => bridge.snapshot());
+    bridge.reportCell("s1", "A1", "3");
+    const started = performance.now();
+    const reply: any = session.request("r1");
+    expect(performance.now() - started).toBeLessThan(200);
+    expect(reply.snapshot.changes).toEqual([{ type: "set-cell", sheet: "s1", cell: "A1", text: "3" }]);
+    expect(reply.snapshot.derived).toEqual({ sheets: { s1: { A1: { formattedValue: "3" } } } });
+  });
+
+  test("a sheet at the bound whose values overflow the snapshot is rejected, and the edits stay", () => {
+    // 20 columns by 1,000 rows, every cell filled: calculable, but far past 256 KiB of values.
+    const cells: Record<string, { text: string }> = {};
+    for (let row = 1; row <= 1000; row++) {
+      for (let col = 0; col < 20; col++) cells[`${String.fromCharCode(65 + col)}${row}`] = { text: "123456789" };
+    }
+    const session = new SaveSession("program-1", null);
+    const bridge = createSaveBridge();
+    bridge.load([{ id: "s1", cells: { A1: { text: "2" } } }, { id: "s2", cells }], session.change.bind(session));
+    session.registerSnapshot(() => bridge.snapshot());
+    bridge.reportCell("s1", "A1", "3");
+    expect(session.request("r1")).toMatchObject({ rejected: "snapshot-too-large" });
+    expect(session.dirty).toBe(true);
+    expect(session.request("r2")).not.toHaveProperty("busy");
+  }, 10_000);
+
   test("editing one cell many times is one change; an untouched form is clean", () => {
     const { session, set, get } = setup();
     expect(session.request("r0")).toMatchObject({ clean: true, handle: null });
