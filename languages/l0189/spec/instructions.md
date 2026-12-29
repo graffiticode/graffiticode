@@ -17,6 +17,8 @@ The request lists the snapshot's facts: the repository, the revision, the time, 
 When you **update** an existing program:
 - Change only what the request says changed.
 - **Keep every id that still exists.** A function that moves to another module keeps its `id`: move its `function … {}` line into the new module and change its `path` and `line` if the request gives new ones. Calls to and from it stay as they are.
+- **Keep every module, even one left empty.** A module whose last function moved out stays as `module [] id "…" name "…" {}`. Remove a module only when the request says it was removed.
+- **"Open X" sets the open modules.** In an update, `expand` becomes exactly the modules the request opens; the ones open before close. Keep them open only when the request says so ("also open X", "keep lang open").
 - Replace `revision` and `time` with the new ones the request gives.
 
 ## The shape of a program
