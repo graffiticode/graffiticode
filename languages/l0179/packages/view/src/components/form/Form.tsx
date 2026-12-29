@@ -25,14 +25,27 @@
  * `update` instead carries a bare `cells` map plus its `sheetId`, which is what ./reduce.ts needs
  * to merge into the right sheet. One sheet keeps bare keys and no `sheetId`, so an existing item
  * behaves exactly as it did.
+ *
+ * ── Saving (docs/form-state-and-instances.md §3.3, §4.1) ────────────────────────────────────
+ *
+ * When the shared View saves this frame it hands the Form `state.change` and
+ * `state.registerSnapshot`. Each grid reports a cell whose own text it commits, and this turns
+ * it into `{ type: "set-cell", sheet, cell, text }`, keyed by sheet and cell so editing one cell
+ * many times is one change. A save's snapshot function flushes every mounted grid (so the text
+ * in a focused cell is a change) and returns `derived`: every sheet's display values, unvisited
+ * ones included, computed by the sheet engine from the loaded model with the reported texts laid
+ * over it (../../sheet/values.ts). See ./save.ts. Neither is needed to edit; without them
+ * nothing changes.
  */
 import React from "react"; React;
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 
 import { Editor } from "./Editor";
 import { SheetChrome } from "./SheetChrome";
 import { qualify, responseOverlay, sheetValidation } from "../../scoring/sheets.js";
+import { createSaveBridge } from "./save";
+import type { SaveBridge } from "./save";
 import "../../index.css";
 import "./Form.css";
 
@@ -106,6 +119,13 @@ export const Form = ({ state }: any) => {
   const sheets = useMemo(() => sheetsOf(interaction), [interaction]);
   const multi = sheets.length > 1;
 
+  // Saving: the grids report into this, and a save's snapshot reads it (./save.ts).
+  const bridgeRef = useRef<SaveBridge | null>(null);
+  const bridge = (bridgeRef.current ||= createSaveBridge());
+  bridge.load(sheets, state.change);
+  const { registerSnapshot } = state;
+  useEffect(() => registerSnapshot?.(() => bridge.snapshot()), [registerSnapshot, bridge]);
+
   const [activeId, setActiveId] = useState<string>(sheets[0]?.id);
   // Every sheet visited so far. Mounted once and kept, so its editing state survives a switch.
   const [visited, setVisited] = useState<string[]>(() => [sheets[0]?.id]);
@@ -167,7 +187,7 @@ export const Form = ({ state }: any) => {
           // as nothing at all. Keying on `active` too means the visible sheet is always mounted.
           (visited.includes(sheet.id) || sheet.id === active) ? (
             <div key={sheet.id} style={sheet.id === active ? undefined : { display: "none" }}>
-              <Editor state={sheetState(state, sheet, multi)} />
+              <Editor state={sheetState(state, sheet, multi, bridge)} />
             </div>
           ) : null
         ))}
@@ -186,15 +206,18 @@ export const Form = ({ state }: any) => {
 
 /**
  * One sheet's slice of the model, in the flat shape `TableEditor` reads, plus an `apply` that
- * says which sheet an action came from.
+ * says which sheet an action came from, and `reportCell`/`registerFlush` for saving.
  *
  * Not memoised on purpose: `TableEditor` re-seeds when the IDENTITY of `interaction.cells`
  * changes, and this passes the sheet's own `cells` object straight through, so identity changes
  * only when the model's does.
  */
-function sheetState(state: any, sheet: any, multi: boolean) {
+function sheetState(state: any, sheet: any, multi: boolean, bridge: SaveBridge) {
   return {
     ...state,
+    // A cell whose own text the grid committed, and the grid's flush for a save (see the header).
+    reportCell: (cell: string, text: string) => bridge.reportCell(sheet.id, cell, text),
+    registerFlush: (fn: () => void) => bridge.registerFlush(sheet.id, fn),
     data: {
       ...state.data,
       // The sheet's own answer key: the grid scores its bare cells with it, to colour them.

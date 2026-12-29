@@ -3,7 +3,7 @@
     "access": "public"
   },
   "name": "@graffiticode/l0179-view",
-  "version": "0.4.4",
+  "version": "0.5.0",
   "description": "L0179 view — the spreadsheet Form and its DOM-free scoring, rendered through the shared View inherited from @graffiticode/l0000-view",
   "type": "module",
   "main": "./dist/index.js",
@@ -42,7 +42,7 @@
     "react-dom": "^17.0.0 || ^18.0.0 || ^19.0.0"
   },
   "dependencies": {
-    "@graffiticode/l0000-view": "^0.7.0",
+    "@graffiticode/l0000-view": "^0.8.0",
     "@graffiticode/translatex": "^0.25.0",
     "prosemirror-commands": "^1.7.2",
     "prosemirror-history": "^1.5.0",
