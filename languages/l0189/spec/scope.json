@@ -1,0 +1,16 @@
+{
+  "id": "0189",
+  "summary": "Software visualization from source facts a coding agent supplies: modules, the functions in them with repository path and line, and the calls between functions, at a named revision and time; shown at module or function level, with chosen modules opened, and drawn into a Figma Design frame.",
+  "in_scope": [
+    "Maps of the main parts of a codebase: modules with their roles",
+    "The path a request takes through code: functions, their source locations and the calls between them",
+    "Who reads and writes a piece of state",
+    "Updating a snapshot after a change, keeping each function's id so a moved function shows under its new owner",
+    "Nested modules, inferred calls, module-level and function-level views"
+  ],
+  "out_of_scope": [
+    "Diagrams with no repository facts (no paths, lines or revision) are FigJam boards, L0187; do NOT route them here.",
+    "Charts of numbers are L0184; spreadsheets are L0179 — do NOT route them here.",
+    "Reading a repository, execution traces, imports, data flow and recursion are not built."
+  ]
+}

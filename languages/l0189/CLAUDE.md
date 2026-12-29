@@ -1,0 +1,39 @@
+# CLAUDE.md
+
+Guidance for Claude Code when working in this directory.
+
+## What L0189 is
+
+L0189 is a Graffiticode dialect for **software visualization**: a snapshot of a codebase's modules, functions (with repository path and line) and calls, supplied by a coding agent that has read the code. The compiler checks it, resolves the view (which modules are open, which calls are drawn between which visible owners) and lays it out for the Graffiticode Figma plugin (Figma Design) and the form.
+
+- Brief: `docs/L0189-software-visualization.md`. Plan: `docs/l0189-implementation-plan.md` (R0 is compile-only; interpretation, form controls, baselines and reconciliation are R1).
+- Contract: `docs/l0189-language-design.md`. It is what the TypeScript mirror is written from. A rule it does not state goes into it first.
+
+Like L0187, it is Rust-only in production: there is no `packages/api`.
+
+## Layout
+
+- `crates/core` (`graffiticode-l0189`), which implements `Dialect` on `graffiticode-l0000`:
+  - `src/vocab.rs`: the vocabulary as data, the source of truth for every word.
+  - `src/lexicon.rs`: the lexicon derived from it.
+  - `src/words.rs`: property, member and container handlers. Each mistake is reported once, at its word. Members and containers carry their node id under `_at` until output.
+  - `src/model.rs`: whole-program checks (contract §6) and the resolved view (§7).
+  - `src/layout.rs`: the deterministic layout (§9). It is Rust-only and the mirror does not compare it.
+  - `src/lib.rs`: dispatch, `PROG`, and `resolved(code)` (the view without layout, for the mirror).
+- `crates/server` (binary `l0189`): `l0000r_server::serve_with(L0189, …)`.
+- `spec/`: `spec.md` (its tables are compared with `vocab.rs` by `tests/vocabulary.rs`), `instructions.md` (for the generator; it insists on copying facts and keeping ids), `usage-guide.md`, `examples.md`, `template.gc`, `scope.json`, `language-info.json`. Every ```gc block and the template are compiled by `tests/docs.rs`.
+- `crates/core/tests/programs/*.gc`: one program per file; `invalid-*` must be rejected. `npm run cases` parses them (and the doc blocks) with `@graffiticode/parser` into `cases.json` and `doc-cases.json`. There is no Rust parser.
+- `crates/core/tests/compile.rs`: the reviewed snapshot `expected.json` (`UPDATE_EXPECT=1 cargo test --test compile`, then review the diff). It also checks that the resolved stage equals the compile minus `layout`, and that a moved function keeps its id and call endpoints.
+
+## Commands
+
+```bash
+export PATH="$HOME/.cargo/bin:$PATH"
+npm ci                 # the parser, for `npm run cases`
+cargo test             # needs no Node and no network
+npm run emit           # regenerate generated/ after changing vocab.rs
+npm run cases          # re-parse the test programs and doc blocks
+npm run rust:lint      # clippy -D warnings
+```
+
+Adding or changing a word: edit `vocab.rs` and `spec/spec.md` (and the contract), then `npm run emit && npm run cases`.
