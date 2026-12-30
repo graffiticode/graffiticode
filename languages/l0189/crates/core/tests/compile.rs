@@ -186,6 +186,7 @@ async fn routes_go_round_modules_and_apart() {
             })
             .collect();
         let mut segments: Vec<(String, [i64; 2], [i64; 2])> = Vec::new();
+        let mut ends_of: BTreeMap<String, [i64; 2]> = BTreeMap::new();
         for route in layout["routes"].as_array().unwrap() {
             let id = route["edge"].as_str().unwrap().to_owned();
             let pts: Vec<[i64; 2]> = route["points"]
@@ -194,6 +195,7 @@ async fn routes_go_round_modules_and_apart() {
                 .iter()
                 .map(|p| [p[0].as_i64().unwrap(), p[1].as_i64().unwrap()])
                 .collect();
+            ends_of.insert(id.clone(), *pts.last().unwrap());
             let (from, to) = &edges[&id];
             let (s, t) = (boxes[from], boxes[to]);
             let on_side =
@@ -233,7 +235,49 @@ async fn routes_go_round_modules_and_apart() {
                     "{}: {ea} and {eb} run on the same segment ({a0:?}-{a1:?}, {b0:?}-{b1:?})",
                     case.name
                 );
+                // Two routes meet only by crossing cleanly: never where one ends or turns,
+                // where they would read as one line, and never just before an arrowhead.
+                let span = |p: [i64; 2], q: [i64; 2], k: usize| (p[k].min(q[k]), p[k].max(q[k]));
+                let (ah, bh) = (a0[1] == a1[1], b0[1] == b1[1]);
+                let meet = if ah == bh {
+                    let (k, line) = if ah { (0, 1) } else { (1, 0) };
+                    let ((s0, e0), (s1, e1)) = (span(*a0, *a1, k), span(*b0, *b1, k));
+                    (a0[line] == b0[line] && (e0 == s1 || e1 == s0)).then_some(("touch", [0, 0]))
+                } else {
+                    let ((h0, h1), (v0, v1)) = if ah { ((*a0, *a1), (*b0, *b1)) } else { ((*b0, *b1), (*a0, *a1)) };
+                    let ((xs, xe), (ys, ye), x, y) = (span(h0, h1, 0), span(v0, v1, 1), v0[0], h0[1]);
+                    if xs < x && x < xe && ys < y && y < ye {
+                        Some(("cross", [x, y]))
+                    } else if xs <= x && x <= xe && ys <= y && y <= ye {
+                        Some(("touch", [x, y]))
+                    } else {
+                        None
+                    }
+                };
+                match meet {
+                    Some(("touch", _)) => {
+                        panic!("{}: {ea} and {eb} meet end to end ({a0:?}-{a1:?}, {b0:?}-{b1:?})", case.name)
+                    }
+                    Some((_, p)) => {
+                        for (e, end) in [(ea, ends_of[ea]), (eb, ends_of[eb])] {
+                            let d = (end[0] - p[0]).abs() + (end[1] - p[1]).abs();
+                            assert!(d >= 30, "{}: a crossing at {p:?} is {d}px before {e}'s arrowhead", case.name);
+                        }
+                    }
+                    None => {}
+                }
             }
         }
+    }
+}
+
+/// A call between two boxes side by side whose headers face each other runs straight.
+#[tokio::test]
+async fn facing_calls_run_straight() {
+    let case = cases().into_iter().find(|c| c.name == "compile-path-moved").unwrap();
+    let data = compile(&case.ast, &json!({})).await["data"].clone();
+    for edge in ["route->data", "data->lang"] {
+        let route = data["layout"]["routes"].as_array().unwrap().iter().find(|r| r["edge"] == edge).unwrap();
+        assert_eq!(route["points"].as_array().unwrap().len(), 2, "{edge}: {}", route["points"]);
     }
 }
