@@ -270,6 +270,90 @@ describe("data", () => {
       expect(compile).not.toHaveBeenCalled();
     });
 
+    // D4 (BRIDGE_L0013=off): a view of a capture serves the viewer's own,
+    // the artifact its snap command stored under no connection, and never
+    // runs the program or asks the bridge (which would refuse it as a save).
+    describe("a view once compiles may no longer capture (D4)", () => {
+      const D4 = { ...C5, BRIDGE_L0013: "off" };
+      const CAPTURE = { url: "https://storage.googleapis.com/graffiticode-thumbnails/item1.png?v=abc", item: "item1" };
+      const storeCapture = async (artifactStorer, { uid, taskId }) => artifactStorer.put({
+        uid,
+        ownerUid: uid,
+        connectionId: null,
+        taskId,
+        invocationId: "c:cap-1",
+        seq: 1,
+        registryVersion: REGISTRY_VERSION,
+        form: "result",
+        content: CAPTURE,
+      });
+
+      it("serves the viewer's own capture", async () => {
+        const { buildMemoryArtifactStorer } = await import("./storage/artifacts.js");
+        const artifactStorer = buildMemoryArtifactStorer();
+        const id = await taskStorer.create({ task: L0013 });
+        await storeCapture(artifactStorer, { uid: "u1", taskId: id });
+        const commandBridge = jest.fn();
+        const api = /** @type {any} */ (buildDataApi(/** @type {any} */ ({ compile, commandBridge, artifactStorer })));
+        const action = {};
+        const evidence = { id };
+        await withEnv(D4, async () => {
+          await expect(api.get({ taskStorer, compileStorer, id, auth: { uid: "u1" }, authToken: "t", read: true, action, evidence }))
+            .resolves.toStrictEqual({ data: CAPTURE, errors: [] });
+        });
+        expect(compile).not.toHaveBeenCalled();
+        expect(commandBridge).not.toHaveBeenCalled();
+        expect(action.noStore).toBe(true);
+        expect(evidence).toStrictEqual({ id, source: "command" });
+      });
+
+      it("answers a viewer with no capture of theirs, or none signed in, without running anything", async () => {
+        const { buildMemoryArtifactStorer } = await import("./storage/artifacts.js");
+        const artifactStorer = buildMemoryArtifactStorer();
+        const id = await taskStorer.create({ task: L0013 });
+        await storeCapture(artifactStorer, { uid: "u1", taskId: id });
+        const commandBridge = jest.fn();
+        const api = /** @type {any} */ (buildDataApi(/** @type {any} */ ({ compile, commandBridge, artifactStorer })));
+        await withEnv(D4, async () => {
+          for (const auth of [{ uid: "u2" }, null]) {
+            const out = await api.get({ taskStorer, compileStorer, id, auth, authToken: auth ? "t" : null, read: true });
+            expect(out.errors[0]).toMatchObject({ code: "artifact-not-found" });
+            expect(out.data).toBeUndefined();
+          }
+        });
+        expect(compile).not.toHaveBeenCalled();
+        expect(commandBridge).not.toHaveBeenCalled();
+      });
+
+      it("still sends an explicit run (POST /compile) to the bridge", async () => {
+        const { buildMemoryArtifactStorer } = await import("./storage/artifacts.js");
+        const artifactStorer = buildMemoryArtifactStorer();
+        const id = await taskStorer.create({ task: L0013 });
+        await storeCapture(artifactStorer, { uid: "u1", taskId: id });
+        const refusal = { errors: [{ message: "Error: saves through POST /compile are retired for L0013, send them as POST /command", code: "bridge-retired" }] };
+        const commandBridge = /** @type {any} */ (jest.fn()).mockResolvedValue(refusal);
+        const api = /** @type {any} */ (buildDataApi(/** @type {any} */ ({ compile, commandBridge, artifactStorer })));
+        await withEnv(D4, async () => {
+          await expect(api.get({ taskStorer, compileStorer, id, auth: { uid: "u1" }, authToken: "t" })).resolves.toEqual(refusal);
+        });
+        expect(commandBridge).toHaveBeenCalledTimes(1);
+      });
+
+      it("leaves a view to the bridge while the bridge is on", async () => {
+        const { buildMemoryArtifactStorer } = await import("./storage/artifacts.js");
+        const artifactStorer = buildMemoryArtifactStorer();
+        const id = await taskStorer.create({ task: L0013 });
+        await storeCapture(artifactStorer, { uid: "u1", taskId: id });
+        const recorded = { data: { url: "https://example.test/recorded.png" }, errors: [] };
+        const commandBridge = /** @type {any} */ (jest.fn()).mockResolvedValue(recorded);
+        const api = /** @type {any} */ (buildDataApi(/** @type {any} */ ({ compile, commandBridge, artifactStorer })));
+        await withEnv(C5, async () => {
+          await expect(api.get({ taskStorer, compileStorer, id, auth: { uid: "u1" }, authToken: "t", read: true })).resolves.toStrictEqual(recorded);
+        });
+        expect(commandBridge).toHaveBeenCalledTimes(1);
+      });
+    });
+
     it("leaves every connectionless compile alone with the flags off", async () => {
       const id = await taskStorer.create({ task: L0013 });
       const commandBridge = jest.fn();
