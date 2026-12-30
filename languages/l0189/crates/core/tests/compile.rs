@@ -141,3 +141,99 @@ async fn a_moved_function_keeps_its_identity() {
     };
     assert_eq!(into(&before), into(&after));
 }
+
+/// Every route is an orthogonal polyline that starts on its caller's box and ends on its
+/// callee's, and never passes through a top-level module box other than the ones it starts and
+/// ends in (layout.rs: the router). Nor does it run along a segment another route uses, except
+/// in a `stress-*` program: a random graph at the size cap, more calls than the column gaps
+/// have lanes for, kept to hold the router to the rest and to its speed.
+#[tokio::test]
+async fn routes_go_round_modules_and_apart() {
+    for case in cases().iter().filter(|c| !c.name.starts_with("invalid-")) {
+        let data = compile(&case.ast, &json!({})).await["data"].clone();
+        let layout = &data["layout"];
+        let rect = |b: &Json| {
+            [b["x"].as_i64().unwrap(), b["y"].as_i64().unwrap(), b["w"].as_i64().unwrap(), b["h"].as_i64().unwrap()]
+        };
+        let boxes: BTreeMap<String, [i64; 4]> = layout["boxes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| (b["id"].as_str().unwrap().to_owned(), rect(b)))
+            .collect();
+        let parent: BTreeMap<String, Option<String>> = data["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| (n["id"].as_str().unwrap().to_owned(), n["parent"].as_str().map(str::to_owned)))
+            .collect();
+        let top = |mut id: String| {
+            while let Some(Some(p)) = parent.get(&id) {
+                id = p.clone();
+            }
+            id
+        };
+        let tops: Vec<String> = parent.iter().filter(|(_, p)| p.is_none()).map(|(id, _)| id.clone()).collect();
+        let edges: BTreeMap<String, (String, String)> = data["view"]["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| {
+                (
+                    e["id"].as_str().unwrap().to_owned(),
+                    (e["from"].as_str().unwrap().to_owned(), e["to"].as_str().unwrap().to_owned()),
+                )
+            })
+            .collect();
+        let mut segments: Vec<(String, [i64; 2], [i64; 2])> = Vec::new();
+        for route in layout["routes"].as_array().unwrap() {
+            let id = route["edge"].as_str().unwrap().to_owned();
+            let pts: Vec<[i64; 2]> = route["points"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| [p[0].as_i64().unwrap(), p[1].as_i64().unwrap()])
+                .collect();
+            let (from, to) = &edges[&id];
+            let (s, t) = (boxes[from], boxes[to]);
+            let on_side =
+                |p: [i64; 2], b: [i64; 4]| (p[0] == b[0] || p[0] == b[0] + b[2]) && p[1] > b[1] && p[1] < b[1] + b[3];
+            assert!(on_side(pts[0], s), "{} {id}: starts off its caller", case.name);
+            assert!(on_side(*pts.last().unwrap(), t), "{} {id}: ends off its callee", case.name);
+            let ends = [top(from.clone()), top(to.clone())];
+            for w in pts.windows(2) {
+                let (a, b) = (w[0], w[1]);
+                assert!(a[0] == b[0] || a[1] == b[1], "{} {id}: diagonal leg {a:?} {b:?}", case.name);
+                for m in tops.iter().filter(|m| !ends.contains(m)) {
+                    let r = boxes[m];
+                    let (x0, x1, y0, y1) = (a[0].min(b[0]), a[0].max(b[0]), a[1].min(b[1]), a[1].max(b[1]));
+                    let crosses = x1 > r[0] && x0 < r[0] + r[2] && y1 > r[1] && y0 < r[1] + r[3];
+                    assert!(!crosses, "{} {id}: leg {a:?} {b:?} passes through module {m}", case.name);
+                }
+                segments.push((id.clone(), a, b));
+            }
+        }
+        if case.name.starts_with("stress-") {
+            continue;
+        }
+        for (i, (ea, a0, a1)) in segments.iter().enumerate() {
+            for (eb, b0, b1) in &segments[i + 1..] {
+                if ea == eb {
+                    continue;
+                }
+                let overlap = if a0[1] == a1[1] && b0[1] == b1[1] && a0[1] == b0[1] {
+                    a0[0].max(a1[0]).min(b0[0].max(b1[0])) > a0[0].min(a1[0]).max(b0[0].min(b1[0]))
+                } else if a0[0] == a1[0] && b0[0] == b1[0] && a0[0] == b0[0] {
+                    a0[1].max(a1[1]).min(b0[1].max(b1[1])) > a0[1].min(a1[1]).max(b0[1].min(b1[1]))
+                } else {
+                    false
+                };
+                assert!(
+                    !overlap,
+                    "{}: {ea} and {eb} run on the same segment ({a0:?}-{a1:?}, {b0:?}-{b1:?})",
+                    case.name
+                );
+            }
+        }
+    }
+}
