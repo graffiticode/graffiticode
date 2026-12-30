@@ -173,9 +173,12 @@ describe("interpret.js", () => {
       // Not declared, or not "on": off.
       expect([...getInterpreterLanguages({ INTERPRETER_L0000: "on", INTERPRETER_L0900: "yes" }, DECLARATIONS)]).toEqual([]);
       // The production manifest: the C1 and C2 languages, and L0000 since C7, may be turned on.
-      expect([...getInterpreterLanguages({ INTERPRETER_L0003: "on", INTERPRETER_L0010: "on", INTERPRETER_L0014: "on", INTERPRETER_L0174: "on", INTERPRETER_L0175: "on", INTERPRETER_L0177: "on", INTERPRETER_L0178: "on", INTERPRETER_L0179: "on", INTERPRETER_L0180: "on", INTERPRETER_L0181: "on", INTERPRETER_L0183: "on", INTERPRETER_L0184: "on", INTERPRETER_L0186: "on", INTERPRETER_L0187: "on", INTERPRETER_L0000: "on" })].sort()).toEqual(["0000", "0003", "0010", "0014", "0174", "0175", "0177", "0178", "0179", "0180", "0181", "0183", "0184", "0186", "0187"]);
+      expect([...getInterpreterLanguages({ INTERPRETER_L0003: "on", INTERPRETER_L0010: "on", INTERPRETER_L0014: "on", INTERPRETER_L0174: "on", INTERPRETER_L0175: "on", INTERPRETER_L0177: "on", INTERPRETER_L0178: "on", INTERPRETER_L0179: "on", INTERPRETER_L0180: "on", INTERPRETER_L0181: "on", INTERPRETER_L0183: "on", INTERPRETER_L0184: "on", INTERPRETER_L0186: "on", INTERPRETER_L0187: "on", INTERPRETER_L0189: "on", INTERPRETER_L0000: "on" })].sort()).toEqual(["0000", "0003", "0010", "0014", "0174", "0175", "0177", "0178", "0179", "0180", "0181", "0183", "0184", "0186", "0187", "0189"]);
       // Off by default: the manifest declares L0000, the environment doesn't turn it on.
       expect([...getInterpreterLanguages({ INTERPRETER_L0003: "on" })]).toEqual(["0003"]);
+      // L0189 is declared (R1 slice 2) but interpreted only once its flag is on.
+      expect([...getInterpreterLanguages({ BASE_URL_L0189: "https://l0189" })]).toEqual([]);
+      expect([...getInterpreterLanguages({ INTERPRETER_L0189: "on" })]).toEqual(["0189"]);
       expect([...getInterpreterLanguages({})]).toEqual([]);
     } finally {
       log.mockRestore();
