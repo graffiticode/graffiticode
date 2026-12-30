@@ -1,0 +1,32 @@
+software [
+  module [
+    function id "get-data-handler" name "buildGetDataHandler" path "packages/api/src/routes/data.js" line 94 {}
+    function id "route-get-data" name "buildGetData" path "packages/api/src/routes/data.js" line 20 {}
+  ] id "route" name "Data route" {}
+  module [
+    function id "data-get" name "buildGetData" path "packages/api/src/data.js" line 267 {}
+    function id "comp-compile" name "buildCompile" path "packages/api/src/comp.js" line 7 {}
+  ] id "data" name "Data API" {}
+  module [
+    function id "lang-compile" name "buildCompile" path "packages/api/src/lang/compile.js" line 97 {}
+    function id "base-url" name "buildGetBaseUrlForLanguage" path "packages/api/src/lang/base-url.js" line 4 {}
+  ] id "lang" name "Language dispatch" {}
+  module [
+    function id "task-get" name "buildTaskGet" path "packages/api/src/storage/tasks.js" line 152 {}
+    function id "compile-get" name "buildCompileGet" path "packages/api/src/storage/compile.js" line 63 {}
+  ] id "storage" name "Compile storage" {}
+  module [
+    function id "compile-create" name "buildCompileCreate" path "packages/api/src/storage/compile-write.js" line 14 {}
+  ] id "write" name "Compile write" {}
+  calls from "get-data-handler" to "route-get-data" {}
+  calls from "get-data-handler" to "task-get" inferred true {}
+  calls from "route-get-data" to "data-get" inferred true {}
+  calls from "data-get" to "compile-get" inferred true {}
+  calls from "data-get" to "comp-compile" inferred true {}
+  calls from "data-get" to "compile-create" inferred true {}
+  calls from "comp-compile" to "lang-compile" inferred true {}
+  calls from "lang-compile" to "base-url" inferred true {}
+] repo "graffiticode/graffiticode" revision "b0cc6cb0" time "2026-12-30T00:30:47Z" scope "How a submitted task reaches the language server, and where its compile is saved" expand [
+  "storage"
+  "write"
+] {}..

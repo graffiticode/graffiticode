@@ -12,13 +12,16 @@
 //! - A call leaves the right side of its caller and enters the left side of a callee further
 //!   right, or the right side of one in the same column or to the left. The calls on one side of
 //!   one box get their own ports, spread across its row (or a module's header) in the order of
-//!   their other ends' heights.
+//!   their other ends' heights. A call to a box further right takes one height at both ends where
+//!   it can (`PORT_GAP`), so it runs straight.
 //! - Between its ports a call runs on a grid of orthogonal lines that keep a clearance (`CLEAR`)
 //!   from every top-level module box: the lines round each box, lanes across each column gap and
 //!   right of the last column, and lanes below everything. It never passes through a module it
 //!   doesn't start or end in. Calls are routed shortest first (declaration order on ties), each
 //!   along its cheapest path: length, plus `BEND` per bend, `SHARE` per pixel per earlier route
-//!   on the same segment, and `CROSS` per earlier route crossed.
+//!   on the same segment, `CROSS` per earlier route crossed, `TOUCH` per earlier route met at one
+//!   of its ends or corners, and, for a vertical run in a gap, its length times its distance from
+//!   the gap's middle over `CENTER_DIV`.
 
 use std::collections::HashMap;
 
@@ -49,6 +52,15 @@ pub const BOTTOM_LANES: i64 = 3;
 pub const BEND: i64 = 30;
 pub const SHARE: i64 = 6;
 pub const CROSS: i64 = 24;
+/// Meeting an earlier route at one of its ends or corners, where the two would read as one
+/// line: dearer than crossing it.
+pub const TOUCH: i64 = 60;
+/// A vertical run in a gap costs its length times its distance from the gap's middle, over
+/// this: enough to settle ties, so runs gather mid-gap and crossings fall away from arrowheads.
+pub const CENTER_DIV: i64 = 1000;
+/// The least distance between two ports on one side of a box, when a port moves so that a
+/// call can run straight.
+pub const PORT_GAP: i64 = 6;
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Box {
@@ -260,6 +272,41 @@ fn route_calls<'a>(
             port.insert((i, from), lo + (hi - lo) * (k as i64 + 1) / (n + 1));
         }
     }
+    // A call to a box further right can often run straight: then both its ends take one height.
+    // The end on the side with fewer ports moves to the other's height (the callee's on ties),
+    // if that height is inside its band, keeps the side's order and stays `PORT_GAP` from the
+    // side's other ports. In declaration order.
+    for (i, e) in edges.iter().enumerate() {
+        if !rightward[i] {
+            continue;
+        }
+        let (sy, ty) = (port[&(i, true)], port[&(i, false)]);
+        if sy == ty {
+            continue;
+        }
+        let from_side = (e.from.as_str(), Side::Right);
+        let to_side = (e.to.as_str(), Side::Left);
+        let (mv, keep, side) = if ends[&from_side].len() < ends[&to_side].len() {
+            ((i, true), ty, from_side)
+        } else {
+            ((i, false), sy, to_side)
+        };
+        let (lo, hi) = band(tree, by_id[side.0]);
+        if keep < lo || keep > hi {
+            continue;
+        }
+        let ok = ends[&side].iter().all(|&(_, j, from)| {
+            if (j, from) == mv {
+                return true;
+            }
+            let other = port[&(j, from)];
+            let before = other < port[&mv];
+            (other - keep).abs() >= PORT_GAP && before == (other < keep)
+        });
+        if ok {
+            port.insert(mv, keep);
+        }
+    }
 
     // The grid the routes run on: the lines at a clearance round every top-level box, lanes
     // across each column gap and right of the last column, and lanes below everything.
@@ -286,6 +333,20 @@ fn route_calls<'a>(
     }
     xs.sort_unstable();
     xs.dedup();
+    // Each lane's distance from the middle of its gap (the gap right of the last column runs to
+    // the lanes' end); none inside a column.
+    let bias: Vec<i64> = xs
+        .iter()
+        .map(|&x| {
+            (0..columns)
+                .find_map(|c| {
+                    let right = MARGIN + c as i64 * (COLUMN + COLUMN_GAP) + COLUMN;
+                    let end = if c + 1 < columns { right + COLUMN_GAP } else { right + COLUMN_GAP / 2 + MARGIN / 2 };
+                    (x >= right && x <= end).then(|| (x - (right + end) / 2).abs())
+                })
+                .unwrap_or(0)
+        })
+        .collect();
 
     let mut used = Usage::default();
     let mut routes: Vec<Option<Route>> = vec![None; edges.len()];
@@ -311,7 +372,7 @@ fn route_calls<'a>(
         yl.extend([sy, ty]);
         yl.sort_unstable();
         yl.dedup();
-        let path = shortest(&xs, &yl, &obstacles, &used, start, goal, arrive)
+        let path = shortest(&xs, &bias, &yl, &obstacles, &used, start, goal, arrive)
             .unwrap_or_else(|| vec![start, [start[0], goal[1]], goal]);
         used.add(&path);
         let mut points = vec![[s.x + s.w, sy]];
@@ -342,7 +403,10 @@ struct Usage {
 }
 
 impl Usage {
+    /// Records a route by its straight runs, so a crossing anywhere along a run counts, and the
+    /// runs' ends are the route's real ends and corners.
     fn add(&mut self, path: &[[i64; 2]]) {
+        let path = corners(path.to_vec());
         for w in path.windows(2) {
             let ([x0, y0], [x1, y1]) = (w[0], w[1]);
             if y0 == y1 {
@@ -368,14 +432,24 @@ impl Usage {
         let (line, at) = if horizontal { (self.vertical.get(&p[0]), p[1]) } else { (self.horizontal.get(&p[1]), p[0]) };
         line.map_or(0, |v| v.iter().filter(|&&(s, e)| at > s && at < e).count() as i64)
     }
+
+    /// How many earlier runs end at point p (a route's end or corner), on either line through it.
+    fn touching(&self, p: [i64; 2]) -> i64 {
+        let ends = |line: Option<&Vec<(i64, i64)>>, at: i64| {
+            line.map_or(0, |v| v.iter().filter(|&&(s, e)| s == at || e == at).count() as i64)
+        };
+        ends(self.horizontal.get(&p[1]), p[0]) + ends(self.vertical.get(&p[0]), p[1])
+    }
 }
 
 /// The cheapest orthogonal path on the grid from `start` (leaving eastward) to `goal`
 /// (arriving moving `arrive`), never through an obstacle's interior: length, plus a cost for
 /// each bend, for running on a segment an earlier route uses, and for crossing one.
 /// Deterministic: ties go to the lower grid index.
+#[allow(clippy::too_many_arguments)]
 fn shortest(
     xs: &[i64],
+    bias: &[i64],
     ys: &[i64],
     obstacles: &[[i64; 4]],
     used: &Usage,
@@ -401,6 +475,7 @@ fn shortest(
     let mut south_shared = vec![0i64; w * h];
     let mut across_h = vec![0i64; w * h];
     let mut across_v = vec![0i64; w * h];
+    let mut touch = vec![0i64; w * h];
     for y in 0..h {
         for x in 0..w {
             let c = y * w + x;
@@ -408,6 +483,7 @@ fn shortest(
             node_in[c] = inside(p[0], p[1]);
             across_h[c] = used.crossing(p, true);
             across_v[c] = used.crossing(p, false);
+            touch[c] = used.touching(p);
             if x + 1 < w {
                 east_in[c] = inside((xs[x] + xs[x + 1]) / 2, ys[y]);
                 east_shared[c] = used.shared(p, [xs[x + 1], ys[y]]);
@@ -470,7 +546,10 @@ fn shortest(
             let len = (b[0] - a[0]).abs() + (b[1] - a[1]).abs();
             let horizontal = matches!(nd, Dir::East | Dir::West);
             let across = if horizontal { across_h[ny * w + nx] } else { across_v[ny * w + nx] };
-            let mut step = len + SHARE * shared + CROSS * across;
+            let mut step = len + SHARE * shared + CROSS * across + TOUCH * touch[ny * w + nx];
+            if !horizontal {
+                step += len * bias[x] / CENTER_DIV;
+            }
             if nd != d {
                 step += BEND;
             }
