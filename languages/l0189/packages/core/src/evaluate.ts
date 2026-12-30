@@ -93,6 +93,9 @@ const coordOf = (node: any): Coord => node?.coord ?? NOWHERE;
 class L0189Checker extends Checker {}
 
 class L0189Transformer extends Transformer {
+  /** Where the program is (the `PROG` node), for diagnostics reported at the program. */
+  programAt: Coord = NOWHERE;
+
   property(word: string, node: any, options: any, resume: Resume) {
     this.visit(node.elts[0], options, (e0: any[], value: unknown) => {
       this.visit(node.elts[1], options, (e1: any[], rest: unknown) => {
@@ -182,6 +185,7 @@ class L0189Transformer extends Transformer {
   }
 
   PROG(node: any, options: any, resume: Resume) {
+    this.programAt = coordOf(node);
     this.visit(node.elts[0], options, (e0: any[], values: unknown) => {
       const errors = [...(e0 ?? [])];
       if (errors.length > 0) {
@@ -195,7 +199,7 @@ class L0189Transformer extends Transformer {
           diagnostic(
             "program-shape",
             'A program is one software snapshot, ending in `..`: software [ module [ … ] id "m" name "M" {} ] repo "…" revision "…" time "…" {}..',
-            coordOf(node),
+            this.programAt,
           ),
         ]);
         return;
@@ -236,6 +240,8 @@ export interface Evaluated {
   errors: Diagnostic[];
   /** `{software: …}`, when evaluation passes. */
   value?: Rec;
+  /** The program's position, where `program-shape` and input problems are reported (§5, §10). */
+  at: Coord;
 }
 
 /** Evaluate a parsed program (a node pool, as the parser returns it). */
@@ -253,12 +259,14 @@ export function evaluate(ast: any): Promise<Evaluated> {
     new L0189Checker(pool).check(options, (err: any[]) => {
       const parsed = normalize(err ?? []);
       if (parsed.length > 0) {
-        finish({ errors: parsed });
+        finish({ errors: parsed, at: NOWHERE });
         return;
       }
-      new L0189Transformer(pool).transform(options, (e: any[], value: any) => {
+      const transformer = new L0189Transformer(pool);
+      transformer.transform(options, (e: any[], value: any) => {
         const errors = normalize(e ?? []);
-        finish(errors.length > 0 ? { errors } : { errors, value });
+        const at = transformer.programAt;
+        finish(errors.length > 0 ? { errors, at } : { errors, value, at });
       });
     });
   });

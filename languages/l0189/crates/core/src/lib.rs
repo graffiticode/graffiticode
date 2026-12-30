@@ -7,8 +7,11 @@
 //! functions, where each lives in the repository, and how to show them. A compile checks it,
 //! resolves the view (which modules are open, which edges are drawn between which visible
 //! owners) and lays it out, returning `{type: "software-view", …}` for the Figma plugin and the
-//! form. R0 is compile-only: the view is resolved here, not interpreted.
+//! form. The program's input (upstream `data`) adjusts the view without changing the program:
+//! the view shown, shared overrides, pins and a baseline to compare with (design §10–§11).
 
+pub mod changes;
+pub mod input;
 pub mod layout;
 pub mod lexicon;
 pub mod model;
@@ -38,8 +41,16 @@ struct StageOnly(Stage);
 /// A program compiled to its resolved view, before layout: the source graph and what is
 /// visible, or the errors a compile reports.
 pub async fn resolved(code: &serde_json::Value) -> Result<serde_json::Value, Vec<Diagnostic>> {
+    resolved_with(code, &serde_json::json!({})).await
+}
+
+/// [`resolved`] with an input (design §10).
+pub async fn resolved_with(
+    code: &serde_json::Value,
+    input: &serde_json::Value,
+) -> Result<serde_json::Value, Vec<Diagnostic>> {
     let compiled = graffiticode_l0000::Compiler::new(StageOnly(Stage::Resolved))
-        .compile(code, &serde_json::json!({}), &serde_json::json!({}), Identity::default())
+        .compile(code, input, &serde_json::json!({}), Identity::default())
         .await;
     Ok(compiled.result?.to_json().unwrap_or_default())
 }
@@ -67,12 +78,6 @@ impl Dialect for L0189 {
 
     fn overrides(&self, op: &Op) -> bool {
         *op == Op::Prog
-    }
-
-    /// No L0189 word reads upstream data, so a program that does not read it compiles to a
-    /// value model (interpreter plan C1).
-    fn input_independent(&self, ast: &Ast) -> bool {
-        !ast.reads_input()
     }
 
     async fn eval(&self, cx: &mut Evaluator<'_>, id: NodeId, op: &Op, elts: &[NodeId]) -> Option<Value> {
@@ -107,7 +112,8 @@ async fn word(cx: &mut Evaluator<'_>, id: NodeId, op: &Op, elts: &[NodeId], stag
 
 const PROGRAM_EXAMPLE: &str = "software [ module [ function id \"run\" name \"runTask\" path \"src/api.ts\" line 12 {} ] id \"api\" name \"Task API\" {} ] repo \"acme/backend\" revision \"4f1c2e9\" time \"2026-12-29T10:00:00Z\" {}";
 
-/// The program is one `software` snapshot. Upstream data is never merged into it.
+/// The program is one `software` snapshot. Upstream data is never merged into it: it is read as
+/// the view's input (design §10), checked only when the program itself has no errors.
 async fn prog(cx: &mut Evaluator<'_>, id: NodeId, elts: &[NodeId], stage: Stage) -> Value {
     let before = cx.error_count();
     let values = top_level(cx, id, elts).await;
@@ -143,10 +149,39 @@ async fn prog(cx: &mut Evaluator<'_>, id: NodeId, elts: &[NodeId], stage: Stage)
             return Value::Record(Record::new());
         }
     };
-    let resolved = model::resolve(&program);
+    let given = match input::parse(&cx.data().to_json().unwrap_or(serde_json::Value::Null)) {
+        Ok(given) => given,
+        Err(e) => {
+            report(cx, id, e.code, e.message);
+            return Value::Record(Record::new());
+        }
+    };
+    let settings = if given.given {
+        model::Settings::with(&program, given.overrides.as_ref())
+    } else {
+        model::Settings::of(&program)
+    };
+    let mut resolved = model::resolve(&program, &settings);
+    // Pins of top-level modules only (design §10); the others are stale.
+    let pins: std::collections::BTreeMap<String, [i64; 2]> = given
+        .pins
+        .iter()
+        .filter(|(id, _)| program.nodes.iter().any(|n| n.parent.is_none() && &n.id == *id))
+        .map(|(id, at)| (id.clone(), *at))
+        .collect();
+    if given.given {
+        resolved.view.pins = Some(pins.clone());
+    }
+    if let Some(baseline) = &given.baseline {
+        resolved.changes = Some(changes::changes(&program, &resolved, baseline));
+        resolved.baseline = Some(model::BaselineRef {
+            task_id: baseline.task_id.clone(),
+            revision: baseline.snapshot.revision.clone(),
+        });
+    }
     let mut json = serde_json::to_value(&resolved).expect("the view serializes");
     if stage == Stage::Positioned {
-        json["layout"] = serde_json::to_value(layout::layout(&resolved)).expect("the layout serializes");
+        json["layout"] = serde_json::to_value(layout::layout(&resolved, &pins)).expect("the layout serializes");
     }
     Value::from_json(&json)
 }

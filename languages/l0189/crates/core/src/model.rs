@@ -74,6 +74,15 @@ pub struct VisibleEdge {
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct View {
+    /// With an input (design §10): the view shown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// With an input: the effective override fields that were given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overrides: Option<serde_json::Map<String, serde_json::Value>>,
+    /// With an input: the pins in effect, top-level modules only, normalized.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pins: Option<std::collections::BTreeMap<String, [i64; 2]>>,
     pub level: String,
     pub expand: Vec<String>,
     pub show: Vec<String>,
@@ -94,6 +103,96 @@ pub struct Resolved {
     pub nodes: Vec<Node>,
     pub edges: Vec<Call>,
     pub view: View,
+    /// With a baseline (design §11): which revision `changes` compares with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub baseline: Option<BaselineRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changes: Option<Vec<crate::changes::Change>>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct BaselineRef {
+    #[serde(rename = "taskId")]
+    pub task_id: String,
+    pub revision: String,
+}
+
+/// The view settings in effect: the program's, with an input's overrides applied (design §10).
+pub struct Settings {
+    pub level: String,
+    pub expand: Vec<String>,
+    pub collapse: BTreeSet<String>,
+    pub show: Vec<String>,
+    /// The effective override fields that were given, for `view.overrides`; `None` without an
+    /// input.
+    pub given: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+impl Settings {
+    /// The program's own settings: what a compile without input shows.
+    pub fn of(program: &Program) -> Self {
+        Settings {
+            level: program.level.clone(),
+            expand: program.expand.clone(),
+            collapse: BTreeSet::new(),
+            show: program.show.clone(),
+            given: None,
+        }
+    }
+
+    /// The program's settings with `overrides` applied. Ids that name no declared module are
+    /// dropped (an override can outlive its module), and duplicates keep their first occurrence.
+    pub fn with(program: &Program, overrides: Option<&crate::input::Overrides>) -> Self {
+        use serde_json::{Value as Json, json};
+        let modules: BTreeSet<&str> =
+            program.nodes.iter().filter(|n| n.kind == Kind::Module).map(|n| n.id.as_str()).collect();
+        let known = |ids: &[String]| {
+            let mut out: Vec<String> = Vec::new();
+            for id in ids {
+                if modules.contains(id.as_str()) && !out.contains(id) {
+                    out.push(id.clone());
+                }
+            }
+            out
+        };
+        let mut given = serde_json::Map::new();
+        let mut settings = Settings::of(program);
+        let Some(o) = overrides else {
+            settings.given = Some(given);
+            return settings;
+        };
+        if let Some(level) = &o.level {
+            settings.level = level.clone();
+            given.insert("level".into(), json!(level));
+        }
+        let expand = o.expand.as_deref().map(known);
+        let collapse = o.collapse.as_deref().map(known);
+        if let Some(extra) = &expand {
+            for id in extra {
+                if !settings.expand.contains(id) {
+                    settings.expand.push(id.clone());
+                }
+            }
+            given.insert("expand".into(), json!(extra));
+        }
+        if let Some(c) = &collapse {
+            settings.collapse = c.iter().cloned().collect();
+            settings.expand.retain(|id| !settings.collapse.contains(id));
+            given.insert("collapse".into(), json!(c));
+        }
+        if let Some(show) = &o.show {
+            let mut s: Vec<String> = Vec::new();
+            for x in show {
+                if !s.contains(x) {
+                    s.push(x.clone());
+                }
+            }
+            given.insert("show".into(), Json::from(s.clone()));
+            settings.show = s;
+        }
+        settings.given = Some(given);
+        settings
+    }
 }
 
 /// A problem found by the whole-program checks, at the word it concerns.
@@ -331,14 +430,18 @@ pub fn build(software: &Record) -> Result<Program, Vec<Problem>> {
     })
 }
 
-pub fn resolve<'a>(program: &'a Program) -> Resolved {
+pub fn resolve<'a>(program: &'a Program, settings: &Settings) -> Resolved {
     let parent: HashMap<&str, Option<&str>> =
         program.nodes.iter().map(|n| (n.id.as_str(), n.parent.as_deref())).collect();
-    let open_at_level = program.level == "FUNCTION";
+    let open_at_level = settings.level == "FUNCTION";
     let open: BTreeSet<&str> = program
         .nodes
         .iter()
-        .filter(|n| n.kind == Kind::Module && (open_at_level || program.expand.contains(&n.id)))
+        .filter(|n| {
+            n.kind == Kind::Module
+                && (open_at_level || settings.expand.contains(&n.id))
+                && !settings.collapse.contains(&n.id)
+        })
         .map(|n| n.id.as_str())
         .collect();
     // Nodes come in containment order, so a parent is decided before its children.
@@ -356,7 +459,7 @@ pub fn resolve<'a>(program: &'a Program) -> Resolved {
     }
     let owner = |id: &'a str| owner_of(&parent, &visible, id);
     let mut edges: Vec<VisibleEdge> = Vec::new();
-    if program.show.iter().any(|s| s == "CALLS") {
+    if settings.show.iter().any(|s| s == "CALLS") {
         for call in &program.calls {
             let (from, to) = (owner(&call.from), owner(&call.to));
             if from == to {
@@ -380,13 +483,18 @@ pub fn resolve<'a>(program: &'a Program) -> Resolved {
         nodes: program.nodes.clone(),
         edges: program.calls.clone(),
         view: View {
-            level: program.level.clone(),
-            expand: program.expand.clone(),
-            show: program.show.clone(),
+            id: settings.given.as_ref().map(|_| crate::input::DEFAULT_VIEW.to_owned()),
+            overrides: settings.given.clone(),
+            pins: None,
+            level: settings.level.clone(),
+            expand: settings.expand.clone(),
+            show: settings.show.clone(),
             visible: visible_order,
             open: program.nodes.iter().filter(|n| open.contains(n.id.as_str())).map(|n| n.id.clone()).collect(),
             edges,
         },
+        baseline: None,
+        changes: None,
     }
 }
 

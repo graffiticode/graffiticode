@@ -79,14 +79,18 @@ async fn every_program_compiles_as_reviewed() {
     );
 }
 
-/// Upstream data never reaches the board, and a program that reads none compiles the same
-/// against any input.
+/// No input, an empty object and an empty upstream envelope all compile exactly as a program
+/// alone (design §10); any other upstream data is checked as the view's input, never merged in.
 #[tokio::test]
-async fn upstream_data_never_reaches_the_view() {
+async fn an_empty_input_is_no_input() {
     for case in cases().iter().filter(|c| !c.name.starts_with("invalid-")) {
         let alone = compile(&case.ast, &json!({})).await;
-        let chained = compile(&case.ast, &json!({ "data": { "x": 10, "nodes": [] }, "errors": [] })).await;
-        assert_eq!(alone, chained, "{}", case.name);
+        for input in [json!(null), json!({ "data": {}, "errors": [] })] {
+            assert_eq!(alone, compile(&case.ast, &input).await, "{} with {input}", case.name);
+        }
+        let other = compile(&case.ast, &json!({ "data": { "x": 10, "nodes": [] }, "errors": [] })).await;
+        assert_eq!(other["data"], json!(null), "{}: {other}", case.name);
+        assert_eq!(other["errors"][0]["code"], json!("bad-input"), "{}: {other}", case.name);
     }
 }
 

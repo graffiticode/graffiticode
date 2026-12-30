@@ -1,14 +1,14 @@
-# L0189 language design · R0 contract
+# L0189 language design · R1 contract
 
-**Status:** R0 contract, 2026-12-29. Brief: [l0189-software-visualization.md](l0189-software-visualization.md). Plan: [l0189-implementation-plan.md](l0189-implementation-plan.md).
+**Status:** R0 contract, 2026-12-29; R1 adds the input (§10) and changes (§11), 2026-12-30. Brief: [l0189-software-visualization.md](l0189-software-visualization.md). Plan: [l0189-implementation-plan.md](l0189-implementation-plan.md).
 
-This document is the contract for L0189's compiler up to its resolved view. The Rust compiler (`languages/l0189/crates/core`) implements it. The TypeScript test mirror (`languages/l0189/packages/core`) is written from it and from `languages/l0189/spec/spec.md`, never from the Rust. A rule the mirror needs that this document does not state is added here first.
+This document is the contract for L0189's compiler up to its resolved view, and for the input that adjusts it. The Rust compiler (`languages/l0189/crates/core`) implements it. The TypeScript test mirror (`languages/l0189/packages/core`) is written from it and from `languages/l0189/spec/spec.md`, never from the Rust. A rule the mirror needs that this document does not state is added here first.
 
 Layout and edge routing (§9) are Rust-only and are not compared.
 
 ## 1. Program
 
-A program is one `software` snapshot, ending in `..`. It evaluates on the L0000 kernel. Base-language expressions and bindings (`set-var`, `get-var`, lists, records) stay available, and values that come from them are checked exactly like literal ones. No L0189 word reads upstream `data`, and the output never contains it.
+A program is one `software` snapshot, ending in `..`. It evaluates on the L0000 kernel. Base-language expressions and bindings (`set-var`, `get-var`, lists, records) stay available, and values that come from them are checked exactly like literal ones. No L0189 word reads upstream `data`, and the output never contains it. The program as a whole reads its input as view settings (§10).
 
 ## 2. Words
 
@@ -151,4 +151,37 @@ The compiled output adds `layout: {width, height, boxes: [{id, x, y, w, h, open}
 - Edges are orthogonal. A call leaves its caller's right side and enters the left side of a callee further right, or the right side of one in the same column or to the left. The calls on one side of one box get their own ports, spread across its row (or a module's header) in the order of their other ends' heights. A call to a box further right then takes one height at both ends where it can, so that it can run straight: the end on the side with fewer ports (the callee's on ties) moves to the other end's height, if that height is in its band, keeps its side's order, and stays at least `PORT_GAP` (6) from the side's other ports.
 - Between its ports a call keeps a clearance from every top-level module box and never passes through a module it doesn't start or end in. It runs on the lines round those boxes, lanes across each column gap and right of the last column, and lanes below everything. Calls are routed shortest first (declaration order on ties), each on its cheapest path: length, plus a cost per bend, per pixel run on a segment an earlier call uses, per earlier call crossed, and, dearer, per earlier call met at one of its ends or corners (where two calls would read as one line); a vertical run in a gap also costs its length times its distance from the gap's middle over 1000, so runs gather mid-gap and crossings fall away from arrowheads. Calls don't share a segment while the gaps have lanes for them; a dense graph may.
 
+- **Pins** (§10) place a top-level module's box at the pinned position, its contents with it, and the box carries `pinned: true`. Pinned boxes are placed first, in declaration order; two pins that overlap keep both positions. The other top-level modules are then placed in their columns as above, each moved down until it is at least 32 pixels clear of every pinned box. Boxes are listed in declaration order either way. Routes are computed on the final boxes; a route from a box that another pinned box overlaps may cross it. Routes keep their clearance from pinned boxes like any other. `width` and `height` cover every box and route.
+
 The plugin and the form paint this geometry as given.
+
+## 10. Input
+
+The program's input (upstream `data`, which a frame's display passes through `POST /compile`) adjusts the view without changing the program. An absent input, or an object with no fields, is no input: the output is exactly as §7 and §9 describe. Otherwise the input is an object with these optional fields, and any other field, or a field of the wrong shape, is the error `bad-input` (or `bad-baseline` for the `baseline` field), reported at the program, like `program-shape` (the program has no source span: `from` and `to` are −1). The input is checked only when the program has no errors of its own, and only its first problem is reported, checking unknown fields first, then `view`, `overrides`, `pins` and `baseline`:
+
+| Field | Shape | Effect |
+|---|---|---|
+| `view` | a string | The view to show. A program has one view, `"default"`; any other id is `bad-input`. |
+| `overrides` | an object with optional `level` (`"MODULE"` or `"FUNCTION"`), `expand` (a list of strings), `collapse` (a list of strings), `show` (a list of `"CALLS"`, possibly empty) | Shared view settings, applied over the program's. Any other key is `bad-input`. |
+| `pins` | an object from ids to `[x, y]`, two finite numbers | Layout only (§9). |
+| `baseline` | `{taskId, snapshot: {repo, revision, time}, nodes, edges}`: strings, a node list and a call list shaped as in §7, with the leniencies below | The revision to compare with (§11). |
+
+- **Effective settings:** `level` is the override's, else the program's. `expand` is the program's list followed by the override's ids that are not already in it, then without the override's `collapse` ids. `show` is the override's, else the program's. §7 then applies with these settings, with one change: a module named in `collapse` is never open, even at level `FUNCTION`. `view.level`, `view.expand` and `view.show` report the effective settings.
+- **Stale ids are ignored:** an `expand` or `collapse` id that names no declared module (a function id included), and a pin whose id names no top-level module, are dropped without an error, because an override can outlive the module it named. A duplicate in any override list (`expand`, `collapse`, `show`) keeps its first occurrence. The program's own `expand` list is used as given.
+- **The baseline is read leniently,** because it is a compiled output, possibly of an older or newer compiler: a field the table and §7 do not name, in the baseline, its snapshot, a node or a call, is ignored; a node's `source` is optional for either kind (when present, an object with a string `path`), and `role` is read when it is a string; `source.line`, when present, is a whole number from 0 to 4294967295. `id`, `kind` (`"module"` or `"function"`), `name` and `parent` (a string or `null`) are required on a node, and `id`, `from`, `to` (strings) and `inferred` (a boolean) on a call. When ids repeat, the first node or call with that id counts.
+- **Pins** give a top-level module box's top-left corner in frame coordinates. They are rounded to whole pixels (halves away from zero), and a coordinate below 10 (the routes' clearance) counts as 10, so routes round a pinned box stay inside the frame. A pin of a module that is not visible is kept by the caller but unused.
+- **Output:** with an input, `view` also has `pins`, an object from each pinned top-level module id to its `[x, y]` after rounding and the floor of 10 (stale ids dropped; `{}` when there are none), `id` (the view shown, `"default"` when `view` is absent) and `overrides`: an object with the effective override fields that were given (`level`, `expand`, `collapse`, `show`), with stale and duplicate ids dropped; `{}` when `overrides` is absent. With a `baseline`, the output also has `baseline: {taskId, revision}` and `changes` (§11).
+
+## 11. Changes
+
+With a `baseline`, `changes` lists how the program's source graph differs from the baseline's. It compares the two source graphs (`nodes` and `edges`), never what is visible, so a module that is collapsed or a call that is hidden never shows as removed. A node is matched by id and kind; a node whose kind differs counts as removed and added.
+
+The two snapshots are the **same source** when their `repo` and `revision` are equal. Then an entity only in the program is `in-scope` (the inspection widened) rather than `added`, and one only in the baseline is `out-of-scope` rather than `removed`.
+
+Each change is `{kind, entity, id, from?, to?, at}`, where `entity` is `"module"`, `"function"` or `"call"`. In this order:
+1. For each node of the program, in declaration order: `added` (or `in-scope`) when the baseline has no such node; otherwise, each that applies, in this order: `moved` (`from` and `to` are the old and new `parent`), `renamed` (old and new `name`), `relocated` (old and new `source`, `null` when absent).
+2. For each baseline node the program has not, in the baseline's order: `removed` (or `out-of-scope`).
+3. For each call of the program, in order: `added` (or `in-scope`) when the baseline has no call with its id; otherwise `reclassified` when `inferred` differs (`from` and `to` are the old and new values).
+4. For each baseline call the program has not, in the baseline's order: `removed` (or `out-of-scope`).
+
+`at` says where the change shows in the current view: for a node of the program, its visible owner (§7); for a removed node, the visible owner of its nearest baseline ancestor that the program still declares, or `null`; for a call of the program, the id of the drawn edge that lists it, or `null` when it is not drawn; for a removed call, `null`. The same program, input and baseline always give the same list.

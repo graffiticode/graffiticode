@@ -8,6 +8,10 @@
 //                   `{"name", "errors"}` with each error's code, from and to, sorted, or
 //                   `{"name", "view"}`, the resolved view. tests/conformance.rs compares the
 //                   Rust's `resolved(code)` with it.
+//   inputs.json     every case in tests/inputs.json through the mirror's `resolved(ast, input)`,
+//                   with the exact input given (its baseline built from the mirror's view of the
+//                   baseline program): `{"name", "program", "input", "errors" | "view"}`.
+//                   tests/conformance.rs compares the Rust's `resolved_with(code, input)` with it.
 //   negatives.json  every program the Rust rejects, with its errors' codes and positions, sorted
 //                   (`cargo run --example negatives`). Rust-written; the mirror's suite must
 //                   reject each with the same errors.
@@ -48,3 +52,21 @@ for (const { name, ast } of programs) {
 }
 writeFileSync(join(here, "cases.json"), `[\n${lines.join(",\n")}\n]\n`);
 console.log(`wrote crates/core/tests/conformance/cases.json (${lines.length} programs)`);
+
+// inputs.json: every case in tests/inputs.json (a test program with an input, design §10–§11)
+// through the mirror's `resolved(ast, input)`. A case's `baseline` names a program whose source
+// graph (from the mirror's own resolved view) becomes the input's baseline, as the app passes it.
+// Each line records the exact input given, so the Rust compares on the same bytes.
+const byName = new Map(programs.map((p) => [p.name, p.ast]));
+const inputLines = [];
+for (const c of JSON.parse(readFileSync(join(tests, "inputs.json"), "utf8"))) {
+  let input = c.input ?? {};
+  if (c.baseline) {
+    const { view: base } = await resolved(byName.get(c.baseline));
+    input = { ...input, baseline: { taskId: `task:${c.baseline}`, snapshot: base.snapshot, nodes: base.nodes, edges: base.edges } };
+  }
+  const { errors, view } = await resolved(byName.get(c.program), input);
+  inputLines.push(JSON.stringify(errors.length > 0 ? { name: c.name, program: c.program, input, errors: positioned(errors) } : { name: c.name, program: c.program, input, view }));
+}
+writeFileSync(join(here, "inputs.json"), `[\n${inputLines.join(",\n")}\n]\n`);
+console.log(`wrote crates/core/tests/conformance/inputs.json (${inputLines.length} inputs)`);
