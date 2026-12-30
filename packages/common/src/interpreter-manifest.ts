@@ -59,7 +59,7 @@
 // must declare it. A key that already holds a command is served from its
 // record whatever this says now (B5 §6).
 
-export const INTERPRETER_MANIFEST_VERSION = 15;
+export const INTERPRETER_MANIFEST_VERSION = 16;
 
 // From loosest to strictest.
 export const CACHE_CLASSES = Object.freeze(["immutable", "shared", "private", "no-store"] as const);
@@ -111,6 +111,13 @@ export type InterpreterDeclaration = Readonly<{
 //         Upstream data never reaches a board and layout is deterministic per
 //         profile, so a program that doesn't read its input is a value model;
 //         immutable in either mode, as L0186.
+//   0189  R1 slice 2: software visualization (Rust only; docs/l0189-language-design.md
+//         §10). Every program reads its input, the view settings (view id,
+//         overrides, pins, a baseline), so every model is a plan the kernel
+//         evaluates against the stage's input. The result is a function of the
+//         program and that input, the baseline's source graph included, with
+//         nothing that expires or is private: immutable in either mode, keyed
+//         by the input's digest. Inert until INTERPRETER_L0189=on.
 //   0182  C4, ordinary C1-style interpretation: the pure survey draw and immutable
 //         published survey sets make an input-independent program a complete
 //         value model, interpreted by identity. Input-reading programs remain
@@ -272,6 +279,12 @@ export const INTERPRETER_DECLARATIONS: Readonly<Record<string, InterpreterDeclar
     dispatchEvents: NO_EVENTS,
   }),
   "0187": Object.freeze({
+    interpreter: "interpreter",
+    cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
+    operations: GET,
+    dispatchEvents: NO_EVENTS,
+  }),
+  "0189": Object.freeze({
     interpreter: "interpreter",
     cacheCaps: Object.freeze({ evaluate: "immutable", present: "immutable" }),
     operations: GET,
