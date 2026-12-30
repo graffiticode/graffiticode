@@ -148,6 +148,7 @@ Ids are stable logical identities within an item. A function keeps its id when i
 The compiled output adds `layout: {width, height, boxes: [{id, x, y, w, h, open}], routes: [{edge, points: [[x, y], …]}]}` in whole pixels, with the frame's origin at the top left (`crates/core/src/layout.rs`):
 - Top-level modules sit in columns ranked by the longest chain of drawn edges lifted to top-level modules. Edges that would close a cycle are ignored, in order.
 - Open modules stack their visible children inside them.
-- Edges are orthogonal: from the caller's right side to a callee further right, or round a lane right of both otherwise.
+- Edges are orthogonal. A call leaves its caller's right side and enters the left side of a callee further right, or the right side of one in the same column or to the left. The calls on one side of one box get their own ports, spread across its row (or a module's header) in the order of their other ends' heights.
+- Between its ports a call keeps a clearance from every top-level module box and never passes through a module it doesn't start or end in. It runs on the lines round those boxes, lanes across each column gap and right of the last column, and lanes below everything. Calls are routed shortest first (declaration order on ties), each on its cheapest path: length, plus a cost per bend, per pixel run on a segment an earlier call uses, and per earlier call crossed. Calls don't share a segment while the gaps have lanes for them; a dense graph may.
 
 The plugin and the form paint this geometry as given.

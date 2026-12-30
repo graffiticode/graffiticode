@@ -9,9 +9,16 @@
 //!   declaration order.
 //! - A module box is its header, then, when open, its visible children stacked inside it
 //!   (functions as rows, nested modules indented); a closed module shows one summary row.
-//! - A call is drawn as orthogonal legs: from the right side of its caller to the left side of a
-//!   callee further right, or round a lane right of both when the callee is in the same column
-//!   or to the left.
+//! - A call leaves the right side of its caller and enters the left side of a callee further
+//!   right, or the right side of one in the same column or to the left. The calls on one side of
+//!   one box get their own ports, spread across its row (or a module's header) in the order of
+//!   their other ends' heights.
+//! - Between its ports a call runs on a grid of orthogonal lines that keep a clearance (`CLEAR`)
+//!   from every top-level module box: the lines round each box, lanes across each column gap and
+//!   right of the last column, and lanes below everything. It never passes through a module it
+//!   doesn't start or end in. Calls are routed shortest first (declaration order on ties), each
+//!   along its cheapest path: length, plus `BEND` per bend, `SHARE` per pixel per earlier route
+//!   on the same segment, and `CROSS` per earlier route crossed.
 
 use std::collections::HashMap;
 
@@ -30,8 +37,18 @@ pub const ROW_GAP: i64 = 6;
 pub const SUMMARY: i64 = 28;
 pub const PAD: i64 = 12;
 pub const INDENT: i64 = 16;
-pub const LANE: i64 = 24;
 pub const LANE_STEP: i64 = 10;
+/// The clearance a route keeps from every top-level module box.
+pub const CLEAR: i64 = 10;
+/// How far a box's first and last port sit inside its band's ends.
+pub const PORT_INSET: i64 = 8;
+/// Lanes below the lowest box, for routes that go round underneath.
+pub const BOTTOM_LANES: i64 = 3;
+/// Route costs, in pixels: a bend, each pixel run on a segment an earlier route uses (per
+/// route already there), and crossing an earlier route.
+pub const BEND: i64 = 30;
+pub const SHARE: i64 = 6;
+pub const CROSS: i64 = 24;
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Box {
@@ -178,40 +195,319 @@ pub fn layout<'a>(resolved: &'a Resolved) -> Layout {
         column_bottom[c] = y + tree.height(t) + MODULE_GAP;
     }
     let by_id: HashMap<&str, &Box> = boxes.iter().map(|b| (b.id.as_str(), b)).collect();
-    let mut routes = Vec::new();
-    let mut lanes: HashMap<i64, i64> = HashMap::new();
-    for edge in &resolved.view.edges {
-        let (s, t) = (by_id[edge.from.as_str()], by_id[edge.to.as_str()]);
-        let (sy, ty) = (s.y + header_mid(&tree, s), t.y + header_mid(&tree, t));
-        let points = if t.x > s.x + s.w {
-            let gap_left = s.x + s.w;
-            let k = lanes.entry(gap_left).or_insert(0);
-            let mid = (gap_left + t.x) / 2 + (*k % 5 - 2) * LANE_STEP;
-            *k += 1;
-            vec![[s.x + s.w, sy], [mid, sy], [mid, ty], [t.x, ty]]
-        } else {
-            let right = (s.x + s.w).max(t.x + t.w);
-            let column_right = MARGIN + ((right - MARGIN) / (COLUMN + COLUMN_GAP)) * (COLUMN + COLUMN_GAP) + COLUMN;
-            let k = lanes.entry(-column_right).or_insert(0);
-            let lane = column_right + LANE + *k % 8 * LANE_STEP;
-            *k += 1;
-            vec![[s.x + s.w, sy], [lane, sy], [lane, ty], [t.x + t.w, ty]]
-        };
-        let points = if points[0][1] == points[3][1] && t.x > s.x + s.w { vec![points[0], points[3]] } else { points };
-        routes.push(Route { edge: edge.id.clone(), points });
-    }
+    let top_boxes: Vec<&Box> = tops.iter().map(|t| by_id[t]).collect();
+    let routes = route_calls(resolved, &tree, &by_id, &top_boxes, &top, columns.max(1));
     let width = MARGIN * 2 + columns.max(1) as i64 * COLUMN + (columns.max(1) as i64 - 1) * COLUMN_GAP + COLUMN_GAP / 2;
     let height = column_bottom.iter().copied().max().unwrap_or(HEADER) - MODULE_GAP + MARGIN;
+    let lowest = routes.iter().flat_map(|r| r.points.iter().map(|p| p[1])).max().unwrap_or(0);
+    let height = height.max(lowest + MARGIN / 2);
     Layout { width, height: height.max(HEADER + MARGIN), boxes, routes }
 }
 
-/// Where a call attaches to a box, from its top: the middle of a function row, or of a
-/// module's header.
-fn header_mid(tree: &Tree<'_>, b: &Box) -> i64 {
-    match tree.kind.get(b.id.as_str()) {
-        Some(Kind::Function) => ROW / 2,
-        _ => MODULE_HEAD / 2,
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+enum Dir {
+    East,
+    West,
+    North,
+    South,
+}
+
+/// The side of a box a call attaches to.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Side {
+    Left,
+    Right,
+}
+
+/// Routes every drawn call round the top-level module boxes (see the module comment).
+fn route_calls<'a>(
+    resolved: &'a Resolved,
+    tree: &Tree<'a>,
+    by_id: &HashMap<&str, &Box>,
+    top_boxes: &[&Box],
+    top: &dyn Fn(&'a str) -> &'a str,
+    columns: usize,
+) -> Vec<Route> {
+    let edges = &resolved.view.edges;
+    // Which side of its callee each call enters: the left when the callee is further right,
+    // otherwise the right.
+    let rightward: Vec<bool> = edges
+        .iter()
+        .map(|e| {
+            let (s, t) = (by_id[e.from.as_str()], by_id[e.to.as_str()]);
+            t.x > s.x + s.w
+        })
+        .collect();
+
+    // Ports: the calls on one side of one box share its band, spread in the order of the
+    // other end's height, so calls leave and arrive apart and cross as little as they can.
+    // (box, side) -> (the other end's y, the call, whether this end is its caller).
+    type Ends<'e> = HashMap<(&'e str, Side), Vec<(i64, usize, bool)>>;
+    let mut ends: Ends = HashMap::new();
+    for (i, e) in edges.iter().enumerate() {
+        let (s, t) = (by_id[e.from.as_str()], by_id[e.to.as_str()]);
+        ends.entry((e.from.as_str(), Side::Right)).or_default().push((t.y, i, true));
+        let side = if rightward[i] { Side::Left } else { Side::Right };
+        ends.entry((e.to.as_str(), side)).or_default().push((s.y, i, false));
     }
+    let mut port: HashMap<(usize, bool), i64> = HashMap::new();
+    for ((id, _), list) in &mut ends {
+        list.sort();
+        let b = by_id[id];
+        let (lo, hi) = band(tree, b);
+        let n = list.len() as i64;
+        for (k, &(_, i, from)) in list.iter().enumerate() {
+            port.insert((i, from), lo + (hi - lo) * (k as i64 + 1) / (n + 1));
+        }
+    }
+
+    // The grid the routes run on: the lines at a clearance round every top-level box, lanes
+    // across each column gap and right of the last column, and lanes below everything.
+    let obstacles: Vec<[i64; 4]> =
+        top_boxes.iter().map(|b| [b.x - CLEAR, b.y - CLEAR, b.x + b.w + CLEAR, b.y + b.h + CLEAR]).collect();
+    let mut xs: Vec<i64> = Vec::new();
+    let mut ys: Vec<i64> = Vec::new();
+    for o in &obstacles {
+        xs.extend([o[0], o[2]]);
+        ys.extend([o[1], o[3]]);
+    }
+    for c in 0..columns {
+        let right = MARGIN + c as i64 * (COLUMN + COLUMN_GAP) + COLUMN;
+        let limit = if c + 1 < columns { right + COLUMN_GAP - CLEAR } else { right + COLUMN_GAP / 2 + MARGIN / 2 };
+        let mut x = right + CLEAR;
+        while x <= limit {
+            xs.push(x);
+            x += LANE_STEP;
+        }
+    }
+    let bottom = obstacles.iter().map(|o| o[3]).max().unwrap_or(HEADER);
+    for k in 0..BOTTOM_LANES {
+        ys.push(bottom + k * LANE_STEP);
+    }
+    xs.sort_unstable();
+    xs.dedup();
+
+    let mut used = Usage::default();
+    let mut routes: Vec<Option<Route>> = vec![None; edges.len()];
+    // Shorter calls first, so the long ones go round them; ties in declaration order.
+    let mut order: Vec<usize> = (0..edges.len()).collect();
+    let span = |i: usize| {
+        let (s, t) = (by_id[edges[i].from.as_str()], by_id[edges[i].to.as_str()]);
+        (s.x - t.x).abs() + (s.y - t.y).abs()
+    };
+    order.sort_by_key(|&i| (span(i), i));
+    for i in order {
+        let e = &edges[i];
+        let (s, t) = (by_id[e.from.as_str()], by_id[e.to.as_str()]);
+        let (st, tt) = (by_id[top(&e.from)], by_id[top(&e.to)]);
+        let (sy, ty) = (port[&(i, true)], port[&(i, false)]);
+        let start = [st.x + st.w + CLEAR, sy];
+        let (goal, arrive, enter) = if rightward[i] {
+            ([tt.x - CLEAR, ty], Dir::East, [t.x, ty])
+        } else {
+            ([tt.x + tt.w + CLEAR, ty], Dir::West, [t.x + t.w, ty])
+        };
+        let mut yl = ys.clone();
+        yl.extend([sy, ty]);
+        yl.sort_unstable();
+        yl.dedup();
+        let path = shortest(&xs, &yl, &obstacles, &used, start, goal, arrive)
+            .unwrap_or_else(|| vec![start, [start[0], goal[1]], goal]);
+        used.add(&path);
+        let mut points = vec![[s.x + s.w, sy]];
+        points.extend(path);
+        points.push(enter);
+        routes[i] = Some(Route { edge: e.id.clone(), points: corners(points) });
+    }
+    routes.into_iter().map(|r| r.expect("every call is routed")).collect()
+}
+
+/// The band of a box's side that calls attach to: the middle of a function row, or of a
+/// module's header.
+fn band(tree: &Tree<'_>, b: &Box) -> (i64, i64) {
+    match tree.kind.get(b.id.as_str()) {
+        Some(Kind::Function) => (b.y + PORT_INSET, b.y + ROW - PORT_INSET),
+        _ => (b.y + PORT_INSET, b.y + MODULE_HEAD - PORT_INSET),
+    }
+}
+
+/// The segments earlier routes use, by line, so a later one runs beside them rather than on
+/// them, and crosses as few as it can.
+#[derive(Default)]
+struct Usage {
+    /// y -> the x intervals routed along it.
+    horizontal: HashMap<i64, Vec<(i64, i64)>>,
+    /// x -> the y intervals routed along it.
+    vertical: HashMap<i64, Vec<(i64, i64)>>,
+}
+
+impl Usage {
+    fn add(&mut self, path: &[[i64; 2]]) {
+        for w in path.windows(2) {
+            let ([x0, y0], [x1, y1]) = (w[0], w[1]);
+            if y0 == y1 {
+                self.horizontal.entry(y0).or_default().push((x0.min(x1), x0.max(x1)));
+            } else {
+                self.vertical.entry(x0).or_default().push((y0.min(y1), y0.max(y1)));
+            }
+        }
+    }
+
+    /// How many pixels of the leg a to b earlier routes already run on, counted per route.
+    fn shared(&self, a: [i64; 2], b: [i64; 2]) -> i64 {
+        let (line, lo, hi) = if a[1] == b[1] {
+            (self.horizontal.get(&a[1]), a[0].min(b[0]), a[0].max(b[0]))
+        } else {
+            (self.vertical.get(&a[0]), a[1].min(b[1]), a[1].max(b[1]))
+        };
+        line.map_or(0, |v| v.iter().map(|&(s, e)| (e.min(hi) - s.max(lo)).max(0)).sum())
+    }
+
+    /// How many earlier routes run across point p perpendicular to a leg in this direction.
+    fn crossing(&self, p: [i64; 2], horizontal: bool) -> i64 {
+        let (line, at) = if horizontal { (self.vertical.get(&p[0]), p[1]) } else { (self.horizontal.get(&p[1]), p[0]) };
+        line.map_or(0, |v| v.iter().filter(|&&(s, e)| at > s && at < e).count() as i64)
+    }
+}
+
+/// The cheapest orthogonal path on the grid from `start` (leaving eastward) to `goal`
+/// (arriving moving `arrive`), never through an obstacle's interior: length, plus a cost for
+/// each bend, for running on a segment an earlier route uses, and for crossing one.
+/// Deterministic: ties go to the lower grid index.
+fn shortest(
+    xs: &[i64],
+    ys: &[i64],
+    obstacles: &[[i64; 4]],
+    used: &Usage,
+    start: [i64; 2],
+    goal: [i64; 2],
+    arrive: Dir,
+) -> Option<Vec<[i64; 2]>> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    let ix = |x: i64| xs.binary_search(&x).ok();
+    let iy = |y: i64| ys.binary_search(&y).ok();
+    let (sx, sy) = (ix(start[0])?, iy(start[1])?);
+    let (gx, gy) = (ix(goal[0])?, iy(goal[1])?);
+    let inside = |x: i64, y: i64| obstacles.iter().any(|o| x > o[0] && x < o[2] && y > o[1] && y < o[3]);
+    let (w, h) = (xs.len(), ys.len());
+    // Which grid points, and which legs east and south of each, lie inside an obstacle,
+    // decided once per route rather than on every step.
+    // So are the earlier routes each leg runs on and each point crosses.
+    let mut node_in = vec![false; w * h];
+    let mut east_in = vec![false; w * h];
+    let mut south_in = vec![false; w * h];
+    let mut east_shared = vec![0i64; w * h];
+    let mut south_shared = vec![0i64; w * h];
+    let mut across_h = vec![0i64; w * h];
+    let mut across_v = vec![0i64; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let c = y * w + x;
+            let p = [xs[x], ys[y]];
+            node_in[c] = inside(p[0], p[1]);
+            across_h[c] = used.crossing(p, true);
+            across_v[c] = used.crossing(p, false);
+            if x + 1 < w {
+                east_in[c] = inside((xs[x] + xs[x + 1]) / 2, ys[y]);
+                east_shared[c] = used.shared(p, [xs[x + 1], ys[y]]);
+            }
+            if y + 1 < h {
+                south_in[c] = inside(xs[x], (ys[y] + ys[y + 1]) / 2);
+                south_shared[c] = used.shared(p, [xs[x], ys[y + 1]]);
+            }
+        }
+    }
+    let dirs = [Dir::East, Dir::West, Dir::North, Dir::South];
+    let di = |d: Dir| d as usize;
+    let state = |x: usize, y: usize, d: Dir| (y * w + x) * 4 + di(d);
+    let mut best = vec![i64::MAX; w * h * 4];
+    let mut prev: Vec<Option<usize>> = vec![None; w * h * 4];
+    // A*: the distance left is a lower bound on the cost left, since every leg costs at
+    // least its length.
+    let remaining = |x: usize, y: usize| (xs[x] - goal[0]).abs() + (ys[y] - goal[1]).abs();
+    let mut heap = BinaryHeap::new();
+    let s0 = state(sx, sy, Dir::East);
+    best[s0] = 0;
+    heap.push(Reverse((remaining(sx, sy), s0)));
+    let mut found: Option<(i64, usize)> = None;
+    while let Some(Reverse((priority, s))) = heap.pop() {
+        if let Some((f, _)) = found
+            && priority >= f
+        {
+            break;
+        }
+        let cost = best[s];
+        if priority > cost + remaining((s / 4) % w, (s / 4) / w) {
+            continue;
+        }
+        let (cell, d) = (s / 4, dirs[s % 4]);
+        let (x, y) = (cell % w, cell / w);
+        if (x, y) == (gx, gy) {
+            let total = cost + if d == arrive { 0 } else { BEND };
+            if found.is_none_or(|(f, _)| total < f) {
+                found = Some((total, s));
+            }
+        }
+        for nd in dirs {
+            let (nx, ny) = match nd {
+                Dir::East if x + 1 < w => (x + 1, y),
+                Dir::West if x > 0 => (x - 1, y),
+                Dir::South if y + 1 < h => (x, y + 1),
+                Dir::North if y > 0 => (x, y - 1),
+                _ => continue,
+            };
+            let (leg_in, shared) = match nd {
+                Dir::East => (east_in[y * w + x], east_shared[y * w + x]),
+                Dir::West => (east_in[ny * w + nx], east_shared[ny * w + nx]),
+                Dir::South => (south_in[y * w + x], south_shared[y * w + x]),
+                Dir::North => (south_in[ny * w + nx], south_shared[ny * w + nx]),
+            };
+            if leg_in || node_in[ny * w + nx] {
+                continue;
+            }
+            let (a, b) = ([xs[x], ys[y]], [xs[nx], ys[ny]]);
+            let len = (b[0] - a[0]).abs() + (b[1] - a[1]).abs();
+            let horizontal = matches!(nd, Dir::East | Dir::West);
+            let across = if horizontal { across_h[ny * w + nx] } else { across_v[ny * w + nx] };
+            let mut step = len + SHARE * shared + CROSS * across;
+            if nd != d {
+                step += BEND;
+            }
+            let ns = state(nx, ny, nd);
+            if cost + step < best[ns] {
+                best[ns] = cost + step;
+                prev[ns] = Some(s);
+                heap.push(Reverse((cost + step + remaining(nx, ny), ns)));
+            }
+        }
+    }
+    let (_, mut s) = found?;
+    let mut path = vec![[xs[(s / 4) % w], ys[(s / 4) / w]]];
+    while let Some(p) = prev[s] {
+        s = p;
+        path.push([xs[(s / 4) % w], ys[(s / 4) / w]]);
+    }
+    path.reverse();
+    Some(path)
+}
+
+/// The polyline's corners only: repeated points and points along a straight run are dropped.
+fn corners(points: Vec<[i64; 2]>) -> Vec<[i64; 2]> {
+    let mut out: Vec<[i64; 2]> = Vec::new();
+    for p in points {
+        if out.last() == Some(&p) {
+            continue;
+        }
+        if out.len() >= 2 {
+            let (a, b) = (out[out.len() - 2], out[out.len() - 1]);
+            if (a[0] == b[0] && b[0] == p[0]) || (a[1] == b[1] && b[1] == p[1]) {
+                out.pop();
+            }
+        }
+        out.push(p);
+    }
+    out
 }
 
 /// The top-level module that holds `id`, or `id` itself.
