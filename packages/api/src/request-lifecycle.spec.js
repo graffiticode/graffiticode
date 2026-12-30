@@ -231,6 +231,14 @@ describe("the entry-time snapshot", () => {
     }
   });
 
+  it("never throws from a terminal event when logging fails", () => {
+    const mw = buildRequestLifecycle({ log: () => { throw new Error("log down"); } });
+    const req = fakeReq([ATTEMPT_HEADER, KEY]);
+    const res = fakeRes();
+    mw(req, res, () => {});
+    expect(() => res.emit("finish")).not.toThrow();
+  });
+
   it("caps the duration, and labels a missing request id none", () => {
     const lines = [];
     let t = 0;
@@ -247,7 +255,7 @@ describe("the entry-time snapshot", () => {
     const mw = buildRequestLifecycle({ log: () => {} });
     let called = false;
     const req = { get rawHeaders() { throw new Error("broken"); }, path: "/data" };
-    mw(req, fakeRes(), () => { called = true; });
+    expect(() => mw(req, fakeRes(), () => { called = true; })).not.toThrow();
     expect(called).toBe(true);
     expect(requestSnapshot(req)).toBe(null);
   });
