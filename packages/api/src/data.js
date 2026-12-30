@@ -400,7 +400,7 @@ const buildGetData = ({
     }
     // A view of a retired capture serves the viewer's own (readOwnCapture).
     // An explicit run (POST /compile, read false) still goes to the bridge.
-    if (read && !connectionId && state === null && commandOnlyChain(tasks) &&
+    if (read && !connectionId && commandOnlyChain(tasks) &&
         tasks.some(t => writesOutsideCommandControl(t.lang) && !bridgeEnabled(t.lang))) {
       if (typeof action === "object") action.noStore = true;
       if (evidence) {
