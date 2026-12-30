@@ -44,7 +44,30 @@ export interface Resolved {
     visible: string[];
     open: string[];
     edges: VisibleEdge[];
+    /** With an input (§10): the view shown, the effective overrides given, the kept pins. */
+    id?: string;
+    overrides?: Overrides;
+    pins?: Record<string, [number, number]>;
   };
+  /** With a baseline (§10–11). */
+  baseline?: { taskId: string; revision: string };
+  changes?: Change[];
+}
+
+export interface Overrides {
+  level?: string;
+  expand?: string[];
+  collapse?: string[];
+  show?: string[];
+}
+
+export interface Change {
+  kind: "added" | "in-scope" | "moved" | "renamed" | "relocated" | "removed" | "out-of-scope" | "reclassified";
+  entity: "module" | "function" | "call";
+  id: string;
+  from?: unknown;
+  to?: unknown;
+  at: string | null;
 }
 
 /** The single entry of `{word: inner}`, when `v` is one. */
@@ -174,8 +197,57 @@ export function resolve(program: Rec): { errors: Diagnostic[]; view?: Resolved }
   const level = isTag(levelValue) ? levelValue.tag : "MODULE";
   const showValue = settings.get("show");
   const shown = Array.isArray(showValue) ? showValue.map((t: any) => t.tag as string) : ["CALLS"];
+  const projected = project(nodes, edges, { level, expand, show: shown, collapse: [] });
+
+  const view: Resolved = {
+    type: "software-view",
+    version: 1,
+    snapshot: {
+      repo: str(settings.get("repo"))!,
+      revision: str(settings.get("revision"))!,
+      time: str(settings.get("time"))!,
+    },
+    nodes,
+    edges,
+    view: {
+      level,
+      expand,
+      show: shown,
+      visible: projected.visible,
+      open: projected.open,
+      edges: projected.edges,
+    },
+  };
+  if (settings.entries.has("scope")) {
+    // Keep the contract's field order: scope after snapshot.
+    const { type, version, snapshot, ...rest } = view;
+    return { errors: [], view: { type, version, snapshot, scope: str(settings.get("scope")), ...rest } };
+  }
+  return { errors: [], view };
+}
+
+export interface Settings {
+  level: string;
+  expand: string[];
+  show: string[];
+  /** Modules that are never open, even at level `FUNCTION` (contract §10). */
+  collapse: string[];
+}
+
+export interface Projection {
+  visible: string[];
+  open: string[];
+  edges: VisibleEdge[];
+  /** A declared node's visible owner (§7). */
+  owner: (id: string) => string;
+}
+
+/** Open, visible, owners and drawn edges (contract §7), for checked nodes and calls. */
+export function project(nodes: Node[], edges: Edge[], settings: Settings): Projection {
+  const { level, expand, show: shown, collapse } = settings;
   const byId = new Map(nodes.map((n) => [n.id, n]));
-  const isOpen = (n: Node) => n.kind === "module" && (level === "FUNCTION" || expand.includes(n.id));
+  const isOpen = (n: Node) =>
+    n.kind === "module" && !collapse.includes(n.id) && (level === "FUNCTION" || expand.includes(n.id));
   const visible = new Set<string>();
   for (const n of nodes) {
     // Parents are declared before their children, so a parent's visibility is known here.
@@ -205,30 +277,10 @@ export function resolve(program: Rec): { errors: Diagnostic[]; view?: Resolved }
       }
     }
   }
-
-  const view: Resolved = {
-    type: "software-view",
-    version: 1,
-    snapshot: {
-      repo: str(settings.get("repo"))!,
-      revision: str(settings.get("revision"))!,
-      time: str(settings.get("time"))!,
-    },
-    nodes,
-    edges,
-    view: {
-      level,
-      expand,
-      show: shown,
-      visible: nodes.filter((n) => visible.has(n.id)).map((n) => n.id),
-      open: nodes.filter(isOpen).map((n) => n.id),
-      edges: drawn,
-    },
+  return {
+    visible: nodes.filter((n) => visible.has(n.id)).map((n) => n.id),
+    open: nodes.filter(isOpen).map((n) => n.id),
+    edges: drawn,
+    owner,
   };
-  if (settings.entries.has("scope")) {
-    // Keep the contract's field order: scope after snapshot.
-    const { type, version, snapshot, ...rest } = view;
-    return { errors: [], view: { type, version, snapshot, scope: str(settings.get("scope")), ...rest } };
-  }
-  return { errors: [], view };
 }

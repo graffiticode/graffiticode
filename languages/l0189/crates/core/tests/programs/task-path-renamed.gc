@@ -1,0 +1,18 @@
+software [
+  module [
+    function id "post-task" name "postTask" path "packages/api/src/routes/task.js" line 20 {}
+    function id "get-data" name "getData" path "packages/api/src/routes/data.js" line 31 {}
+  ] id "api" name "Task API" role "HTTP routes" path "packages/api/src/routes" {}
+  module [
+    function id "base-url" name "getBaseUrlForLanguage" path "packages/api/src/lang/base-url.js" line 12 {}
+    function id "compile" name "compile" path "packages/api/src/lang/compile.js" line 44 {}
+    function id "storage" name "storageFor" path "packages/api/src/lang/storage.js" line 3 {}
+  ] id "lang" name "Language dispatch" {}
+  module [
+    function id "save-state" name "saveState" path "packages/api/src/workflow-store.js" line 9 {}
+  ] id "store" name "State store" {}
+  calls from "get-data" to "base-url" {}
+  calls from "get-data" to "compile" {}
+  calls from "compile" to "save-state" {}
+  calls from "get-data" to "save-state" inferred true {}
+] repo "graffiticode/graffiticode" revision "9a3c5d2" time "2026-12-29T13:00:00Z" scope "How a task reaches the interpreter" expand ["store"] {}..

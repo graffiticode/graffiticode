@@ -1,0 +1,8254 @@
+{
+  "bad-baseline": {
+    "errors": [
+      {
+        "message": "input: the baseline needs `snapshot`, {repo, revision, time}.",
+        "from": -1,
+        "to": -1,
+        "code": "bad-baseline"
+      }
+    ]
+  },
+  "bad-baseline-negative-line": {
+    "errors": [
+      {
+        "message": "input: a baseline node's `source.line` is a whole number.",
+        "from": -1,
+        "to": -1,
+        "code": "bad-baseline"
+      }
+    ]
+  },
+  "bad-baseline-node": {
+    "errors": [
+      {
+        "message": "input: a baseline node's `kind` is \"module\" or \"function\".",
+        "from": -1,
+        "to": -1,
+        "code": "bad-baseline"
+      }
+    ]
+  },
+  "bad-input-on-invalid-program": {
+    "errors": [
+      {
+        "message": "calls: `to` names \"missing\", which no function declares. Declare it with `function id \"missing\" …`, or fix the id.",
+        "from": 143,
+        "to": 148,
+        "code": "unknown-target"
+      }
+    ]
+  },
+  "bad-level": {
+    "errors": [
+      {
+        "message": "input: `overrides.level` is \"MODULE\" or \"FUNCTION\".",
+        "from": -1,
+        "to": -1,
+        "code": "bad-input"
+      }
+    ]
+  },
+  "bad-not-object": {
+    "errors": [
+      {
+        "message": "input: the input is an object with `view`, `overrides`, `pins` or `baseline`.",
+        "from": -1,
+        "to": -1,
+        "code": "bad-input"
+      }
+    ]
+  },
+  "bad-override-key": {
+    "errors": [
+      {
+        "message": "input: \"depth\" is not an override; they are `level`, `expand`, `collapse` and `show`.",
+        "from": -1,
+        "to": -1,
+        "code": "bad-input"
+      }
+    ]
+  },
+  "bad-overrides-before-baseline": {
+    "errors": [
+      {
+        "message": "input: `overrides.level` is \"MODULE\" or \"FUNCTION\".",
+        "from": -1,
+        "to": -1,
+        "code": "bad-input"
+      }
+    ]
+  },
+  "bad-pin": {
+    "errors": [
+      {
+        "message": "input: the pin of \"api\" is [x, y], two numbers.",
+        "from": -1,
+        "to": -1,
+        "code": "bad-input"
+      }
+    ]
+  },
+  "bad-pin-not-number": {
+    "errors": [
+      {
+        "message": "input: the pin of \"api\" is [x, y], two numbers.",
+        "from": -1,
+        "to": -1,
+        "code": "bad-input"
+      }
+    ]
+  },
+  "bad-show": {
+    "errors": [
+      {
+        "message": "input: `overrides.show` lists relationships; \"IMPORTS\" is not one (CALLS).",
+        "from": -1,
+        "to": -1,
+        "code": "bad-input"
+      }
+    ]
+  },
+  "bad-unknown-field": {
+    "errors": [
+      {
+        "message": "input: \"zoom\" is not an input field; the fields are `view`, `overrides`, `pins` and `baseline`.",
+        "from": -1,
+        "to": -1,
+        "code": "bad-input"
+      }
+    ]
+  },
+  "bad-view": {
+    "errors": [
+      {
+        "message": "input: the view \"other\" does not exist; a program has one view, \"default\".",
+        "from": -1,
+        "to": -1,
+        "code": "bad-input"
+      }
+    ]
+  },
+  "baseline-back": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "5e0a7b1",
+        "time": "2026-12-29T11:30:00Z"
+      },
+      "scope": "How a task reaches the interpreter",
+      "nodes": [
+        {
+          "id": "api",
+          "kind": "module",
+          "name": "Task API",
+          "parent": null,
+          "role": "HTTP routes",
+          "source": {
+            "path": "packages/api/src/routes"
+          }
+        },
+        {
+          "id": "post-task",
+          "kind": "function",
+          "name": "postTask",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/task.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "get-data",
+          "kind": "function",
+          "name": "getData",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 31
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "getBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 12
+          }
+        },
+        {
+          "id": "compile",
+          "kind": "function",
+          "name": "compile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 40
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "module",
+          "name": "Task storage",
+          "parent": null
+        },
+        {
+          "id": "store",
+          "kind": "module",
+          "name": "Workflow store",
+          "parent": null
+        },
+        {
+          "id": "save-state",
+          "kind": "function",
+          "name": "saveState",
+          "parent": "store",
+          "source": {
+            "path": "packages/api/src/workflow-store.js",
+            "line": 9
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "post-task->save-state",
+          "from": "post-task",
+          "to": "save-state",
+          "inferred": false
+        },
+        {
+          "id": "get-data->base-url",
+          "from": "get-data",
+          "to": "base-url",
+          "inferred": false
+        },
+        {
+          "id": "get-data->compile",
+          "from": "get-data",
+          "to": "compile",
+          "inferred": false
+        },
+        {
+          "id": "compile->save-state",
+          "from": "compile",
+          "to": "save-state",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "id": "default",
+        "overrides": {},
+        "pins": {},
+        "level": "MODULE",
+        "expand": [
+          "store"
+        ],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "api",
+          "lang",
+          "storage",
+          "store",
+          "save-state"
+        ],
+        "open": [
+          "store"
+        ],
+        "edges": [
+          {
+            "id": "api->save-state",
+            "from": "api",
+            "to": "save-state",
+            "calls": [
+              "post-task->save-state"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "api->lang",
+            "from": "api",
+            "to": "lang",
+            "calls": [
+              "get-data->base-url",
+              "get-data->compile"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "lang->save-state",
+            "from": "lang",
+            "to": "save-state",
+            "calls": [
+              "compile->save-state"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "baseline": {
+        "taskId": "task:task-path-renamed",
+        "revision": "9a3c5d2"
+      },
+      "changes": [
+        {
+          "kind": "relocated",
+          "entity": "function",
+          "id": "compile",
+          "from": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 44
+          },
+          "to": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 40
+          },
+          "at": "lang"
+        },
+        {
+          "kind": "added",
+          "entity": "module",
+          "id": "storage",
+          "at": "storage"
+        },
+        {
+          "kind": "renamed",
+          "entity": "module",
+          "id": "store",
+          "from": "State store",
+          "to": "Workflow store",
+          "at": "store"
+        },
+        {
+          "kind": "removed",
+          "entity": "function",
+          "id": "storage",
+          "at": "lang"
+        },
+        {
+          "kind": "added",
+          "entity": "call",
+          "id": "post-task->save-state",
+          "at": "api->save-state"
+        },
+        {
+          "kind": "reclassified",
+          "entity": "call",
+          "id": "compile->save-state",
+          "from": false,
+          "to": true,
+          "at": "lang->save-state"
+        },
+        {
+          "kind": "removed",
+          "entity": "call",
+          "id": "get-data->save-state",
+          "at": null
+        }
+      ],
+      "layout": {
+        "width": 1330,
+        "height": 368,
+        "boxes": [
+          {
+            "id": "api",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "lang",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "storage",
+            "x": 40,
+            "y": 232,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "store",
+            "x": 920,
+            "y": 104,
+            "w": 300,
+            "h": 108,
+            "open": true
+          },
+          {
+            "id": "save-state",
+            "x": 932,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "api->save-state",
+            "points": [
+              [
+                340,
+                138
+              ],
+              [
+                430,
+                138
+              ],
+              [
+                430,
+                210
+              ],
+              [
+                870,
+                210
+              ],
+              [
+                870,
+                176
+              ],
+              [
+                932,
+                176
+              ]
+            ]
+          },
+          {
+            "edge": "api->lang",
+            "points": [
+              [
+                340,
+                125
+              ],
+              [
+                480,
+                125
+              ]
+            ]
+          },
+          {
+            "edge": "lang->save-state",
+            "points": [
+              [
+                780,
+                132
+              ],
+              [
+                860,
+                132
+              ],
+              [
+                860,
+                184
+              ],
+              [
+                932,
+                184
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "baseline-changed": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "9a3c5d2",
+        "time": "2026-12-29T13:00:00Z"
+      },
+      "scope": "How a task reaches the interpreter",
+      "nodes": [
+        {
+          "id": "api",
+          "kind": "module",
+          "name": "Task API",
+          "parent": null,
+          "role": "HTTP routes",
+          "source": {
+            "path": "packages/api/src/routes"
+          }
+        },
+        {
+          "id": "post-task",
+          "kind": "function",
+          "name": "postTask",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/task.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "get-data",
+          "kind": "function",
+          "name": "getData",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 31
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "getBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 12
+          }
+        },
+        {
+          "id": "compile",
+          "kind": "function",
+          "name": "compile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 44
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "function",
+          "name": "storageFor",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/storage.js",
+            "line": 3
+          }
+        },
+        {
+          "id": "store",
+          "kind": "module",
+          "name": "State store",
+          "parent": null
+        },
+        {
+          "id": "save-state",
+          "kind": "function",
+          "name": "saveState",
+          "parent": "store",
+          "source": {
+            "path": "packages/api/src/workflow-store.js",
+            "line": 9
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "get-data->base-url",
+          "from": "get-data",
+          "to": "base-url",
+          "inferred": false
+        },
+        {
+          "id": "get-data->compile",
+          "from": "get-data",
+          "to": "compile",
+          "inferred": false
+        },
+        {
+          "id": "compile->save-state",
+          "from": "compile",
+          "to": "save-state",
+          "inferred": false
+        },
+        {
+          "id": "get-data->save-state",
+          "from": "get-data",
+          "to": "save-state",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "id": "default",
+        "overrides": {},
+        "pins": {},
+        "level": "MODULE",
+        "expand": [
+          "store"
+        ],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "api",
+          "lang",
+          "store",
+          "save-state"
+        ],
+        "open": [
+          "store"
+        ],
+        "edges": [
+          {
+            "id": "api->lang",
+            "from": "api",
+            "to": "lang",
+            "calls": [
+              "get-data->base-url",
+              "get-data->compile"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "lang->save-state",
+            "from": "lang",
+            "to": "save-state",
+            "calls": [
+              "compile->save-state"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "api->save-state",
+            "from": "api",
+            "to": "save-state",
+            "calls": [
+              "get-data->save-state"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "baseline": {
+        "taskId": "task:task-path-moved",
+        "revision": "5e0a7b1"
+      },
+      "changes": [
+        {
+          "kind": "relocated",
+          "entity": "function",
+          "id": "compile",
+          "from": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 40
+          },
+          "to": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 44
+          },
+          "at": "lang"
+        },
+        {
+          "kind": "added",
+          "entity": "function",
+          "id": "storage",
+          "at": "lang"
+        },
+        {
+          "kind": "renamed",
+          "entity": "module",
+          "id": "store",
+          "from": "Workflow store",
+          "to": "State store",
+          "at": "store"
+        },
+        {
+          "kind": "removed",
+          "entity": "module",
+          "id": "storage",
+          "at": null
+        },
+        {
+          "kind": "reclassified",
+          "entity": "call",
+          "id": "compile->save-state",
+          "from": true,
+          "to": false,
+          "at": "lang->save-state"
+        },
+        {
+          "kind": "added",
+          "entity": "call",
+          "id": "get-data->save-state",
+          "at": "api->save-state"
+        },
+        {
+          "kind": "removed",
+          "entity": "call",
+          "id": "post-task->save-state",
+          "at": null
+        }
+      ],
+      "layout": {
+        "width": 1330,
+        "height": 252,
+        "boxes": [
+          {
+            "id": "api",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "lang",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "store",
+            "x": 920,
+            "y": 104,
+            "w": 300,
+            "h": 108,
+            "open": true
+          },
+          {
+            "id": "save-state",
+            "x": 932,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "api->lang",
+            "points": [
+              [
+                340,
+                125
+              ],
+              [
+                480,
+                125
+              ]
+            ]
+          },
+          {
+            "edge": "lang->save-state",
+            "points": [
+              [
+                780,
+                132
+              ],
+              [
+                870,
+                132
+              ],
+              [
+                870,
+                176
+              ],
+              [
+                932,
+                176
+              ]
+            ]
+          },
+          {
+            "edge": "api->save-state",
+            "points": [
+              [
+                340,
+                138
+              ],
+              [
+                430,
+                138
+              ],
+              [
+                430,
+                210
+              ],
+              [
+                880,
+                210
+              ],
+              [
+                880,
+                184
+              ],
+              [
+                932,
+                184
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "baseline-demo": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "b0cc6cb0",
+        "time": "2026-12-30T00:30:47Z"
+      },
+      "scope": "How a submitted task reaches the language server, and where its compile is saved",
+      "nodes": [
+        {
+          "id": "route",
+          "kind": "module",
+          "name": "Data route",
+          "parent": null
+        },
+        {
+          "id": "get-data-handler",
+          "kind": "function",
+          "name": "buildGetDataHandler",
+          "parent": "route",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 94
+          }
+        },
+        {
+          "id": "route-get-data",
+          "kind": "function",
+          "name": "buildGetData",
+          "parent": "route",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "data",
+          "kind": "module",
+          "name": "Data API",
+          "parent": null
+        },
+        {
+          "id": "data-get",
+          "kind": "function",
+          "name": "buildGetData",
+          "parent": "data",
+          "source": {
+            "path": "packages/api/src/data.js",
+            "line": 267
+          }
+        },
+        {
+          "id": "comp-compile",
+          "kind": "function",
+          "name": "buildCompile",
+          "parent": "data",
+          "source": {
+            "path": "packages/api/src/comp.js",
+            "line": 7
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "lang-compile",
+          "kind": "function",
+          "name": "buildCompile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 97
+          }
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "buildGetBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 4
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "module",
+          "name": "Compile storage",
+          "parent": null
+        },
+        {
+          "id": "task-get",
+          "kind": "function",
+          "name": "buildTaskGet",
+          "parent": "storage",
+          "source": {
+            "path": "packages/api/src/storage/tasks.js",
+            "line": 152
+          }
+        },
+        {
+          "id": "compile-get",
+          "kind": "function",
+          "name": "buildCompileGet",
+          "parent": "storage",
+          "source": {
+            "path": "packages/api/src/storage/compile.js",
+            "line": 63
+          }
+        },
+        {
+          "id": "write",
+          "kind": "module",
+          "name": "Compile write",
+          "parent": null
+        },
+        {
+          "id": "compile-create",
+          "kind": "function",
+          "name": "buildCompileCreate",
+          "parent": "write",
+          "source": {
+            "path": "packages/api/src/storage/compile-write.js",
+            "line": 14
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "get-data-handler->route-get-data",
+          "from": "get-data-handler",
+          "to": "route-get-data",
+          "inferred": false
+        },
+        {
+          "id": "get-data-handler->task-get",
+          "from": "get-data-handler",
+          "to": "task-get",
+          "inferred": true
+        },
+        {
+          "id": "route-get-data->data-get",
+          "from": "route-get-data",
+          "to": "data-get",
+          "inferred": true
+        },
+        {
+          "id": "data-get->compile-get",
+          "from": "data-get",
+          "to": "compile-get",
+          "inferred": true
+        },
+        {
+          "id": "data-get->comp-compile",
+          "from": "data-get",
+          "to": "comp-compile",
+          "inferred": true
+        },
+        {
+          "id": "data-get->compile-create",
+          "from": "data-get",
+          "to": "compile-create",
+          "inferred": true
+        },
+        {
+          "id": "comp-compile->lang-compile",
+          "from": "comp-compile",
+          "to": "lang-compile",
+          "inferred": true
+        },
+        {
+          "id": "lang-compile->base-url",
+          "from": "lang-compile",
+          "to": "base-url",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "id": "default",
+        "overrides": {
+          "expand": [
+            "data"
+          ]
+        },
+        "pins": {},
+        "level": "MODULE",
+        "expand": [
+          "storage",
+          "write",
+          "data"
+        ],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "route",
+          "data",
+          "data-get",
+          "comp-compile",
+          "lang",
+          "storage",
+          "task-get",
+          "compile-get",
+          "write",
+          "compile-create"
+        ],
+        "open": [
+          "data",
+          "storage",
+          "write"
+        ],
+        "edges": [
+          {
+            "id": "route->task-get",
+            "from": "route",
+            "to": "task-get",
+            "calls": [
+              "get-data-handler->task-get"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "route->data-get",
+            "from": "route",
+            "to": "data-get",
+            "calls": [
+              "route-get-data->data-get"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "data-get->compile-get",
+            "from": "data-get",
+            "to": "compile-get",
+            "calls": [
+              "data-get->compile-get"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "data-get->comp-compile",
+            "from": "data-get",
+            "to": "comp-compile",
+            "calls": [
+              "data-get->comp-compile"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "data-get->compile-create",
+            "from": "data-get",
+            "to": "compile-create",
+            "calls": [
+              "data-get->compile-create"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "comp-compile->lang",
+            "from": "comp-compile",
+            "to": "lang",
+            "calls": [
+              "comp-compile->lang-compile"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "baseline": {
+        "taskId": "task:compile-path",
+        "revision": "0fa9b165"
+      },
+      "changes": [
+        {
+          "kind": "added",
+          "entity": "module",
+          "id": "write",
+          "at": "write"
+        },
+        {
+          "kind": "moved",
+          "entity": "function",
+          "id": "compile-create",
+          "from": "storage",
+          "to": "write",
+          "at": "compile-create"
+        },
+        {
+          "kind": "relocated",
+          "entity": "function",
+          "id": "compile-create",
+          "from": {
+            "path": "packages/api/src/storage/compile.js",
+            "line": 34
+          },
+          "to": {
+            "path": "packages/api/src/storage/compile-write.js",
+            "line": 14
+          },
+          "at": "compile-create"
+        }
+      ],
+      "layout": {
+        "width": 1330,
+        "height": 566,
+        "boxes": [
+          {
+            "id": "route",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "data",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 154,
+            "open": true
+          },
+          {
+            "id": "data-get",
+            "x": 492,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "comp-compile",
+            "x": 492,
+            "y": 206,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "lang",
+            "x": 920,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "storage",
+            "x": 920,
+            "y": 232,
+            "w": 300,
+            "h": 154,
+            "open": true
+          },
+          {
+            "id": "task-get",
+            "x": 932,
+            "y": 288,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "compile-get",
+            "x": 932,
+            "y": 334,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "write",
+            "x": 920,
+            "y": 418,
+            "w": 300,
+            "h": 108,
+            "open": true
+          },
+          {
+            "id": "compile-create",
+            "x": 932,
+            "y": 474,
+            "w": 276,
+            "h": 40,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "route->task-get",
+            "points": [
+              [
+                340,
+                138
+              ],
+              [
+                410,
+                138
+              ],
+              [
+                410,
+                308
+              ],
+              [
+                932,
+                308
+              ]
+            ]
+          },
+          {
+            "edge": "route->data-get",
+            "points": [
+              [
+                340,
+                125
+              ],
+              [
+                420,
+                125
+              ],
+              [
+                420,
+                180
+              ],
+              [
+                492,
+                180
+              ]
+            ]
+          },
+          {
+            "edge": "data-get->compile-get",
+            "points": [
+              [
+                768,
+                180
+              ],
+              [
+                850,
+                180
+              ],
+              [
+                850,
+                354
+              ],
+              [
+                932,
+                354
+              ]
+            ]
+          },
+          {
+            "edge": "data-get->comp-compile",
+            "points": [
+              [
+                768,
+                174
+              ],
+              [
+                790,
+                174
+              ],
+              [
+                790,
+                230
+              ],
+              [
+                768,
+                230
+              ]
+            ]
+          },
+          {
+            "edge": "data-get->compile-create",
+            "points": [
+              [
+                768,
+                186
+              ],
+              [
+                840,
+                186
+              ],
+              [
+                840,
+                494
+              ],
+              [
+                932,
+                494
+              ]
+            ]
+          },
+          {
+            "edge": "comp-compile->lang",
+            "points": [
+              [
+                768,
+                222
+              ],
+              [
+                860,
+                222
+              ],
+              [
+                860,
+                132
+              ],
+              [
+                920,
+                132
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "baseline-hidden-is-not-removed": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "5e0a7b1",
+        "time": "2026-12-29T11:30:00Z"
+      },
+      "scope": "How a task reaches the interpreter",
+      "nodes": [
+        {
+          "id": "api",
+          "kind": "module",
+          "name": "Task API",
+          "parent": null,
+          "role": "HTTP routes",
+          "source": {
+            "path": "packages/api/src/routes"
+          }
+        },
+        {
+          "id": "post-task",
+          "kind": "function",
+          "name": "postTask",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/task.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "get-data",
+          "kind": "function",
+          "name": "getData",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 31
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "getBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 12
+          }
+        },
+        {
+          "id": "compile",
+          "kind": "function",
+          "name": "compile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 40
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "module",
+          "name": "Task storage",
+          "parent": null
+        },
+        {
+          "id": "store",
+          "kind": "module",
+          "name": "Workflow store",
+          "parent": null
+        },
+        {
+          "id": "save-state",
+          "kind": "function",
+          "name": "saveState",
+          "parent": "store",
+          "source": {
+            "path": "packages/api/src/workflow-store.js",
+            "line": 9
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "post-task->save-state",
+          "from": "post-task",
+          "to": "save-state",
+          "inferred": false
+        },
+        {
+          "id": "get-data->base-url",
+          "from": "get-data",
+          "to": "base-url",
+          "inferred": false
+        },
+        {
+          "id": "get-data->compile",
+          "from": "get-data",
+          "to": "compile",
+          "inferred": false
+        },
+        {
+          "id": "compile->save-state",
+          "from": "compile",
+          "to": "save-state",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "id": "default",
+        "overrides": {
+          "collapse": [
+            "store"
+          ],
+          "show": []
+        },
+        "pins": {},
+        "level": "MODULE",
+        "expand": [],
+        "show": [],
+        "visible": [
+          "api",
+          "lang",
+          "storage",
+          "store"
+        ],
+        "open": [],
+        "edges": []
+      },
+      "baseline": {
+        "taskId": "task:task-path-moved",
+        "revision": "5e0a7b1"
+      },
+      "changes": [],
+      "layout": {
+        "width": 450,
+        "height": 624,
+        "boxes": [
+          {
+            "id": "api",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "lang",
+            "x": 40,
+            "y": 232,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "storage",
+            "x": 40,
+            "y": 360,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "store",
+            "x": 40,
+            "y": 488,
+            "w": 300,
+            "h": 96,
+            "open": false
+          }
+        ],
+        "routes": []
+      }
+    }
+  },
+  "baseline-lenient": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "cd1941eb",
+        "time": "2026-12-29T10:00:00Z"
+      },
+      "scope": "How a task reaches the interpreter",
+      "nodes": [
+        {
+          "id": "api",
+          "kind": "module",
+          "name": "Task API",
+          "parent": null,
+          "role": "HTTP routes",
+          "source": {
+            "path": "packages/api/src/routes"
+          }
+        },
+        {
+          "id": "post-task",
+          "kind": "function",
+          "name": "postTask",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/task.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "get-data",
+          "kind": "function",
+          "name": "getData",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 31
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "getBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 12
+          }
+        },
+        {
+          "id": "compile",
+          "kind": "function",
+          "name": "compile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 40
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "module",
+          "name": "Task storage",
+          "parent": null
+        },
+        {
+          "id": "save-state",
+          "kind": "function",
+          "name": "saveState",
+          "parent": "storage",
+          "source": {
+            "path": "packages/api/src/storage.js",
+            "line": 48
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "post-task->save-state",
+          "from": "post-task",
+          "to": "save-state",
+          "inferred": false
+        },
+        {
+          "id": "get-data->base-url",
+          "from": "get-data",
+          "to": "base-url",
+          "inferred": false
+        },
+        {
+          "id": "get-data->compile",
+          "from": "get-data",
+          "to": "compile",
+          "inferred": false
+        },
+        {
+          "id": "compile->save-state",
+          "from": "compile",
+          "to": "save-state",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "id": "default",
+        "overrides": {},
+        "pins": {},
+        "level": "MODULE",
+        "expand": [
+          "lang"
+        ],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "api",
+          "lang",
+          "base-url",
+          "compile",
+          "storage"
+        ],
+        "open": [
+          "lang"
+        ],
+        "edges": [
+          {
+            "id": "api->storage",
+            "from": "api",
+            "to": "storage",
+            "calls": [
+              "post-task->save-state"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "api->base-url",
+            "from": "api",
+            "to": "base-url",
+            "calls": [
+              "get-data->base-url"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "api->compile",
+            "from": "api",
+            "to": "compile",
+            "calls": [
+              "get-data->compile"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "compile->storage",
+            "from": "compile",
+            "to": "storage",
+            "calls": [
+              "compile->save-state"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "baseline": {
+        "taskId": "t-old",
+        "revision": "aaaa111"
+      },
+      "changes": [
+        {
+          "kind": "relocated",
+          "entity": "function",
+          "id": "post-task",
+          "from": null,
+          "to": {
+            "path": "packages/api/src/routes/task.js",
+            "line": 20
+          },
+          "at": "api"
+        },
+        {
+          "kind": "added",
+          "entity": "module",
+          "id": "lang",
+          "at": "lang"
+        },
+        {
+          "kind": "added",
+          "entity": "function",
+          "id": "base-url",
+          "at": "base-url"
+        },
+        {
+          "kind": "added",
+          "entity": "function",
+          "id": "compile",
+          "at": "compile"
+        },
+        {
+          "kind": "added",
+          "entity": "module",
+          "id": "storage",
+          "at": "storage"
+        },
+        {
+          "kind": "added",
+          "entity": "function",
+          "id": "save-state",
+          "at": "storage"
+        },
+        {
+          "kind": "removed",
+          "entity": "function",
+          "id": "old-fn",
+          "at": "api"
+        },
+        {
+          "kind": "added",
+          "entity": "call",
+          "id": "post-task->save-state",
+          "at": "api->storage"
+        },
+        {
+          "kind": "added",
+          "entity": "call",
+          "id": "get-data->base-url",
+          "at": "api->base-url"
+        },
+        {
+          "kind": "reclassified",
+          "entity": "call",
+          "id": "get-data->compile",
+          "from": true,
+          "to": false,
+          "at": "api->compile"
+        },
+        {
+          "kind": "added",
+          "entity": "call",
+          "id": "compile->save-state",
+          "at": "compile->storage"
+        },
+        {
+          "kind": "removed",
+          "entity": "call",
+          "id": "gone->old-fn",
+          "at": null
+        }
+      ],
+      "layout": {
+        "width": 1330,
+        "height": 298,
+        "boxes": [
+          {
+            "id": "api",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "lang",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 154,
+            "open": true
+          },
+          {
+            "id": "base-url",
+            "x": 492,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "compile",
+            "x": 492,
+            "y": 206,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "storage",
+            "x": 920,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "api->storage",
+            "points": [
+              [
+                340,
+                122
+              ],
+              [
+                440,
+                122
+              ],
+              [
+                440,
+                94
+              ],
+              [
+                880,
+                94
+              ],
+              [
+                880,
+                122
+              ],
+              [
+                920,
+                122
+              ]
+            ]
+          },
+          {
+            "edge": "api->base-url",
+            "points": [
+              [
+                340,
+                132
+              ],
+              [
+                430,
+                132
+              ],
+              [
+                430,
+                180
+              ],
+              [
+                492,
+                180
+              ]
+            ]
+          },
+          {
+            "edge": "api->compile",
+            "points": [
+              [
+                340,
+                142
+              ],
+              [
+                420,
+                142
+              ],
+              [
+                420,
+                226
+              ],
+              [
+                492,
+                226
+              ]
+            ]
+          },
+          {
+            "edge": "compile->storage",
+            "points": [
+              [
+                768,
+                226
+              ],
+              [
+                860,
+                226
+              ],
+              [
+                860,
+                138
+              ],
+              [
+                920,
+                138
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "baseline-moved": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "5e0a7b1",
+        "time": "2026-12-29T11:30:00Z"
+      },
+      "scope": "How a task reaches the interpreter",
+      "nodes": [
+        {
+          "id": "api",
+          "kind": "module",
+          "name": "Task API",
+          "parent": null,
+          "role": "HTTP routes",
+          "source": {
+            "path": "packages/api/src/routes"
+          }
+        },
+        {
+          "id": "post-task",
+          "kind": "function",
+          "name": "postTask",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/task.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "get-data",
+          "kind": "function",
+          "name": "getData",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 31
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "getBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 12
+          }
+        },
+        {
+          "id": "compile",
+          "kind": "function",
+          "name": "compile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 40
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "module",
+          "name": "Task storage",
+          "parent": null
+        },
+        {
+          "id": "store",
+          "kind": "module",
+          "name": "Workflow store",
+          "parent": null
+        },
+        {
+          "id": "save-state",
+          "kind": "function",
+          "name": "saveState",
+          "parent": "store",
+          "source": {
+            "path": "packages/api/src/workflow-store.js",
+            "line": 9
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "post-task->save-state",
+          "from": "post-task",
+          "to": "save-state",
+          "inferred": false
+        },
+        {
+          "id": "get-data->base-url",
+          "from": "get-data",
+          "to": "base-url",
+          "inferred": false
+        },
+        {
+          "id": "get-data->compile",
+          "from": "get-data",
+          "to": "compile",
+          "inferred": false
+        },
+        {
+          "id": "compile->save-state",
+          "from": "compile",
+          "to": "save-state",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "id": "default",
+        "overrides": {},
+        "pins": {},
+        "level": "MODULE",
+        "expand": [
+          "store"
+        ],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "api",
+          "lang",
+          "storage",
+          "store",
+          "save-state"
+        ],
+        "open": [
+          "store"
+        ],
+        "edges": [
+          {
+            "id": "api->save-state",
+            "from": "api",
+            "to": "save-state",
+            "calls": [
+              "post-task->save-state"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "api->lang",
+            "from": "api",
+            "to": "lang",
+            "calls": [
+              "get-data->base-url",
+              "get-data->compile"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "lang->save-state",
+            "from": "lang",
+            "to": "save-state",
+            "calls": [
+              "compile->save-state"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "baseline": {
+        "taskId": "task:task-path",
+        "revision": "cd1941eb"
+      },
+      "changes": [
+        {
+          "kind": "added",
+          "entity": "module",
+          "id": "store",
+          "at": "store"
+        },
+        {
+          "kind": "moved",
+          "entity": "function",
+          "id": "save-state",
+          "from": "storage",
+          "to": "store",
+          "at": "save-state"
+        },
+        {
+          "kind": "relocated",
+          "entity": "function",
+          "id": "save-state",
+          "from": {
+            "path": "packages/api/src/storage.js",
+            "line": 48
+          },
+          "to": {
+            "path": "packages/api/src/workflow-store.js",
+            "line": 9
+          },
+          "at": "save-state"
+        }
+      ],
+      "layout": {
+        "width": 1330,
+        "height": 368,
+        "boxes": [
+          {
+            "id": "api",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "lang",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "storage",
+            "x": 40,
+            "y": 232,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "store",
+            "x": 920,
+            "y": 104,
+            "w": 300,
+            "h": 108,
+            "open": true
+          },
+          {
+            "id": "save-state",
+            "x": 932,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "api->save-state",
+            "points": [
+              [
+                340,
+                138
+              ],
+              [
+                430,
+                138
+              ],
+              [
+                430,
+                210
+              ],
+              [
+                870,
+                210
+              ],
+              [
+                870,
+                176
+              ],
+              [
+                932,
+                176
+              ]
+            ]
+          },
+          {
+            "edge": "api->lang",
+            "points": [
+              [
+                340,
+                125
+              ],
+              [
+                480,
+                125
+              ]
+            ]
+          },
+          {
+            "edge": "lang->save-state",
+            "points": [
+              [
+                780,
+                132
+              ],
+              [
+                860,
+                132
+              ],
+              [
+                860,
+                184
+              ],
+              [
+                932,
+                184
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "baseline-moved-while-hidden": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "5e0a7b1",
+        "time": "2026-12-29T11:30:00Z"
+      },
+      "scope": "How a task reaches the interpreter",
+      "nodes": [
+        {
+          "id": "api",
+          "kind": "module",
+          "name": "Task API",
+          "parent": null,
+          "role": "HTTP routes",
+          "source": {
+            "path": "packages/api/src/routes"
+          }
+        },
+        {
+          "id": "post-task",
+          "kind": "function",
+          "name": "postTask",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/task.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "get-data",
+          "kind": "function",
+          "name": "getData",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 31
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "getBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 12
+          }
+        },
+        {
+          "id": "compile",
+          "kind": "function",
+          "name": "compile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 40
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "module",
+          "name": "Task storage",
+          "parent": null
+        },
+        {
+          "id": "store",
+          "kind": "module",
+          "name": "Workflow store",
+          "parent": null
+        },
+        {
+          "id": "save-state",
+          "kind": "function",
+          "name": "saveState",
+          "parent": "store",
+          "source": {
+            "path": "packages/api/src/workflow-store.js",
+            "line": 9
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "post-task->save-state",
+          "from": "post-task",
+          "to": "save-state",
+          "inferred": false
+        },
+        {
+          "id": "get-data->base-url",
+          "from": "get-data",
+          "to": "base-url",
+          "inferred": false
+        },
+        {
+          "id": "get-data->compile",
+          "from": "get-data",
+          "to": "compile",
+          "inferred": false
+        },
+        {
+          "id": "compile->save-state",
+          "from": "compile",
+          "to": "save-state",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "id": "default",
+        "overrides": {
+          "collapse": [
+            "store"
+          ]
+        },
+        "pins": {},
+        "level": "MODULE",
+        "expand": [],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "api",
+          "lang",
+          "storage",
+          "store"
+        ],
+        "open": [],
+        "edges": [
+          {
+            "id": "api->store",
+            "from": "api",
+            "to": "store",
+            "calls": [
+              "post-task->save-state"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "api->lang",
+            "from": "api",
+            "to": "lang",
+            "calls": [
+              "get-data->base-url",
+              "get-data->compile"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "lang->store",
+            "from": "lang",
+            "to": "store",
+            "calls": [
+              "compile->save-state"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "baseline": {
+        "taskId": "task:task-path",
+        "revision": "cd1941eb"
+      },
+      "changes": [
+        {
+          "kind": "added",
+          "entity": "module",
+          "id": "store",
+          "at": "store"
+        },
+        {
+          "kind": "moved",
+          "entity": "function",
+          "id": "save-state",
+          "from": "storage",
+          "to": "store",
+          "at": "store"
+        },
+        {
+          "kind": "relocated",
+          "entity": "function",
+          "id": "save-state",
+          "from": {
+            "path": "packages/api/src/storage.js",
+            "line": 48
+          },
+          "to": {
+            "path": "packages/api/src/workflow-store.js",
+            "line": 9
+          },
+          "at": "store"
+        }
+      ],
+      "layout": {
+        "width": 1330,
+        "height": 368,
+        "boxes": [
+          {
+            "id": "api",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "lang",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "storage",
+            "x": 40,
+            "y": 232,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "store",
+            "x": 920,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "api->store",
+            "points": [
+              [
+                340,
+                125
+              ],
+              [
+                440,
+                125
+              ],
+              [
+                440,
+                94
+              ],
+              [
+                880,
+                94
+              ],
+              [
+                880,
+                125
+              ],
+              [
+                920,
+                125
+              ]
+            ]
+          },
+          {
+            "edge": "api->lang",
+            "points": [
+              [
+                340,
+                138
+              ],
+              [
+                480,
+                138
+              ]
+            ]
+          },
+          {
+            "edge": "lang->store",
+            "points": [
+              [
+                780,
+                138
+              ],
+              [
+                920,
+                138
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "baseline-narrowed": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "5e0a7b1",
+        "time": "2026-12-29T11:30:00Z"
+      },
+      "scope": "How a task reaches the interpreter",
+      "nodes": [
+        {
+          "id": "api",
+          "kind": "module",
+          "name": "Task API",
+          "parent": null,
+          "role": "HTTP routes",
+          "source": {
+            "path": "packages/api/src/routes"
+          }
+        },
+        {
+          "id": "post-task",
+          "kind": "function",
+          "name": "postTask",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/task.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "get-data",
+          "kind": "function",
+          "name": "getData",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 31
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "getBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 12
+          }
+        },
+        {
+          "id": "compile",
+          "kind": "function",
+          "name": "compile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 40
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "module",
+          "name": "Task storage",
+          "parent": null
+        },
+        {
+          "id": "store",
+          "kind": "module",
+          "name": "Workflow store",
+          "parent": null
+        },
+        {
+          "id": "save-state",
+          "kind": "function",
+          "name": "saveState",
+          "parent": "store",
+          "source": {
+            "path": "packages/api/src/workflow-store.js",
+            "line": 9
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "post-task->save-state",
+          "from": "post-task",
+          "to": "save-state",
+          "inferred": false
+        },
+        {
+          "id": "get-data->base-url",
+          "from": "get-data",
+          "to": "base-url",
+          "inferred": false
+        },
+        {
+          "id": "get-data->compile",
+          "from": "get-data",
+          "to": "compile",
+          "inferred": false
+        },
+        {
+          "id": "compile->save-state",
+          "from": "compile",
+          "to": "save-state",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "id": "default",
+        "overrides": {},
+        "pins": {},
+        "level": "MODULE",
+        "expand": [
+          "store"
+        ],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "api",
+          "lang",
+          "storage",
+          "store",
+          "save-state"
+        ],
+        "open": [
+          "store"
+        ],
+        "edges": [
+          {
+            "id": "api->save-state",
+            "from": "api",
+            "to": "save-state",
+            "calls": [
+              "post-task->save-state"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "api->lang",
+            "from": "api",
+            "to": "lang",
+            "calls": [
+              "get-data->base-url",
+              "get-data->compile"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "lang->save-state",
+            "from": "lang",
+            "to": "save-state",
+            "calls": [
+              "compile->save-state"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "baseline": {
+        "taskId": "task:task-path-widened",
+        "revision": "5e0a7b1"
+      },
+      "changes": [
+        {
+          "kind": "out-of-scope",
+          "entity": "module",
+          "id": "auth",
+          "at": null
+        },
+        {
+          "kind": "out-of-scope",
+          "entity": "function",
+          "id": "verify-token",
+          "at": null
+        },
+        {
+          "kind": "out-of-scope",
+          "entity": "call",
+          "id": "post-task->verify-token",
+          "at": null
+        }
+      ],
+      "layout": {
+        "width": 1330,
+        "height": 368,
+        "boxes": [
+          {
+            "id": "api",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "lang",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "storage",
+            "x": 40,
+            "y": 232,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "store",
+            "x": 920,
+            "y": 104,
+            "w": 300,
+            "h": 108,
+            "open": true
+          },
+          {
+            "id": "save-state",
+            "x": 932,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "api->save-state",
+            "points": [
+              [
+                340,
+                138
+              ],
+              [
+                430,
+                138
+              ],
+              [
+                430,
+                210
+              ],
+              [
+                870,
+                210
+              ],
+              [
+                870,
+                176
+              ],
+              [
+                932,
+                176
+              ]
+            ]
+          },
+          {
+            "edge": "api->lang",
+            "points": [
+              [
+                340,
+                125
+              ],
+              [
+                480,
+                125
+              ]
+            ]
+          },
+          {
+            "edge": "lang->save-state",
+            "points": [
+              [
+                780,
+                132
+              ],
+              [
+                860,
+                132
+              ],
+              [
+                860,
+                184
+              ],
+              [
+                932,
+                184
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "baseline-widened": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "5e0a7b1",
+        "time": "2026-12-29T11:30:00Z"
+      },
+      "scope": "How a task reaches the interpreter",
+      "nodes": [
+        {
+          "id": "api",
+          "kind": "module",
+          "name": "Task API",
+          "parent": null,
+          "role": "HTTP routes",
+          "source": {
+            "path": "packages/api/src/routes"
+          }
+        },
+        {
+          "id": "post-task",
+          "kind": "function",
+          "name": "postTask",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/task.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "get-data",
+          "kind": "function",
+          "name": "getData",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 31
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "getBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 12
+          }
+        },
+        {
+          "id": "compile",
+          "kind": "function",
+          "name": "compile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 40
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "module",
+          "name": "Task storage",
+          "parent": null
+        },
+        {
+          "id": "store",
+          "kind": "module",
+          "name": "Workflow store",
+          "parent": null
+        },
+        {
+          "id": "save-state",
+          "kind": "function",
+          "name": "saveState",
+          "parent": "store",
+          "source": {
+            "path": "packages/api/src/workflow-store.js",
+            "line": 9
+          }
+        },
+        {
+          "id": "auth",
+          "kind": "module",
+          "name": "Auth",
+          "parent": null
+        },
+        {
+          "id": "verify-token",
+          "kind": "function",
+          "name": "verifyToken",
+          "parent": "auth",
+          "source": {
+            "path": "packages/api/src/auth.js",
+            "line": 15
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "post-task->save-state",
+          "from": "post-task",
+          "to": "save-state",
+          "inferred": false
+        },
+        {
+          "id": "get-data->base-url",
+          "from": "get-data",
+          "to": "base-url",
+          "inferred": false
+        },
+        {
+          "id": "get-data->compile",
+          "from": "get-data",
+          "to": "compile",
+          "inferred": false
+        },
+        {
+          "id": "compile->save-state",
+          "from": "compile",
+          "to": "save-state",
+          "inferred": true
+        },
+        {
+          "id": "post-task->verify-token",
+          "from": "post-task",
+          "to": "verify-token",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "id": "default",
+        "overrides": {},
+        "pins": {},
+        "level": "MODULE",
+        "expand": [
+          "store"
+        ],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "api",
+          "lang",
+          "storage",
+          "store",
+          "save-state",
+          "auth"
+        ],
+        "open": [
+          "store"
+        ],
+        "edges": [
+          {
+            "id": "api->save-state",
+            "from": "api",
+            "to": "save-state",
+            "calls": [
+              "post-task->save-state"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "api->lang",
+            "from": "api",
+            "to": "lang",
+            "calls": [
+              "get-data->base-url",
+              "get-data->compile"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "lang->save-state",
+            "from": "lang",
+            "to": "save-state",
+            "calls": [
+              "compile->save-state"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "api->auth",
+            "from": "api",
+            "to": "auth",
+            "calls": [
+              "post-task->verify-token"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "baseline": {
+        "taskId": "task:task-path-moved",
+        "revision": "5e0a7b1"
+      },
+      "changes": [
+        {
+          "kind": "in-scope",
+          "entity": "module",
+          "id": "auth",
+          "at": "auth"
+        },
+        {
+          "kind": "in-scope",
+          "entity": "function",
+          "id": "verify-token",
+          "at": "auth"
+        },
+        {
+          "kind": "in-scope",
+          "entity": "call",
+          "id": "post-task->verify-token",
+          "at": "api->auth"
+        }
+      ],
+      "layout": {
+        "width": 1330,
+        "height": 368,
+        "boxes": [
+          {
+            "id": "api",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "lang",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "storage",
+            "x": 40,
+            "y": 232,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "store",
+            "x": 920,
+            "y": 104,
+            "w": 300,
+            "h": 108,
+            "open": true
+          },
+          {
+            "id": "save-state",
+            "x": 932,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "auth",
+            "x": 480,
+            "y": 232,
+            "w": 300,
+            "h": 96,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "api->save-state",
+            "points": [
+              [
+                340,
+                132
+              ],
+              [
+                430,
+                132
+              ],
+              [
+                430,
+                210
+              ],
+              [
+                870,
+                210
+              ],
+              [
+                870,
+                176
+              ],
+              [
+                932,
+                176
+              ]
+            ]
+          },
+          {
+            "edge": "api->lang",
+            "points": [
+              [
+                340,
+                122
+              ],
+              [
+                480,
+                122
+              ]
+            ]
+          },
+          {
+            "edge": "lang->save-state",
+            "points": [
+              [
+                780,
+                132
+              ],
+              [
+                860,
+                132
+              ],
+              [
+                860,
+                184
+              ],
+              [
+                932,
+                184
+              ]
+            ]
+          },
+          {
+            "edge": "api->auth",
+            "points": [
+              [
+                340,
+                142
+              ],
+              [
+                420,
+                142
+              ],
+              [
+                420,
+                260
+              ],
+              [
+                480,
+                260
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "no-input": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "cd1941eb",
+        "time": "2026-12-29T10:00:00Z"
+      },
+      "scope": "How a task reaches the interpreter",
+      "nodes": [
+        {
+          "id": "api",
+          "kind": "module",
+          "name": "Task API",
+          "parent": null,
+          "role": "HTTP routes",
+          "source": {
+            "path": "packages/api/src/routes"
+          }
+        },
+        {
+          "id": "post-task",
+          "kind": "function",
+          "name": "postTask",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/task.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "get-data",
+          "kind": "function",
+          "name": "getData",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 31
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "getBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 12
+          }
+        },
+        {
+          "id": "compile",
+          "kind": "function",
+          "name": "compile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 40
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "module",
+          "name": "Task storage",
+          "parent": null
+        },
+        {
+          "id": "save-state",
+          "kind": "function",
+          "name": "saveState",
+          "parent": "storage",
+          "source": {
+            "path": "packages/api/src/storage.js",
+            "line": 48
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "post-task->save-state",
+          "from": "post-task",
+          "to": "save-state",
+          "inferred": false
+        },
+        {
+          "id": "get-data->base-url",
+          "from": "get-data",
+          "to": "base-url",
+          "inferred": false
+        },
+        {
+          "id": "get-data->compile",
+          "from": "get-data",
+          "to": "compile",
+          "inferred": false
+        },
+        {
+          "id": "compile->save-state",
+          "from": "compile",
+          "to": "save-state",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "level": "MODULE",
+        "expand": [
+          "lang"
+        ],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "api",
+          "lang",
+          "base-url",
+          "compile",
+          "storage"
+        ],
+        "open": [
+          "lang"
+        ],
+        "edges": [
+          {
+            "id": "api->storage",
+            "from": "api",
+            "to": "storage",
+            "calls": [
+              "post-task->save-state"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "api->base-url",
+            "from": "api",
+            "to": "base-url",
+            "calls": [
+              "get-data->base-url"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "api->compile",
+            "from": "api",
+            "to": "compile",
+            "calls": [
+              "get-data->compile"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "compile->storage",
+            "from": "compile",
+            "to": "storage",
+            "calls": [
+              "compile->save-state"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "layout": {
+        "width": 1330,
+        "height": 298,
+        "boxes": [
+          {
+            "id": "api",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "lang",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 154,
+            "open": true
+          },
+          {
+            "id": "base-url",
+            "x": 492,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "compile",
+            "x": 492,
+            "y": 206,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "storage",
+            "x": 920,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "api->storage",
+            "points": [
+              [
+                340,
+                122
+              ],
+              [
+                440,
+                122
+              ],
+              [
+                440,
+                94
+              ],
+              [
+                880,
+                94
+              ],
+              [
+                880,
+                122
+              ],
+              [
+                920,
+                122
+              ]
+            ]
+          },
+          {
+            "edge": "api->base-url",
+            "points": [
+              [
+                340,
+                132
+              ],
+              [
+                430,
+                132
+              ],
+              [
+                430,
+                180
+              ],
+              [
+                492,
+                180
+              ]
+            ]
+          },
+          {
+            "edge": "api->compile",
+            "points": [
+              [
+                340,
+                142
+              ],
+              [
+                420,
+                142
+              ],
+              [
+                420,
+                226
+              ],
+              [
+                492,
+                226
+              ]
+            ]
+          },
+          {
+            "edge": "compile->storage",
+            "points": [
+              [
+                768,
+                226
+              ],
+              [
+                860,
+                226
+              ],
+              [
+                860,
+                138
+              ],
+              [
+                920,
+                138
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "overrides-collapse-at-function-level": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "cd1941eb",
+        "time": "2026-12-29T10:00:00Z"
+      },
+      "scope": "How a task reaches the interpreter",
+      "nodes": [
+        {
+          "id": "api",
+          "kind": "module",
+          "name": "Task API",
+          "parent": null,
+          "role": "HTTP routes",
+          "source": {
+            "path": "packages/api/src/routes"
+          }
+        },
+        {
+          "id": "post-task",
+          "kind": "function",
+          "name": "postTask",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/task.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "get-data",
+          "kind": "function",
+          "name": "getData",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 31
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "getBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 12
+          }
+        },
+        {
+          "id": "compile",
+          "kind": "function",
+          "name": "compile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 40
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "module",
+          "name": "Task storage",
+          "parent": null
+        },
+        {
+          "id": "save-state",
+          "kind": "function",
+          "name": "saveState",
+          "parent": "storage",
+          "source": {
+            "path": "packages/api/src/storage.js",
+            "line": 48
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "post-task->save-state",
+          "from": "post-task",
+          "to": "save-state",
+          "inferred": false
+        },
+        {
+          "id": "get-data->base-url",
+          "from": "get-data",
+          "to": "base-url",
+          "inferred": false
+        },
+        {
+          "id": "get-data->compile",
+          "from": "get-data",
+          "to": "compile",
+          "inferred": false
+        },
+        {
+          "id": "compile->save-state",
+          "from": "compile",
+          "to": "save-state",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "id": "default",
+        "overrides": {
+          "level": "FUNCTION",
+          "collapse": [
+            "lang"
+          ]
+        },
+        "pins": {},
+        "level": "FUNCTION",
+        "expand": [],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "api",
+          "post-task",
+          "get-data",
+          "lang",
+          "storage",
+          "save-state"
+        ],
+        "open": [
+          "api",
+          "storage"
+        ],
+        "edges": [
+          {
+            "id": "post-task->save-state",
+            "from": "post-task",
+            "to": "save-state",
+            "calls": [
+              "post-task->save-state"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "get-data->lang",
+            "from": "get-data",
+            "to": "lang",
+            "calls": [
+              "get-data->base-url",
+              "get-data->compile"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "lang->save-state",
+            "from": "lang",
+            "to": "save-state",
+            "calls": [
+              "compile->save-state"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "layout": {
+        "width": 1330,
+        "height": 298,
+        "boxes": [
+          {
+            "id": "api",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 154,
+            "open": true
+          },
+          {
+            "id": "post-task",
+            "x": 52,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "get-data",
+            "x": 52,
+            "y": 206,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "lang",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "storage",
+            "x": 920,
+            "y": 104,
+            "w": 300,
+            "h": 108,
+            "open": true
+          },
+          {
+            "id": "save-state",
+            "x": 932,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "post-task->save-state",
+            "points": [
+              [
+                328,
+                184
+              ],
+              [
+                440,
+                184
+              ],
+              [
+                440,
+                210
+              ],
+              [
+                880,
+                210
+              ],
+              [
+                880,
+                184
+              ],
+              [
+                932,
+                184
+              ]
+            ]
+          },
+          {
+            "edge": "get-data->lang",
+            "points": [
+              [
+                328,
+                226
+              ],
+              [
+                420,
+                226
+              ],
+              [
+                420,
+                132
+              ],
+              [
+                480,
+                132
+              ]
+            ]
+          },
+          {
+            "edge": "lang->save-state",
+            "points": [
+              [
+                780,
+                132
+              ],
+              [
+                870,
+                132
+              ],
+              [
+                870,
+                176
+              ],
+              [
+                932,
+                176
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "overrides-expand-collapse": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "b0cc6cb0",
+        "time": "2026-12-30T00:30:47Z"
+      },
+      "scope": "How a submitted task reaches the language server, and where its compile is saved",
+      "nodes": [
+        {
+          "id": "route",
+          "kind": "module",
+          "name": "Data route",
+          "parent": null
+        },
+        {
+          "id": "get-data-handler",
+          "kind": "function",
+          "name": "buildGetDataHandler",
+          "parent": "route",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 94
+          }
+        },
+        {
+          "id": "route-get-data",
+          "kind": "function",
+          "name": "buildGetData",
+          "parent": "route",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "data",
+          "kind": "module",
+          "name": "Data API",
+          "parent": null
+        },
+        {
+          "id": "data-get",
+          "kind": "function",
+          "name": "buildGetData",
+          "parent": "data",
+          "source": {
+            "path": "packages/api/src/data.js",
+            "line": 267
+          }
+        },
+        {
+          "id": "comp-compile",
+          "kind": "function",
+          "name": "buildCompile",
+          "parent": "data",
+          "source": {
+            "path": "packages/api/src/comp.js",
+            "line": 7
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "lang-compile",
+          "kind": "function",
+          "name": "buildCompile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 97
+          }
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "buildGetBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 4
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "module",
+          "name": "Compile storage",
+          "parent": null
+        },
+        {
+          "id": "task-get",
+          "kind": "function",
+          "name": "buildTaskGet",
+          "parent": "storage",
+          "source": {
+            "path": "packages/api/src/storage/tasks.js",
+            "line": 152
+          }
+        },
+        {
+          "id": "compile-get",
+          "kind": "function",
+          "name": "buildCompileGet",
+          "parent": "storage",
+          "source": {
+            "path": "packages/api/src/storage/compile.js",
+            "line": 63
+          }
+        },
+        {
+          "id": "write",
+          "kind": "module",
+          "name": "Compile write",
+          "parent": null
+        },
+        {
+          "id": "compile-create",
+          "kind": "function",
+          "name": "buildCompileCreate",
+          "parent": "write",
+          "source": {
+            "path": "packages/api/src/storage/compile-write.js",
+            "line": 14
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "get-data-handler->route-get-data",
+          "from": "get-data-handler",
+          "to": "route-get-data",
+          "inferred": false
+        },
+        {
+          "id": "get-data-handler->task-get",
+          "from": "get-data-handler",
+          "to": "task-get",
+          "inferred": true
+        },
+        {
+          "id": "route-get-data->data-get",
+          "from": "route-get-data",
+          "to": "data-get",
+          "inferred": true
+        },
+        {
+          "id": "data-get->compile-get",
+          "from": "data-get",
+          "to": "compile-get",
+          "inferred": true
+        },
+        {
+          "id": "data-get->comp-compile",
+          "from": "data-get",
+          "to": "comp-compile",
+          "inferred": true
+        },
+        {
+          "id": "data-get->compile-create",
+          "from": "data-get",
+          "to": "compile-create",
+          "inferred": true
+        },
+        {
+          "id": "comp-compile->lang-compile",
+          "from": "comp-compile",
+          "to": "lang-compile",
+          "inferred": true
+        },
+        {
+          "id": "lang-compile->base-url",
+          "from": "lang-compile",
+          "to": "base-url",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "id": "default",
+        "overrides": {
+          "expand": [
+            "data",
+            "lang"
+          ],
+          "collapse": [
+            "storage"
+          ]
+        },
+        "pins": {},
+        "level": "MODULE",
+        "expand": [
+          "write",
+          "data",
+          "lang"
+        ],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "route",
+          "data",
+          "data-get",
+          "comp-compile",
+          "lang",
+          "lang-compile",
+          "base-url",
+          "storage",
+          "write",
+          "compile-create"
+        ],
+        "open": [
+          "data",
+          "lang",
+          "write"
+        ],
+        "edges": [
+          {
+            "id": "route->storage",
+            "from": "route",
+            "to": "storage",
+            "calls": [
+              "get-data-handler->task-get"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "route->data-get",
+            "from": "route",
+            "to": "data-get",
+            "calls": [
+              "route-get-data->data-get"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "data-get->storage",
+            "from": "data-get",
+            "to": "storage",
+            "calls": [
+              "data-get->compile-get"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "data-get->comp-compile",
+            "from": "data-get",
+            "to": "comp-compile",
+            "calls": [
+              "data-get->comp-compile"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "data-get->compile-create",
+            "from": "data-get",
+            "to": "compile-create",
+            "calls": [
+              "data-get->compile-create"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "comp-compile->lang-compile",
+            "from": "comp-compile",
+            "to": "lang-compile",
+            "calls": [
+              "comp-compile->lang-compile"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "lang-compile->base-url",
+            "from": "lang-compile",
+            "to": "base-url",
+            "calls": [
+              "lang-compile->base-url"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "layout": {
+        "width": 1330,
+        "height": 566,
+        "boxes": [
+          {
+            "id": "route",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "data",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 154,
+            "open": true
+          },
+          {
+            "id": "data-get",
+            "x": 492,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "comp-compile",
+            "x": 492,
+            "y": 206,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "lang",
+            "x": 920,
+            "y": 104,
+            "w": 300,
+            "h": 154,
+            "open": true
+          },
+          {
+            "id": "lang-compile",
+            "x": 932,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "base-url",
+            "x": 932,
+            "y": 206,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "storage",
+            "x": 920,
+            "y": 290,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "write",
+            "x": 920,
+            "y": 418,
+            "w": 300,
+            "h": 108,
+            "open": true
+          },
+          {
+            "id": "compile-create",
+            "x": 932,
+            "y": 474,
+            "w": 276,
+            "h": 40,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "route->storage",
+            "points": [
+              [
+                340,
+                138
+              ],
+              [
+                410,
+                138
+              ],
+              [
+                410,
+                311
+              ],
+              [
+                920,
+                311
+              ]
+            ]
+          },
+          {
+            "edge": "route->data-get",
+            "points": [
+              [
+                340,
+                125
+              ],
+              [
+                420,
+                125
+              ],
+              [
+                420,
+                180
+              ],
+              [
+                492,
+                180
+              ]
+            ]
+          },
+          {
+            "edge": "data-get->storage",
+            "points": [
+              [
+                768,
+                180
+              ],
+              [
+                860,
+                180
+              ],
+              [
+                860,
+                324
+              ],
+              [
+                920,
+                324
+              ]
+            ]
+          },
+          {
+            "edge": "data-get->comp-compile",
+            "points": [
+              [
+                768,
+                174
+              ],
+              [
+                790,
+                174
+              ],
+              [
+                790,
+                222
+              ],
+              [
+                768,
+                222
+              ]
+            ]
+          },
+          {
+            "edge": "data-get->compile-create",
+            "points": [
+              [
+                768,
+                186
+              ],
+              [
+                850,
+                186
+              ],
+              [
+                850,
+                494
+              ],
+              [
+                932,
+                494
+              ]
+            ]
+          },
+          {
+            "edge": "comp-compile->lang-compile",
+            "points": [
+              [
+                768,
+                230
+              ],
+              [
+                880,
+                230
+              ],
+              [
+                880,
+                180
+              ],
+              [
+                932,
+                180
+              ]
+            ]
+          },
+          {
+            "edge": "lang-compile->base-url",
+            "points": [
+              [
+                1208,
+                180
+              ],
+              [
+                1230,
+                180
+              ],
+              [
+                1230,
+                226
+              ],
+              [
+                1208,
+                226
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "overrides-function-level": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "b0cc6cb0",
+        "time": "2026-12-30T00:30:47Z"
+      },
+      "scope": "How a submitted task reaches the language server, and where its compile is saved",
+      "nodes": [
+        {
+          "id": "route",
+          "kind": "module",
+          "name": "Data route",
+          "parent": null
+        },
+        {
+          "id": "get-data-handler",
+          "kind": "function",
+          "name": "buildGetDataHandler",
+          "parent": "route",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 94
+          }
+        },
+        {
+          "id": "route-get-data",
+          "kind": "function",
+          "name": "buildGetData",
+          "parent": "route",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "data",
+          "kind": "module",
+          "name": "Data API",
+          "parent": null
+        },
+        {
+          "id": "data-get",
+          "kind": "function",
+          "name": "buildGetData",
+          "parent": "data",
+          "source": {
+            "path": "packages/api/src/data.js",
+            "line": 267
+          }
+        },
+        {
+          "id": "comp-compile",
+          "kind": "function",
+          "name": "buildCompile",
+          "parent": "data",
+          "source": {
+            "path": "packages/api/src/comp.js",
+            "line": 7
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "lang-compile",
+          "kind": "function",
+          "name": "buildCompile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 97
+          }
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "buildGetBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 4
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "module",
+          "name": "Compile storage",
+          "parent": null
+        },
+        {
+          "id": "task-get",
+          "kind": "function",
+          "name": "buildTaskGet",
+          "parent": "storage",
+          "source": {
+            "path": "packages/api/src/storage/tasks.js",
+            "line": 152
+          }
+        },
+        {
+          "id": "compile-get",
+          "kind": "function",
+          "name": "buildCompileGet",
+          "parent": "storage",
+          "source": {
+            "path": "packages/api/src/storage/compile.js",
+            "line": 63
+          }
+        },
+        {
+          "id": "write",
+          "kind": "module",
+          "name": "Compile write",
+          "parent": null
+        },
+        {
+          "id": "compile-create",
+          "kind": "function",
+          "name": "buildCompileCreate",
+          "parent": "write",
+          "source": {
+            "path": "packages/api/src/storage/compile-write.js",
+            "line": 14
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "get-data-handler->route-get-data",
+          "from": "get-data-handler",
+          "to": "route-get-data",
+          "inferred": false
+        },
+        {
+          "id": "get-data-handler->task-get",
+          "from": "get-data-handler",
+          "to": "task-get",
+          "inferred": true
+        },
+        {
+          "id": "route-get-data->data-get",
+          "from": "route-get-data",
+          "to": "data-get",
+          "inferred": true
+        },
+        {
+          "id": "data-get->compile-get",
+          "from": "data-get",
+          "to": "compile-get",
+          "inferred": true
+        },
+        {
+          "id": "data-get->comp-compile",
+          "from": "data-get",
+          "to": "comp-compile",
+          "inferred": true
+        },
+        {
+          "id": "data-get->compile-create",
+          "from": "data-get",
+          "to": "compile-create",
+          "inferred": true
+        },
+        {
+          "id": "comp-compile->lang-compile",
+          "from": "comp-compile",
+          "to": "lang-compile",
+          "inferred": true
+        },
+        {
+          "id": "lang-compile->base-url",
+          "from": "lang-compile",
+          "to": "base-url",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "id": "default",
+        "overrides": {
+          "level": "FUNCTION"
+        },
+        "pins": {},
+        "level": "FUNCTION",
+        "expand": [
+          "storage",
+          "write"
+        ],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "route",
+          "get-data-handler",
+          "route-get-data",
+          "data",
+          "data-get",
+          "comp-compile",
+          "lang",
+          "lang-compile",
+          "base-url",
+          "storage",
+          "task-get",
+          "compile-get",
+          "write",
+          "compile-create"
+        ],
+        "open": [
+          "route",
+          "data",
+          "lang",
+          "storage",
+          "write"
+        ],
+        "edges": [
+          {
+            "id": "get-data-handler->route-get-data",
+            "from": "get-data-handler",
+            "to": "route-get-data",
+            "calls": [
+              "get-data-handler->route-get-data"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "get-data-handler->task-get",
+            "from": "get-data-handler",
+            "to": "task-get",
+            "calls": [
+              "get-data-handler->task-get"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "route-get-data->data-get",
+            "from": "route-get-data",
+            "to": "data-get",
+            "calls": [
+              "route-get-data->data-get"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "data-get->compile-get",
+            "from": "data-get",
+            "to": "compile-get",
+            "calls": [
+              "data-get->compile-get"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "data-get->comp-compile",
+            "from": "data-get",
+            "to": "comp-compile",
+            "calls": [
+              "data-get->comp-compile"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "data-get->compile-create",
+            "from": "data-get",
+            "to": "compile-create",
+            "calls": [
+              "data-get->compile-create"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "comp-compile->lang-compile",
+            "from": "comp-compile",
+            "to": "lang-compile",
+            "calls": [
+              "comp-compile->lang-compile"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "lang-compile->base-url",
+            "from": "lang-compile",
+            "to": "base-url",
+            "calls": [
+              "lang-compile->base-url"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "layout": {
+        "width": 1330,
+        "height": 624,
+        "boxes": [
+          {
+            "id": "route",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 154,
+            "open": true
+          },
+          {
+            "id": "get-data-handler",
+            "x": 52,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "route-get-data",
+            "x": 52,
+            "y": 206,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "data",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 154,
+            "open": true
+          },
+          {
+            "id": "data-get",
+            "x": 492,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "comp-compile",
+            "x": 492,
+            "y": 206,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "lang",
+            "x": 920,
+            "y": 104,
+            "w": 300,
+            "h": 154,
+            "open": true
+          },
+          {
+            "id": "lang-compile",
+            "x": 932,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "base-url",
+            "x": 932,
+            "y": 206,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "storage",
+            "x": 920,
+            "y": 290,
+            "w": 300,
+            "h": 154,
+            "open": true
+          },
+          {
+            "id": "task-get",
+            "x": 932,
+            "y": 346,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "compile-get",
+            "x": 932,
+            "y": 392,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "write",
+            "x": 920,
+            "y": 476,
+            "w": 300,
+            "h": 108,
+            "open": true
+          },
+          {
+            "id": "compile-create",
+            "x": 932,
+            "y": 532,
+            "w": 276,
+            "h": 40,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "get-data-handler->route-get-data",
+            "points": [
+              [
+                328,
+                176
+              ],
+              [
+                350,
+                176
+              ],
+              [
+                350,
+                222
+              ],
+              [
+                328,
+                222
+              ]
+            ]
+          },
+          {
+            "edge": "get-data-handler->task-get",
+            "points": [
+              [
+                328,
+                184
+              ],
+              [
+                410,
+                184
+              ],
+              [
+                410,
+                366
+              ],
+              [
+                932,
+                366
+              ]
+            ]
+          },
+          {
+            "edge": "route-get-data->data-get",
+            "points": [
+              [
+                328,
+                230
+              ],
+              [
+                420,
+                230
+              ],
+              [
+                420,
+                180
+              ],
+              [
+                492,
+                180
+              ]
+            ]
+          },
+          {
+            "edge": "data-get->compile-get",
+            "points": [
+              [
+                768,
+                180
+              ],
+              [
+                850,
+                180
+              ],
+              [
+                850,
+                412
+              ],
+              [
+                932,
+                412
+              ]
+            ]
+          },
+          {
+            "edge": "data-get->comp-compile",
+            "points": [
+              [
+                768,
+                174
+              ],
+              [
+                790,
+                174
+              ],
+              [
+                790,
+                222
+              ],
+              [
+                768,
+                222
+              ]
+            ]
+          },
+          {
+            "edge": "data-get->compile-create",
+            "points": [
+              [
+                768,
+                186
+              ],
+              [
+                840,
+                186
+              ],
+              [
+                840,
+                552
+              ],
+              [
+                932,
+                552
+              ]
+            ]
+          },
+          {
+            "edge": "comp-compile->lang-compile",
+            "points": [
+              [
+                768,
+                230
+              ],
+              [
+                860,
+                230
+              ],
+              [
+                860,
+                180
+              ],
+              [
+                932,
+                180
+              ]
+            ]
+          },
+          {
+            "edge": "lang-compile->base-url",
+            "points": [
+              [
+                1208,
+                180
+              ],
+              [
+                1230,
+                180
+              ],
+              [
+                1230,
+                226
+              ],
+              [
+                1208,
+                226
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "overrides-hide-calls": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "cd1941eb",
+        "time": "2026-12-29T10:00:00Z"
+      },
+      "scope": "How a task reaches the interpreter",
+      "nodes": [
+        {
+          "id": "api",
+          "kind": "module",
+          "name": "Task API",
+          "parent": null,
+          "role": "HTTP routes",
+          "source": {
+            "path": "packages/api/src/routes"
+          }
+        },
+        {
+          "id": "post-task",
+          "kind": "function",
+          "name": "postTask",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/task.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "get-data",
+          "kind": "function",
+          "name": "getData",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 31
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "getBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 12
+          }
+        },
+        {
+          "id": "compile",
+          "kind": "function",
+          "name": "compile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 40
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "module",
+          "name": "Task storage",
+          "parent": null
+        },
+        {
+          "id": "save-state",
+          "kind": "function",
+          "name": "saveState",
+          "parent": "storage",
+          "source": {
+            "path": "packages/api/src/storage.js",
+            "line": 48
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "post-task->save-state",
+          "from": "post-task",
+          "to": "save-state",
+          "inferred": false
+        },
+        {
+          "id": "get-data->base-url",
+          "from": "get-data",
+          "to": "base-url",
+          "inferred": false
+        },
+        {
+          "id": "get-data->compile",
+          "from": "get-data",
+          "to": "compile",
+          "inferred": false
+        },
+        {
+          "id": "compile->save-state",
+          "from": "compile",
+          "to": "save-state",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "id": "default",
+        "overrides": {
+          "show": []
+        },
+        "pins": {},
+        "level": "MODULE",
+        "expand": [
+          "lang"
+        ],
+        "show": [],
+        "visible": [
+          "api",
+          "lang",
+          "base-url",
+          "compile",
+          "storage"
+        ],
+        "open": [
+          "lang"
+        ],
+        "edges": []
+      },
+      "layout": {
+        "width": 450,
+        "height": 554,
+        "boxes": [
+          {
+            "id": "api",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "lang",
+            "x": 40,
+            "y": 232,
+            "w": 300,
+            "h": 154,
+            "open": true
+          },
+          {
+            "id": "base-url",
+            "x": 52,
+            "y": 288,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "compile",
+            "x": 52,
+            "y": 334,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "storage",
+            "x": 40,
+            "y": 418,
+            "w": 300,
+            "h": 96,
+            "open": false
+          }
+        ],
+        "routes": []
+      }
+    }
+  },
+  "overrides-stale-ids": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "cd1941eb",
+        "time": "2026-12-29T10:00:00Z"
+      },
+      "scope": "How a task reaches the interpreter",
+      "nodes": [
+        {
+          "id": "api",
+          "kind": "module",
+          "name": "Task API",
+          "parent": null,
+          "role": "HTTP routes",
+          "source": {
+            "path": "packages/api/src/routes"
+          }
+        },
+        {
+          "id": "post-task",
+          "kind": "function",
+          "name": "postTask",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/task.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "get-data",
+          "kind": "function",
+          "name": "getData",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 31
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "getBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 12
+          }
+        },
+        {
+          "id": "compile",
+          "kind": "function",
+          "name": "compile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 40
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "module",
+          "name": "Task storage",
+          "parent": null
+        },
+        {
+          "id": "save-state",
+          "kind": "function",
+          "name": "saveState",
+          "parent": "storage",
+          "source": {
+            "path": "packages/api/src/storage.js",
+            "line": 48
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "post-task->save-state",
+          "from": "post-task",
+          "to": "save-state",
+          "inferred": false
+        },
+        {
+          "id": "get-data->base-url",
+          "from": "get-data",
+          "to": "base-url",
+          "inferred": false
+        },
+        {
+          "id": "get-data->compile",
+          "from": "get-data",
+          "to": "compile",
+          "inferred": false
+        },
+        {
+          "id": "compile->save-state",
+          "from": "compile",
+          "to": "save-state",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "id": "default",
+        "overrides": {
+          "expand": [
+            "api"
+          ],
+          "collapse": [],
+          "show": [
+            "CALLS"
+          ]
+        },
+        "pins": {},
+        "level": "MODULE",
+        "expand": [
+          "lang",
+          "api"
+        ],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "api",
+          "post-task",
+          "get-data",
+          "lang",
+          "base-url",
+          "compile",
+          "storage"
+        ],
+        "open": [
+          "api",
+          "lang"
+        ],
+        "edges": [
+          {
+            "id": "post-task->storage",
+            "from": "post-task",
+            "to": "storage",
+            "calls": [
+              "post-task->save-state"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "get-data->base-url",
+            "from": "get-data",
+            "to": "base-url",
+            "calls": [
+              "get-data->base-url"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "get-data->compile",
+            "from": "get-data",
+            "to": "compile",
+            "calls": [
+              "get-data->compile"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "compile->storage",
+            "from": "compile",
+            "to": "storage",
+            "calls": [
+              "compile->save-state"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "layout": {
+        "width": 1330,
+        "height": 298,
+        "boxes": [
+          {
+            "id": "api",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 154,
+            "open": true
+          },
+          {
+            "id": "post-task",
+            "x": 52,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "get-data",
+            "x": 52,
+            "y": 206,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "lang",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 154,
+            "open": true
+          },
+          {
+            "id": "base-url",
+            "x": 492,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "compile",
+            "x": 492,
+            "y": 206,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "storage",
+            "x": 920,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "post-task->storage",
+            "points": [
+              [
+                328,
+                180
+              ],
+              [
+                420,
+                180
+              ],
+              [
+                420,
+                94
+              ],
+              [
+                880,
+                94
+              ],
+              [
+                880,
+                125
+              ],
+              [
+                920,
+                125
+              ]
+            ]
+          },
+          {
+            "edge": "get-data->base-url",
+            "points": [
+              [
+                328,
+                222
+              ],
+              [
+                440,
+                222
+              ],
+              [
+                440,
+                180
+              ],
+              [
+                492,
+                180
+              ]
+            ]
+          },
+          {
+            "edge": "get-data->compile",
+            "points": [
+              [
+                328,
+                230
+              ],
+              [
+                492,
+                230
+              ]
+            ]
+          },
+          {
+            "edge": "compile->storage",
+            "points": [
+              [
+                768,
+                226
+              ],
+              [
+                860,
+                226
+              ],
+              [
+                860,
+                138
+              ],
+              [
+                920,
+                138
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "pins-at-frame-edge": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "cd1941eb",
+        "time": "2026-12-29T10:00:00Z"
+      },
+      "scope": "How a task reaches the interpreter",
+      "nodes": [
+        {
+          "id": "api",
+          "kind": "module",
+          "name": "Task API",
+          "parent": null,
+          "role": "HTTP routes",
+          "source": {
+            "path": "packages/api/src/routes"
+          }
+        },
+        {
+          "id": "post-task",
+          "kind": "function",
+          "name": "postTask",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/task.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "get-data",
+          "kind": "function",
+          "name": "getData",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 31
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "getBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 12
+          }
+        },
+        {
+          "id": "compile",
+          "kind": "function",
+          "name": "compile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 40
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "module",
+          "name": "Task storage",
+          "parent": null
+        },
+        {
+          "id": "save-state",
+          "kind": "function",
+          "name": "saveState",
+          "parent": "storage",
+          "source": {
+            "path": "packages/api/src/storage.js",
+            "line": 48
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "post-task->save-state",
+          "from": "post-task",
+          "to": "save-state",
+          "inferred": false
+        },
+        {
+          "id": "get-data->base-url",
+          "from": "get-data",
+          "to": "base-url",
+          "inferred": false
+        },
+        {
+          "id": "get-data->compile",
+          "from": "get-data",
+          "to": "compile",
+          "inferred": false
+        },
+        {
+          "id": "compile->save-state",
+          "from": "compile",
+          "to": "save-state",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "id": "default",
+        "overrides": {},
+        "pins": {
+          "storage": [
+            10,
+            10
+          ]
+        },
+        "level": "MODULE",
+        "expand": [
+          "lang"
+        ],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "api",
+          "lang",
+          "base-url",
+          "compile",
+          "storage"
+        ],
+        "open": [
+          "lang"
+        ],
+        "edges": [
+          {
+            "id": "api->storage",
+            "from": "api",
+            "to": "storage",
+            "calls": [
+              "post-task->save-state"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "api->base-url",
+            "from": "api",
+            "to": "base-url",
+            "calls": [
+              "get-data->base-url"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "api->compile",
+            "from": "api",
+            "to": "compile",
+            "calls": [
+              "get-data->compile"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "compile->storage",
+            "from": "compile",
+            "to": "storage",
+            "calls": [
+              "compile->save-state"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "layout": {
+        "width": 1330,
+        "height": 298,
+        "boxes": [
+          {
+            "id": "api",
+            "x": 40,
+            "y": 138,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "lang",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 154,
+            "open": true
+          },
+          {
+            "id": "base-url",
+            "x": 492,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "compile",
+            "x": 492,
+            "y": 206,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "storage",
+            "x": 10,
+            "y": 10,
+            "w": 300,
+            "h": 96,
+            "open": false,
+            "pinned": true
+          }
+        ],
+        "routes": [
+          {
+            "edge": "api->storage",
+            "points": [
+              [
+                340,
+                156
+              ],
+              [
+                350,
+                156
+              ],
+              [
+                350,
+                31
+              ],
+              [
+                310,
+                31
+              ]
+            ]
+          },
+          {
+            "edge": "api->base-url",
+            "points": [
+              [
+                340,
+                166
+              ],
+              [
+                470,
+                166
+              ],
+              [
+                470,
+                180
+              ],
+              [
+                492,
+                180
+              ]
+            ]
+          },
+          {
+            "edge": "api->compile",
+            "points": [
+              [
+                340,
+                176
+              ],
+              [
+                420,
+                176
+              ],
+              [
+                420,
+                226
+              ],
+              [
+                492,
+                226
+              ]
+            ]
+          },
+          {
+            "edge": "compile->storage",
+            "points": [
+              [
+                768,
+                226
+              ],
+              [
+                790,
+                226
+              ],
+              [
+                790,
+                44
+              ],
+              [
+                310,
+                44
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "pins-move-callee": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "b0cc6cb0",
+        "time": "2026-12-30T00:30:47Z"
+      },
+      "scope": "How a submitted task reaches the language server, and where its compile is saved",
+      "nodes": [
+        {
+          "id": "route",
+          "kind": "module",
+          "name": "Data route",
+          "parent": null
+        },
+        {
+          "id": "get-data-handler",
+          "kind": "function",
+          "name": "buildGetDataHandler",
+          "parent": "route",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 94
+          }
+        },
+        {
+          "id": "route-get-data",
+          "kind": "function",
+          "name": "buildGetData",
+          "parent": "route",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "data",
+          "kind": "module",
+          "name": "Data API",
+          "parent": null
+        },
+        {
+          "id": "data-get",
+          "kind": "function",
+          "name": "buildGetData",
+          "parent": "data",
+          "source": {
+            "path": "packages/api/src/data.js",
+            "line": 267
+          }
+        },
+        {
+          "id": "comp-compile",
+          "kind": "function",
+          "name": "buildCompile",
+          "parent": "data",
+          "source": {
+            "path": "packages/api/src/comp.js",
+            "line": 7
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "lang-compile",
+          "kind": "function",
+          "name": "buildCompile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 97
+          }
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "buildGetBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 4
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "module",
+          "name": "Compile storage",
+          "parent": null
+        },
+        {
+          "id": "task-get",
+          "kind": "function",
+          "name": "buildTaskGet",
+          "parent": "storage",
+          "source": {
+            "path": "packages/api/src/storage/tasks.js",
+            "line": 152
+          }
+        },
+        {
+          "id": "compile-get",
+          "kind": "function",
+          "name": "buildCompileGet",
+          "parent": "storage",
+          "source": {
+            "path": "packages/api/src/storage/compile.js",
+            "line": 63
+          }
+        },
+        {
+          "id": "write",
+          "kind": "module",
+          "name": "Compile write",
+          "parent": null
+        },
+        {
+          "id": "compile-create",
+          "kind": "function",
+          "name": "buildCompileCreate",
+          "parent": "write",
+          "source": {
+            "path": "packages/api/src/storage/compile-write.js",
+            "line": 14
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "get-data-handler->route-get-data",
+          "from": "get-data-handler",
+          "to": "route-get-data",
+          "inferred": false
+        },
+        {
+          "id": "get-data-handler->task-get",
+          "from": "get-data-handler",
+          "to": "task-get",
+          "inferred": true
+        },
+        {
+          "id": "route-get-data->data-get",
+          "from": "route-get-data",
+          "to": "data-get",
+          "inferred": true
+        },
+        {
+          "id": "data-get->compile-get",
+          "from": "data-get",
+          "to": "compile-get",
+          "inferred": true
+        },
+        {
+          "id": "data-get->comp-compile",
+          "from": "data-get",
+          "to": "comp-compile",
+          "inferred": true
+        },
+        {
+          "id": "data-get->compile-create",
+          "from": "data-get",
+          "to": "compile-create",
+          "inferred": true
+        },
+        {
+          "id": "comp-compile->lang-compile",
+          "from": "comp-compile",
+          "to": "lang-compile",
+          "inferred": true
+        },
+        {
+          "id": "lang-compile->base-url",
+          "from": "lang-compile",
+          "to": "base-url",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "id": "default",
+        "overrides": {},
+        "pins": {
+          "lang": [
+            920,
+            620
+          ]
+        },
+        "level": "MODULE",
+        "expand": [
+          "storage",
+          "write"
+        ],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "route",
+          "data",
+          "lang",
+          "storage",
+          "task-get",
+          "compile-get",
+          "write",
+          "compile-create"
+        ],
+        "open": [
+          "storage",
+          "write"
+        ],
+        "edges": [
+          {
+            "id": "route->task-get",
+            "from": "route",
+            "to": "task-get",
+            "calls": [
+              "get-data-handler->task-get"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "route->data",
+            "from": "route",
+            "to": "data",
+            "calls": [
+              "route-get-data->data-get"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "data->compile-get",
+            "from": "data",
+            "to": "compile-get",
+            "calls": [
+              "data-get->compile-get"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "data->compile-create",
+            "from": "data",
+            "to": "compile-create",
+            "calls": [
+              "data-get->compile-create"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "data->lang",
+            "from": "data",
+            "to": "lang",
+            "calls": [
+              "comp-compile->lang-compile"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "layout": {
+        "width": 1330,
+        "height": 756,
+        "boxes": [
+          {
+            "id": "route",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "data",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "lang",
+            "x": 920,
+            "y": 620,
+            "w": 300,
+            "h": 96,
+            "open": false,
+            "pinned": true
+          },
+          {
+            "id": "storage",
+            "x": 920,
+            "y": 104,
+            "w": 300,
+            "h": 154,
+            "open": true
+          },
+          {
+            "id": "task-get",
+            "x": 932,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "compile-get",
+            "x": 932,
+            "y": 206,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "write",
+            "x": 920,
+            "y": 290,
+            "w": 300,
+            "h": 108,
+            "open": true
+          },
+          {
+            "id": "compile-create",
+            "x": 932,
+            "y": 346,
+            "w": 276,
+            "h": 40,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "route->task-get",
+            "points": [
+              [
+                340,
+                138
+              ],
+              [
+                430,
+                138
+              ],
+              [
+                430,
+                94
+              ],
+              [
+                870,
+                94
+              ],
+              [
+                870,
+                180
+              ],
+              [
+                932,
+                180
+              ]
+            ]
+          },
+          {
+            "edge": "route->data",
+            "points": [
+              [
+                340,
+                125
+              ],
+              [
+                480,
+                125
+              ]
+            ]
+          },
+          {
+            "edge": "data->compile-get",
+            "points": [
+              [
+                780,
+                122
+              ],
+              [
+                860,
+                122
+              ],
+              [
+                860,
+                226
+              ],
+              [
+                932,
+                226
+              ]
+            ]
+          },
+          {
+            "edge": "data->compile-create",
+            "points": [
+              [
+                780,
+                132
+              ],
+              [
+                850,
+                132
+              ],
+              [
+                850,
+                366
+              ],
+              [
+                932,
+                366
+              ]
+            ]
+          },
+          {
+            "edge": "data->lang",
+            "points": [
+              [
+                780,
+                142
+              ],
+              [
+                840,
+                142
+              ],
+              [
+                840,
+                648
+              ],
+              [
+                920,
+                648
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "pins-not-top-level": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "cd1941eb",
+        "time": "2026-12-29T10:00:00Z"
+      },
+      "nodes": [
+        {
+          "id": "api",
+          "kind": "module",
+          "name": "API",
+          "parent": null
+        },
+        {
+          "id": "parser",
+          "kind": "module",
+          "name": "Parser",
+          "parent": "api"
+        },
+        {
+          "id": "parse",
+          "kind": "function",
+          "name": "parse",
+          "parent": "parser",
+          "source": {
+            "path": "packages/parser/src/parse.js",
+            "line": 5
+          }
+        },
+        {
+          "id": "post-task",
+          "kind": "function",
+          "name": "postTask",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/task.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "runner",
+          "kind": "module",
+          "name": "Runner",
+          "parent": null
+        },
+        {
+          "id": "run",
+          "kind": "function",
+          "name": "run",
+          "parent": "runner",
+          "source": {
+            "path": "packages/runner/src/run.js",
+            "line": 2
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "post-task->parse",
+          "from": "post-task",
+          "to": "parse",
+          "inferred": false
+        },
+        {
+          "id": "parse->run",
+          "from": "parse",
+          "to": "run",
+          "inferred": false
+        }
+      ],
+      "view": {
+        "id": "default",
+        "overrides": {},
+        "pins": {},
+        "level": "MODULE",
+        "expand": [
+          "api"
+        ],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "api",
+          "parser",
+          "post-task",
+          "runner"
+        ],
+        "open": [
+          "api"
+        ],
+        "edges": [
+          {
+            "id": "post-task->parser",
+            "from": "post-task",
+            "to": "parser",
+            "calls": [
+              "post-task->parse"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "parser->runner",
+            "from": "parser",
+            "to": "runner",
+            "calls": [
+              "parse->run"
+            ],
+            "inferred": false
+          }
+        ]
+      },
+      "layout": {
+        "width": 890,
+        "height": 354,
+        "boxes": [
+          {
+            "id": "api",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 210,
+            "open": true
+          },
+          {
+            "id": "parser",
+            "x": 56,
+            "y": 160,
+            "w": 268,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "post-task",
+            "x": 52,
+            "y": 262,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "runner",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "post-task->parser",
+            "points": [
+              [
+                328,
+                282
+              ],
+              [
+                350,
+                282
+              ],
+              [
+                350,
+                194
+              ],
+              [
+                324,
+                194
+              ]
+            ]
+          },
+          {
+            "edge": "parser->runner",
+            "points": [
+              [
+                324,
+                181
+              ],
+              [
+                430,
+                181
+              ],
+              [
+                430,
+                132
+              ],
+              [
+                480,
+                132
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "pins-only": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "cd1941eb",
+        "time": "2026-12-29T10:00:00Z"
+      },
+      "scope": "How a task reaches the interpreter",
+      "nodes": [
+        {
+          "id": "api",
+          "kind": "module",
+          "name": "Task API",
+          "parent": null,
+          "role": "HTTP routes",
+          "source": {
+            "path": "packages/api/src/routes"
+          }
+        },
+        {
+          "id": "post-task",
+          "kind": "function",
+          "name": "postTask",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/task.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "get-data",
+          "kind": "function",
+          "name": "getData",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 31
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "getBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 12
+          }
+        },
+        {
+          "id": "compile",
+          "kind": "function",
+          "name": "compile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 40
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "module",
+          "name": "Task storage",
+          "parent": null
+        },
+        {
+          "id": "save-state",
+          "kind": "function",
+          "name": "saveState",
+          "parent": "storage",
+          "source": {
+            "path": "packages/api/src/storage.js",
+            "line": 48
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "post-task->save-state",
+          "from": "post-task",
+          "to": "save-state",
+          "inferred": false
+        },
+        {
+          "id": "get-data->base-url",
+          "from": "get-data",
+          "to": "base-url",
+          "inferred": false
+        },
+        {
+          "id": "get-data->compile",
+          "from": "get-data",
+          "to": "compile",
+          "inferred": false
+        },
+        {
+          "id": "compile->save-state",
+          "from": "compile",
+          "to": "save-state",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "id": "default",
+        "overrides": {},
+        "pins": {
+          "api": [
+            11,
+            10
+          ]
+        },
+        "level": "MODULE",
+        "expand": [
+          "lang"
+        ],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "api",
+          "lang",
+          "base-url",
+          "compile",
+          "storage"
+        ],
+        "open": [
+          "lang"
+        ],
+        "edges": [
+          {
+            "id": "api->storage",
+            "from": "api",
+            "to": "storage",
+            "calls": [
+              "post-task->save-state"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "api->base-url",
+            "from": "api",
+            "to": "base-url",
+            "calls": [
+              "get-data->base-url"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "api->compile",
+            "from": "api",
+            "to": "compile",
+            "calls": [
+              "get-data->compile"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "compile->storage",
+            "from": "compile",
+            "to": "storage",
+            "calls": [
+              "compile->save-state"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "layout": {
+        "width": 1330,
+        "height": 298,
+        "boxes": [
+          {
+            "id": "api",
+            "x": 11,
+            "y": 10,
+            "w": 300,
+            "h": 96,
+            "open": false,
+            "pinned": true
+          },
+          {
+            "id": "lang",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 154,
+            "open": true
+          },
+          {
+            "id": "base-url",
+            "x": 492,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "compile",
+            "x": 492,
+            "y": 206,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "storage",
+            "x": 920,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "api->storage",
+            "points": [
+              [
+                311,
+                28
+              ],
+              [
+                860,
+                28
+              ],
+              [
+                860,
+                125
+              ],
+              [
+                920,
+                125
+              ]
+            ]
+          },
+          {
+            "edge": "api->base-url",
+            "points": [
+              [
+                311,
+                38
+              ],
+              [
+                420,
+                38
+              ],
+              [
+                420,
+                180
+              ],
+              [
+                492,
+                180
+              ]
+            ]
+          },
+          {
+            "edge": "api->compile",
+            "points": [
+              [
+                311,
+                48
+              ],
+              [
+                410,
+                48
+              ],
+              [
+                410,
+                226
+              ],
+              [
+                492,
+                226
+              ]
+            ]
+          },
+          {
+            "edge": "compile->storage",
+            "points": [
+              [
+                768,
+                226
+              ],
+              [
+                860,
+                226
+              ],
+              [
+                860,
+                138
+              ],
+              [
+                920,
+                138
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "pins-onto-column": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "b0cc6cb0",
+        "time": "2026-12-30T00:30:47Z"
+      },
+      "scope": "How a submitted task reaches the language server, and where its compile is saved",
+      "nodes": [
+        {
+          "id": "route",
+          "kind": "module",
+          "name": "Data route",
+          "parent": null
+        },
+        {
+          "id": "get-data-handler",
+          "kind": "function",
+          "name": "buildGetDataHandler",
+          "parent": "route",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 94
+          }
+        },
+        {
+          "id": "route-get-data",
+          "kind": "function",
+          "name": "buildGetData",
+          "parent": "route",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "data",
+          "kind": "module",
+          "name": "Data API",
+          "parent": null
+        },
+        {
+          "id": "data-get",
+          "kind": "function",
+          "name": "buildGetData",
+          "parent": "data",
+          "source": {
+            "path": "packages/api/src/data.js",
+            "line": 267
+          }
+        },
+        {
+          "id": "comp-compile",
+          "kind": "function",
+          "name": "buildCompile",
+          "parent": "data",
+          "source": {
+            "path": "packages/api/src/comp.js",
+            "line": 7
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "lang-compile",
+          "kind": "function",
+          "name": "buildCompile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 97
+          }
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "buildGetBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 4
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "module",
+          "name": "Compile storage",
+          "parent": null
+        },
+        {
+          "id": "task-get",
+          "kind": "function",
+          "name": "buildTaskGet",
+          "parent": "storage",
+          "source": {
+            "path": "packages/api/src/storage/tasks.js",
+            "line": 152
+          }
+        },
+        {
+          "id": "compile-get",
+          "kind": "function",
+          "name": "buildCompileGet",
+          "parent": "storage",
+          "source": {
+            "path": "packages/api/src/storage/compile.js",
+            "line": 63
+          }
+        },
+        {
+          "id": "write",
+          "kind": "module",
+          "name": "Compile write",
+          "parent": null
+        },
+        {
+          "id": "compile-create",
+          "kind": "function",
+          "name": "buildCompileCreate",
+          "parent": "write",
+          "source": {
+            "path": "packages/api/src/storage/compile-write.js",
+            "line": 14
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "get-data-handler->route-get-data",
+          "from": "get-data-handler",
+          "to": "route-get-data",
+          "inferred": false
+        },
+        {
+          "id": "get-data-handler->task-get",
+          "from": "get-data-handler",
+          "to": "task-get",
+          "inferred": true
+        },
+        {
+          "id": "route-get-data->data-get",
+          "from": "route-get-data",
+          "to": "data-get",
+          "inferred": true
+        },
+        {
+          "id": "data-get->compile-get",
+          "from": "data-get",
+          "to": "compile-get",
+          "inferred": true
+        },
+        {
+          "id": "data-get->comp-compile",
+          "from": "data-get",
+          "to": "comp-compile",
+          "inferred": true
+        },
+        {
+          "id": "data-get->compile-create",
+          "from": "data-get",
+          "to": "compile-create",
+          "inferred": true
+        },
+        {
+          "id": "comp-compile->lang-compile",
+          "from": "comp-compile",
+          "to": "lang-compile",
+          "inferred": true
+        },
+        {
+          "id": "lang-compile->base-url",
+          "from": "lang-compile",
+          "to": "base-url",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "id": "default",
+        "overrides": {},
+        "pins": {
+          "lang": [
+            930,
+            260
+          ]
+        },
+        "level": "MODULE",
+        "expand": [
+          "storage",
+          "write"
+        ],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "route",
+          "data",
+          "lang",
+          "storage",
+          "task-get",
+          "compile-get",
+          "write",
+          "compile-create"
+        ],
+        "open": [
+          "storage",
+          "write"
+        ],
+        "edges": [
+          {
+            "id": "route->task-get",
+            "from": "route",
+            "to": "task-get",
+            "calls": [
+              "get-data-handler->task-get"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "route->data",
+            "from": "route",
+            "to": "data",
+            "calls": [
+              "route-get-data->data-get"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "data->compile-get",
+            "from": "data",
+            "to": "compile-get",
+            "calls": [
+              "data-get->compile-get"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "data->compile-create",
+            "from": "data",
+            "to": "compile-create",
+            "calls": [
+              "data-get->compile-create"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "data->lang",
+            "from": "data",
+            "to": "lang",
+            "calls": [
+              "comp-compile->lang-compile"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "layout": {
+        "width": 1330,
+        "height": 722,
+        "boxes": [
+          {
+            "id": "route",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "data",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "lang",
+            "x": 930,
+            "y": 260,
+            "w": 300,
+            "h": 96,
+            "open": false,
+            "pinned": true
+          },
+          {
+            "id": "storage",
+            "x": 920,
+            "y": 388,
+            "w": 300,
+            "h": 154,
+            "open": true
+          },
+          {
+            "id": "task-get",
+            "x": 932,
+            "y": 444,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "compile-get",
+            "x": 932,
+            "y": 490,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "write",
+            "x": 920,
+            "y": 574,
+            "w": 300,
+            "h": 108,
+            "open": true
+          },
+          {
+            "id": "compile-create",
+            "x": 932,
+            "y": 630,
+            "w": 276,
+            "h": 40,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "route->task-get",
+            "points": [
+              [
+                340,
+                138
+              ],
+              [
+                410,
+                138
+              ],
+              [
+                410,
+                464
+              ],
+              [
+                932,
+                464
+              ]
+            ]
+          },
+          {
+            "edge": "route->data",
+            "points": [
+              [
+                340,
+                125
+              ],
+              [
+                480,
+                125
+              ]
+            ]
+          },
+          {
+            "edge": "data->compile-get",
+            "points": [
+              [
+                780,
+                132
+              ],
+              [
+                850,
+                132
+              ],
+              [
+                850,
+                510
+              ],
+              [
+                932,
+                510
+              ]
+            ]
+          },
+          {
+            "edge": "data->compile-create",
+            "points": [
+              [
+                780,
+                142
+              ],
+              [
+                840,
+                142
+              ],
+              [
+                840,
+                650
+              ],
+              [
+                932,
+                650
+              ]
+            ]
+          },
+          {
+            "edge": "data->lang",
+            "points": [
+              [
+                780,
+                122
+              ],
+              [
+                860,
+                122
+              ],
+              [
+                860,
+                288
+              ],
+              [
+                930,
+                288
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "pins-overlap": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "cd1941eb",
+        "time": "2026-12-29T10:00:00Z"
+      },
+      "scope": "How a task reaches the interpreter",
+      "nodes": [
+        {
+          "id": "api",
+          "kind": "module",
+          "name": "Task API",
+          "parent": null,
+          "role": "HTTP routes",
+          "source": {
+            "path": "packages/api/src/routes"
+          }
+        },
+        {
+          "id": "post-task",
+          "kind": "function",
+          "name": "postTask",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/task.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "get-data",
+          "kind": "function",
+          "name": "getData",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 31
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "getBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 12
+          }
+        },
+        {
+          "id": "compile",
+          "kind": "function",
+          "name": "compile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 40
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "module",
+          "name": "Task storage",
+          "parent": null
+        },
+        {
+          "id": "save-state",
+          "kind": "function",
+          "name": "saveState",
+          "parent": "storage",
+          "source": {
+            "path": "packages/api/src/storage.js",
+            "line": 48
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "post-task->save-state",
+          "from": "post-task",
+          "to": "save-state",
+          "inferred": false
+        },
+        {
+          "id": "get-data->base-url",
+          "from": "get-data",
+          "to": "base-url",
+          "inferred": false
+        },
+        {
+          "id": "get-data->compile",
+          "from": "get-data",
+          "to": "compile",
+          "inferred": false
+        },
+        {
+          "id": "compile->save-state",
+          "from": "compile",
+          "to": "save-state",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "id": "default",
+        "overrides": {},
+        "pins": {
+          "api": [
+            40,
+            104
+          ],
+          "lang": [
+            100,
+            150
+          ]
+        },
+        "level": "MODULE",
+        "expand": [
+          "lang"
+        ],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "api",
+          "lang",
+          "base-url",
+          "compile",
+          "storage"
+        ],
+        "open": [
+          "lang"
+        ],
+        "edges": [
+          {
+            "id": "api->storage",
+            "from": "api",
+            "to": "storage",
+            "calls": [
+              "post-task->save-state"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "api->base-url",
+            "from": "api",
+            "to": "base-url",
+            "calls": [
+              "get-data->base-url"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "api->compile",
+            "from": "api",
+            "to": "compile",
+            "calls": [
+              "get-data->compile"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "compile->storage",
+            "from": "compile",
+            "to": "storage",
+            "calls": [
+              "compile->save-state"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "layout": {
+        "width": 1330,
+        "height": 344,
+        "boxes": [
+          {
+            "id": "api",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false,
+            "pinned": true
+          },
+          {
+            "id": "lang",
+            "x": 100,
+            "y": 150,
+            "w": 300,
+            "h": 154,
+            "open": true,
+            "pinned": true
+          },
+          {
+            "id": "base-url",
+            "x": 112,
+            "y": 206,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "compile",
+            "x": 112,
+            "y": 252,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "storage",
+            "x": 920,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "api->storage",
+            "points": [
+              [
+                340,
+                122
+              ],
+              [
+                920,
+                122
+              ]
+            ]
+          },
+          {
+            "edge": "api->base-url",
+            "points": [
+              [
+                340,
+                132
+              ],
+              [
+                410,
+                132
+              ],
+              [
+                410,
+                226
+              ],
+              [
+                388,
+                226
+              ]
+            ]
+          },
+          {
+            "edge": "api->compile",
+            "points": [
+              [
+                340,
+                142
+              ],
+              [
+                350,
+                142
+              ],
+              [
+                350,
+                268
+              ],
+              [
+                388,
+                268
+              ]
+            ]
+          },
+          {
+            "edge": "compile->storage",
+            "points": [
+              [
+                388,
+                276
+              ],
+              [
+                860,
+                276
+              ],
+              [
+                860,
+                138
+              ],
+              [
+                920,
+                138
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "pins-with-baseline": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "b0cc6cb0",
+        "time": "2026-12-30T00:30:47Z"
+      },
+      "scope": "How a submitted task reaches the language server, and where its compile is saved",
+      "nodes": [
+        {
+          "id": "route",
+          "kind": "module",
+          "name": "Data route",
+          "parent": null
+        },
+        {
+          "id": "get-data-handler",
+          "kind": "function",
+          "name": "buildGetDataHandler",
+          "parent": "route",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 94
+          }
+        },
+        {
+          "id": "route-get-data",
+          "kind": "function",
+          "name": "buildGetData",
+          "parent": "route",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "data",
+          "kind": "module",
+          "name": "Data API",
+          "parent": null
+        },
+        {
+          "id": "data-get",
+          "kind": "function",
+          "name": "buildGetData",
+          "parent": "data",
+          "source": {
+            "path": "packages/api/src/data.js",
+            "line": 267
+          }
+        },
+        {
+          "id": "comp-compile",
+          "kind": "function",
+          "name": "buildCompile",
+          "parent": "data",
+          "source": {
+            "path": "packages/api/src/comp.js",
+            "line": 7
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "lang-compile",
+          "kind": "function",
+          "name": "buildCompile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 97
+          }
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "buildGetBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 4
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "module",
+          "name": "Compile storage",
+          "parent": null
+        },
+        {
+          "id": "task-get",
+          "kind": "function",
+          "name": "buildTaskGet",
+          "parent": "storage",
+          "source": {
+            "path": "packages/api/src/storage/tasks.js",
+            "line": 152
+          }
+        },
+        {
+          "id": "compile-get",
+          "kind": "function",
+          "name": "buildCompileGet",
+          "parent": "storage",
+          "source": {
+            "path": "packages/api/src/storage/compile.js",
+            "line": 63
+          }
+        },
+        {
+          "id": "write",
+          "kind": "module",
+          "name": "Compile write",
+          "parent": null
+        },
+        {
+          "id": "compile-create",
+          "kind": "function",
+          "name": "buildCompileCreate",
+          "parent": "write",
+          "source": {
+            "path": "packages/api/src/storage/compile-write.js",
+            "line": 14
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "get-data-handler->route-get-data",
+          "from": "get-data-handler",
+          "to": "route-get-data",
+          "inferred": false
+        },
+        {
+          "id": "get-data-handler->task-get",
+          "from": "get-data-handler",
+          "to": "task-get",
+          "inferred": true
+        },
+        {
+          "id": "route-get-data->data-get",
+          "from": "route-get-data",
+          "to": "data-get",
+          "inferred": true
+        },
+        {
+          "id": "data-get->compile-get",
+          "from": "data-get",
+          "to": "compile-get",
+          "inferred": true
+        },
+        {
+          "id": "data-get->comp-compile",
+          "from": "data-get",
+          "to": "comp-compile",
+          "inferred": true
+        },
+        {
+          "id": "data-get->compile-create",
+          "from": "data-get",
+          "to": "compile-create",
+          "inferred": true
+        },
+        {
+          "id": "comp-compile->lang-compile",
+          "from": "comp-compile",
+          "to": "lang-compile",
+          "inferred": true
+        },
+        {
+          "id": "lang-compile->base-url",
+          "from": "lang-compile",
+          "to": "base-url",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "id": "default",
+        "overrides": {
+          "expand": [
+            "data"
+          ]
+        },
+        "pins": {
+          "data": [
+            40,
+            420
+          ]
+        },
+        "level": "MODULE",
+        "expand": [
+          "storage",
+          "write",
+          "data"
+        ],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "route",
+          "data",
+          "data-get",
+          "comp-compile",
+          "lang",
+          "storage",
+          "task-get",
+          "compile-get",
+          "write",
+          "compile-create"
+        ],
+        "open": [
+          "data",
+          "storage",
+          "write"
+        ],
+        "edges": [
+          {
+            "id": "route->task-get",
+            "from": "route",
+            "to": "task-get",
+            "calls": [
+              "get-data-handler->task-get"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "route->data-get",
+            "from": "route",
+            "to": "data-get",
+            "calls": [
+              "route-get-data->data-get"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "data-get->compile-get",
+            "from": "data-get",
+            "to": "compile-get",
+            "calls": [
+              "data-get->compile-get"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "data-get->comp-compile",
+            "from": "data-get",
+            "to": "comp-compile",
+            "calls": [
+              "data-get->comp-compile"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "data-get->compile-create",
+            "from": "data-get",
+            "to": "compile-create",
+            "calls": [
+              "data-get->compile-create"
+            ],
+            "inferred": true
+          },
+          {
+            "id": "comp-compile->lang",
+            "from": "comp-compile",
+            "to": "lang",
+            "calls": [
+              "comp-compile->lang-compile"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "baseline": {
+        "taskId": "task:compile-path",
+        "revision": "0fa9b165"
+      },
+      "changes": [
+        {
+          "kind": "added",
+          "entity": "module",
+          "id": "write",
+          "at": "write"
+        },
+        {
+          "kind": "moved",
+          "entity": "function",
+          "id": "compile-create",
+          "from": "storage",
+          "to": "write",
+          "at": "compile-create"
+        },
+        {
+          "kind": "relocated",
+          "entity": "function",
+          "id": "compile-create",
+          "from": {
+            "path": "packages/api/src/storage/compile.js",
+            "line": 34
+          },
+          "to": {
+            "path": "packages/api/src/storage/compile-write.js",
+            "line": 14
+          },
+          "at": "compile-create"
+        }
+      ],
+      "layout": {
+        "width": 1330,
+        "height": 614,
+        "boxes": [
+          {
+            "id": "route",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "data",
+            "x": 40,
+            "y": 420,
+            "w": 300,
+            "h": 154,
+            "open": true,
+            "pinned": true
+          },
+          {
+            "id": "data-get",
+            "x": 52,
+            "y": 476,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "comp-compile",
+            "x": 52,
+            "y": 522,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "lang",
+            "x": 920,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "storage",
+            "x": 920,
+            "y": 232,
+            "w": 300,
+            "h": 154,
+            "open": true
+          },
+          {
+            "id": "task-get",
+            "x": 932,
+            "y": 288,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "compile-get",
+            "x": 932,
+            "y": 334,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "write",
+            "x": 920,
+            "y": 418,
+            "w": 300,
+            "h": 108,
+            "open": true
+          },
+          {
+            "id": "compile-create",
+            "x": 932,
+            "y": 474,
+            "w": 276,
+            "h": 40,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "route->task-get",
+            "points": [
+              [
+                340,
+                125
+              ],
+              [
+                860,
+                125
+              ],
+              [
+                860,
+                308
+              ],
+              [
+                932,
+                308
+              ]
+            ]
+          },
+          {
+            "edge": "route->data-get",
+            "points": [
+              [
+                340,
+                138
+              ],
+              [
+                350,
+                138
+              ],
+              [
+                350,
+                488
+              ],
+              [
+                328,
+                488
+              ]
+            ]
+          },
+          {
+            "edge": "data-get->compile-get",
+            "points": [
+              [
+                328,
+                493
+              ],
+              [
+                860,
+                493
+              ],
+              [
+                860,
+                354
+              ],
+              [
+                932,
+                354
+              ]
+            ]
+          },
+          {
+            "edge": "data-get->comp-compile",
+            "points": [
+              [
+                328,
+                503
+              ],
+              [
+                350,
+                503
+              ],
+              [
+                350,
+                546
+              ],
+              [
+                328,
+                546
+              ]
+            ]
+          },
+          {
+            "edge": "data-get->compile-create",
+            "points": [
+              [
+                328,
+                498
+              ],
+              [
+                932,
+                498
+              ]
+            ]
+          },
+          {
+            "edge": "comp-compile->lang",
+            "points": [
+              [
+                328,
+                538
+              ],
+              [
+                870,
+                538
+              ],
+              [
+                870,
+                132
+              ],
+              [
+                920,
+                132
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "view-only": {
+    "data": {
+      "type": "software-view",
+      "version": 1,
+      "snapshot": {
+        "repo": "graffiticode/graffiticode",
+        "revision": "cd1941eb",
+        "time": "2026-12-29T10:00:00Z"
+      },
+      "scope": "How a task reaches the interpreter",
+      "nodes": [
+        {
+          "id": "api",
+          "kind": "module",
+          "name": "Task API",
+          "parent": null,
+          "role": "HTTP routes",
+          "source": {
+            "path": "packages/api/src/routes"
+          }
+        },
+        {
+          "id": "post-task",
+          "kind": "function",
+          "name": "postTask",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/task.js",
+            "line": 20
+          }
+        },
+        {
+          "id": "get-data",
+          "kind": "function",
+          "name": "getData",
+          "parent": "api",
+          "source": {
+            "path": "packages/api/src/routes/data.js",
+            "line": 31
+          }
+        },
+        {
+          "id": "lang",
+          "kind": "module",
+          "name": "Language dispatch",
+          "parent": null
+        },
+        {
+          "id": "base-url",
+          "kind": "function",
+          "name": "getBaseUrlForLanguage",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/base-url.js",
+            "line": 12
+          }
+        },
+        {
+          "id": "compile",
+          "kind": "function",
+          "name": "compile",
+          "parent": "lang",
+          "source": {
+            "path": "packages/api/src/lang/compile.js",
+            "line": 40
+          }
+        },
+        {
+          "id": "storage",
+          "kind": "module",
+          "name": "Task storage",
+          "parent": null
+        },
+        {
+          "id": "save-state",
+          "kind": "function",
+          "name": "saveState",
+          "parent": "storage",
+          "source": {
+            "path": "packages/api/src/storage.js",
+            "line": 48
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "post-task->save-state",
+          "from": "post-task",
+          "to": "save-state",
+          "inferred": false
+        },
+        {
+          "id": "get-data->base-url",
+          "from": "get-data",
+          "to": "base-url",
+          "inferred": false
+        },
+        {
+          "id": "get-data->compile",
+          "from": "get-data",
+          "to": "compile",
+          "inferred": false
+        },
+        {
+          "id": "compile->save-state",
+          "from": "compile",
+          "to": "save-state",
+          "inferred": true
+        }
+      ],
+      "view": {
+        "id": "default",
+        "overrides": {},
+        "pins": {},
+        "level": "MODULE",
+        "expand": [
+          "lang"
+        ],
+        "show": [
+          "CALLS"
+        ],
+        "visible": [
+          "api",
+          "lang",
+          "base-url",
+          "compile",
+          "storage"
+        ],
+        "open": [
+          "lang"
+        ],
+        "edges": [
+          {
+            "id": "api->storage",
+            "from": "api",
+            "to": "storage",
+            "calls": [
+              "post-task->save-state"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "api->base-url",
+            "from": "api",
+            "to": "base-url",
+            "calls": [
+              "get-data->base-url"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "api->compile",
+            "from": "api",
+            "to": "compile",
+            "calls": [
+              "get-data->compile"
+            ],
+            "inferred": false
+          },
+          {
+            "id": "compile->storage",
+            "from": "compile",
+            "to": "storage",
+            "calls": [
+              "compile->save-state"
+            ],
+            "inferred": true
+          }
+        ]
+      },
+      "layout": {
+        "width": 1330,
+        "height": 298,
+        "boxes": [
+          {
+            "id": "api",
+            "x": 40,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          },
+          {
+            "id": "lang",
+            "x": 480,
+            "y": 104,
+            "w": 300,
+            "h": 154,
+            "open": true
+          },
+          {
+            "id": "base-url",
+            "x": 492,
+            "y": 160,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "compile",
+            "x": 492,
+            "y": 206,
+            "w": 276,
+            "h": 40,
+            "open": false
+          },
+          {
+            "id": "storage",
+            "x": 920,
+            "y": 104,
+            "w": 300,
+            "h": 96,
+            "open": false
+          }
+        ],
+        "routes": [
+          {
+            "edge": "api->storage",
+            "points": [
+              [
+                340,
+                122
+              ],
+              [
+                440,
+                122
+              ],
+              [
+                440,
+                94
+              ],
+              [
+                880,
+                94
+              ],
+              [
+                880,
+                122
+              ],
+              [
+                920,
+                122
+              ]
+            ]
+          },
+          {
+            "edge": "api->base-url",
+            "points": [
+              [
+                340,
+                132
+              ],
+              [
+                430,
+                132
+              ],
+              [
+                430,
+                180
+              ],
+              [
+                492,
+                180
+              ]
+            ]
+          },
+          {
+            "edge": "api->compile",
+            "points": [
+              [
+                340,
+                142
+              ],
+              [
+                420,
+                142
+              ],
+              [
+                420,
+                226
+              ],
+              [
+                492,
+                226
+              ]
+            ]
+          },
+          {
+            "edge": "compile->storage",
+            "points": [
+              [
+                768,
+                226
+              ],
+              [
+                860,
+                226
+              ],
+              [
+                860,
+                138
+              ],
+              [
+                920,
+                138
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

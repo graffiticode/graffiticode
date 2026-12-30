@@ -23,7 +23,7 @@
 //!   of its ends or corners, and, for a vertical run in a gap, its length times its distance from
 //!   the gap's middle over `CENTER_DIV`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
 
@@ -71,6 +71,9 @@ pub struct Box {
     pub h: i64,
     /// Whether a module shows its children; a function is never open.
     pub open: bool,
+    /// Whether a top-level module sits where the input pinned it (design §9, §10).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pinned: bool,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -136,7 +139,7 @@ impl<'a> Tree<'a> {
     fn place(&self, id: &str, x: i64, y: i64, w: i64, out: &mut Vec<Box>) {
         let h = self.height(id);
         let open = self.is_open(id);
-        out.push(Box { id: id.to_owned(), x, y, w, h, open });
+        out.push(Box { id: id.to_owned(), x, y, w, h, open, pinned: false });
         if !open {
             return;
         }
@@ -152,7 +155,12 @@ impl<'a> Tree<'a> {
     }
 }
 
-pub fn layout<'a>(resolved: &'a Resolved) -> Layout {
+/// Two rectangles `[x, y, w, h]` overlap, or come within `gap` of each other.
+fn near(a: [i64; 4], b: [i64; 4], gap: i64) -> bool {
+    a[0] < b[0] + b[2] + gap && b[0] < a[0] + a[2] + gap && a[1] < b[1] + b[3] + gap && b[1] < a[1] + a[3] + gap
+}
+
+pub fn layout<'a>(resolved: &'a Resolved, pins: &BTreeMap<String, [i64; 2]>) -> Layout {
     let tree = Tree::new(resolved);
     let parent: HashMap<&str, Option<&str>> =
         resolved.nodes.iter().map(|n| (n.id.as_str(), n.parent.as_deref())).collect();
@@ -198,14 +206,38 @@ pub fn layout<'a>(resolved: &'a Resolved) -> Layout {
     }
     let columns = rank.iter().copied().max().map_or(0, |m| m + 1);
     let mut boxes = Vec::new();
+    // Pinned top-level modules first, where the input put them, contents and all; overlapping
+    // pins keep both positions (the later module drawn over the earlier).
+    let mut pinned: Vec<[i64; 4]> = Vec::new();
+    for t in &tops {
+        if let Some(&[x, y]) = pins.get(*t) {
+            let first = boxes.len();
+            tree.place(t, x, y, COLUMN, &mut boxes);
+            boxes[first].pinned = true;
+            pinned.push([x, y, COLUMN, tree.height(t)]);
+        }
+    }
+    // Then the others in their columns, each moved down past any pinned box it would overlap.
     let mut column_bottom = vec![HEADER; columns.max(1)];
     for (i, t) in tops.iter().enumerate() {
+        if pins.contains_key(*t) {
+            continue;
+        }
         let c = rank[i];
         let x = MARGIN + c as i64 * (COLUMN + COLUMN_GAP);
-        let y = column_bottom[c];
+        let h = tree.height(t);
+        let mut y = column_bottom[c];
+        while let Some(p) =
+            pinned.iter().filter(|p| near([x, y, COLUMN, h], **p, MODULE_GAP)).map(|p| p[1] + p[3]).max()
+        {
+            y = p + MODULE_GAP;
+        }
         tree.place(t, x, y, COLUMN, &mut boxes);
-        column_bottom[c] = y + tree.height(t) + MODULE_GAP;
+        column_bottom[c] = y + h + MODULE_GAP;
     }
+    // Boxes in declaration order, as without pins.
+    let order: HashMap<&str, usize> = resolved.nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
+    boxes.sort_by_key(|b| order[b.id.as_str()]);
     let by_id: HashMap<&str, &Box> = boxes.iter().map(|b| (b.id.as_str(), b)).collect();
     let top_boxes: Vec<&Box> = tops.iter().map(|t| by_id[t]).collect();
     let routes = route_calls(resolved, &tree, &by_id, &top_boxes, &top, columns.max(1));
@@ -213,6 +245,11 @@ pub fn layout<'a>(resolved: &'a Resolved) -> Layout {
     let height = column_bottom.iter().copied().max().unwrap_or(HEADER) - MODULE_GAP + MARGIN;
     let lowest = routes.iter().flat_map(|r| r.points.iter().map(|p| p[1])).max().unwrap_or(0);
     let height = height.max(lowest + MARGIN / 2);
+    // Pinned boxes, and routes round them, can lie anywhere: the frame covers them all.
+    let right = pinned.iter().map(|p| p[0] + p[2] + MARGIN).max().unwrap_or(0);
+    let rightmost = routes.iter().flat_map(|r| r.points.iter().map(|p| p[0])).max().unwrap_or(0);
+    let width = width.max(right).max(rightmost + MARGIN / 2);
+    let height = height.max(pinned.iter().map(|p| p[1] + p[3] + MARGIN).max().unwrap_or(0));
     Layout { width, height: height.max(HEADER + MARGIN), boxes, routes }
 }
 
