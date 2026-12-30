@@ -39,24 +39,35 @@ describe("interpreter-manifest", () => {
     expect(capCacheClass("no-store", "0999", "evaluate")).toBe("no-store");
   });
 
-  it("declares the C1 and C2 interpreters (L0003, L0010, L0014, L0174, L0175, L0177, L0178, L0179, L0180, L0181, L0183, L0184, L0186, L0187), uncapped in both modes", () => {
-    for (const lang of ["0003", "0010", "0014", "0174", "0175", "0177", "0178", "0179", "0180", "0181", "0183", "0184", "0186", "0187"]) {
+  it("declares the C1 and C2 interpreters (L0003, L0010, L0014, L0174, L0175, L0177, L0178, L0179, L0180, L0181, L0183, L0184, L0186, L0187, L0189), uncapped in both modes", () => {
+    for (const lang of ["0003", "0010", "0014", "0174", "0175", "0177", "0178", "0179", "0180", "0181", "0183", "0184", "0186", "0187", "0189"]) {
       expect(interpreterDeclarationFor(lang)).toEqual({ interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "immutable" }, ...GET });
     }
     expect(capCacheClass("immutable", "0184", "present")).toBe("immutable");
     expect(capCacheClass("shared", "0184", "evaluate")).toBe("shared");
-    expect(Object.keys(INTERPRETER_DECLARATIONS)).toEqual(["0000", "0003", "0010", "0013", "0014", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0186", "0187"]);
+    expect(Object.keys(INTERPRETER_DECLARATIONS)).toEqual(["0000", "0003", "0010", "0013", "0014", "0174", "0175", "0176", "0177", "0178", "0179", "0180", "0181", "0182", "0183", "0184", "0185", "0186", "0187", "0189"]);
   });
 
   it("declares L0000 (C7) an interpreter, immutable in both modes; inert until its flag", () => {
-    expect(INTERPRETER_MANIFEST_VERSION).toBe(14);
+    expect(INTERPRETER_MANIFEST_VERSION).toBe(16);
     for (const lang of ["0000", "L0000", "0"]) {
       expect(interpreterDeclarationFor(lang)).toEqual({ interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "immutable" }, ...GET });
     }
   });
 
+  it("declares L0189 (R1 slice 2) an interpreter, immutable in both modes, interpreting nothing else; inert until its flag", () => {
+    expect(INTERPRETER_MANIFEST_VERSION).toBe(16);
+    for (const lang of ["0189", "L0189", "189"]) {
+      expect(interpreterDeclarationFor(lang)).toEqual({ interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "immutable" }, ...GET });
+    }
+    expect(interpreterLangFor("0189")).toBe("0189");
+    expect(declaresOperation("0189", "start")).toBe(false);
+    expect(capCacheClass("immutable", "0189", "present")).toBe("immutable");
+    expect(capCacheClass("private", "0189", "evaluate")).toBe("private");
+  });
+
   it("declares L0182 as an ordinary identity interpreter, with no get-or-create state", () => {
-    expect(INTERPRETER_MANIFEST_VERSION).toBe(14);
+    expect(INTERPRETER_MANIFEST_VERSION).toBe(16);
     for (const lang of ["0182", "L0182", "182"]) {
       expect(interpreterDeclarationFor(lang)).toEqual({
         interpreter: "interpreter", cacheCaps: { evaluate: "immutable", present: "immutable" }, ...GET,
@@ -79,7 +90,7 @@ describe("interpreter-manifest", () => {
     expect(capCacheClass("immutable", "0176", "evaluate")).toBe("immutable");
     expect(capCacheClass("shared", "0176", "evaluate")).toBe("shared");
     expect(interpreterLangFor("0158")).toBe("0158");
-    expect(INTERPRETER_MANIFEST_VERSION).toBe(14);
+    expect(INTERPRETER_MANIFEST_VERSION).toBe(16);
   });
 
   it("declares L0013 (C5d): no-store in both modes, whatever a result claims, and interprets nothing else", () => {
@@ -90,7 +101,7 @@ describe("interpreter-manifest", () => {
       }
     }
     expect(interpreterLangFor("0013")).toBe("0013");
-    expect(INTERPRETER_MANIFEST_VERSION).toBe(14);
+    expect(INTERPRETER_MANIFEST_VERSION).toBe(16);
   });
 
   it("finds a declaration by any spelling of the language", () => {
@@ -144,7 +155,7 @@ describe("interpreter-manifest", () => {
   });
 
   it("declares interpreter protocol operations, independent of activation: every interpreter gets, L0176 and L0013 also start, none dispatches", () => {
-    expect(INTERPRETER_MANIFEST_VERSION).toBe(14);
+    expect(INTERPRETER_MANIFEST_VERSION).toBe(16);
     for (const [lang, d] of Object.entries(INTERPRETER_DECLARATIONS)) {
       expect(d.operations).toEqual(["0013", "0176"].includes(lang) ? ["get", "start"] : ["get"]);
       expect(d.dispatchEvents).toEqual([]);
