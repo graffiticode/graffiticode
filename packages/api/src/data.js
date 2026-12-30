@@ -1,8 +1,8 @@
-import { taskRequiresProtected, artifactRegistryVersion } from "@graffiticode/common/protected-registry";
-import { commandOnlyChain, scopesEnabled } from "./commands/bridge.js";
+import { taskRequiresProtected, artifactRegistryVersion, writesOutsideCommandControl, REGISTRY_VERSION, ARTIFACT_COMPATIBLE_VERSIONS } from "@graffiticode/common/protected-registry";
+import { bridgeEnabled, commandOnlyChain, scopesEnabled } from "./commands/bridge.js";
 import { HttpError, InvalidArgumentError, NotFoundError, UnavailableError } from "./errors/http.js";
 import { InvocationRefused } from "./invocations.js";
-import { buildReadArtifact, buildReadPublished } from "./read.js";
+import { buildReadArtifact, buildReadPublished, storedEnvelope } from "./read.js";
 import { ArtifactConflict } from "./storage/artifacts.js";
 import { bindingFor, hasBindings } from "./storage/lang-override.js";
 import { randomUUID } from "node:crypto";
@@ -291,6 +291,25 @@ const buildGetData = ({
 }) => {
   const readArtifact = buildReadArtifact({ compile, artifactStorer, allocateInvocation, audit });
 
+  // A view of a capture that compiles may no longer make (D4: a chain whose
+  // write is outside command control, L0013's snap, with BRIDGE_LNNNN=off).
+  // The capture is a POST /command (the console's Generate thumbnail), which
+  // stores its result as the caller's artifact under no connection
+  // (commands/worker.js publish). A view serves that artifact and never runs
+  // the program, as a view through a connection does (read.js); before this
+  // it fell through to the bridge, which refused it as a retired save. Only
+  // the viewer's own capture is served: the artifact is keyed by uid.
+  const readOwnCapture = async ({ id, uid }) => {
+    const current = uid && artifactStorer
+      ? await artifactStorer.getCurrent({ uid, taskId: id, connectionId: null, registryVersion: REGISTRY_VERSION, compatibleVersions: ARTIFACT_COMPATIBLE_VERSIONS })
+      : { status: "missing" };
+    if (current.status === "ok") return storedEnvelope(current.artifact);
+    if (current.status === "incompatible") {
+      return { errors: [failedWith("Error: this capture was made by an older version. Generate the thumbnail again to update it.", "artifact-incompatible")] };
+    }
+    return { errors: [failedWith("Error: there is no capture of yours for this snap yet. Generate the thumbnail in the console to make one.", "artifact-not-found")] };
+  };
+
   // Chain admission for a marked invocation (W4 section F): returns
   // { admissionToken, stages: [{ stage, lang, revision, tagUrl }] }, or
   // { errors } with nothing executed.
@@ -457,6 +476,17 @@ const buildGetData = ({
     if (read && connectionId) {
       if (typeof action === "object") action.noStore = true;
       return readArtifact({ tasks, id, uid: auth?.uid, authToken, connectionId });
+    }
+    // A view of a retired capture serves the viewer's own (readOwnCapture).
+    // An explicit run (POST /compile, read false) still goes to the bridge.
+    if (read && !connectionId && state === null && commandOnlyChain(tasks) &&
+        tasks.some(t => writesOutsideCommandControl(t.lang) && !bridgeEnabled(t.lang))) {
+      if (typeof action === "object") action.noStore = true;
+      if (evidence) {
+        for (const k of Object.keys(evidence)) if (k !== "id") delete evidence[k];
+        evidence.source = "command";
+      }
+      return readOwnCapture({ id, uid: auth?.uid });
     }
     // A user with a language-server override is testing a specific revision, so
     // bypass the shared compile cache entirely: returning a cached
