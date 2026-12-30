@@ -5,7 +5,13 @@
 //   { event: "installation-identity", outcome: "verified" | "absent", route,
 //     installation, lenient,
 //     caller,          verified only: the registered service account's email
-//     agent, origin }  absent only: fixed labels, never header text
+//     agent, origin,   absent only: fixed labels, never header text
+//     requestId,       B1 correlation: this request's id (X-Request-Id)
+//     attempt }        B1: the caller's validated attempt key, or "none" / "malformed"
+//
+// requestId and attempt come from the request's entry-time snapshot
+// (request-lifecycle.js), never the async context when the line is written.
+// Without a snapshot both are "none".
 //
 // Refusals are logged where they happen (installation.js); this module never
 // sees them.
@@ -81,7 +87,7 @@ export const routeClass = path => {
 
 // The line for one admitted request. `found` is the middleware's context:
 // { installation, identity: "verified" | "absent", lenient, email? }.
-export const identityLine = ({ found, path, userAgent, origin, languageOrigins = new Set() }) => {
+export const identityLine = ({ found, path, userAgent, origin, languageOrigins = new Set(), snapshot = null }) => {
   const line = {
     event: "installation-identity",
     outcome: found.identity === "verified" ? "verified" : "absent",
@@ -95,11 +101,15 @@ export const identityLine = ({ found, path, userAgent, origin, languageOrigins =
     line.agent = agentLabel(userAgent);
     line.origin = originLabel(origin, languageOrigins);
   }
+  line.requestId = typeof snapshot?.requestId === "string" ? snapshot.requestId : "none";
+  line.attempt = typeof snapshot?.attempt === "string" ? snapshot.attempt : "none";
   return line;
 };
 
 // Writes one line per admitted request. Telemetry never fails a request.
-export const buildIdentityTelemetry = ({ env = process.env, log = line => console.log(line) } = {}) => {
+// `snapshotOf(req)` gives the request's entry-time snapshot (app.js passes
+// request-lifecycle.js's requestSnapshot).
+export const buildIdentityTelemetry = ({ env = process.env, log = line => console.log(line), snapshotOf = _req => null } = {}) => {
   const languageOrigins = languageOriginsFromEnv(env);
   return (req, found) => {
     try {
@@ -109,6 +119,7 @@ export const buildIdentityTelemetry = ({ env = process.env, log = line => consol
         userAgent: req.get("user-agent"),
         origin: req.get("origin"),
         languageOrigins,
+        snapshot: snapshotOf(req),
       })));
     } catch {
       // A logging failure is not the request's failure.

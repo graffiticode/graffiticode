@@ -105,9 +105,9 @@ describe("identity telemetry labels", () => {
 
   it("puts caller on verified lines only, and agent and origin on absent lines only", () => {
     const verified = identityLine({ found: { installation: GRAFFITICODE, identity: "verified", lenient: true, email: SA("console-run") }, path: "/data", userAgent: "graffiticode-app-console/x", origin: "https://console.graffiticode.org" });
-    expect(verified).toEqual({ event: "installation-identity", outcome: "verified", route: "data", installation: GRAFFITICODE, lenient: true, caller: SA("console-run") });
+    expect(verified).toEqual({ event: "installation-identity", outcome: "verified", route: "data", installation: GRAFFITICODE, lenient: true, caller: SA("console-run"), requestId: "none", attempt: "none" });
     const absent = identityLine({ found: { installation: GRAFFITICODE, identity: "absent", lenient: true }, path: "/compile", userAgent: "graffiticode-app-mcp/x", origin: undefined });
-    expect(absent).toEqual({ event: "installation-identity", outcome: "absent", route: "compile", installation: GRAFFITICODE, lenient: true, agent: "mcp", origin: "none" });
+    expect(absent).toEqual({ event: "installation-identity", outcome: "absent", route: "compile", installation: GRAFFITICODE, lenient: true, agent: "mcp", origin: "none", requestId: "none", attempt: "none" });
   });
 });
 
@@ -116,10 +116,10 @@ describe("identity telemetry in the installation middleware", () => {
     const lines = [];
     const app = appWith(lines);
     await request(app).get("/data?id=secret-task-id&access_token=tok").set("User-Agent", "graffiticode-app-console/abc").expect(200);
-    expect(lines).toEqual([{ event: "installation-identity", outcome: "absent", route: "data", installation: GRAFFITICODE, lenient: true, agent: "console", origin: "none" }]);
+    expect(lines).toEqual([{ event: "installation-identity", outcome: "absent", route: "data", installation: GRAFFITICODE, lenient: true, agent: "console", origin: "none", requestId: "none", attempt: "none" }]);
     lines.length = 0;
     await request(app).post("/compile").set("X-Caller-Identity", identity(SA("console-run"))).expect(200);
-    expect(lines).toEqual([{ event: "installation-identity", outcome: "verified", route: "compile", installation: GRAFFITICODE, lenient: true, caller: SA("console-run") }]);
+    expect(lines).toEqual([{ event: "installation-identity", outcome: "verified", route: "compile", installation: GRAFFITICODE, lenient: true, caller: SA("console-run"), requestId: "none", attempt: "none" }]);
   });
 
   it("logs no header text, token, id or query string, whatever the caller sends", async () => {
@@ -134,7 +134,7 @@ describe("identity telemetry in the installation middleware", () => {
     }
     expect(lines).toHaveLength(sendable.length * 3);
     for (const line of lines) {
-      expect(line).toEqual({ event: "installation-identity", outcome: "absent", route: "task", installation: GRAFFITICODE, lenient: true, agent: "unknown", origin: "unknown" });
+      expect(line).toEqual({ event: "installation-identity", outcome: "absent", route: "task", installation: GRAFFITICODE, lenient: true, agent: "unknown", origin: "unknown", requestId: "none", attempt: "none" });
       const text = JSON.stringify(line);
       expect(text).not.toMatch(/secret-task-id|tok|example|evil|Mozilla|xxxx/);
     }
