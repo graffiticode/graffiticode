@@ -42,6 +42,7 @@ import { createStorers } from "./storage/index.js";
 import { deadlineMiddleware, withinDeadline } from "./deadline.js";
 import { buildInstallationIdentity, loadApiRegistry } from "./installation.js";
 import { buildIdentityTelemetry } from "./identity-telemetry.js";
+import { buildRequestLifecycle, requestSnapshot } from "./request-lifecycle.js";
 
 const require = createRequire(import.meta.url);
 
@@ -69,7 +70,7 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
     registry: installationRegistry ?? loadApiRegistry(process.env),
     verifyIdToken: givenVerifyIdToken ?? buildGoogleIdTokenVerifier({ OAuth2Client }),
     // I4 evidence (docs/i4-rollout-plan.md §2): one line per admitted request.
-    telemetry: identityTelemetry === undefined ? buildIdentityTelemetry() : identityTelemetry,
+    telemetry: identityTelemetry === undefined ? buildIdentityTelemetry({ snapshotOf: requestSnapshot }) : identityTelemetry,
   });
   const { taskStorer, compileStorer, langOverrideStorer, artifactStorer, stageResultStorer, stateStorer } = createStorers();
   const { compile: langCompile, validateOutput, getBaseUrlForLanguage, getPublicBaseUrlForLanguage, getLangAsset, pingLang } = buildLang({ langOverrideStorer });
@@ -147,6 +148,10 @@ export const createApp = ({ authUrl, validateToken: givenValidateToken, callerId
   // and error body written while handling it: first, so a response that ends
   // early (a redirect, a CORS preflight, a body a parser rejects) does too.
   app.use(requestContextMiddleware);
+  // B1 correlation (request-lifecycle.js): the request's entry-time snapshot
+  // (its id and validated attempt key), read by the identity line, and one
+  // terminal line for a request that carries an attempt key. Evidence only.
+  app.use(buildRequestLifecycle());
   // One deadline for the whole request (deadline.js, error handling PR 2e),
   // from when it arrives: uploading and parsing its body spend it too, and
   // every language, preflight and Policy call it makes, their identity tokens,
