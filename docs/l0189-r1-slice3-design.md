@@ -147,6 +147,8 @@ The GraphQL layer gets resolver tests with core mocked. One console-level test r
   - separately, check that default settings keep the graph and geometry: `nodes`, `edges`, the visible set and the layout (boxes and routes) equal the no-input output's, and only the `view` fields an input adds differ;
   - check that a second fetch writes nothing new.
   - The demo item was edited before this slice, so its log starts empty. The first fetch accepts its current revision by the repair rule, and there is no baseline until the next acceptance.
+- **Temporary limitation of the console-only release (owner, 2026-12-31).** MCP runs `update_item` restores in its own process, and it isn't released with this slice. Until it is, an L0189 restore through MCP records no acceptance. The next frame fetch repairs the current restored revision, but several MCP restores between fetches leave the intermediate ones absent from the acceptance log. Console restores, saves and every generation (which completes in the console worker) are covered. The limitation ends with the first MCP release that carries this slice.
+- **Profile pins on main.** Main's `deploy.json` pins the console's profile to `352309a4` and MCP's to `2156583b`, older than the live `407d26fe` and `a19f2104`. Correct both before either service is next released from main, or L0189 is unhidden.
 - **Rollback:** console rollback. Acceptance fields and frame records left behind are ignored by the earlier revision.
 
 Implementation is one graffiticode-app PR (core plus GraphQL plus tests) after this note is approved. The release is approved separately.
