@@ -37,7 +37,7 @@ Rewrite `spec/examples.md` to about 60 entries in the coding agent's voice, each
    - narrowing the scope;
    - a new revision with a relocated line;
    - a removed function.
-7. Non-English requests: Spanish, Portuguese, Japanese, German (about 8). IDs, paths and identifiers stay as written in the code, and labels keep their accents.
+7. Multilingual content (about 8): **the request itself is in English**, as the MCP authoring rules require, but its module labels, scope and descriptions are in Spanish, Portuguese, Japanese or German. IDs, paths and identifiers stay as written in the code, and labels keep their accents and scripts. This tests that the content survives generation without asking the generator to follow non-English instructions.
 
 About a third use this repository's real paths and lines at a pinned revision. A script checks each one (`git show <rev>:<path>`, and the line names the function), so the corpus never teaches wrong references. The rest use fictional repositories, as today. Each example must pass `npm run check-corpus` locally. The PR also updates `usage-guide.md` if the categories teach anything it lacks. Release: l0189, whose static files differ only in the examples, with the usual checks, separately approved.
 
@@ -51,7 +51,17 @@ After the l0189 release, run `create-items-from-prompts.ts --lang 0189 --mark 1`
 2. `eval:holdout` clean.
 3. `eval --lang 0189 --trials 2` with the six models from the weekly re-eval.
 
-The scoring is L0189-specific: a trial passes only if it compiles **and** copies every ID, path, line, revision and time from its case exactly (the identity gate's rule). The PR sets the `model-priority.ts` 0189 entry by the owner's rule: one turn to a correct result, then speed. It also adds 0189 to `eval-scope-gate.ts` and `eval-routing.ts`. The weekly re-eval of the other languages is overdue (last 2026-11-03). That is a separate decision and not part of this slice.
+The cases are English requests, with multilingual content as in A.7, and include **multi-turn holdouts**: a move between modules, a label-only rename, a widened scope and a narrowed scope, each as a turn 2 on a turn 1 snapshot. None of them appears in the training examples (the hold-out gate checks each turn).
+
+The scoring is L0189-specific, and checks **the graph's meaning as well as the copied fields**. A trial passes only if it compiles and its compiled source graph (all nodes and program edges, before view filtering) equals the case's expected graph on every one of these:
+- **Copied fields:** every ID, label, path, line, revision, time and scope, exactly.
+- **Node membership:** exactly the requested modules and functions, no more and no fewer.
+- **Containment:** every function and nested module under the stated owner.
+- **Call endpoints:** every call from and to the stated functions, with none added.
+- **Inference flags:** `inferred` set exactly on the calls the case marks as inferred.
+- **Preservation** (turn 2 only): every fact outside the requested update is unchanged from turn 1, IDs and endpoints included. The only differences from turn 1 are the ones the update asks for.
+
+Each case carries its expected graph, written with the case and checked by compiling a reference program. The 90% first-pass threshold (D5) counts only trials that pass all of these. The PR sets the `model-priority.ts` 0189 entry by the owner's rule: one turn to a correct result, then speed. It also adds 0189 to `eval-scope-gate.ts` and `eval-routing.ts`. The weekly re-eval of the other languages is overdue (last 2026-11-03). That is a separate decision and not part of this slice.
 
 ### D. End-to-end checks
 
@@ -68,13 +78,13 @@ Run on production against scratch items on the full account, through Graffiticod
 
 A small, recorded comparison, not a study. Two arms on the same question and the same pinned revision of this repository, then on one later change:
 - **L0189:** `create_item`, then `update_item`, viewed in the form or Figma.
-- **Mermaid:** Claude Code writes and then updates a Mermaid diagram from the same evidence.
+- **Mermaid:** Claude Code writes a Mermaid diagram from the same evidence and then **maintains** it across the update. It may keep node identifiers, structure, subgraphs and layout directives from one version to the next, as a careful author would; it is not required to regenerate.
 
 For each arm, record:
 - time to a correct answer, first and on the return visit;
 - refresh effort: agent turns, tokens and wall time;
 - whether a teammate can verify each step from source (the paths and lines shown);
-- what survives the update: IDs and positions for L0189; for Mermaid, a regenerated diagram.
+- **what each arm actually preserves** across the update, recorded by comparing its two versions: identifiers, structure (owners and calls), layout, and anything the viewer has to find again.
 
 Claude runs both arms. The owner, as the developer, judges correctness and verifiability. The result goes in the evidence; listing does not wait on a win.
 
@@ -82,7 +92,7 @@ Claude runs both arms. The owner, as the developer, judges correctness and verif
 
 Prerequisites, in order:
 1. B passes.
-2. C sets a route with at least 90% first-pass identity-exact trials.
+2. C sets a route with at least 90% first-pass trials under C's scoring.
 3. D's check 2 and archaeology pass.
 4. The Figma run passes.
 5. **The plugin with Design support is published** (figma-plugin#6 merged, then Figma Community review). Without it, a listed L0189 item could be viewed only in the form.
@@ -95,12 +105,15 @@ Release console, MCP, app and openapi with the new profile, under the I4 orderin
 
 ## Decisions for the owner
 
-- **D1 Example set:** about 60 entries, a third from this repository verified by script, with about 8 non-English. (Recommended.)
-- **D2 Conversations:** turn-marked conversations for every update example, including the two existing ones. (Recommended; the current standalone form would seed broken items.)
-- **D3 Mermaid comparison:** the light recorded form in E, with the owner judging. (Recommended.) The alternative is a timed session with another developer.
-- **D4 Listing gate:** the prerequisites in F, including a published plugin. (Recommended.) The alternative is listing after C and D, with the form-only preview, before the plugin is published.
-- **D5 Eval threshold:** 90% first-pass identity-exact for the chosen route. If no model reaches it, stop and bring the structured-snapshot option (R2) instead of listing.
+- **D1 Example set:** about 60 entries, a third from this repository verified by script, with about 8 multilingual-content examples in English requests. **Approved 2027-01-01, amended:** the requests stay in English (MCP authoring rules).
+- **D2 Conversations:** turn-marked conversations for every update example, including the two existing ones. **Approved 2027-01-01.**
+- **D3 Mermaid comparison:** the light recorded form in E, with the owner judging. **Approved 2027-01-01, amended:** the Mermaid arm maintains its diagram, and each arm's actual preservation is recorded.
+- **D4 Listing gate:** the prerequisites in F, including a published plugin. **Approved 2027-01-01.**
+- **D5 Eval threshold:** 90% first-pass for the chosen route, scored on copied fields **and** graph meaning (C), with multi-turn holdouts. If no model reaches it, stop and bring the structured-snapshot option (R2) instead of listing. **Approved 2027-01-01, amended** as in C.
 
 ## Order and approvals
+
+The owner approved D1–D5 on 2027-01-01 with the three amendments above (English requests, graph-meaning scoring with multi-turn holdouts, a maintained Mermaid arm). Seeding, embeddings, releases and listing keep their separate approvals.
+
 
 A (PR) → l0189 release → B (production writes) → C (PR) → D (production scratch items) and E → the Figma run (owner) → F (owner go-ahead; PRs, then four releases). Each release, and B, is separately approved.
