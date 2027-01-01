@@ -11,6 +11,10 @@ L0189 draws a snapshot of a codebase for exploring in Figma Design: modules, the
 - The path a request takes through the code, with the modules that matter opened.
 - Who reads and writes a piece of state.
 - The same view again after a change, with each function's id kept, so a moved function shows under its new owner.
+- A label-only rename: every id and call survives, and the review shows just the rename.
+- More of the code at the same revision: the newly read modules and functions are added scope, not changes.
+- Uncommitted work: give a working-tree id (such as `worktree-4f1c2e9-dirty-01`) as the revision.
+- Labels and scopes in any language, in an English request: they are copied exactly, accents and scripts included.
 
 ## What it does not do
 
@@ -20,4 +24,4 @@ L0189 draws a snapshot of a codebase for exploring in Figma Design: modules, the
 
 ## Example
 
-"Snapshot of graffiticode/graffiticode at revision cd1941eb, read 2026-12-29T10:00:00Z, scope: task submission. Modules: api "Task API" (role HTTP routes) with function post-task "postTask" at packages/api/src/routes/task.js:20; storage "Task storage" with function save-state "saveState" at packages/api/src/storage.js:48. Calls: post-task → save-state."
+"How a task is posted. Repo graffiticode/graffiticode, revision 452bf8c2, time 2027-01-01T20:00:00Z. Modules: task-routes "Task routes" with post-task-handler "buildPostTaskHandler" at packages/api/src/routes/tasks.js:71 and post-tasks "buildPostTasks" at packages/api/src/routes/tasks.js:51; task-storage "Task storage" with task-create "buildTaskCreate" at packages/api/src/storage/tasks.js:114. Calls: post-task-handler → post-tasks, post-tasks → task-create (inferred). Open task-storage."
