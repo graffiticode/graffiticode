@@ -52,3 +52,46 @@
   padding: 8px 12px;
   margin: 0 0 8px;
 }
+.l0189-form .l0189-highlight-label {
+  font-size: 11px;
+  font-weight: 600;
+  fill: #b45309;
+}
+.l0189-form .l0189-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 13px;
+}
+.l0189-form .l0189-panel {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+.l0189-form .l0189-panel h3 {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0 0 6px;
+}
+.l0189-form .l0189-panel dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 8px;
+  margin: 0;
+}
+.l0189-form .l0189-panel dt {
+  color: #64748b;
+}
+.l0189-form .l0189-panel dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.l0189-form .l0189-panel ul {
+  margin: 4px 0;
+  padding-left: 16px;
+}
+.l0189-form .l0189-panels > .l0189-note,
+.l0189-form .l0189-panels > .l0189-error {
+  grid-column: 1 / -1;
+}
