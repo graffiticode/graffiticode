@@ -25,16 +25,32 @@ Any other message is ignored. No message is `data-updated` or keyed by the task 
 
 | Direction | Type | Carries |
 |---|---|---|
-| form → host | `frames-hello` | the form's task ID. Sent once on load; the host answers only if it is signed in and hosts this task's item. |
-| host → form | `frames` | `itemId`, `writable`, `frames` (each record's `frameId`, `viewId`, `displayVersion`, `state`, `displayedTaskId`, `ack`, `location`, `overrides`, `pins`, `baseline`), `acceptance` (the log's `recent`: `seq`, `taskId`, `at`), `selected`. Sent after hello, after every change, and on each poll. |
+| form → host | `frames-hello` | the form's task ID. Repeated until the host answers (rule 2); the host answers only if it is signed in and hosts this task's item. |
+| host → form | `frames` | `context` (rule 1), `itemId`, `writable`, `frames` (each record's `frameId`, `viewId`, `displayVersion`, `state`, `displayedTaskId`, `ack`, `location`, `overrides`, `pins`, `baseline`), `acceptance` (the log's `recent`: `seq`, `taskId`, `at`), `selected`. Sent after hello, after every change, and on each poll. |
 | form → host | `frame-select` | `frameId`. The host answers with `frame-display`. |
-| host → form | `frame-display` | `frameId`, `viewId`, `taskId`, `displayVersion`, `state`, and `data` or `error`, exactly as `softwareFrame` returns them. |
+| host → form | `frame-display` | `context`, `frameId`, `viewId`, `taskId`, `displayVersion`, `state`, and `data` or `error`, exactly as `softwareFrame` returns them. |
 | form → host | `frame-settings` | `frameId`, `settings` in `setSoftwareFrame`'s shape (`overrides`, `baseline`, `unpin`, `reflow`, `reset`). The host calls `setSoftwareFrame`, then sends `frames` and `frame-display`, or `frame-error` with the refusal. |
 
-- **Polling.** While the preview is mounted and visible, the host polls `softwareFrames` every 3 s (the plugin's interval), so the Synchronization panel moves from Pending refresh to current once the plugin acknowledges (check 8). It fetches `softwareFrame` again only when the selected frame's `displayVersion` or `displayedTaskId` changes.
+- **Polling.** While the preview is mounted and visible, the host polls `softwareFrames` every 3 s (the plugin's interval), so the Synchronization panel moves from Pending refresh to current once the plugin acknowledges (check 8). It fetches `softwareFrame` again when the selected frame's `displayVersion` or `displayedTaskId` changes, and also when the last display fetch failed (rule 2).
 - **No frame yet.** If the item has no frame, the form shows the View's own data and says how to bind one: watch the item in the Figma plugin.
-- **The form never binds.** `frame-select` takes only a `frameId` from the latest `frames`, so a form can't create records. (`softwareFrame` binds when it is new; the host checks the ID against `softwareFrames` before calling it.)
+- **The form never binds.** `frame-select` and `frame-settings` take only a `frameId` from the latest `frames`, and the host enforces that (rule 3), so a form can't create records. (`softwareFrame` binds when it is new; the host checks the ID against `softwareFrames` before calling it.)
 - **The host holds no state of its own.** Every answer comes from the records.
+### Implementation rules (owner, 2027-01-01)
+
+1. **Fence asynchronous responses.**
+   - Each host context has an ID. A new context starts on an item change, an iframe reload (a new `frames-hello` from a new window load) and a frame selection. Every `frames` and `frame-display` carries its `context`, and the host drops any GraphQL response that arrives after its context ended. The form drops any message whose `context` isn't its latest.
+   - Within one selected frame, a `frame-display` never replaces a newer one: the host and the form both keep the highest `displayVersion` shown for that frame and drop a response with a lower one. (Equal versions replace, so a retried fetch still lands.)
+   - Tests deliver delayed responses out of order: an old item's `softwareFrames` after the item changed, the previous frame's display after a new selection, and version N's display after N+1's.
+2. **Make the handshake and display fetch recoverable.**
+   - The form repeats `frames-hello` (every 500 ms, backing off to 3 s) until it receives `frames`, then stops. It also stops on unmount. A hello that arrives before the host is ready is answered by the next one.
+   - The host retries a failed `softwareFrame` fetch on the next poll even when the frame's `displayedTaskId` and `displayVersion` haven't changed. Only a successful display clears the retry.
+   - Tests: a hello lost before the host mounts, then answered; a transient display failure that recovers with no change in version.
+3. **Enforce editability in the host handler.**
+   - Before processing `frame-settings`, the host checks the message's origin and source window, that the `frameId` is in the latest `softwareFrames` for the current item, and that the context is `writable`. A failed check calls nothing and answers `frame-error`.
+   - `frame-select` gets the same origin, window and listed-frame checks.
+   - The form's disabled controls are only feedback; the host is what enforces the permission.
+   - Tests: `frame-settings` with `writable: false`, with an unlisted frame, and from another window or origin each call no GraphQL.
+
 - **Concurrent writers.** Two tabs that edit the same frame race, and the last write wins. `setSoftwareFrame` already serializes each write, and `settings` only increases.
 
 ### The preview's data
@@ -91,7 +107,7 @@ Any other message is ignored. No message is `data-updated` or keyed by the task 
 - **`packages/view` gets the panels and the form side of the protocol.** It depends on nothing new from `@graffiticode/l0000-view`, so nothing is published.
 - **The compiler and contract are unchanged.** `changes`, `view.overrides` and `view.pins` already exist (slice 1).
 
-## Decisions for the owner
+## Decisions (approved by the owner 2027-01-01, as recommended)
 
 **D1. Who fetches the frame display.** Recommended: **the console host, over the protocol.** The form has no console auth, and the host already has a verified channel. The alternative, a form-side relay to console GraphQL, would give the form's origin the user's frame access.
 
@@ -99,11 +115,12 @@ Any other message is ignored. No message is `data-updated` or keyed by the task 
 
 **D3. Where the frame panels are writable.** Recommended: **only in the console's item preview, for the owner's full account.** Everywhere else is read-only. The standalone `/form` page has no item, so it stays read-only.
 
-**D4. Static highlights in the Figma canvas.** Recommended: **the form preview only, in slice 5.** The plugin draws the display without highlighting; adding highlights there is a small follow-up to figma-plugin#6 if check 6 should also hold on the canvas. The display already carries `changes`, so it needs no app or language change.
+**D4. Static highlights in the Figma canvas.** Recommended: **the form preview only, in slice 5.** The plugin draws the display without highlighting; adding highlights there is a small follow-up to figma-plugin#6. The display already carries `changes`, so it needs no app or language change. **Check 6 on the Figma canvas stays pending** until that plugin follow-up; slice 5 satisfies it in the form preview only.
 
 ## Tests
 
 - **`packages/view` (vitest):**
+  - hello retry until answered and stop on unmount; stale-context and lower-version messages dropped;
   - each panel from a fixture display with `changes`, pins and a baseline;
   - the protocol's origin and source checks (a message from another origin or window is ignored);
   - `frame-settings` for every control;
@@ -112,12 +129,13 @@ Any other message is ignored. No message is `data-updated` or keyed by the task 
   - the state lines, including Pending refresh until the ack matches (check 8);
   - a named baseline's change list staying the same on a refresh of the same display (check 10).
 - **Console:**
-  - the hook against a fake iframe (messages from another window or origin are ignored; `frame-select` with an unlisted ID calls nothing);
+  - the hook against a fake iframe (messages from another window or origin are ignored; `frame-select` or `frame-settings` with an unlisted ID, and `frame-settings` when not writable, call nothing);
+  - out-of-order responses and the retry cases from rules 1 and 2;
   - `softwareAcceptance` at the record level in the baseline suite (Firestore emulator).
 - **Release check:** on a tagged console revision with the released l0189 form, a frame's panels show the plugin's acknowledgment and a reset keeps pins.
 
 ## Release
 
 - **Two releases, either first,** each separately approved: `l0189` (the form) and the console (the host and the query). The form is read-only until both are out. An l0189 form without the host shows what R0 did plus the read-only panels.
-- **The console release** comes from main only after app#218 (profile pins, merged `d31751ff`). It has to be ordered with I4 as before.
+- **The console release** comes from main only after app#218 (profile pins, merged `d31751ff`). Its order with I4 is decided when the code and the release diff are ready.
 - **No api, MCP or plugin release.**
