@@ -56,7 +56,11 @@ function summary(id: string, nodes: SoftwareNode[]): string {
 const fit = (text: string, chars: number, keepEnd = false): string =>
   text.length <= chars ? text : keepEnd ? `…${text.slice(text.length - chars + 1)}` : `${text.slice(0, chars - 1)}…`;
 
-export const SoftwareView = ({ data }: { data: SoftwareViewData }) => {
+/**
+ * `highlights` marks boxes and drawn edges by id with a label (the form's static change
+ * highlights, contract §11 `at`): an outline and the label above the box.
+ */
+export const SoftwareView = ({ data, highlights = {} }: { data: SoftwareViewData; highlights?: Record<string, string> }) => {
   const { layout, snapshot } = data;
   const byId = new Map(data.nodes.map((n) => [n.id, n]));
   const drawn = new Map(data.view.edges.map((e) => [e.id, e]));
@@ -119,6 +123,16 @@ export const SoftwareView = ({ data }: { data: SoftwareViewData }) => {
           </g>
         );
       })}
+      {layout.boxes.map((b) =>
+        highlights[b.id] ? (
+          <g key={`hl-${b.id}`} data-highlight={b.id} className="l0189-highlight">
+            <rect x={b.x - 3} y={b.y - 3} width={b.w + 6} height={b.h + 6} rx={10} fill="none" stroke="#f59e0b" strokeWidth={3} />
+            <text x={b.x} y={b.y - 7} className="l0189-highlight-label">
+              {highlights[b.id]}
+            </text>
+          </g>
+        ) : null,
+      )}
       {layout.routes.map((r) => {
         const edge = drawn.get(r.edge);
         return (
@@ -127,8 +141,9 @@ export const SoftwareView = ({ data }: { data: SoftwareViewData }) => {
             data-edge={r.edge}
             points={r.points.map(([x, y]) => `${x},${y}`).join(" ")}
             fill="none"
-            stroke="#475569"
-            strokeWidth={1.5}
+            stroke={highlights[r.edge] ? "#f59e0b" : "#475569"}
+            strokeWidth={highlights[r.edge] ? 3 : 1.5}
+            data-highlight={highlights[r.edge] ? r.edge : undefined}
             strokeDasharray={edge?.inferred ? "6 4" : undefined}
             markerEnd="url(#l0189-arrow)"
           >
